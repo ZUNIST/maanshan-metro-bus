@@ -1265,38 +1265,48 @@
     // 当前选中制式（沿用既有线时取该线制式），null 一律按地铁处理
     const curSys = function (L) { return L ? M.sysOf(L) : (T.newLineSys || 'metro'); };
     const withTram = function (L) { return M.isLight({ sys: curSys(L) }); };   // 兼容旧调用：是否轻轨类
-    // 各制式的按钮文案与默认参数，集中在一处，避免散落的二元判断
-    const SYS_META = {
-      metro: { name: '地铁', tip: '可地下、地面或高架；站距 100 m 起，按里程计费' },
-      tram: { name: '有轨电车', tip: '地面/高架/地下都可以；不设最小站距，一票制 2 元，可贴街转弯' },
-      bus: { name: '公共汽车', tip: '只在地面走、沿路借道；不设最小站距，一票制 2 元；造价最低、站密车小；占路会让车流变慢' },
-    };
-    const SYS_OPTS = [['metro', SYS_META.metro.name, SYS_META.metro.tip], ['tram', SYS_META.tram.name, SYS_META.tram.tip], ['bus', SYS_META.bus.name, SYS_META.bus.tip]];
+    // v3.93：制式按钮、开放年份、可建方式全部从 CFG.systems 读（Starry 单轨那套做法）。
+    // 资金设计（T1–T4 / B1–B3 路权档、造价与票价）仍在 CFG.tram / CFG.bus，不在这里复制。
+    const SYS_META = {}, SYS_OPTS = [];
+    for (const id of ((CFG.systems && CFG.systems.list) || ['metro', 'tram', 'bus'])) {
+      const s = CFG.systems[id]; if (!s) continue;
+      SYS_META[id] = { name: s.name, tip: s.tip };
+      SYS_OPTS.push([id, s.name, s.tip]);
+    }
     const setSys = function (v) {
       T.newLineSys = v === 'metro' ? null : v;
       const cfg = v === 'metro' ? null : CFG[v];
       T.newLineSpeed = cfg ? cfg.defaultSpeed : null;
       T.newLineGrade = cfg && cfg.grades ? cfg.defaultGrade : null;
       if (cfg && (cfg.stationSizes || []).indexOf(T.stationSize) < 0) T.stationSize = 'M';
-      // 公交只有地面线路：切到公交时把建设方式锁回地面（否则会留下非法的地下/高架状态）
-      if (v === 'bus') T.buildType = 'surface';
+      // 可建方式从制式表取：types 只有 surface 的（公交）锁回地面
+      const types = M.systemTypes({ sys: v });
+      if (types.length === 1 && types[0] !== T.buildType) T.buildType = types[0];
     };
-    const typeList = function (light, bus) {
-      if (bus) return [['surface', '地面', '公交只有地面线路：沿道路走、路边设站，不修地下或高架']];
-      return light
-        ? [['surface', '地面', '沿路借道或自建路基，造价最低'], ['elevated', '高架', '跨江、跨铁路或独立路基时用，造价居中'], ['underground', '地下', '市内浅埋段，造价最高；车站只能是小型或中型']]
-        : [['underground', '地下', '造价最高；越江为隧道，可穿越山体与保护建筑'], ['surface', '地面', '造价最低；越江为桥梁，两条地面线不能平交'], ['elevated', '高架', '造价居中；越江为桥梁']];
+    const TYPE_META = {
+      surface: '地面：沿路借道或自建路基，造价最低',
+      elevated: '高架：跨江、跨铁路或独立路基时用，造价居中',
+      underground: '地下：造价最高；越江为隧道，可穿越山体与保护建筑',
+    };
+    const typeList = function (sysId) {
+      const types = M.systemTypes({ sys: sysId });
+      return types.map(function (t) { return [t, CFG.metro.typeName[t] || t, TYPE_META[t] || '']; });
     };
     // 建设方式控件：建线看新线/所接线路的制式，建站看建站制式；公交都强制只有地面
     const effSys = T.tool === 'station' ? (T.stationSys || 'metro')
       : (T.chain && net.lines[T.lineChoice] ? M.sysOf(net.lines[T.lineChoice]) : (T.newLineSys || 'metro'));
     const busNow = effSys === 'bus';
-    if (busNow && T.buildType !== 'surface') T.buildType = 'surface';
-    const typeCtl = grp('方式', segc(T.buildType, typeList(M.isLight({ sys: effSys }) && !T.chain, busNow), function (v) { T.buildType = v; }));
+    // 方式列表按制式表过滤：公交只有 surface，电车三种方式都可，地铁三种方式都可
+    const effTypes = M.systemTypes({ sys: effSys });
+    if (effTypes.indexOf(T.buildType) < 0) T.buildType = effTypes[0];
+    const typeCtl = grp('方式', segc(T.buildType, typeList(T.chain ? M.sysOf(net.lines[T.lineChoice]) : effSys), function (v) { T.buildType = v; }));
     const sysCtl = grp('制式', (function () {
       const L = T.chain && net.lines[T.lineChoice];
       if (L) return h('span', { class: 'tag' }, M.sysName(L) + '（沿用）');
-      return segc(T.newLineSys || 'metro', SYS_OPTS, function (v) {
+      // 按 systemOpen 过滤：当年还没开放的制式不出现在按钮里（Starry 的开放年份机制）
+      const y = g.clock.y, opts = SYS_OPTS.filter(function (o) { return M.systemOpen(o[0], y); });
+      const cur = M.systemOpen(T.newLineSys || 'metro', y) ? (T.newLineSys || 'metro') : 'metro';
+      return segc(cur, opts, function (v) {
         setSys(v);
         self.renderToolOpts();
       });
@@ -1386,11 +1396,13 @@
       if (T.chain) el.appendChild(h('button', { class: 'btn sm ghost', 'data-tip': '结束本次绘线', 'data-key-pre': self.compact() ? null : '右键', 'data-act': 'build.finish', onclick: function () { T.endChain(); } }, ic('check'), '完成'));
     } else if (T.tool === 'station') {
       // 建站也选制式：轻轨类车站只能小型/中型，造价按该制式打折，先在这里把口径定下来
-      const stSys = grp('制式', segc(T.stationSys || 'metro', SYS_OPTS, function (v) {
+      const stOpts = SYS_OPTS.filter(function (o) { return M.systemOpen(o[0], g.clock.y); });
+      const stSys = grp('制式', segc(T.stationSys || 'metro', stOpts, function (v) {
         T.stationSys = v === 'metro' ? null : v;
         const cfg = v === 'metro' ? null : CFG[v];
         if (cfg && (cfg.stationSizes || []).indexOf(T.stationSize) < 0) T.stationSize = 'M';
-        if (v === 'bus') T.buildType = 'surface';   // 公交只有地面站
+        const types = M.systemTypes({ sys: v });
+        if (types.length === 1) T.buildType = types[0];   // 公交只有地面站
         self.renderToolOpts();
       }));
       el.append(hint('station', '点击空地建站 · 点击轨道插入车站'), h('span', { class: 'to-sep' }), stSys, typeCtl, sizeCtl('规模'));

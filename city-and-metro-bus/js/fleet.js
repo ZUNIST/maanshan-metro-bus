@@ -154,8 +154,13 @@
   F.descOf = function (m) { return m.desc; };
   const BY = new Map(MODELS.map(function (m) { return [m.id, m]; }));
   F.model = function (id) { return BY.get(id) || BY.get('gen-a'); };
-  // 车型所属制式：tram / bus 有专门标记，其余（无标记）是地铁车型
-  F.sysOfModel = function (m) { return m && m.bus ? 'bus' : (m && m.tram ? 'tram' : 'metro'); };
+  // 车型所属制式（v3.93）：优先读 sys 字段（Starry 式），兼容旧的 tram:true / bus:true 标记。
+  // 新车型只需写 sys:'tram'|'bus'，不必再加布尔标记；旧车型与旧存档不受影响。
+  F.sysOfModel = function (m) {
+    if (!m) return 'metro';
+    if (m.sys && CM.Metro && CM.Metro.systemId({ sys: m.sys }) === m.sys) return m.sys;
+    return m.bus ? 'bus' : (m.tram ? 'tram' : 'metro');
+  };
   const matchSys = function (m, sys) { return F.sysOfModel(m) === (sys || 'metro'); };
   // 本城当年可以买的车型（本城真实车型在前）
   F.available = function (mapId, y, sys) {
@@ -176,6 +181,9 @@
     return BY.get(fallback);  };
   // 线路运行速度能否选用：地铁 80 km/h 及以下不限车型；轻轨类（电车/公交）每一档都要求当年买得到跑得动的车
   F.speedOpen = function (mapId, y, kmh, sys) {
+    // 制式速度上限由 CFG.systems 声明（v3.93）：超过上限的档位直接判为不可选，不再散落硬编码。
+    const meta = CM.CFG && CM.CFG.systems && CM.CFG.systems[sys || 'metro'];
+    if (meta && meta.maxKmh && kmh > meta.maxKmh) return { ok: false, year: null };
     if (sys === 'tram' || sys === 'bus') {
       if (F.available(mapId, y, sys).some(function (m) { return m.kmh >= kmh; })) return { ok: true };
       const later = F.upcoming(mapId, y, sys).filter(function (m) { return m.kmh >= kmh; });

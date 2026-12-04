@@ -765,8 +765,21 @@
   //   sys 缺省或 'metro' → CFG.metro；'tram' → CFG.tram；'bus' → CFG.bus。
   // 避免散落的二元判断：所有「哪种制式」都收敛到 sysOf / cfgOf 两个函数。
   M.SYS = { metro: 'metro', tram: 'tram', bus: 'bus' };
-  M.sysOf = function (L) { const s = L && L.sys; return s === 'tram' || s === 'bus' ? s : 'metro'; };
-  M.cfgOf = function (L) { const s = M.sysOf(L); return s === 'metro' ? CFG.metro : CFG[s]; };
+  // ---- Starry 式制式查询（v3.93）：统一从 CFG.systems 这张表读制式元数据 ----
+  // line.sys 缺省 = metro（旧档与老地图不用迁移）；systemId 是权威入口，sysOf 保留为兼容别名。
+  M.systemId = function (L) { const s = L && L.sys; return CFG.systems && CFG.systems[s] ? s : (CFG.systems ? CFG.systems.def : 'metro'); };
+  M.system = function (L) { return (CFG.systems && CFG.systems[M.systemId(L)]) || null; };
+  M.systemOpen = function (id, year) {
+    if (id === 'metro') return true;
+    const s = CFG.systems && CFG.systems[id];
+    return !!(s && year >= (s.from || 0));
+  };
+  M.systemTypes = function (L) {
+    const s = M.system(L);
+    return (s && s.types) || ['underground', 'surface', 'elevated'];
+  };
+  M.sysOf = function (L) { return M.systemId(L); };
+  M.cfgOf = function (L) { const s = M.systemId(L); return s === 'metro' ? CFG.metro : CFG[s]; };
   M.isTram = function (L) { return M.sysOf(L) === 'tram'; };
   M.isBus = function (L) { return M.sysOf(L) === 'bus'; };
   // 轻轨类（电车+公交）：站台小、站距密、造价折扣、共用一套垂直分层换乘规则
@@ -781,6 +794,20 @@
   // 也只修地面线路与车站（config.surfaceOnly）。这两条按制式配置读取，便于以后调参。
   M.noDemolition = function (L) { return !!(L && M.cfgOf(L).noDemolition); };
   M.surfaceOnly = function (L) { return !!(L && M.cfgOf(L).surfaceOnly); };
+  // 车站日常运营成本（万元/日）：按服务该站的线路制式取 stationOps 系数（Starry 1.6 的做法）。
+  // 一站被多种制式共用时取最大系数（成本就高不就低）；没有线路时按地铁口径。
+  M.stationDailyOf = function (net, sid) {
+    const st = net && net.stations && net.stations[sid];
+    const base = (CFG.ops.stationDaily && CFG.ops.stationDaily[st && st.size]) || 0;
+    const ls = (net && M.stationLines(net, sid)) || [];
+    let f = 1;
+    for (const lid of ls) {
+      const L = net.lines[lid]; if (!L) continue;
+      const s = M.system(L);
+      if (s && s.stationOps > f) f = s.stationOps;
+    }
+    return base * f;
+  };
   // 电车的「服务等级」= 四档路权（T1 混行 / T2 专用道 / T3 快速 / T4 独立路基），
   // 与运行速度无关（v3.24）：速度是运营参数，档位只管路权、道口、造价与最长编组
   // 制式等级表：电车 T1–T4 路权、公交 B1–B3 路权；地铁没有等级表，返回 null
@@ -795,25 +822,37 @@
   M.lineKmh = function (L) {
     // v3.55：公交运营速度不能超过路权上限（混行 20 / 专用道 30 / BRT 40）。
     // 旧存档里可能存着「混行 30」这类超过新规则的值，这里统一夹到上限，不必等玩家重设。
+    let v;
     if (L && L.speed) {
       if (M.isBus(L)) {
         const cap = (CFG.bus.speedCap || {})[(M.sysGrade(L) || {}).id] || 20;
-        return Math.min(L.speed, cap);
-      }
-      return L.speed;
-    }
-    return M.isLight(L) ? M.cfgOf(L).defaultSpeed : 80;
+        v = Math.min(L.speed, cap);
+      } else v = L.speed;
+    } else v = M.isLight(L) ? M.cfgOf(L).defaultSpeed : 80;
+    // v3.93：再按制式表的 maxKmh 夹一次（电车上 70、公交上 40），与 F.speedOpen 同一口径
+    const sys = M.system(L);
+    return (sys && sys.maxKmh) ? Math.min(v, sys.maxKmh) : v;
   };
   M.speedGrade = function (L) {
     if (M.isLight(L)) {
-      const cfg = M.cfgOf(L), g = M.sysGrade(L) || { ops: 1 };
-      // 半径、弯道限速与档位无关（电车 25/40 m；公交 3/6 m 只是几何下限、不构成限制，evaluate 里对公交跳过）
-      return { kmh: M.lineKmh(L), minR: cfg.minRadiusM, warnR: cfg.warnRadiusM, ops: g.ops, track: 0, grade: g };
+      const cfg = M.cfgOf(L), g = M.sysGrade(L) || { ops: 1 }, sys = M.system(L);
+      // 半径、弯道限速与档位无关（电车 25/40 m；公交 3/6 m 只是几何下限、不构成限制，evaluate 里对公交跳过）。
+      // v3.93：优先从 CFG.systems 的 minRK（相对地铁 250/400 m 基准）推导，配置缺失时回退旧字段。
+      const base = CFG.metro.speedGrades[2] || { minR: 250, warnR: 400 };
+      const rk = (sys && sys.minRK) || 0;
+      // minR 用 cfg 的绝对值（公交 3 m 是几何下限，不能按 400×0.012=4.8 反推）；
+      // warnR 优先沿用 cfg（公交 6 m、电车 40 m 都是实测值），制式表只在缺字段时兜底。
+      const minR = cfg.minRadiusM || (rk ? base.minR * rk : 0);
+      const warnR = cfg.warnRadiusM || (rk ? base.warnR * rk : 0);
+      return { kmh: M.lineKmh(L), minR: minR, warnR: warnR, ops: g.ops, track: 0, grade: g };
     }
     const v = M.lineKmh(L), G = CFG.metro.speedGrades;
     for (const x of G) if (x.kmh === v) return x;
     return G[2];
   };
+  // 曲线半径：speedGrade 已按制式给出基准值（地铁 250/400、电车 25/40、公交 3/6 m）。
+  // minRK 在 CFG.systems 里是「相对地铁基准的比例」，这里只在 speedGrade 未给出的情况下兜底，
+  // 避免与 speedGrade 双重折算（电车 25 m 再乘 0.1 会变成 2.5 m）。
   M.minRadius = function (L) { return M.speedGrade(L).minR; };
   M.warnRadius = function (L) { return M.speedGrade(L).warnR; };
   // 站距下限：**电车不设下限**（v3.24：站密到自己承担旅速损失即可），地铁沿用全局 100 m
