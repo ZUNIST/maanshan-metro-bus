@@ -143,13 +143,14 @@
   UI.prototype.showMapSelect = function (selId, tr) {
     const self = this, all = [], added = new Set();
     const linked = id => CM.MAPS[id].data.cityLink?.map;
-    for (const id of CM.MAP_ORDER) {
+    for (const id of (CM.MAP_LIST || CM.MAP_ORDER)) {
       if (added.has(id)) continue;
       all.push(id); added.add(id);
       const other = linked(id);
       if (other && CM.MAPS[other] && !added.has(other)) { all.push(other); added.add(other); }
     }
-    let sel = selId && CM.MAPS[selId] ? selId : (this._mapSel && CM.MAPS[this._mapSel] ? this._mapSel : all[0]);
+    const selNorm = CM.mapSelectionId ? CM.mapSelectionId(selId || this._mapSel) : (selId || this._mapSel);
+    let sel = selNorm && all.includes(selNorm) ? selNorm : all[0];
     const F = this._mapFilter || (this._mapFilter = { q: '', era: 'all', region: 'all' }), freeOpts = this._freeOpts || (this._freeOpts = {});
     if (selId) { F.q = ''; F.era = 'all'; F.region = 'all'; }
     const theme = document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light';

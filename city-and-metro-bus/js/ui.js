@@ -1544,7 +1544,7 @@
     const self = this, n = ev.changes.add.length + ev.changes.mod.length + ev.changes.del.length;
     bar.append.apply(bar, [
       h('button', { class: 'db-main', 'data-tip': '查看草案详情：变更、费用与效果预测', onclick: function () { self.openPage('build', null, { root: true }); } },
-        h('span', { class: 'pulse' }), h('b', null, '草案'), h('span', { class: 'muted' }, n + ' 项'), h('span', { class: 'cost' }, ic('coin'), U.fmtMoney(ev.total))),
+        h('span', { class: 'pulse' }), h('b', null, '草案'), h('span', { class: 'muted' }, n + ' 项'), h('span', { class: 'cost' }, ic('coin'), U.fmtMoney(ev.total)), CM.Twin && CM.Twin.draftChip ? CM.Twin.draftChip(g) : null),
       ev.conflicts.length ? h('button', { class: 'cfbadge', 'data-tip': '查看冲突位置与解决办法', onclick: function () { self.showConflicts(); } }, ic('error'), ev.conflicts.length + ' 处冲突') : null,
       ev.warnings.length && !ev.conflicts.length ? h('button', { class: 'cfbadge warn', 'data-tip': '查看提示', onclick: function () { self.open['dr-warn'] = true; self.openPage('build', null, { root: true }); } }, ic('warn'), ev.warnings.length) : null,
       this.archaeoChip(g, ev),
@@ -2468,6 +2468,8 @@
     const ev = g.draftEval();
     if (ev.conflicts.length) el.appendChild(this.conflictBlock(ev));
     else if (ev.changed) el.appendChild(this.callout('good', 'good', '没有冲突，可以确认建设。'));
+    const neighbor = CM.Twin && CM.Twin.buildSection ? CM.Twin.buildSection(g) : null;
+    if (neighbor) el.appendChild(neighbor);
     const phaseBlock = this.draftPhaseBlock(); if (phaseBlock) el.appendChild(phaseBlock);
     const nAdd = ev.changes.add.length, nMod = ev.changes.mod.length, nDel = ev.changes.del.length;
     el.appendChild(this.sec('dr-changes', '变更内容', nAdd + ' 新建 · ' + nMod + ' 修改 · ' + nDel + ' 拆除', function () {
@@ -3359,7 +3361,7 @@
         self.showLoadError(e, slotId);
       });
     };
-    if (g && (!this.isSaved() || g.draft?.liveSnap || g.draft && g.draftEval().changed)) {
+    if (g && (!this.isSaved() || g.draft?.liveSnap || g.draft && (g.draftEval().changed || (CM.Twin && CM.Twin.partnerChanged(g))))) {
       this.confirm('载入存档？', '载入后会舍弃未保存的进度和未确认的建设草案。', '放弃改动并载入', load, true, 'folder');
     } else load();
   };
@@ -3396,9 +3398,11 @@
             h('button', { class: 'btn primary', onclick: function () { self.closeScreen(); leave(); } }, '重试保存'))));
       });
     };
-    const ev = g.draft ? g.draftEval() : null;
-    if (ev && ev.changed) this.confirm('返回主菜单？', '未确认的建设草案不会保存（' + (ev.changes.add.length + ev.changes.mod.length + ev.changes.del.length) + ' 项修改）。当前进度会先保存，再返回主菜单。', '放弃草案并返回', leave, true, 'home');
-    else leave();
+    const ev = g.draft ? g.draftEval() : null, partner = g.draft && CM.Twin && CM.Twin.partnerEval ? CM.Twin.partnerEval(g) : null;
+    if ((ev && ev.changed) || (partner && partner.changed)) {
+      const cnt = (ev ? ev.changes.add.length + ev.changes.mod.length + ev.changes.del.length : 0) + (partner ? partner.changes.add.length + partner.changes.mod.length + partner.changes.del.length : 0);
+      this.confirm('返回主菜单？', '未确认的建设草案不会保存（' + cnt + ' 项修改）。当前进度会先保存，再返回主菜单。', '放弃草案并返回', leave, true, 'home');
+    } else leave();
   };
 
   // ======================== 保存 ========================

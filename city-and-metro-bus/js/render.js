@@ -227,7 +227,7 @@
   TilePool.prototype.request = function (q) {
     if (this.pending.has(q.key)) return true;
     let best = null;
-    for (const sl of this.list) if (sl.n < 2 && (!best || sl.n < best.n)) best = sl;
+    for (const sl of this.list) if (sl.n < 3 && (!best || sl.n < best.n)) best = sl;
     if (!best) return false;
     try {
       this.sync();
@@ -628,13 +628,23 @@
   };
 
   Renderer.prototype.setGame = function (g) {
+    const prevTwinGround = this.game && this.game.twin && this.game.twin.nb && this.game.twin.nb.webGround;
+    if (prevTwinGround) {
+      if (prevTwinGround.tiles) { for (const cv of prevTwinGround.tiles.values()) { cv.width = 0; cv.height = 0; } prevTwinGround.tiles.clear(); }
+      if (prevTwinGround.base) { prevTwinGround.base.width = 0; prevTwinGround.base.height = 0; }
+      this.game.twin.nb.webGround = null;
+    }
     this.game = g;
     this._facS = null;   // 设施图层的显示缓存属于上一座城市：不清掉时上一城的设施会画在新城市的地图上
     this._sitePlans=new WeakMap();this._siteStamp=null;
     this.displayedLevel = this.requestedLevel = null;
-    this.clearImages(); this.dropThemeStash(); if (this.overview && this.overview.close) this.overview.close(); this.overview = null; this.overviewJob = null; this.overviewStale = true; this.heat = null; this.heatKey = '';
+    this.clearImages(); this.dropThemeStash();
+    if (this.overview) { if (this.overview.close) this.overview.close(); else { this.overview.width = this.overview.height = 1; } }
+    this.overview = null; this.overviewJob = null; this.overviewStale = true;
+    if (this.heat) { this.heat.width = this.heat.height = 1; } this.heat = null; this.heatKey = '';
     if (this.tiles && this.tiles.geo && this.tiles.geo !== CM.GEO) this.tiles.stop();
     if (g && typeof document !== 'undefined' && !this.tiles) this.tiles = new TilePool(this);
+    this.heatLayers.forEach(function (cv) { if (cv && cv.width) { cv.width = 1; cv.height = 1; } });
     this.heatLayers.clear(); this.segScreens = new WeakMap(); this.segDecos = new WeakMap(); this.metroOrder = null;
     this.roadLabelGeom = new WeakMap(); this.textWidths.clear(); this._cgBmp = null;
     this.geoPaths = new WeakMap();
@@ -753,7 +763,8 @@
   Renderer.prototype.setUnder = function (on) { this.cam.tu = on ? 1 : 0; };
   Renderer.prototype.clampCam = function () {
     const c = this.cam;
-    c.cx = U.clamp(c.cx, -2, CFG.W + 2); c.cy = U.clamp(c.cy, -2, CFG.H + 2);
+    const b = (CM.Twin && CM.Twin.camBounds && CM.Twin.camBounds(this.game)) || [0, 0, CFG.W, CFG.H];
+    c.cx = U.clamp(c.cx, b[0] - 2, b[2] + 2); c.cy = U.clamp(c.cy, b[1] - 2, b[3] + 2);
   };
   Renderer.prototype.updateCamera = function (dt) {
     const c = this.cam;
@@ -1490,8 +1501,10 @@
     // 未开放区域：底色与斜线先画在临时图层上，再用按格掩膜（3×3 平均后双线性放大）裁出范围，
     // 与山体、风景区相邻处是柔和的边缘，不再是一格一格的方块。水面格按所在区域计入（随后按真实岸线裁掉水面）
     const state = city.lockState();
+    const twinMask = CM.Twin && CM.Twin.territory ? CM.Twin.territory(this.game) : null;
     const locked = function (i, j) {
       const c = U.clamp(j, 0, H - 1) * W + U.clamp(i, 0, W - 1);
+      if (twinMask && twinMask[c]) return 0;
       if (city.landFrac[c] >= 0.5) return state.mask[c];
       const region = state.info[city.lockRegion(c)];
       return region.n && !region.b ? 1 : 0;
@@ -3430,9 +3443,9 @@
     if (this.overview) {
       ctx.drawImage(this.overview, 0, 0, CFG.W, CFG.H);
     }
-    // 正在等更粗的一档（缩小视角）：新露出来的区域不再按旧档位现画。以前缩小一档时，视野变大后的
-    // 几十个细块会照旧排队生成，缓存被撑到上限的两倍多，切换要三四秒；这些块马上就会被替换掉
+    // 正在切换档位时不再给即将被替换的旧档位排队新块，把算力全部留给目标档位。
     const downSwitch = !!(this.requestedLevel && lvl > this.requestedLevel);
+    const switchingLevel = !!(this.requestedLevel && this.requestedLevel !== lvl);
     if (lvl) {
       const C = CHUNK_PX / lvl;
       const ci0 = Math.max(0, Math.floor(wx0 / C)), ci1 = Math.min(Math.ceil(CFG.W / C) - 1, Math.floor(wx1 / C));
@@ -3442,7 +3455,7 @@
         const key = lvl + ':' + ci + ':' + cj;
         let e = this.ground.get(key);
         if (!e || e.stale) {
-          if (!downSwitch) queue.push({ kind: 'g', key: key, lvl: lvl, ci: ci, cj: cj, d: Math.abs((ci + 0.5) * C - cam.cx) + Math.abs((cj + 0.5) * C - cam.cy) });
+          if (!switchingLevel) queue.push({ kind: 'g', key: key, lvl: lvl, ci: ci, cj: cj, d: Math.abs((ci + 0.5) * C - cam.cx) + Math.abs((cj + 0.5) * C - cam.cy) });
           if (!e) {
             // 退而使用较低分辨率的块
             for (const L2 of LEVELS.slice().reverse()) {
@@ -3466,7 +3479,21 @@
         ctx.drawImage(e.cv, 0, 0, CHUNK_PX + 2, CHUNK_PX + 2, x0 - 1 / e.lvl, y0 - 1 / e.lvl, C2 + 2 / e.lvl, C2 + 2 / e.lvl);
         if (e.lvl !== lvl) ctx.restore();
       }
+      // 放大切换中（requestedLevel > lvl）：已就绪的目标档位地面块立即叠加显示，不再苦等最后一块建筑画完才变清晰
+      const req = this.requestedLevel;
+      if (req && req > lvl) {
+        const Cr = CHUNK_PX / req;
+        const ri0 = Math.max(0, Math.floor(wx0 / Cr)), ri1 = Math.min(Math.ceil(CFG.W / Cr) - 1, Math.floor(wx1 / Cr));
+        const rj0 = Math.max(0, Math.floor(wy0 / Cr)), rj1 = Math.min(Math.ceil(CFG.H / Cr) - 1, Math.floor(wy1 / Cr));
+        for (let cj = rj0; cj <= rj1; cj++) for (let ci = ri0; ci <= ri1; ci++) {
+          const e = this.ground.get(req + ':' + ci + ':' + cj);
+          if (!e) continue;
+          e.used = this.frame;
+          ctx.drawImage(e.cv, 0, 0, CHUNK_PX + 2, CHUNK_PX + 2, ci * Cr - 1 / req, cj * Cr - 1 / req, Cr + 2 / req, Cr + 2 / req);
+        }
+      }
     }
+    this.drawTwinGround(ctx, 1 - under);
     ctx.globalAlpha = 1;
     // ---- 图层（地面） ----
     const layerOn = this.layer !== 'none';
@@ -3564,6 +3591,7 @@
     if (t > 0.05 && this.layer === "none") this.drawStationModels(ctx, g.draft && g.draft.compiled || g.compiled, under);
     this.drawVirtualNodes(ctx, g.draft && g.draft.compiled || g.compiled, ui, under);
     CM.CityLink.draw(this, ctx, (1 - under) * (1 - this.layerFade));
+    if (CM.Twin && CM.Twin.draw) CM.Twin.draw(this, ctx, (1 - under) * (1 - this.layerFade));
     this.drawPortals(ctx, (1 - under) * (1 - this.layerFade));
     if (CM.BgTransit && this.game === CM.game) CM.BgTransit.draw2D(ctx, this, agentAlpha);
     if (agents) agents.drawTrains(ctx, this, ui);
@@ -3588,11 +3616,12 @@
     this.stats.pendingVisible = pending;
     const warming = this.warmUntil && performance.now() < this.warmUntil;
     if (!warming) this.warmUntil = 0;
-    // 镜头移动中（拖动、滚轮缩放、键盘平移）：每帧补块的预算收紧，保证移动流畅；停下后再用完整预算补齐
-    const camKey = cam.cx.toFixed(3) + ':' + cam.cy.toFixed(3) + ':' + cam.zoom.toFixed(3) + ':' + cam.t.toFixed(2) + ':' + cam.under.toFixed(2);
-    const moving = camKey !== this._camKey; this._camKey = camKey;
+    // 镜头移动中（拖动、滚轮缩放、键盘平移）：仅在明显移动/缩放阶段收紧预算；缩放收尾阶段立刻恢复满额补块，消除停手后半秒才变清晰的拖尾
+    const panKey = cam.cx.toFixed(2) + ':' + cam.cy.toFixed(2) + ':' + cam.t.toFixed(2) + ':' + cam.under.toFixed(2);
+    const zoomingFast = Math.abs(cam.zoom - cam.tz) / Math.max(1, cam.tz) > 0.04;
+    const moving = panKey !== this._camKey || zoomingFast; this._camKey = panKey;
     if (moving) this.movedAt = performance.now();
-    this.interacting = performance.now() - (this.movedAt || -1e9) < 200;
+    this.interacting = performance.now() - (this.movedAt || -1e9) < 120;
     let budget;
     if (warming) budget = CFG.perf.warmBudgetMs;
     else if (pending) budget = g.preview ? 4 : (this.interacting ? (CFG.perf.movingBudgetMs || 3) : CFG.perf.sharpBudgetMs);
@@ -3635,7 +3664,7 @@
         do { const step = this.groundJob.gen.next(); if (step.done) { cv = step.value; break; } this.groundJob.cv = step.value; } while (performance.now() < deadline);
         if (!cv) { n++; break; }
         this.groundJob = null;
-        const old = this.ground.get(q.key); if (old) this.cachePx -= old.px;
+        const old = this.ground.get(q.key); if (old) { this.cachePx -= old.px; freeTile(old); }
         this.ground.set(q.key, { cv: cv, lvl: q.lvl, key: q.key, used: this.frame, px: cv.width * cv.height, stale: false });
         this.cachePx += cv.width * cv.height;
       } else if (q.kind === 'o') {
@@ -3647,7 +3676,7 @@
         do {
           const step = job.gen.next();
           if (step.done) {
-            const r = step.value, old = this.iso.get(q.key); if (old) this.cachePx -= old.px;
+            const r = step.value, old = this.iso.get(q.key); if (old) { this.cachePx -= old.px; freeTile(old); }
             r.used = this.frame; r.lvl = q.lvl; r.born = old || warming || q.d >= 100 ? this.time - 1 : this.time;
             // 生成期间城市变过（job.stale）：先显示这一块，再按过期重画，不丢掉已画的进度
             r.stale = !!job.stale;
@@ -6170,10 +6199,11 @@
     // 未开放区域标签
     if (z < 24 && !busyLayer) {
       const shown = new Set(), LK = city.lockState();
+      const neighborIds = CM.Twin && CM.Twin.regionIds ? CM.Twin.regionIds(this.game) : null;
       for (let k = 0; k < city.regions.length; k++) {
         // v2.2：按各区域不能建设的部分标注（位置取该部分的中心，年份为该处的预计开放年份）；太小的零星部分不标
         const rg = city.regions[k], f = LK.info[k];
-        if (rg.scenic || f.n < 20 || shown.has(k)) continue;
+        if (rg.scenic || f.n < 20 || shown.has(k) || (neighborIds && neighborIds.indexOf(rg.id) >= 0)) continue;
         const cx = f.x, cy = f.y;
         if (cx < v.x0 || cx > v.x1 || cy < v.y0 || cy > v.y1) continue;
         const p = this.P(cx, cy, 0);
@@ -6280,9 +6310,86 @@
     for (const L of arr) { const d = U.distToPoly(wx, wy, L.pts); if (d < bd) { bd = d; best = L; } }
     return best;
   };
+  // 双城邻城底图逐块绘制（移植自上游 v3.5 render.js）：只在对方属地和本图图幅外绘制，限制块缓存防内存膨胀
+  Renderer.prototype.drawTwinGround = function (ctx, alpha) {
+    const g = this.game, nb = g && g.twin && g.twin.nb;
+    if (!nb || alpha <= 0.02) return;
+    const v = this.view, x0 = Math.max(0, Math.floor(v.x0 - nb.ox)), y0 = Math.max(0, Math.floor(v.y0 - nb.oy));
+    const x1 = Math.min(nb.W, Math.ceil(v.x1 - nb.ox)), y1 = Math.min(nb.H, Math.ceil(v.y1 - nb.oy));
+    if (x0 >= x1 || y0 >= y1) return;
+    const theme = this.themeName + ':' + (CM.Settings.get('lighting') !== false);
+    let cache = nb.webGround;
+    if (!cache || cache.theme !== theme) {
+      if (cache && cache.tiles) {
+        for (const cv of cache.tiles.values()) { cv.width = 0; cv.height = 0; }
+        cache.tiles.clear();
+      }
+      const clip = new Path2D(), W = g.city.W, H = g.city.H;
+      const belongs = function (i, j) {
+        const x = i + nb.ox, y = j + nb.oy;
+        return x < 0 || y < 0 || x >= W || y >= H || !!nb.mask[y * W + x];
+      };
+      for (let j = 0; j < nb.H; j++) {
+        let i = 0;
+        while (i < nb.W) {
+          if (!belongs(i, j)) { i++; continue; }
+          const start = i++;
+          while (i < nb.W && belongs(i, j)) i++;
+          clip.rect(start, j, i - start, 1);
+        }
+      }
+      const painter = Object.create(Renderer.prototype);
+      painter.game = { city: nb.city, clock: nb.clock, mapId: nb.map };
+      painter.th = this.th;
+      painter.themeName = this.themeName;
+      painter.geoPaths = new WeakMap();
+      const base = makeCanvas(nb.W, nb.H), bx = base.getContext('2d');
+      bx.fillStyle = GROUND.land; bx.fillRect(0, 0, nb.W, nb.H);
+      for (let c = 0; c < nb.city.N; c++) {
+        const type = nb.city.lu[c];
+        bx.fillStyle = type === LU.WATER ? GROUND.water : type === LU.HILL ? GROUND.hill[0] : nb.city.street[c] ? GROUND.urban[type] || GROUND.land : GROUND.land;
+        bx.fillRect(c % nb.W, Math.floor(c / nb.W), 1, 1);
+      }
+      cache = nb.webGround = { theme: theme, clip: clip, painter: painter, base: base, belongs: belongs, tiles: new Map(), coverage: new Map() };
+    }
+    ctx.save(); ctx.translate(nb.ox, nb.oy); ctx.clip(cache.clip); ctx.globalAlpha = alpha;
+    ctx.drawImage(cache.base, 0, 0);
+    const tileSize = 24, scale = this.z >= 13 ? 12 : 4, missing = [];
+    for (let y = Math.floor(y0 / tileSize) * tileSize; y < y1; y += tileSize) {
+      for (let x = Math.floor(x0 / tileSize) * tileSize; x < x1; x += tileSize) {
+        const area = x + ':' + y;
+        if (!cache.coverage.has(area)) {
+          let visible = false;
+          for (let j = y; j < Math.min(nb.H, y + tileSize) && !visible; j++) for (let i = x; i < Math.min(nb.W, x + tileSize); i++) if (cache.belongs(i, j)) { visible = true; break; }
+          cache.coverage.set(area, visible);
+        }
+        if (!cache.coverage.get(area)) continue;
+        const key = scale + ':' + area, cv = cache.tiles.get(key);
+        if (cv) ctx.drawImage(cv, x, y, cv.width / scale, cv.height / scale);
+        else missing.push({ key: key, x: x, y: y });
+      }
+    }
+    ctx.restore();
+    if (!missing.length || g.jumping || g.pending || this.interacting) return;
+    missing.sort(function (a, b) {
+      return Math.hypot(a.x + 12 + nb.ox - this.cam.cx, a.y + 12 + nb.oy - this.cam.cy) -
+        Math.hypot(b.x + 12 + nb.ox - this.cam.cx, b.y + 12 + nb.oy - this.cam.cy);
+    }.bind(this));
+    const pick = missing[0], w = Math.min(tileSize, nb.W - pick.x), h = Math.min(tileSize, nb.H - pick.y);
+    const tile = makeCanvas(w * scale, h * scale), paint = tile.getContext('2d');
+    paint.setTransform(scale, 0, 0, scale, -pick.x * scale, -pick.y * scale);
+    CM.Twin.withPartner(g, function () { cache.painter.drawGround(paint, pick.x, pick.y, pick.x + w, pick.y + h, scale); }, true);
+    if (cache.tiles.size >= 64) {
+      const oldKey = cache.tiles.keys().next().value, oldCv = cache.tiles.get(oldKey);
+      if (oldCv) { oldCv.width = 0; oldCv.height = 0; }
+      cache.tiles.delete(oldKey);
+    }
+    cache.tiles.set(pick.key, tile);
+  };
   Renderer.prototype.fitAllSmooth = function () {
-    const z = U.clamp(Math.min(this.w / (CFG.W + 4), this.h / (CFG.H + 4)) * 1.05, 5, 96);
-    this.flyTo(CFG.W / 2, CFG.H / 2, z); this.cam.fly.duration = 0.9;
+    const b = (CM.Twin && CM.Twin.camBounds && CM.Twin.camBounds(this.game)) || [0, 0, CFG.W, CFG.H];
+    const z = U.clamp(Math.min(this.w / (b[2] - b[0] + 4), this.h / (b[3] - b[1] + 4)) * 1.05, 5, 96);
+    this.flyTo((b[0] + b[2]) / 2, (b[1] + b[3]) / 2, z); this.cam.fly.duration = 0.9;
   };
   CM.RENDER_CONST = { EX: EX, HSF: HSF, ISO: ISO, UNDER_DEPTH: UNDER_DEPTH };
 })(window.CM);

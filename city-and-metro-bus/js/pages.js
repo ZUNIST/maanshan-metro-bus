@@ -867,6 +867,8 @@
     // 列车运营（v2.5）：车队、各交路分时段投入的列车、智能调度 / 手动
     if (g.net.lines[lid]) el.appendChild(this.pageTabs([['info', '概况', 'chart']].concat(g.fleet && CM.Fleet ? [['ops', '列车运营', 'train']] : [], [['build', '编辑', 'pencil']]), tab, function (t) { self._tab = self._tab || {}; self._tab.line = t; self.renderPage(false); }));
     if (tp.topo === 'invalid') el.appendChild(h('div', { class: 'callout bad' }, tp.reason));
+    const across = CM.Twin && CM.Twin.lineInfo ? CM.Twin.lineInfo(g, lid) : null;
+    if (across) el.appendChild(h('div', { class: 'callout info' }, across));
     if (tab === 'ops') { this.lineOpsTab(el, lid); return { title: line.name, el: el, highlightLine: lid, titleEdit: { value: line.name, max: 14, apply: function (v) { self.setLineLook(lid, { name: v }); } }, badgeClick: function (e) { if (CM.Quick) CM.Quick.popColor(lid, e.currentTarget); }, badgeTip: '改颜色' }; }
     if (tab === 'info') {
       // 轻轨类（有轨电车 / 公共汽车）：路权构成、旅行速度、单位造价与票价。这些数在轻轨类运营里最要紧
@@ -1842,20 +1844,33 @@
   UI.prototype.finTwin = function (body) {
     const self = this, g = this.g(), T = CM.Twin;
     if (!T || !T.on(g)) return;
-    const curName = (CM.MAPS[g.mapId] || {}).name || g.mapId;
-    const nbId = g.twin.map, nbName = (CM.MAPS[nbId] || {}).name || nbId;
+    const curName = (CM.DATA && CM.DATA.city) || (CM.MAPS[g.mapId] && CM.MAPS[g.mapId].name) || g.mapId;
+    const nbId = g.twin.map, nbMap = CM.MAPS[nbId];
+    const nbName = (nbMap && nbMap.data && nbMap.data.city) || (nbMap && nbMap.name) || nbId;
     const nb = g.twin.state || null;
     const money = function (v) { return Number.isFinite(v) ? U.fmtMoney(v) : '—'; };
+    const debtOf = function (econ, live) {
+      if (live && g.econ.debtTotal) return g.econ.debtTotal();
+      if (!econ) return NaN;
+      let s = Number.isFinite(econ.overdue) ? econ.overdue : 0;
+      for (const b of econ.bonds || []) if (b && !b.done) s += (b.amount || 0);
+      return s;
+    };
     const rowOf = function (econ, label, live) {
       const cur = (econ && econ.cur) || {};
+      const free = econ && econ.mode === 'free';
+      const build = Number.isFinite(cur.build) ? cur.build
+        : (CM.Economy.BUILD_KINDS || ['construction', 'demolition', 'upgrade', 'relocation']).reduce(function (s, k) { return s + (cur[k] || 0); }, 0);
+      const debt = Number.isFinite(cur.debt) ? cur.debt
+        : (cur.interest || 0) + (cur.principal || 0) + (cur.penalty || 0);
       return h('section', { class: 'fin-box' },
         h('div', { class: 'row wrap' }, h('h3', { class: 'grow' }, label),
           live ? h('span', { class: 'badge b-teal' }, '当前所在') : h('span', { class: 'badge b-violet' }, '上次离开时'),
           live ? null : h('button', { class: 'btn sm', 'data-tip': '切到这座城市（账户、镜头、任务一起切）', onclick: function () { CM.Twin.switchTo(self); } }, '切换到' + label)),
-        self.kv([['一般资金', money(econ && econ.funds)], ['建设专项资金', money(econ && econ.capex)],
+        self.kv([['一般资金', free ? '无限' : money(econ && econ.funds)], ['建设专项资金', money(econ && econ.capex)],
           ['本月政府拨款', money(cur.grant)], ['本月票款', money(cur.fare)], ['本月运营费', money(cur.ops)],
-          ['本月建设支出', money(cur.build)], ['本月债务支出', money(cur.debt)],
-          ['债务余额', live ? money(g.econ.debtTotal ? g.econ.debtTotal() : null) : '—（切过去可查）']]) );
+          ['本月建设支出', money(build)], ['本月债务支出', money(debt)],
+          ['债务余额', free ? '—' : money(debtOf(econ, live))]]) );
     };
     body.appendChild(rowOf(g.econ.serialize(), curName, true));
     body.appendChild(nb ? rowOf(nb.econ, nbName, false)

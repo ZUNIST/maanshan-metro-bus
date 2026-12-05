@@ -48,6 +48,8 @@
     if (!this.game()) return;
     const net = this.net();
     if (this.chain && !net.stations[this.chain]) { this.chain = null; this.bends = []; }
+    if (this.nbChain && !(net.__twin && net.__twin.stations[this.nbChain])) { this.nbChain = null; this.bends = []; }
+    if (this.nbLine && !(net.__twin && net.__twin.lines[this.nbLine])) this.nbLine = null;
     if (this.ui.linePicker && this.ui.linePicker.sid !== this.chain) this.ui.closeLinePicker();
     if (this.lineChoice !== 'new' && !net.lines[this.lineChoice]) this.lineChoice = 'new';
   };
@@ -383,9 +385,10 @@
       }
     } else if (this.tool === 'station') {
       if (seg) tip = { title: '在轨道上插入车站', lines: ['新车站将成为该线路的一站'] };
+      else if (!st && CM.Twin && CM.Twin.at(g, w.x, w.y)) tip = CM.Twin.siteTip(g, w.x, w.y);
       else if (!st) { const chk = M.checkSite(g.city, w.x, w.y, this.buildType, this.tool === 'station' ? this.stationSys : this.newLineSys); tip = chk.ok ? null : (this.lockTip(w, true) || { title: '不能在此建站', lines: [chk.msg], bad: true }); }
     } else if (this.tool === 'line') {
-      tip = this.linePreviewTip(w, st, seg, mod, bend);
+      tip = (!bend && CM.Twin && CM.Twin.lineTip(this, w, st, seg, mod)) || this.linePreviewTip(w, st, seg, mod, bend);
     } else if (this.tool === 'measure') {
       if (st && net.stations[st]) { this.cursor.x = net.stations[st].x; this.cursor.y = net.stations[st].y; }   // 靠近车站时吸附
       tip = this.measureTip();
@@ -400,6 +403,7 @@
   // building 为建站工具（说明开放前不能建设）
   Tools.prototype.lockTip = function (w, building) {
     const g = this.game(), city = g && g.city, c = city ? city.cellAt(w.x, w.y) : -1;
+    if (CM.Twin && CM.Twin.at(g, w.x, w.y)) return null;
     if (c < 0 || city.landFrac[c] < 0.5 || !city.cellLocked(c)) return null;
     const k = city.lockRegion(c), rg = city.regions[k], f = city.lockState().info[k], yr = city.lockState().year[c];
     // 市外区域（passOnly，v3.59 起马鞍山/和县各剧本的邻市）：可以穿过，只是不能设站
@@ -580,7 +584,7 @@
     } else {
       let px = x, py = y;
       if (seg) { const pts = M.segGeom(net, seg, g.city).pts; U.distToPoly(x, y, pts); const i = U._i, t = U._t; if (pts[i + 1]) { px = pts[i][0] + (pts[i + 1][0] - pts[i][0]) * t; py = pts[i][1] + (pts[i + 1][1] - pts[i][1]) * t; } }
-      name = M.suggestName(net, px, py, g.city, M.nameOpts(sys));
+      name = (!seg && CM.Twin && CM.Twin.previewName(this, px, py)) || M.suggestName(net, px, py, g.city, M.nameOpts(sys));
     }
     this._pvName = { key: key, name: name };
     return name;
@@ -813,6 +817,7 @@
           if (r.station) ui.select({ kind: 'station', id: r.station });
           break;
         }
+        if (!w.portal && CM.Twin && CM.Twin.stationClick(this, w)) break;
         const chk = this.siteCheck(w);
         if (!chk.ok) { ui.toast('不能在此建站：' + chk.msg, 'bad'); break; }
         let id = null;
@@ -856,12 +861,13 @@
     // 线路选择框打开时直接在地图上继续点击：按当前（默认）选择继续绘制
     if (ui.linePicker && !mod) ui.closeLinePicker();
     if (bend) {
-      if (!this.chain) { ui.toast('请先选择或放置起点车站，再添加转弯点', 'info'); return; }
+      if (!this.chain && !this.nbChain) { ui.toast('请先选择或放置起点车站，再添加转弯点', 'info'); return; }
       this.bends.push([w.x, w.y]);
       ui.renderToolOpts();
       sfx('soft');
       return;
     }
+    if (!bend && CM.Twin && CM.Twin.lineClick(this, w, st, seg, mod)) return;
     // Shift+点击空地放置虚拟节点并连过去；
     // 还没有起点时 Shift+点击已有轨道，在轨道上插入虚拟节点（之后可以把两侧的一段单独改为地下、地面或高架）
     const virt = !!mod && !(st && !M.isVirt(this.net().stations[st]));
@@ -956,8 +962,8 @@
   // 结束本次绘线（草案保留）；下次起点重新自动选择线路
   Tools.prototype.endChain = function (silent) {
     if (this.ui.closeLinePicker) this.ui.closeLinePicker();
-    if (!this.chain && !this.bends.length) return false;
-    this.chain = null; this.bends = []; this.lineLock = false; this.pointMode = '';
+    if (!this.chain && !this.nbChain && !this.bends.length) return false;
+    this.chain = null; this.nbChain = null; this.nbLine = null; this.bends = []; this.lineLock = false; this.pointMode = '';
     if (!silent) this.ui.toast('已结束本次绘线，草案保留', 'info');
     this.ui.renderToolOpts();
     return true;

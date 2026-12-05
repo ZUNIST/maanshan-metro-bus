@@ -33,8 +33,6 @@
       // 第 2 版（v2.1）：向北扩大 16 格到同和、京溪，向南扩大 32 格到市桥与广州南站；
       // 第 3 版（v2.9）：向北扩大 80 格到新白云机场与花都城区，向东扩大 32 格到知识城、永和与新塘西缘，向南扩大 4 格。旧存档载入时依次迁移（见 extentMigration）
       modes: ['challenge', 'free'], kind: 'real', mapVersion: 3, scenario: 'gz-1990',
-      // 广佛一对（v4.1 试点）：广州这张图与佛山图共用一份存档与日期，可切换（上游 twin 机制）
-      twin: { map: 'fs', name: '佛山', title: '广佛', ox: 0, oy: 0, region: 'foshan' },
       extent: [{ from: 1, dx: 0, dy: 16, oldW: 120, oldH: 96, newW: 120, newH: 144, note: '地图向北扩大到同和、京溪，向南扩大到市桥与广州南站',
         oldRegionIds: ['bys', 'hls', 'airport', 'oldcity', 'cbd', 'tianhe_w', 'sanyuanli', 'fangcun', 'haizhu_n', 'huangpu', 'changzhou', 'kaifaqu', 'tianhe_e', 'haizhu_s', 'tianhe_n', 'baiyun_n', 'baiyun_w', 'tonghe', 'panyu_n', 'pazhou', 'guanzhou', 'longdong', 'tianhe_ne', 'unicity', 'luogang', 'foshan', 'panyu_e', 'outer'],
         oldLandmarkIds: ['zsjnt', 'zhl', 'cjc', 'gxs', 'lrs', 'hss', 'wxg', 'sssx', 'sm', 'nyw', 'njs', 'lsly', 'hhg', 'yxst', 'hpjx', 'sysu', 'scut', 'jnu', 'thty', 'gzzhan', 'gzdz', 'tcity', 'citic', 'xhyyt', 'gdmsg', 'pzhz', 'bycc', 'gzt', 'ifc', 'opera', 'gdmus', 'gzlib', 'ctf'] },
@@ -75,9 +73,6 @@
     m.cfg = cfg;
     MAPS[m.id] = m;
   }
-  // 广佛一对（v4.1 试点）：佛山图反向指向广州，双向都用 twin 声明，切换才能回到原城。
-  if (MAPS.fs && !MAPS.fs.twin) MAPS.fs.twin = { map: 'gz', name: '广州', title: '广佛', ox: 0, oy: 0, region: 'gz' };
-  if (MAPS.gz && !MAPS.gz.twin) MAPS.gz.twin = { map: 'fs', name: '佛山', title: '广佛', ox: 0, oy: 0, region: 'foshan' };
   // Starry 社区版：上海、广州外围扩图。GEO_OUTER 是完整底图（含外围），替换桩后 geoReady 直接为真，不再走按需加载。
   for (const id of ['gz', 'sh']) if (CM.expandOriginalMap && MAPS[id]) CM.expandOriginalMap(MAPS[id]);
   // 默认命名、地名搜索和坐标对齐使用同一份清理后的地点。
@@ -283,6 +278,20 @@
     if (pa || pb) return pa && pb ? pinRank.get(a) - pinRank.get(b) : (pa ? -1 : 1);
     return (MAPS[a].difficulty || 2) - (MAPS[b].difficulty || 2) || mapRank.get(a) - mapRank.get(b);
   });
+  // 双城组合（源自上游 v3.2）：互为 twin 的两张地图在选图列表里合并为排在前面的主入口（如 gf 代表「广州–佛山」，隐藏搭档 gffs）
+  CM.mapGroup = function (id) {
+    const m = MAPS[id], T = m && m.twin, o = T && MAPS[T.map];
+    if (!o || !o.twin || o.twin.map !== id) return null;
+    const a = CM.MAP_ORDER.indexOf(id) <= CM.MAP_ORDER.indexOf(T.map) ? id : T.map;
+    const b = a === id ? T.map : id, Ta = MAPS[a].twin;
+    const box = [Math.min(0, Ta.ox), Math.min(0, Ta.oy), Math.max(MAPS[a].cfg.W, Ta.ox + MAPS[b].cfg.W), Math.max(MAPS[a].cfg.H, Ta.oy + MAPS[b].cfg.H)];
+    const BW = box[2] - box[0], BH = box[3] - box[1];
+    const fr = function (x0, y0, w, h) { return [(x0 - box[0]) / BW, (y0 - box[1]) / BH, (x0 + w - box[0]) / BW, (y0 + h - box[1]) / BH]; };
+    return { key: a + '+' + b, ids: [a, b], primary: a, other: b, name: MAPS[a].name, box: box, parts: [fr(0, 0, MAPS[a].cfg.W, MAPS[a].cfg.H), fr(Ta.ox, Ta.oy, MAPS[b].cfg.W, MAPS[b].cfg.H)] };
+  };
+  CM.MAP_LIST = CM.MAP_ORDER.filter(function (id) { const gp = CM.mapGroup(id); return !gp || gp.primary === id; });
+  CM.mapSelectionId = function (id) { return (CM.mapGroup(id) && CM.mapGroup(id).primary) || id; };
+  CM.mapDisplayName = function (id) { return (CM.mapGroup(id) && CM.mapGroup(id).name) || (MAPS[id] && MAPS[id].name) || id; };
   // ---------------- 地理数据按需载入（v2.7.1 内存） ----------------
   // 开始界面背景（广州）的地理数据随页面载入；其他地图启动时只有索引（js/geo-index.js：投影、地名、名称表、要素数量），
   // 水系、道路、铁路、绿地等完整数据在进入该地图（开局、读档）或画缩略图时由 loadGeo 载入，补进同一个对象（各处持有的引用不变）。
@@ -402,14 +411,14 @@
   CM.unholdGeo = function (id) { geoHold[id] = Math.max(0, (geoHold[id] || 0) - 1); CM.releaseGeo(id); };
   CM.releaseGeo = function (id) {
     const m = MAPS[id], G = m && m.geo;
-    if (!G || !G.file || !G.water || id === CM.mapId || geoHold[id] > 0 || (CM.game && CM.game.mapId === id)) return;
+    if (!G || !G.file || !G.water || id === CM.mapId || geoHold[id] > 0 || (CM.game && (CM.game.mapId === id || CM.game.twin?.map === id))) return;
     for (const k of GEO_HEAVY) delete G[k];
     if (CM.Geo && CM.Geo.forget) CM.Geo.forget(G);   // 已解码的几何同样释放
   };
   // 进入新进度、回到主菜单时释放其余地图（main.js）
   CM.releaseGeos = function () { for (const id in MAPS) CM.releaseGeo(id); };
   CM.mapId = 'gz';
-  CM.useMap = function (id) {
+  CM.useMap = function (id, preserveMetroCache) {
     const m = MAPS[id] || MAPS.gz;
     if (CM.mapId === m.id && CM.GEO === m.geo) return m;
     if (!CM.geoReady(m.id)) throw new Error('地图数据尚未载入：' + m.name);
@@ -428,7 +437,7 @@
       CFG.systems = t;
     } else CFG.systems = SYS_BASE;
     if (CM.Geo) CM.Geo.init();
-    if (CM.Metro && CM.Metro.clearCaches) CM.Metro.clearCaches();
+    if (!preserveMetroCache && CM.Metro && CM.Metro.clearCaches) CM.Metro.clearCaches();
     return m;
   };
   CM.curMap = function () { return MAPS[CM.mapId] || MAPS.gz; };

@@ -141,6 +141,9 @@
     CM.releaseGeos();
     showMenuBg(false);
     CM.agents.reset();
+    const arrive = g.twinArrive;
+    if (!arrive && CM.Twin && CM.Twin.dropWarm) CM.Twin.dropWarm();
+    tools.nbChain = tools.nbLine = null;
     tools.tool = 'select'; tools.chain = null; tools.bends = []; tools.pointMode = ''; tools.lineChoice = 'new';
     tools.newLineColor = null; tools.newLineSpeed = null; tools.clearMeasure();
     tools.drag = tools.ptr = tools.cursor = tools.hover = tools.hint = tools.snapPt = tools.mouse = tools.portalHover = null;
@@ -153,6 +156,19 @@
     if (!briefNext) ui.closeScreen();
     const mp = CM.curMap(), cam = mp.cam || { cx: CFG.W / 2, cy: CFG.H / 2, zoom: 18 };
     R.cam.cx = cam.cx; R.cam.cy = cam.cy; R.cam.zoom = R.cam.tz = cam.zoom; R.cam.view = 1; R.cam.t = 1; R.cam.under = R.cam.tu = 0; R.cam.anchor = null; R.cam.fly = null;
+    if (arrive && arrive.at) {
+      R.cam.cx = arrive.at[0]; R.cam.cy = arrive.at[1];
+      if (arrive.cam && arrive.cam.zoom) R.cam.zoom = R.cam.tz = arrive.cam.zoom;
+      R.cam.view = R.cam.t = arrive.cam && arrive.cam.view != null ? arrive.cam.view : 1;
+      R.cam.under = R.cam.tu = (arrive.cam && arrive.cam.under) || 0;
+    }
+    if (arrive && arrive.tool) tools.tool = arrive.tool;
+    if (arrive && arrive.chain && g.draft) {
+      const a = arrive.chain, n = g.draft.net;
+      if (n.stations[a.chain]) { tools.chain = a.chain; tools.lineChoice = n.lines[a.line] ? a.line : 'new'; tools.lineLock = tools.lineChoice !== 'new'; }
+      if (n.__twin && n.__twin.stations[a.nbChain]) { tools.nbChain = a.nbChain; tools.nbLine = a.nbLine; }
+      if (tools.chain || tools.nbChain) tools.bends = a.bends || [];
+    }
     g.setSpeed(0);
     if (g.tutorial && CM.Tutorial) {
       if (isNew) ui.doAutosave(); else ui.markSaved(g, Date.now());
@@ -162,6 +178,12 @@
       // 开局简报：这座城市当时的交通格局（东京为接管银座线）；关闭后打开任务面板
       const tip = function () { ui.toast('游戏已暂停：先规划线路，再按' + (CM.Keys.hint('pause') ? ' ' + CM.Keys.hint('pause') + ' 或' : '') + ' ▶ 开始。', 'info', { label: '怎么玩？', fn: function () { ui.openPage('guide', 'start', { root: true }); } }); ui.openPage('tasks', null, { root: true }); };
       if (CM.DATA.briefing && ui.showBriefing) ui.showBriefing(tip); else tip();
+    } else if (arrive) {
+      g.twinArrive = null;
+      ui.markUnsaved();
+      if (!g.backupFailed) ui.doAutosave();
+      if (arrive.speed > 0) g.setSpeed(arrive.speed);
+      ui.toast('已到' + CM.DATA.city, 'good');
     } else {
       ui.markSaved(g, Date.now());
       ui.toast('存档已载入（' + g.clock.y + '年' + g.clock.m + '月），' + (CM.Keys.hint('pause') ? '按 ' + CM.Keys.hint('pause') + ' 继续' : '点 ▶ 继续'), 'good');
@@ -196,14 +218,14 @@
     if (job.gen) job.gen.return();
     if (job.releaseGeo) job.releaseGeo();
   }
-  function runLoad(mapId, message, makeGen, isNew, what) {
+  function runLoad(mapId, message, makeGen, isNew, what, quiet) {
     if (loading) return;   // 包括尚未开始的延时任务，防止快速重复点击启动两次载入
     mapId = CM.MAPS[mapId] ? mapId : 'gz';
     const prev = CM.game;
     const job = loading = { gen: null, timer: null, waitAt: null, reported: -1, reportedLabel: null, mapId: CM.mapId, prevRetired: prev && prev.model && prev.model.retired };
     if (prev && prev.model) prev.model.retired = true;
     if (CM.CarPool) CM.CarPool.onReq = null;
-    ui.showLoading(message, isNew ? (message.includes('推演') ? 'pre' : 'new') : 'load', mapId);
+    ui.showLoading(message, quiet ? 'twin' : isNew ? (message.includes('推演') ? 'pre' : 'new') : 'load', quiet ? null : mapId);
     if (!CM.geoReady(mapId)) CM.loadProgress(0.02, '正在下载地图数据…');
     const end = function () {
       clearTimeout(job.timer);
@@ -254,17 +276,22 @@
           if (prev.model) prev.model.retired = job.prevRetired;
           if (CM.applyMoneyEra) CM.applyMoneyEra(prev.clock.y, prev.clock.m);
         }
-        if (e?.code === 'GEO_LOAD') geoLoadError(e, mapId, function () { runLoad(mapId, message, makeGen, isNew, what); }, isNew);
+        if (e?.code === 'GEO_LOAD') geoLoadError(e, mapId, function () { runLoad(mapId, message, makeGen, isNew, what, quiet); }, isNew);
         else if (what === '载入存档') ui.showLoadError(e, ui._loadingSlotId); else fail(e, what);
       }
     };
     job.resume = function () { if (loading === job) { clearTimeout(job.timer); job.timer = setTimeout(step, 0); } };
     const queue = function () { if (loading === job) job.timer = setTimeout(step, Math.max(60, (ui._zoomUntil || 0) - performance.now())); };
-    CM.holdGeo(mapId).then(function () {
-      if (loading !== job) { CM.unholdGeo(mapId); return; }
-      job.releaseGeo = function () { job.releaseGeo = null; CM.unholdGeo(mapId); };
+    const maps = [mapId, CM.Twin && CM.Twin.partnerOf(mapId)].filter(Boolean);
+    Promise.allSettled(maps.map(function (id) { return CM.holdGeo(id); })).then(function (results) {
+      const held = maps.filter(function (id, i) { return results[i].status === 'fulfilled'; });
+      const release = function () { job.releaseGeo = null; for (const id of held) CM.unholdGeo(id); };
+      if (loading !== job) { release(); return; }
+      job.releaseGeo = release;
+      const err = results.find(function (r) { return r.status === 'rejected'; });
+      if (err) job.geoError = err.reason;
       queue();
-    }, function (error) { job.geoError = error; queue(); });
+    });
   }
   // opts.map：地图（默认广州）；opts.tutorial：新手教程
   CM.newGame = function (opts) {
@@ -274,9 +301,9 @@
     const mp = CM.MAPS[opts.map] || CM.MAPS.gz;
     runLoad(mp.id, opts.startYear > mp.cfg.START.y ? '从 ' + mp.cfg.START.y + ' 年推演到 ' + opts.startYear + ' 年的' + mp.data.city : '正在生成 ' + mp.cfg.START.y + ' 年的' + mp.data.city + '，并计算居民出行…', function () { return CM.Game.createGen(opts); }, true, '创建新游戏');
   };
-  CM.loadGame = function (data) {
+  CM.loadGame = function (data, options) {
     if (CM.Soundscape) CM.Soundscape.reset();
-    runLoad((data.meta && data.meta.map) || 'gz', '正在载入存档并恢复城市与交通状态…', function () { return CM.Game.restoreGen(data); }, false, '载入存档');
+    runLoad((data.meta && data.meta.map) || 'gz', (options && options.quiet) || '正在载入存档并恢复城市与交通状态…', function () { return CM.Game.restoreGen(data); }, false, '载入存档', !!(options && options.quiet));
   };
   let workerReleaseTimer;
   function releaseIdleWorkers() {
@@ -295,6 +322,7 @@
     ui._opsYm = ui._opsDaily = ui._revenueLegend = ui._bgLegend = ui._totCity = ui.voSeen = null;
     if (CM.Voices) CM.Voices.cache = null;
     if (CM.CityLink) CM.CityLink.clear();
+    if (CM.Twin && CM.Twin.dropWarm) CM.Twin.dropWarm();
     if (CM.Follow) CM.Follow.stop(true);
     if (CM.Tutorial) CM.Tutorial.detach();
     // v3.56.1：广州地理数据改为按需加载后，如果玩家在此之前返回主菜单，广州数据可能还没到。
@@ -350,7 +378,7 @@
       try { CM.agents.update(dt, g, R); } catch (e) { console.error(e); }
       try { CM.Follow.tick(dt); } catch (e) { console.error(e); }
       try { CM.Tutorial.tick(dt); } catch (e) { console.error(e); }
-      try { tools.tick(dt); } catch (e) { console.error(e); }
+      try { tools.tick(dt); if (CM.Twin && CM.Twin.autoSwitch) CM.Twin.autoSwitch(ui, dt); } catch (e) { console.error(e); }
     } else return;
     // 跳月 / 跳年期间画面被推进卡片遮住、列车车辆静止：地图降频重绘，把时间留给结算
     const overlay = !!(g && CM.NetMap && CM.NetMap.isOpen());

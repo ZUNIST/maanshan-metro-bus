@@ -234,7 +234,9 @@
     const idx = readIndex();
     const grouped = new Map();
     for (const slot of Object.values(idx.slots)) { let a = grouped.get(slot.gameId); if (!a) grouped.set(slot.gameId, a = []); a.push(slot); }
-    const games = Object.values(idx.games).filter(function (g) { return !mapId || (g.map || 'gz') === mapId; }).map(function (g) {
+    const gp = mapId && CM.mapGroup ? CM.mapGroup(mapId) : null;
+    const matchMap = function (m) { const id = m || 'gz'; return !mapId || (gp ? gp.ids.indexOf(id) >= 0 : id === mapId); };
+    const games = Object.values(idx.games).filter(function (g) { return matchMap(g.map); }).map(function (g) {
       const slots = (grouped.get(g.gameId) || []).sort(function (a, b) { return b.savedAt - a.savedAt; });
       return Object.assign({}, g, { slots: slots, latest: slots[0] ? slots[0].savedAt : 0 });
     }).filter(function (g) { return g.slots.length; });

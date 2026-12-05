@@ -2,7 +2,7 @@
 // 由 OpenStreetMap 数据生成（© OpenStreetMap 贡献者，ODbL）。坐标为游戏格（250 m），折线为增量编码，1/64 格精度。地名为简体中文。
 // 佛山：v3.2 范围约北纬 22.75°–23.24°、东经 112.94°–113.32°；v3.5 向北扩大 84 格到北纬 23.43°（三水东部、南海北部）、向东扩大 32 格到东经 113.40°（顺德东缘），原有要素整体南移 84 格、其余不变；新增部分取 2026 年 11 月 2 日的 OSM 数据，北纬 23.33° 以北、东经 113.17° 以西取 2026 年 11 月 23 日 Overpass 数据；军事用地范围内的地名、绿地与水面名称和小路已剔除
 (function (CM) {
-  (CM.GEOS = CM.GEOS || {}).fs = {"proj":{"lon0":112.936328125,"lat0":23.43170428893901,"kx":409.6,"ky":443},"water":[[0,"okcK_oIJiDm@[e@s@o@aCcCp@r@pAt@p@b@v@VlA_@~@"],
+  (CM.GEOS = CM.GEOS || {}).gffs = {"proj":{"lon0":112.936328125,"lat0":23.43170428893901,"kx":409.6,"ky":443},"water":[[0,"okcK_oIJiDm@[e@s@o@aCcCp@r@pAt@p@b@v@VlA_@~@"],
 [0,"oabLmeKyBgB{@eAcE_CeAkBe@{CgCsEq@{@qAyCaFcFQUFGaAuAGBq@mAFAIi@Ug@nA{EJyBuB}NIEmAJMLaBDMLa@OiA?uA_@a@i@H]P?DLvAl@pBVvAKz@Wh@?DOPgBT_AfAcKDsCG?KeCOg@bA}DXWt@wEt@}KpBkNAuDiAqCpDjAGjALLLj@AbCMZAhA}@fFOdBCjB[tE\\HAL]BwA~JClATJCJYFEPQdC@rBg@pF_@vBS`HDt@f@hBhEhHh@lApAhEfAz@P`@p@tD?h@Ox@[\\o@lD?Zf@zEh@dBn@lAPAEBFRzDbIj@^VARPpBPx@j@","iy_MkdMGvITJFTl@zE`@v@`BtAt@`AX[p@gEBc@KQYgB]]Go@i@gBcD{Ea@_@"],
 [0,"oo~Jk}M}AvADl@Md@}BjEeFzFg@~BWnBEhCl@tD?x@Lx@A~CLNJfA\\hAAj@Xp@K`AcArB]TmErAgC~A[r@k@UoApAeB`Cm@zCR\\nAZb@b@HXyB?ESk@o@Oc@GYJk@LUL{@f@cAvBeD\\a@~AoAfB}@nCs@lAm@X?`@o@VmAH}@K{@kC{H@a@TA?aBOCCoD~@gKt@gCdBoEjAsBTAz@y@LAxAeAnAkCfAsDT_B?gDkBqHm@{@jA]R^p@f@xAnF\\lBVCh@m@r@_BNw@fAVt@AHIh@qATuAQrAFQPDEp@]GU|@i@ZJl@OAAk@SOaAM}AhD_Aj@Nv@Id@IDrAtAlAXtA_Ae@d@Q@c@ZWOy@EkAuAOAQxA","ikaKq|MqAt@s@bAhAk@","iadKivM^g@Fw@eAf@sAbA}A`Dt@f@tA}A"],
 [3162,"oeqImgOHgAGqAEO_@KKDiDa@{@Ak@L?GyAOKOkCUmABaIt@_CEIM}FiB_GgACeAx@VvAFXM^?`Cf@j@?Z\\hA\\LNbCKj@]~@WM\\wDbA@Fr@VlC?`Ci@LIXmADJRBC`@Uj@`I]jDx@z@\\`Db@d@r@Hj@MtAHpAm@F","i{~IwpOe@DCJfAXlAJn@IiAk@"],

@@ -14,7 +14,7 @@ let fail = 0; const ok = (v, m) => { console.log((v ? 'PASS ' : 'FAIL ') + m); i
 const G = C.Guangfo;
 ok(!!G && typeof G.switchTo === 'function', 'Guangfo/DualCity 提供 switchTo');
 
-for (const id of ['gf', 'mshx', 'msnj']) {
+for (const id of ['mshx', 'msnj']) {
   const mp = C.MAPS[id];
   ok(!!mp && !!G.info(mp), id + ' 声明了双城配置（剧本卡会显示「双城」徽标）');
   if (!mp || !G.info(mp)) continue;

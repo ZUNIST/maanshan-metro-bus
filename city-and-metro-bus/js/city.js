@@ -668,6 +668,7 @@
     this.region = new Uint8Array(N);
     for (let c = 0; c < N; c++) this.region[c] = rr[c] === NONE ? def : rr[c];
     this.mergeRegionFragments();
+    this.twinOutside();
     this.buildHeritage();
     // 区域中心（标注与定位用）与范围
     const sx = new Float64Array(regions.length), sy = new Float64Array(regions.length), sn = new Float64Array(regions.length);
@@ -1090,15 +1091,17 @@
       comps.push({ k: k, cells: cells });
       if (cells.length > largest[k]) largest[k] = cells.length;
     }
+    const twRaw = CM.curMap && CM.curMap()?.twin?.region;
+    const twRegions = twRaw ? new Set([].concat(twRaw)) : null;
     for (const p of comps) {
       const n = p.cells.length, rg = regions[p.k];
-      if (n >= largest[p.k] || (rg.scenic ? n >= 4 || !rg.woodMin : n >= 12)) continue;
+      if (n >= largest[p.k] || (rg.scenic ? n >= 4 || !rg.woodMin : n >= 12) || (twRegions && twRegions.has(rg.id))) continue;
       const cnt = new Map(), alt = new Map();   // alt：四周只有风景区时并入风景区
       for (const c of p.cells) {
         const i = c % W;
         for (const nb of [i > 0 ? c - 1 : -1, i < W - 1 ? c + 1 : -1, c - W, c + W]) {
           if (nb < 0 || nb >= N || comp[nb] === -2) continue;
-          const k2 = reg[nb]; if (k2 === p.k) continue;
+          const k2 = reg[nb]; if (k2 === p.k || (twRegions && twRegions.has(regions[k2].id))) continue;
           const m = regions[k2].scenic ? alt : cnt; m.set(k2, (m.get(k2) || 0) + 1);
         }
       }
@@ -1119,6 +1122,35 @@
       for (let c = 0; c < N; c++) if (reg[c] === k) host[c] = h < 0 ? 255 : h;
     });
     this.scenicHost = host;
+  };
+  // 双城（twin.js）：本图里代表对方城市的片区，落在对方地图范围以外的格对方模拟不到，就近并入相邻本城片区
+  City.prototype.twinOutside = function () {
+    const mp = CM.curMap && CM.curMap(), tw = mp && mp.twin, P = tw && CM.MAPS && CM.MAPS[tw.map];
+    if (!tw || !tw.region || !P || !P.cfg || !P.cfg.W) return;
+    const R = this.regions, twSet = new Set([].concat(tw.region));
+    const isTw = R.map(function (r) { return twSet.has(r.id); });
+    if (!isTw.some(Boolean)) return;
+    const W = this.W, H = this.H, N = this.N, reg = this.region, PW = P.cfg.W, PH = P.cfg.H, out = new Uint8Array(N);
+    let any = 0;
+    for (let c = 0; c < N; c++) {
+      if (!isTw[reg[c]]) continue;
+      const px = c % W - tw.ox, py = ((c / W) | 0) - tw.oy;
+      if (px < 0 || py < 0 || px >= PW || py >= PH) { out[c] = 1; any++; }
+    }
+    if (!any) return;
+    this.twinOut = out.slice();
+    const ok = R.map(function (r, k) { return !isTw[k] && !r.empty && !r.passOnly && !r.scenic && !r.mapBackground ? 1 : 0; }), q = new Int32Array(N);
+    let h = 0, t = 0;
+    for (let c = 0; c < N; c++) if (ok[reg[c]]) q[t++] = c;
+    while (h < t) {
+      const c = q[h++], i = c % W, j = (c / W) | 0, k = reg[c];
+      for (let d = 0; d < 4; d++) {
+        const ii = i + (d === 0 ? 1 : d === 1 ? -1 : 0), jj = j + (d === 2 ? 1 : d === 3 ? -1 : 0);
+        if (ii < 0 || jj < 0 || ii >= W || jj >= H) continue;
+        const n = jj * W + ii; if (!out[n]) continue;
+        out[n] = 0; reg[n] = k; q[t++] = n;
+      }
+    }
   };
   City.prototype.activateLandmarks = function (year) {
     let changed = false;
@@ -1601,7 +1633,22 @@
     const rules = CFG.CELL_M + '|' + CFG.ZONE + '|' + CFG.road.speed.join(',') + '|' + CFG.road.cap.join(',');
     let same = !!(this.car && prior && prior.rules === rules && prior.ways === this.roadWays && prior.cls.length === nTot && prior.vx.length === V);
     if (same) for (let v = 0; v < V; v++) if (prior.vx[v] !== vx[v] || prior.vy[v] !== vy[v]) { same = false; break; }
-    const carOn = function (e, c) { return c >= 2 && this.eBlock[e] !== 2 && !(c < 3 && (this.eBlock[e] || eRail[e] === 2)); }.bind(this);
+    // 双城性能：对方领土（twin.region）与第三方背景片区的内部道路不进入本城汽车最短路图（画面仍照常绘制）
+    const twR = CM.curMap && CM.curMap()?.twin?.region;
+    const twSet = twR ? new Set([].concat(twR)) : null;
+    const offR = this.regions.map(function (r) { return !!(twSet && (twSet.has(r.id) || r.foreign || r.mapBackground)); });
+    let offV = null;
+    if (offR.some(Boolean)) {
+      const W = this.W, H = this.H;
+      offV = new Uint8Array(V);
+      const offCell = function (i, j) { if (i < 0 || j < 0 || i >= W || j >= H) return true; const c = j * W + i; return offR[this.region[c]] && this.landFrac[c] >= 0.5; }.bind(this);
+      for (let v = 0; v < V; v++) { const i = v % VW, j = (v / VW) | 0; offV[v] = offCell(i - 1, j - 1) && offCell(i, j - 1) && offCell(i - 1, j) && offCell(i, j) ? 1 : 0; }
+    }
+    const carOn = function (e, c) {
+      if (!(c >= 2 && this.eBlock[e] !== 2 && !(c < 3 && (this.eBlock[e] || eRail[e] === 2)))) return false;
+      if (offV) { const uv = this.edgeVerts(e); if (offV[uv[0]] && offV[uv[1]]) return false; }
+      return true;
+    }.bind(this);
     const detOf = function (e, c) { return c < 3 ? eDet[e] : 0; };
     if (same && !prior.det) same = false;
     if (same) for (let e = 0; e < nTot; e++) {

@@ -673,8 +673,22 @@
     if (!t) ix.topo.set(lineId, t = lineTopo(net, lineId));
     return t;
   };
+  // 跨市线路（twin.js）：线路在市界接口（带 xc 的虚拟节点）结束时，从最后一座车站到接口的末端轨道不开行列车，
+  // 列车在市界前最后一座车站折返，过境客流由跨市客流模型统一计算。
+  const xcPrune = function (net, segs) {
+    if (!segs.some(function (sg) { const a = net.stations[sg.a], b = net.stations[sg.b]; return (a && a.xc) || (b && b.xc); })) return segs;
+    let cur = segs.slice(), dangling = new Set();
+    for (;;) {
+      const deg = new Map(); for (const sg of cur) { deg.set(sg.a, (deg.get(sg.a) || 0) + 1); deg.set(sg.b, (deg.get(sg.b) || 0) + 1); }
+      const end = function (id) { const s = net.stations[id]; return s && M.isVirt(s) && deg.get(id) === 1 && (s.xc || dangling.has(id)); };
+      const next = cur.filter(function (sg) { if (end(sg.a)) { dangling.add(sg.b); return false; } if (end(sg.b)) { dangling.add(sg.a); return false; } return true; });
+      if (next.length === cur.length) return cur;
+      cur = next;
+    }
+  };
+  M.xcStub = function (net, lineId) { const all = M.lineSegs(net, lineId), op = new Set(xcPrune(net, all)); return all.filter(function (sg) { return !op.has(sg); }); };
   function lineTopo(net, lineId) {
-    const segs = M.lineSegs(net, lineId);
+    const segs = xcPrune(net, M.lineSegs(net, lineId));
     if (!segs.length) return { topo: 'empty', routes: [], stations: [] };
     const adj = new Map();
     const addAdj = function (s, seg, o) { if (!adj.has(s)) adj.set(s, []); adj.get(s).push({ seg: seg, other: o }); };

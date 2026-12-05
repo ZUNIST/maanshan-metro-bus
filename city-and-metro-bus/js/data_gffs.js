@@ -5,7 +5,7 @@
 // 真实性：撤县设市与设区、佛山新城与金融高新区建设、广佛线与城际铁路通车、专业镇产业的兴起、地标落成年份为史实参考；
 // 1990 年人口与就业分布、增长曲线、造价、票价与拨款为估算；2020 年之后为模拟。
 (function (CM) {
-  const G = CM.GEOS && CM.GEOS.fs; if (!G) return;
+  const G = CM.GEOS && CM.GEOS.gffs; if (!G) return;
   const P = G.proj, ll = function (lat, lon) { return [+((lon - P.lon0) * P.kx).toFixed(2), +((P.lat0 - lat) * P.ky).toFixed(2)]; };
   // 本文件直接写出的格坐标（锚点 A、人口中心、车站地标、设施位置、镜头）以第 1 版格网（北界 23.2421°N）为准；
   // v3.5 地图向北扩大 84 格（第 2 版），载入时统一加上 OY（地理数据未扩大时为 0）。按经纬度写的（ll、L、box）不受影响
@@ -306,7 +306,7 @@
   data.facPopRef = 7.4e6;
 
   (CM.MAP_LIST = CM.MAP_LIST || []).push({
-    id: 'fs', name: '佛山', title: '佛山 · 1990', sub: '真实地理 · 1990 年起 · 人民币',
+    id: 'gffs', name: '佛山', title: '佛山 · 1990', sub: '真实地理 · 1990 年起 · 人民币',
     desc: '从 1990 年尚无地铁的佛山开始：祖庙老城、南海与顺德的专业镇各有就业中心，东平水道、潭洲水道把城区切开。佛山新城、千灯湖和佛山西站将陆续出现，广佛之间的往来也越来越多。',
     facts: [['范围', '47 km × 76 km'], ['起始', '1990 年'], ['人口', '约 270 万'], ['货币', '人民币（元）'], ['模式', '经营挑战 / 自由建造']],
     // 第 2 版（v3.5）：向北扩大 84 格到三水乐平、芦苞、大塘与南海北部，向东扩大 32 格到顺德东缘，与广州图（同时向南、向西扩大）合成整块方形，两图各自完整包含本城的区。旧存档载入时迁移（见 maps.js extentMigration）
@@ -315,7 +315,7 @@
       oldRegionIds: ['xiqiao_s', 'xincheng', 'qiandenghu', 'zumiao', 'shiwan', 'zhangcha', 'guicheng', 'daliang', 'ronggui', 'beijiao', 'dali', 'lecong', 'nanzhuang', 'chencun', 'lunjiao', 'longjiang', 'leliu', 'lishui', 'shishan', 'jiujiang', 'xiqiao', 'xingtan', 'sanshui', 'guangzhou', 'outside', 'outer'],
       oldLandmarkIds: ['fs_zumiao', 'fs_nfgz', 'fs_liangyuan', 'fs_lotus', 'fs_qinghui', 'fs_tanzhou', 'fs_midea', 'fs_guanyin', 'fs_station', 'fs_west', 'fs_shunde'] }],
     // 双城互联（v3.2，twin.js）：与广州共用存档与日期；广州格坐标 + (16, 0) = 佛山格坐标（v3.5 起两图南北对齐、广州原点西移 92 格，此前为 (108, −84)）；图内的「广州」片区是广州的领土
-    twin: { map: 'gz', name: '广州', title: '广佛', ox: 16, oy: 0, region: 'guangzhou' },
+    twin: { map: 'gf', name: '广州', title: '广佛', ox: 16, oy: 0, region: 'guangzhou' },
     region: '中国内地', tagline: '专业镇遍地开花，把多个中心连成网', difficulty: 2, tags: ['无地铁开局', '多中心', '河网'],
     intro: '1990 年的佛山，佛山市区挤在祖庙和石湾一带，南海、顺德还是两个县，容桂、北滘的家电，乐从、龙江的家具，石湾、南庄的陶瓷，大沥的铝材各有自己的镇。城市没有单一的中心，东平水道、潭洲水道把城区切开。你的任务是把这些分散的中心连成一张网，并赶在佛山新城和千灯湖成片开发之前把地铁修过去。',
     features: [['train', '佛山西站与城际铁路', '2011 年广珠城际在顺德设站，2017 年佛山西站在狮山启用'], ['mount', '西樵山', '国家级风景名胜区，山上不能开发']],

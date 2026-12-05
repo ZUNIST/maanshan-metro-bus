@@ -146,6 +146,7 @@
     if(!m.settled||m.gen||m.solving||m.hasReviewWork()||!m.trafficReady()||g.pending||g.jumping||m.predJob)return;
     g._trafficCacheTarget=null;put(t.checksum,capture(g));
   }
+  function handoff(g){const s=capture(g);if(s)verified.add(s);return s;}
   async function flush(){let timer;try{return await Promise.race([chain,new Promise(r=>{timer=setTimeout(()=>r(false),1500);})]);}finally{clearTimeout(timer);}}
-  CM.TrafficCache={capture,put,get,restore,track,tick,discard,keyFor,flush};
+  CM.TrafficCache={capture,handoff,put,get,restore,track,tick,discard,keyFor,flush};
 })(window.CM);
