@@ -365,6 +365,8 @@
     geo: G, data: data,
     econ: { devOffset: 23, money: 0.25 },   // 出行选择参数：香港 1970 年约对应广州样本 1993 年的发展阶段；时间价值等按港币换算
     cfg: {
+      systems: { list: ['metro', 'lrt', 'bus'], def: 'metro', metro: { name: '地铁', short: '地铁', tip: '全立交、长编组的大运量地铁：造价高，运力大' },
+        lrt: { name: '轻铁', short: '轻铁', tip: '以地面、高架为主的轻铁：轨道造价约为地铁的四到七成、车站约三成五，可以沿街铺设、同制式路口平交，需要时也能建地下段；列车最长 2 节、每节约 200 人，最高 60 km/h', from: 1984, carsBySize: { S: 1, M: 2, L: 2, XL: 2 }, carCap: 200, vmaxK: 0.75, dwell: 20, maxKmh: 60, track: { underground: 0.85, surface: 0.4, elevated: 0.7 }, station: { underground: 0.45, surface: 0.35, elevated: 0.35 }, stationOps: 0.5, street: 0.1, stopFoot: 0.25, level: true, minRK: 0.4 } },
       W: 184, H: 164, START: { y: 1970, m: 1, d: 1, minute: 360 },   // v2.2：向西扩大 36 格到赤鱲角；v2.7：向北扩大 24 格到深港各口岸
       // 工作周：政府 2006 年 7 月起分阶段实行五天工作周（史实）；私营机构周六上班的比例为估算
       workWeek: { sat: [[1970, 0.85], [1990, 0.7], [2006.5, 0.55], [2015, 0.4], [2030, 0.35]], school: [[1970, 1], [1990, 0.8], [2000, 0.3], [2006, 0]] },

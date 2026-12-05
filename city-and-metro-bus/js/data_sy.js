@@ -408,6 +408,8 @@
     geo: G, data: data,
     econ: { devOffset: 28, money: 0.25 },   // 出行选择参数：悉尼 2000 年约对应广州样本 2028 年的发展阶段；时间价值等按澳元换算
     cfg: {
+      systems: { list: ['metro', 'lrt', 'bus'], def: 'metro', metro: { name: '地铁', short: '地铁', tip: '全立交、长编组的大运量地铁：造价高，运力大' },
+        lrt: { name: '轻轨', short: '轻轨', tip: '走旧铁路路基与街道的轻轨：沿街铺设几乎不用拆迁，车站便宜、同制式路口平交；需要时也能建地下或高架段；列车最长 2 节、每节约 220 人，最高 60 km/h', from: 1997, carsBySize: { S: 1, M: 2, L: 2, XL: 2 }, carCap: 220, vmaxK: 0.65, dwell: 20, maxKmh: 60, track: { underground: 0.85, surface: 0.4, elevated: 0.7 }, station: { underground: 0.45, surface: 0.25, elevated: 0.4 }, stationOps: 0.35, street: 0.05, stopFoot: 0.15, level: true, minRK: 0.3 } },
       W: 180, H: 164, START: { y: 2000, m: 1, d: 1, minute: 360 },
       workWeek: { sat: [[2000, 0.12], [2020, 0.1]], school: [[2000, 0]] },
       growth: Object.assign({}, CM.CFG.growth, { popCurve: [[2000, 2.81e6], [2005, 2.91e6], [2010, 3.2e6], [2015, 3.63e6], [2020, 4.03e6], [2030, 4.54e6], [2050, 5.25e6], [2300, 5.63e6]], histEnd: 2020, jobsRatio: [[2000, 0.539], [2005, 0.553], [2010, 0.568], [2015, 0.59], [2020, 0.612], [2040, 0.623]] }),

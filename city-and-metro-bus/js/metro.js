@@ -1747,8 +1747,9 @@
           }
           stopDist.push(length); stopPt.push(pts.length - 1);
           const Lm = cs.g.lenM;
-          // 轻轨类：标称速度由档位给出（电车 30/40/50/70、公交 15/20/25/30 km/h），不受建设方式基准速度影响；地铁沿用原来的换算
-          let vmax = light ? grade.kmh / 3.6 : mc.vmax[cs.seg.type] * vk;
+          // 轻轨类：标称速度由档位给出（电车 30/40/50/70、公交 15/20/25/30 km/h），不受建设方式基准速度影响；地铁与定制制式（单轨、轻轨）按 vmaxK 折算
+          const sysMeta = M.system(line);
+          let vmax = light ? grade.kmh / 3.6 : mc.vmax[cs.seg.type] * vk * ((sysMeta && sysMeta.vmaxK) || 1);
           if (light && cs.g.waterM > 0) vmax = Math.min(vmax, lcfg.crossWaterKmh / 3.6);   // 跨江段限速
           if (isFinite(cs.g.minRadiusM)) {
             // 弯道限速：地铁下限定 8 m/s（28.8 km/h），轻轨类能真正低速过街角，下限放到 4 m/s
@@ -1970,7 +1971,16 @@
     const ls = M.stationLines(net, sid) || [];
     if (!ls.length) return v;
     const anyMetro = ls.some(function (l) { return net.lines[l] && !M.isLight(net.lines[l]); });
-    if (anyMetro) return v;
+    if (anyMetro) {
+      let fk = 0;
+      for (const lid of ls) {
+        const L = net.lines[lid]; if (!L || M.isLight(L)) continue;
+        const sp = M.system(L), stK = sp && sp.station;
+        const k = stK == null ? 1 : (typeof stK === 'object' ? (stK[type] != null ? stK[type] : 1) : stK);
+        if (k > fk) fk = k;
+      }
+      return v * (fk || 1);
+    }
     // 一站被多种轻轨制式共用时取造价最低的那条，避免重复收费
     let best = Infinity;
     for (const lid of ls) {
@@ -1985,9 +1995,12 @@
     if (cfg && cfg.stationCost && cfg.stationCost[size] != null) return cfg.stationCost[size] * ci;
     const base = (CFG.cost.station[type] || CFG.cost.station.surface)[size] || 0;
     let f = cfg && cfg.stationFactor ? (cfg.stationFactor[type] || 1) : 1;
-    // 单轨/快轨这类在制式表里只写系数的制式（v3.97）：station: { elevated: 0.55, underground: 0.9 }
+    // 单轨/快轨/轻轨这类在制式表里写系数的制式（v3.97 / #18）：支持数字（如 0.4）或对象（{ elevated: 0.55, underground: 0.9 }）
     const sp = (!cfg && sys && CFG.systems && CFG.systems[sys]) ? CFG.systems[sys] : null;
-    if (sp && sp.station && sp.station[type] != null) f = sp.station[type];
+    if (sp && sp.station != null) {
+      if (typeof sp.station === 'object') { if (sp.station[type] != null) f = sp.station[type]; }
+      else f = sp.station;
+    }
     return base * f * ci;
   };
   M.devFactor = function (city, c) {
@@ -2474,7 +2487,16 @@
       if (site) siteWork.add(id);
       const toUnder = { label: '改为地下（隧道）', op: 'segType', seg: id, value: 'underground' };
       const editSeg = { label: '调整线形', op: 'editSeg', seg: id };
-      // 公交只有地面线路（v-bus）：虚拟线路直接走道路，不修地下/高架、隧道或高度转换
+      // 定制制式限定的建设方式（如重庆单轨仅高架/地下、新加坡轻轨仅高架）
+      if (line && !M.isLight(line)) {
+        const allowT = M.system(line) && M.system(line).types;
+        if (allowT && (allowT.indexOf(s.type) < 0 || (s.transition && allowT.indexOf(s.transition.to) < 0))) {
+          conflict({ type: 'sys', kind: 'seg', ref: id, x: g.pts[0][0], y: g.pts[0][1],
+            msg: lbl + '：' + M.sysName(line) + '只能建' + allowT.map(function (t) { return CFG.metro.typeName[t]; }).join('或') + '线路',
+            how: '把这段轨道改为允许的建设方式。',
+            fixes: [{ label: '改为' + CFG.metro.typeName[allowT[0]], op: 'segType', seg: id, value: allowT[0] }] });
+        }
+      }
       if (line && M.isBus(line) && (s.type !== 'surface' || s.transition || s.tunnel)) {
         conflict({ type: 'busLevel', kind: 'seg', ref: id, x: g.pts[0][0], y: g.pts[0][1],
           msg: lbl + '：公交只有地面线路，不能设为' + (s.type !== 'surface' ? CFG.metro.typeName[s.type] + '线' : '隧道或高度转换'),
@@ -2619,8 +2641,9 @@
       let hit = null;
       for (const p of surfacePoints(g1)) { for (const q of surfacePoints(g2)) { hit = polyCross(p, q, 0.3); if (hit) break; } if (hit) break; }
       if (!hit) continue;
-      // v3.64：有轨电车不是全封闭系统，参与地面的十字交叉（含与地铁地面段）一律放行
+      // v3.64：有轨电车不是全封闭系统，参与地面的十字交叉（含与地铁地面段）一律放行；同制式带 level 标记的轻轨（香港轻铁/悉尼轻轨）亦允许平交
       if (M.isTram(draft.lines[s1.line]) || M.isTram(draft.lines[s2.line])) continue;
+      if (M.systemId(draft.lines[s1.line]) === M.systemId(draft.lines[s2.line]) && M.system(draft.lines[s1.line]) && M.system(draft.lines[s1.line]).level) continue;
       conflict({ type: 'level', kind: 'seg', ref: works, x: hit[0], y: hit[1], msg: '两条地面轨道平面交叉（' + (draft.lines[s1.line] ? draft.lines[s1.line].name : '') + ' 与 ' + (draft.lines[s2.line] ? draft.lines[s2.line].name : '') + '）', how: '地铁不能平面交叉。把其中一段改为高架或地下形成立体交叉，或在交叉处设换乘站。', fixes: [{ label: '改为高架', op: 'segType', seg: works, value: 'elevated' }, { label: '改为地下', op: 'segType', seg: works, value: 'underground' }] });
     }
     // 线形调整：与“已付费长度”比较（旧存档没有记录时按已建长度），免费的小幅调整会累计，

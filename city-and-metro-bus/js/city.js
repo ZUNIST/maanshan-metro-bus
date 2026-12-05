@@ -601,25 +601,43 @@
       Geo.fill(tmp, W, H, 1, feats);
       for (let c = 0; c < N; c++) if (tmp[c] && rr[c] === NONE) rr[c] = k;
     };
-    const streetOf = new Map(), distOf = new Map();
+    const polyFeats = function (poly) {
+      const polys = typeof poly[0][0] === 'number' ? [poly] : poly;
+      return polys.map(function (pl) { const p = new Float32Array([].concat.apply([], pl)); return { rings: [{ outer: true, p: p }], bbox: Geo.bbox(p) }; });
+    };
+    const fillPoly = function (poly, k) { fillCells(polyFeats(poly), k); };
+    const nameOf = function (name) { return (name || '').normalize('NFC'); };
+    const hasName = function (f, name) { return nameOf(f.name) === nameOf(name); };
+    const streetOf = new Map(), distOf = new Map(), withinK = [];
     regions.forEach(function (rg, k) {
       if (rg.geo) {
         // 风景区 / 公园范围，或按行政界线整体划定（geo.admin：嵌在区里的风景区、开发区等，按区域顺序优先于街道与区）
-        const list = rg.geo.reserve ? Geo.reserves.filter(function (f) { return f.name === rg.geo.reserve; }) : rg.geo.admin ? Geo.admin.filter(function (f) { return f.name === rg.geo.admin; }) : Geo.parks.filter(function (f) { return f.name === rg.geo.park; });
+        const list = rg.geo.reserve ? Geo.reserves.filter(function (f) { return hasName(f, rg.geo.reserve); }) : rg.geo.admin ? Geo.admin.filter(function (f) { return hasName(f, rg.geo.admin); }) : rg.geo.wood ? Geo.woods.filter(function (f) { return hasName(f, rg.geo.wood); }) : Geo.parks.filter(function (f) { return hasName(f, rg.geo.park); });
         fillCells(list, k);
       }
-      // 山地风景区按林地覆盖率划定（如香港郊野公园的山体），woodMin 为最低林地覆盖率
-      if (rg.woodMin) for (let c = 0; c < N; c++) if (rr[c] === NONE && self.wood[c] >= rg.woodMin && self.landMax[c] >= 0.5) rr[c] = k;
-      // 显式多边形（格坐标），可为多个：[[x, y], …] 或 [[[x, y], …], …]
-      if (rg.poly) {
-        const polys = typeof rg.poly[0][0] === 'number' ? [rg.poly] : rg.poly;
-        fillCells(polys.map(function (pl) { const p = new Float32Array([].concat.apply([], pl)); return { rings: [{ outer: true, p: p }], bbox: Geo.bbox(p) }; }), k);
+      // 山地风景区按林地覆盖率划定（如香港郊野公园、重庆平行岭谷的山体），woodMin 为最低林地覆盖率
+      if (rg.woodMin) {
+        let inn = null, pin = null;
+        if (rg.woodIn) { inn = new Uint8Array(N); Geo.fill(inn, W, H, 1, Geo.admin.filter(function (f) { return (f.level === 6 || f.level === 7) && rg.woodIn.some(function (nm) { return hasName(f, nm); }); })); }
+        if (rg.woodPoly) { pin = new Uint8Array(N); Geo.fill(pin, W, H, 1, polyFeats(rg.woodPoly)); }
+        for (let c = 0; c < N; c++) if (rr[c] === NONE && (!inn || inn[c]) && (!pin || pin[c]) && self.wood[c] >= rg.woodMin && self.landMax[c] >= 0.5) rr[c] = k;
       }
-      for (const s of rg.streets || []) if (!streetOf.has(s)) streetOf.set(s, k);
-      for (const s of rg.district || []) if (!distOf.has(s)) distOf.set(s, k);
+      // 显式多边形（格坐标），可为多个：[[x, y], …] 或 [[[x, y], …], …]；late 的多边形放到街道与区之后
+      if (rg.poly && !rg.late) fillPoly(rg.poly, k);
+      if (rg.within) { withinK.push(k); return; }
+      for (const s of rg.streets || []) if (!streetOf.has(nameOf(s))) streetOf.set(nameOf(s), k);
+      for (const s of rg.district || []) if (!distOf.has(nameOf(s))) distOf.set(nameOf(s), k);
     });
-    for (const f of Geo.admin) if (f.level === 8 && streetOf.has(f.name)) fillCells([f], streetOf.get(f.name));
-    for (const f of Geo.admin) if ((f.level === 6 || f.level === 7) && distOf.has(f.name)) fillCells([f], distOf.get(f.name));   // 区（东京特别区为 7 级）
+    for (const k of withinK) {
+      const rg = regions[k], streets = new Set((rg.streets || []).map(nameOf)), districts = new Set((rg.district || []).map(nameOf));
+      const windowMask = new Uint8Array(N), adminMask = new Uint8Array(N);
+      Geo.fill(windowMask, W, H, 1, polyFeats(rg.within));
+      Geo.fill(adminMask, W, H, 1, Geo.admin.filter(function (f) { return f.level === 8 ? streets.has(nameOf(f.name)) : (f.level === 6 || f.level === 7) && districts.has(nameOf(f.name)); }));
+      for (let c = 0; c < N; c++) if (rr[c] === NONE && windowMask[c] && adminMask[c]) rr[c] = k;
+    }
+    for (const f of Geo.admin) if (f.level === 8 && streetOf.has(nameOf(f.name))) fillCells([f], streetOf.get(nameOf(f.name)));
+    for (const f of Geo.admin) if ((f.level === 6 || f.level === 7) && distOf.has(nameOf(f.name))) fillCells([f], distOf.get(nameOf(f.name)));   // 区（东京特别区为 7 级）
+    regions.forEach(function (rg, k) { if (rg.poly && rg.late) fillPoly(rg.poly, k); });
     // 种子划片（v3.0）：数据没有区一级边界的城市（开罗只有省界），其余未划定的格归最近的种子片区（seed 格坐标，seedW 放大或缩小范围）；
     // 写了 seedIn 的种子只认这几个一级行政区里的格，尼罗河两岸分属两省时不会越河划片
     const seeds = [];

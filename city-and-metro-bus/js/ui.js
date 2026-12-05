@@ -1398,9 +1398,9 @@
           : (function () {
             // v3.97：速度档以地铁表为底；本图制式上限更高时（市域快轨 160）补上 140 / 160，半径按 M.gradeFor 外推
             const maxK = ((M.system({ sys: selSysLine }) || {}).maxKmh) || 120;
-            const list = mc.speedGrades.map(function (x) { return x.kmh; });
+            const list = mc.speedGrades.filter(function (x) { return x.kmh <= maxK; }).map(function (x) { return x.kmh; });
             for (const k of [140, 160, 180, 200]) if (k <= maxK && list.indexOf(k) < 0) list.push(k);
-            return segc(T.newLineSpeed || 80, list.filter(function (kmh) { return !CM.Fleet || CM.Fleet.speedOpen(g.mapId, y, kmh).ok; }).map(function (kmh) {
+            return segc(T.newLineSpeed || Math.min(80, maxK), list.filter(function (kmh) { return !CM.Fleet || CM.Fleet.speedOpen(g.mapId, y, kmh, selSysLine).ok; }).map(function (kmh) {
               const x = M.gradeFor(kmh);
               return [kmh, String(kmh), kmh + ' km/h：最小转弯半径 ' + x.minR + ' m，运营成本 ×' + x.ops.toFixed(2)];
             }), function (v) { T.newLineSpeed = v; });

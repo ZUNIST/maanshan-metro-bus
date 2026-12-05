@@ -431,6 +431,8 @@
     geo: G, data: data,
     econ: { devOffset: 22, money: 0.3 },   // 出行选择参数：新加坡 1980 年约对应广州样本 2002 年的发展阶段；时间价值等按新加坡元换算
     cfg: {
+      systems: { list: ['metro', 'lrt', 'bus'], def: 'metro', metro: { name: '地铁', short: '地铁', tip: '全立交、长编组的大运量地铁：造价高，运力大' },
+        lrt: { name: '轻轨', short: '轻轨', tip: '新镇里的高架全自动胶轮轻轨：只能建高架，轨道造价约为地铁高架的五成五、车站约四成，运营费低；列车最长 2 节、每节约 105 人，最高 60 km/h', from: 1995, types: ['elevated'], carsBySize: { S: 1, M: 2, L: 2, XL: 2 }, carCap: 105, vmaxK: 0.8, dwell: 20, maxKmh: 60, track: { elevated: 0.55 }, station: 0.4, stationOps: 0.4, minRK: 0.3 } },
       W: 220, H: 124, START: { y: 1980, m: 1, d: 1, minute: 360 },
       growth: Object.assign({}, CM.CFG.growth, { popCurve: [[1980, 2.41e6], [1985, 2.74e6], [1990, 3.05e6], [1995, 3.52e6], [2000, 4.03e6], [2005, 4.27e6], [2010, 5.08e6], [2015, 5.54e6], [2020, 5.69e6], [2030, 6.2e6], [2050, 6.7e6], [2300, 7e6]], histEnd: 2020, jobsRatio: [[1980, 0.45], [1990, 0.51], [2000, 0.53], [2010, 0.61], [2020, 0.63], [2040, 0.62]] }),
       // 工作周：私营企业长期五天半，公共部门 2004 年起五天（史实）；比例为估算
