@@ -22,7 +22,8 @@ T.attach(g);
 ok(T.on(g) && g.twin.map === 'fs', '广州局接上 twin（对方=fs）');
 ok(g.twin.state === null, '开局时对方还没有状态');
 const snap = g.serialize();
-ok(snap.twin && snap.twin.map === 'fs', '存档里带 twin 字段');
+// 还没切过对方时不能写 twin（save.js 的双城校验会判「邻城数据无效」）
+ok(snap.twin === undefined, '未切过对方时存档不写 twin（避免双城校验报错）');
 
 // 切换第一次：应新开一局佛山，并把广州塞进对方的 twin.state
 const captured = [];
@@ -40,6 +41,8 @@ if (captured.length) {
   ok(!!P.twin && P.twin.map === 'gz' && !!P.twin.state, '佛山存档里带着广州的完整状态');
   ok(P.twin.state.net && Object.keys(P.twin.state.net.stations).length >= 0, '对方状态里线路网');
   ok(P.clock.y === before.y && P.clock.m === before.m && P.clock.d === before.d, '两城日期对齐（' + P.clock.y + '-' + P.clock.m + '-' + P.clock.d + '）');
+  ok(P.twin.state.meta && P.twin.state.meta.map === 'gz', '邻城状态 meta.map 指回广州（save.js 校验口径）');
+  ok(P.twin.state.twin == null, '邻城状态里不再嵌套 twin（避免无限嵌套）');
   ok(!!P.city && !!P.net, '佛山存档自身是完整的一局');
   // 反向：拿着这份佛山存档再切一次，应回到广州并复用它的状态
   const fsGame = C.Game.restore(P);

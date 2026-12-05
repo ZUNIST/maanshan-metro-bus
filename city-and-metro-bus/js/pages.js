@@ -1798,6 +1798,7 @@
     if (mv) tabs.push(['econ', '经济', 'trend']);
     tabs.push(['fisc', '财政', 'bank']);
     if (E.cityAccounts && CM.Guangfo) tabs.push(['gf', CM.Guangfo.tabLabel(), 'coin']);
+    if (CM.Twin && CM.Twin.on(g)) tabs.push(['tw', '双城账户', 'coin']);
     if (!free && E.canBorrow()) tabs.push(['debt', '融资', 'wallet']);
     let tab = id || this.finTab || 'ov';
     if (!tabs.some(function (t) { return t[0] === tab; })) tab = 'ov';
@@ -1811,6 +1812,7 @@
     const body = h('div', { class: 'fin-body page-enter' });
     el.appendChild(body);
     if (tab === 'gf' && E.cityAccounts && CM.Guangfo) this.finGuangfo(body);
+    if (tab === 'tw' && CM.Twin && CM.Twin.on(g)) this.finTwin(body);
     else if (tab === 'econ') this.finEcon(body, mv);
     else if (tab === 'fisc') this.finFiscal(body, mv);
     else if (tab === 'debt') this.finDebt(body);
@@ -1834,6 +1836,34 @@
           ['本月建设支出', U.fmtMoney(row.build)], ['本地任务奖励', U.fmtMoney(row.reward)], ['本月债务支出', U.fmtMoney(row.debt)]])));
     }
     body.appendChild(h('div', { class: 'note' }, '建设费用按所在城市分摊。跨市列车的票款按乘客公里、运行费用按行驶里程分账。按 ' + (CM.Keys.hint('city.switch') || 'Q') + ' 可在两城之间快速切换（镜头与融资账户一起切）。'));
+  };
+  // 双城账户（v4.2）：两张地图各自结算，这里把「当前城」与「邻城（上次离开时）」摆在一起对账。
+  // 邻城的数字来自存档里的 twin.state，切过去才会继续结算——所以界面上明确标「上次离开时」。
+  UI.prototype.finTwin = function (body) {
+    const self = this, g = this.g(), T = CM.Twin;
+    if (!T || !T.on(g)) return;
+    const curName = (CM.MAPS[g.mapId] || {}).name || g.mapId;
+    const nbId = g.twin.map, nbName = (CM.MAPS[nbId] || {}).name || nbId;
+    const nb = g.twin.state || null;
+    const money = function (v) { return Number.isFinite(v) ? U.fmtMoney(v) : '—'; };
+    const rowOf = function (econ, label, live) {
+      const cur = (econ && econ.cur) || {};
+      return h('section', { class: 'fin-box' },
+        h('div', { class: 'row wrap' }, h('h3', { class: 'grow' }, label),
+          live ? h('span', { class: 'badge b-teal' }, '当前所在') : h('span', { class: 'badge b-violet' }, '上次离开时'),
+          live ? null : h('button', { class: 'btn sm', 'data-tip': '切到这座城市（账户、镜头、任务一起切）', onclick: function () { CM.Twin.switchTo(self); } }, '切换到' + label)),
+        self.kv([['一般资金', money(econ && econ.funds)], ['建设专项资金', money(econ && econ.capex)],
+          ['本月政府拨款', money(cur.grant)], ['本月票款', money(cur.fare)], ['本月运营费', money(cur.ops)],
+          ['本月建设支出', money(cur.build)], ['本月债务支出', money(cur.debt)],
+          ['债务余额', live ? money(g.econ.debtTotal ? g.econ.debtTotal() : null) : '—（切过去可查）']]) );
+    };
+    body.appendChild(rowOf(g.econ.serialize(), curName, true));
+    body.appendChild(nb ? rowOf(nb.econ, nbName, false)
+      : h('section', { class: 'fin-box' }, h('div', { class: 'row wrap' }, h('h3', { class: 'grow' }, nbName),
+          h('span', { class: 'badge b-violet' }, '尚未开始'),
+          h('button', { class: 'btn sm', onclick: function () { CM.Twin.switchTo(self); } }, '去' + nbName + '开局')),
+        h('div', { class: 'note' }, '还没有去过' + nbName + '。切过去会按同一日期新开一局，之后两城各记各的账。')));
+    body.appendChild(h('div', { class: 'note' }, '两城共用一份存档与同一个日期，但拨款、票款、运营、建设与债务各自结算；切到哪座城就按哪座城的账户花钱。按 ' + (CM.Keys.hint('city.switch') || 'Q') + ' 可快速切换。'));
   };
   const goFin = function (self, t) {
     const go = function () { self.finTab = t; self.openPage('finance', t, { replaceTop: self.topIs(['finance']), root: !self.topIs(['finance']) }); };

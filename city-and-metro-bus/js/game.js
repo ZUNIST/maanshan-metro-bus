@@ -1355,7 +1355,9 @@
       eraBase: this.eraBase || undefined, startBase: this.startBase || undefined,
       favs: this.favs,
       tutorial: this.tutorial || null,
-      twin: this.twin || undefined,   // 双城（v4.1）：对方地图与它的完整状态（一份存档装两座城）
+      // 双城（v4.1）：只有拿到对方城市的完整状态时才写进去。
+      // 还没切过去时 state 为空——这种存档会被 save.js 的双城校验判成「邻城数据无效」，所以直接不写 twin。
+      twin: (this.twin && this.twin.state && this.twin.state.meta) ? this.twin : undefined,
       voices: this.voices || undefined,   // 地铁圈：关注的市民与他们的动态存档（v2.3）
       folks: this.folks ? { ...this.folks, netVersion: this.netVersion } : undefined,   // 市民人物志（v3.4）：人设、家与去处、通勤历史与动态
       development: this.development || undefined,   // 城市发展（Starry 社区版）：片区分期开发进度
