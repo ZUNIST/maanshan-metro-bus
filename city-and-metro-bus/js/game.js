@@ -59,6 +59,7 @@
       lp(0.06, '准备地图');
       yield* g.city.generateGen(g.seed, g.clock.y);
       lp(0.2, '生成城市与道路');
+      lp(0.22, '准备交通模型');
       g.model = new CM.Model(g.city);
       g.model.habitAge = Game.habitAge(g);
       g.model.setYear(g.clock.y);

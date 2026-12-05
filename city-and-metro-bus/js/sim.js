@@ -32,7 +32,11 @@
       yield WAIT;
       const now = performance.now(), current = remaining();
       if (current !== left) lastProgress = now;
-      else if (!req.failed && now - lastProgress >= 30000) pool.fail('工作线程长时间未返回结果');
+      // 首次请求：线程池可能根本没起来（脚本错误、策略拦截、blob 编译失败）。
+      // 这时候干等 30 秒会把开局卡在 5%，所以首次只用 6 秒判定，失败后立刻回退主线程。
+      else if (!req.failed && now - lastProgress >= (pool.tight ? 3000 : 30000)) {
+        pool.fail(pool.tight ? '工作线程首次未返回结果，改由主线程计算' : '工作线程长时间未返回结果');
+      }
       left = current;
     }
   }
@@ -895,6 +899,7 @@
     let basis, req;
     onmessage = function (e) {
       const m = e.data;
+      if (m.type === 'ping') { postMessage({ type: 'pong' }); return; }
       if (m.type === 'basis') { basis = m.data; req = m.req; return; }
       if (m.type === 'clear') { basis = null; req = null; return; }
       if (!basis || req !== m.req) throw new Error('需求表输入不匹配');
@@ -912,6 +917,7 @@
   const DEMAND_IDLE_MS = 15000;
   const DemandPool = {
     list: null, off: false, seq: 0, queue: [], requests: new Map(), idleTimer: 0,
+    tight: true, probed: false, probeTimer: 0,
     ready: function () {
       const plan = workerPlan();
       const count = Math.min(8, (CM.game && CM.game.jumping) || (CM.isLoading && CM.isLoading()) ? plan.fastTotal : plan.road + plan.mode + plan.metro);
@@ -931,12 +937,16 @@
           this.list.push(slot);
         }
         this.idleTimer = setTimeout(() => this.release(), DEMAND_IDLE_MS);
+        // 启动探测：3 秒内没有 pong 就说明线程没能正常工作，直接回退主线程（否则要等满 30 秒）
+        clearTimeout(this.probeTimer); this.probed = false;
+        this.probeTimer = setTimeout(() => { if (!this.probed && !this.off) this.fail('工作线程启动超时'); }, 3000);
+        try { this.list[0].worker.postMessage({ type: 'ping' }); } catch (e) { this.fail('工作线程无法接收消息'); }
         return true;
       } catch (e) { this.fail(e && e.message || String(e)); return false; }
       finally { if (url) URL.revokeObjectURL(url); }
     },
     close: function () {
-      clearTimeout(this.idleTimer);
+      clearTimeout(this.idleTimer); clearTimeout(this.probeTimer);
       for (const slot of this.list || []) {
         slot.worker.onmessage = slot.worker.onerror = slot.worker.onmessageerror = null;
         slot.worker.terminate();
@@ -1012,6 +1022,8 @@
       }
     },
     done: function (slot, m) {
+      if (m && m.type === 'pong') { this.probed = true; clearTimeout(this.probeTimer); return; }
+      if (this.tight) this.tight = false;   // 已经有结果了，之后按正常超时判定
       const job = slot.job;
       if (!job || !m || job.req.id !== m.req || job.part !== m.part) { this.fail('需求表请求不匹配'); return; }
       slot.job = null;
@@ -1541,7 +1553,9 @@
     const D = demandWork(basis, ob), start = new Int32Array(Z + 1);
     const buildMs = (CFG.perf && CFG.perf.trafficBuildMs) || 12;
     let sliceAt = performance.now(), pooled = false;
-    if (!this.syncSolve && act.length >= 64 && DemandPool.ready()) {
+    // v4.05：开局/读档期间不走线程池——主线程已经算好了这份需求表，池只会再算一遍还占着进度条。
+    // 而且首次加载时线程池可能起不来（脚本错误 / blob 编译失败），等它超时会把开局卡在 5% 几十秒。
+    if (!this.syncSolve && act.length >= 64 && !(CM.isLoading && CM.isLoading()) && DemandPool.ready()) {
       const epoch = this.epoch;
       const req = DemandPool.submit(structuredClone(basis), per, () => !this.retired && this.epoch === epoch);
       try {
