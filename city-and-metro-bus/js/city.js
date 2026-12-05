@@ -85,12 +85,15 @@
     const hills = this.hillLimits();
     let sumP = 0, sumJ = 0;
     // 中心分桶索引（仅中心数量很大时建立，见下面的累加循环）
-    let cbk = null;
+    // 大半径中心（r > 0.4，如宁马双城中南京的宏观中心）单独保留全量遍历，避免被 4 格桶截断。
+    let cbk = null, bigCenters = null;
     if (D.centers && D.centers.length > 700) {
       const T = 4, TW = Math.ceil(W / T), TH = Math.ceil(H / T);
       cbk = { T: T, TW: TW, TH: TH, b: new Array(TW * TH) };
       for (let q = 0; q < cbk.b.length; q++) cbk.b[q] = [];
+      bigCenters = [];
       for (const ct of D.centers) {
+        if (ct.r > 0.4) { bigCenters.push(ct); continue; }
         const bi = U.clamp(Math.floor(ct.x / T), 0, TW - 1), bj = U.clamp(Math.floor(ct.y / T), 0, TH - 1);
         cbk.b[bj * TW + bi].push(ct);
       }
@@ -106,7 +109,7 @@
       const rOut = D.rural.out;
       if (rOut && (i < rOut.box[0] || j < rOut.box[1] || i >= rOut.box[0] + rOut.box[2] || j >= rOut.box[1] + rOut.box[3])) { p *= rOut.k; jb *= rOut.k; }
       // 社区版（马鞍山）：中心数量很大时（按 250 m 格生成的城市掩膜，> 700 个）用 4 格分桶索引，
-      // 只累加附近的中心。半径很小时 3 格以外的权重可忽略；中心少的地图仍走原来的全量循环
+      // 只累加附近的中心。半径很小时 3 格以外的权重可忽略；大半径中心与中心少的地图仍走全量循环
       if (cbk) {
         const tj0 = Math.max(0, (j >> 2) - 1), tj1 = Math.min(cbk.TH - 1, (j >> 2) + 1);
         const ti0 = Math.max(0, (i >> 2) - 1), ti1 = Math.min(cbk.TW - 1, (i >> 2) + 1);
@@ -116,6 +119,10 @@
             const ct = arr[q], d = U.dist(cx, cy, ct.x, ct.y) / (ct.r * 4);
             if (d < 3) { const w = Math.exp(-d * d); p += ct.pop * w; jb += ct.jobs * w; }
           }
+        }
+        for (let q = 0; q < bigCenters.length; q++) {
+          const ct = bigCenters[q], d = U.dist(cx, cy, ct.x, ct.y) / (ct.r * 4);
+          if (d < 4) { const w = Math.exp(-d * d); p += ct.pop * w; jb += ct.jobs * w; }
         }
       } else {
         for (const ct of D.centers) {

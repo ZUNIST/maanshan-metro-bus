@@ -148,19 +148,27 @@
   CM.extentMigration = function (specs, zone) {
     // 小区边长按各地图自己的 cfg.ZONE 校验：扩图（上海、广州）后 ZONE 会从 4 变为 8，全局 CFG 也跟着切到默认地图，
     // 但各图 extent 的 dx/dy 是按本图的格网设计的，不能拿全局值统一校验。
-    const ZN = zone || CFG.ZONE, list = (Array.isArray(specs) ? specs : [specs]).slice().sort(function (a, b) { return a.from - b.from; });
-    for (const spec of list) if (spec.dx % ZN || spec.dy % ZN) throw new Error('地图扩展偏移须为交通小区边长的倍数：dx=' + spec.dx + ' dy=' + spec.dy + ' ZONE=' + ZN + ' note=' + (spec.note || ''));
+    const baseZ = zone || CFG.ZONE, list = (Array.isArray(specs) ? specs : [specs]).slice().sort(function (a, b) { return a.from - b.from; });
+    const hasZoneStep = list.some(function (s) { return s.newZone; });
+    let curZ = hasZoneStep ? (list.find(function (s) { return s.oldZone; })?.oldZone || 4) : baseZ;
+    const resolved = list.map(function (spec) {
+      const oZ = spec.oldZone || curZ, nZ = spec.newZone || oZ;
+      if (spec.dx % oZ || spec.dy % oZ || spec.dx % nZ || spec.dy % nZ) throw new Error('地图扩展偏移须为交通小区边长的倍数：dx=' + spec.dx + ' dy=' + spec.dy + ' oZ=' + oZ + ' nZ=' + nZ + ' note=' + (spec.note || ''));
+      curZ = nZ;
+      return Object.assign({}, spec, { _oZ: oZ, _nZ: nZ });
+    });
     return function (p, from) {
-      const steps = list.filter(function (s) { return s.from >= from; });
+      const steps = resolved.filter(function (s) { return s.from >= from; });
       if (!steps.length || steps[0].from !== from) throw new Error('不支持从第 ' + from + ' 版迁移');
       for (const spec of steps) migrateStep(p, spec, from);
       return p;
     };
   };
   function migrateStep(p, spec, from0) {
-    const ZN = CFG.ZONE, from = spec.from;
+    const from = spec.from;
     {
       const m = MAPS[p.meta.map || 'gz'], W = spec.newW || m.cfg.W, H = spec.newH || m.cfg.H, oW = spec.oldW, oH = spec.oldH, dx = spec.dx, dy = spec.dy;
+      const oZ = spec._oZ || m.cfg.ZONE || CFG.ZONE, nZ = spec._nZ || oZ;
       if (dx < 0 || dy < 0 || dx + oW > W || dy + oH > H) throw new Error('新旧格网尺寸不匹配');
       const C = p.city;
       // 逐格数据（前一步迁移留下的待生成标记一并平移）
@@ -210,8 +218,11 @@
         return [((cell / oW | 0) + dy) * W + cell % oW + dx, value];
       }));
       for (const find of p.finds || []) { find.x += dx; find.yy += dy; }
-      // 片区编号
-      const oZW = oW / ZN, nZW = W / ZN, zmap = function (z) { return ((z / oZW) | 0) * nZW + (z % oZW) + dx / ZN + (dy / ZN) * nZW; };
+      // 片区编号（支持跨步交通小区边长变更，如广州/上海外围扩图 4→8）
+      const oZW = oW / oZ, nZW = W / nZ, zmap = function (z) {
+        const gx = ((z % oZW) * oZ + oZ / 2) + dx, gy = (((z / oZW) | 0) * oZ + oZ / 2) + dy;
+        return ((gx / nZ) | 0) + ((gy / nZ) | 0) * nZW;
+      };
       const fixTask = function (t) { if (!t) return; if (t.anchors) t.anchors.forEach(sh); if (typeof t.zone === 'number') t.zone = zmap(t.zone); if (typeof t.coolKey === 'string') t.coolKey = t.coolKey.replace(/^(cong|cov):(\d+)$/, function (s0, a, z) { return a + ':' + zmap(+z); }); for (const part of t.parts || []) fixTask(part); };
       const T = p.tasks;
       for (const list of [T.active, T.done, T.failed, T.offers]) (list || []).forEach(fixTask);
@@ -257,8 +268,8 @@
   // v3.48：本分支的四个剧本固定在教程之后最上面（马鞍山 2000 / 2027、和县 2000 / 2027），
   // 玩家打开选图页先看到它们；其余城市仍按难度排序排在后面。
   // v3.54：马鞍山 2030 排在同城 2027 之后（教程 → 马鞍山 2000 → 马鞍山 2027 → 马鞍山 2030 → 和县 2000 → 和县 2027）。
-  const PINNED = ['tutorial', 'ms', 'ms27', 'ms30', 'hx', 'hx27'];
-  const mapOrder = ['tutorial', 'ms', 'ms27', 'ms30', 'hx', 'hx27', 'gz', 'hz', 'hk', 'tp', 'tk'];
+  const PINNED = ['tutorial', 'ms', 'ms27', 'ms30', 'hx', 'hx27', 'mshx', 'msnj'];
+  const mapOrder = ['tutorial', 'ms', 'ms27', 'ms30', 'hx', 'hx27', 'mshx', 'msnj', 'gz', 'gf', 'hz', 'hk', 'tp', 'tk'];
   for (const id of Object.keys(MAPS)) if (mapOrder.indexOf(id) < 0) mapOrder.push(id);
   const mapRank = new Map(mapOrder.map(function (id, i) { return [id, i]; }));
   const pinRank = new Map(PINNED.map(function (id, i) { return [id, i]; }));

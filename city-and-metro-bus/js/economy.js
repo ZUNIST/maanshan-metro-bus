@@ -53,13 +53,15 @@
   Economy.opsOf = function (row) { return (row.ops || 0) + (row.todCost || 0); };
 
   Economy.prototype.isFree = function () { return this.mode === 'free'; };
-  Economy.prototype.spend = function (kind, amount) {
+  Economy.prototype.spend = function (kind, amount, account) {
     if (amount <= 0) return;
     this.cur[kind] = (this.cur[kind] || 0) + amount;
+    if (this.cityAccounts && CM.Guangfo) { CM.Guangfo.align(this); CM.Guangfo.booking(this, kind, amount, false, account); }
     if (!this.isFree()) this.funds -= amount;
   };
-  Economy.prototype.income = function (kind, amount) {
+  Economy.prototype.income = function (kind, amount, account) {
     this.cur[kind] = (this.cur[kind] || 0) + amount;
+    if (this.cityAccounts && CM.Guangfo) { CM.Guangfo.align(this); CM.Guangfo.booking(this, kind, amount, true, account); }
     if (!this.isFree()) this.funds += amount;
   };
   // ======================== 车站商业开发（TOD，v2.3） ========================
@@ -94,11 +96,14 @@
     daily: function (g, dt) {
       const m = g.model, C = m.net ? m.net.C : null, sd = dt === 'we' ? m.stDailyWe : m.stDailyWk, out = { rev: 0, cost: 0 }; if (!C) return out;
       const y = g.clock.y, live = sd && !m.dailyStale;
+      if (g.econ.cityAccounts && CM.Guangfo) { out.revBy = CM.Guangfo.pair(0, 0); out.costBy = CM.Guangfo.pair(0, 0); }
       for (let i = 0; i < C.stations.length; i++) {
         const s = g.net.stations[C.stations[i].id], lv = s && s.tod; if (!lv) continue;
         const hub = C.stationLines[i].size >= 2;
-        if (live && i < sd.inn.length) out.rev += TOD.stationDaily(lv, sd.inn[i] + sd.out[i] + sd.xfer[i], hub, y, g);
-        out.cost += TOD.stationCost(lv, y, s.size, hub);
+        const rev = live && i < sd.inn.length ? TOD.stationDaily(lv, sd.inn[i] + sd.out[i] + sd.xfer[i], hub, y, g) : 0;
+        const cost = TOD.stationCost(lv, y, s.size, hub);
+        out.rev += rev; out.cost += cost;
+        if (out.revBy) { const id = CM.Guangfo.cityAt(g.city, s.x, s.y); out.revBy[id] += rev; out.costBy[id] += cost; }
       }
       return out;
     },
@@ -109,12 +114,13 @@
 
   // 每日结算：票款与运营费用，按当天的日类型（工作日 / 周末）的模拟结果逐日累计（v1.9 起；之前按典型工作日）
   // cross：当天的跨境附加费（元，v2.7），计入票款，并单独记一笔供账目显示
-  Economy.prototype.day = function (daily, compiled, year, dt, cross) {
+  Economy.prototype.day = function (daily, compiled, year, dt, cross, weights) {
     const crossWan = daily && daily.ready && cross > 0 ? cross / 10000 : 0;
     const fareWan = daily && daily.ready ? daily.fare / 10000 + crossWan : 0;
     if (crossWan) this.cur.crossFee = (this.cur.crossFee || 0) + crossWan;
-    const ops = this.dailyOps(daily, compiled, year);    this.income('fare', fareWan);
-    this.spend('ops', ops);
+    const ops = this.dailyOps(daily, compiled, year);
+    this.income('fare', fareWan, weights?.fare);
+    this.spend('ops', ops, weights?.ops);
     // 国铁运营权：接管的线路若有票款分成（railShare），按已归属玩家的国铁票款每日计提
     const railway = compiled?.net?.lines?.l900000;
     if (railway?.railOwned && railway.railShare) this.spend('pppOut', (daily?.ready ? daily.railFare || 0 : 0) * railway.railShare / 10000);
@@ -157,11 +163,16 @@
     if (!R || t <= R.he) return U.interp(CFG.economy.grantBase, t) * (CM.Eras ? CM.Eras.finance(t).grant : 1);
     return U.interp(CFG.economy.grantBase, R.he) * R.f(t);
   };
-  Economy.prototype.grantFor = function (y, m) {
+  Economy.prototype.baseGrantFor = function (y, m) {
     const ym = U.ymIndex(y, m);
     let f = 0.6 + 0.8 * this.sat / 100, mf = 1;
-    for (const md of this.mods) if (md.kind === 'grant' && md.until >= ym) mf *= md.factor;
+    for (const md of this.mods) if (md.kind === 'grant' && md.until >= ym && (!this.cityAccounts || !md.account)) mf *= md.factor;
     return this.grantQuota(y, m) * this.fiscalFactor() * f * this.rateFactor() * Math.max(CFG.economy.grantModFloor || 0.6, mf);
+  };
+  Economy.prototype.grantFor = function (y, m) {
+    const total = this.baseGrantFor(y, m);
+    if (!this.cityAccounts || !CM.Guangfo) return total;
+    return CM.Guangfo.sum(CM.Guangfo.grants(this, y, m, total));
   };
   // 履约信誉系数（v2.5，corp.js）：政府合同开放后，拨款随地铁公司的履约信誉 ×0.95–1.05；开放前为 1
   Economy.prototype.rateFactor = function () { return this.rate && isFinite(this.rate.f) ? this.rate.f : 1; };
@@ -175,12 +186,15 @@
     return list;
   };
   // 新月份：先开新账（期初 = 上月期末），任务奖励等记入新月；再发放本月拨款
-  Economy.prototype.openMonth = function (y, m) { this.cur = blankMonth(y, m, this.funds, this.capex); };
+  Economy.prototype.openMonth = function (y, m) { this.cur = blankMonth(y, m, this.funds, this.capex); if (this.cityAccounts && CM.Guangfo) CM.Guangfo.openMonth(this, y, m); };
   Economy.prototype.payGrant = function (y, m) {
     if (!this.isFree()) {
-      const v = this.grantFor(y, m); this.income('grant', v); this.log('grant', v, 'gen', '政府拨款', { y: y, m: m, d: 1 });
-      const sub = this.opsSubsidy();
-      if (sub > 0) { this.income('grant', sub); this.cur.opsSub = sub; this.log('grant', sub, 'gen', '运营补贴（上月运营缺口的 ' + U.fmtPct(Economy.opsSubRate(), 0) + '）', { y: y, m: m, d: 1 }); }
+      const parts = this.cityAccounts && CM.Guangfo ? CM.Guangfo.grants(this, y, m, this.baseGrantFor(y, m)) : null;
+      const v = parts ? CM.Guangfo.sum(parts) : this.grantFor(y, m);
+      this.income('grant', v, parts || null); this.log('grant', v, 'gen', '政府拨款', { y: y, m: m, d: 1 });
+      const subsidy = this.cityAccounts && CM.Guangfo ? CM.Guangfo.subsidy(this) : null;
+      const sub = subsidy ? CM.Guangfo.sum(subsidy) : this.opsSubsidy();
+      if (sub > 0) { this.income('grant', sub, subsidy); this.cur.opsSub = sub; this.log('grant', sub, 'gen', '运营补贴（上月运营缺口的 ' + U.fmtPct(Economy.opsSubRate(), 0) + '）', { y: y, m: m, d: 1 }); }
     }
     else this.cur.grant = 0;
   };
@@ -246,6 +260,7 @@
   };
 
   Economy.prototype.closeMonth = function () {
+    if (this.cityAccounts && CM.Guangfo) CM.Guangfo.closeMonth(this);
     this.cur.end = this.funds;
     this.cur.capexEnd = this.capex;
     this.cur.debtEnd = this.debtTotal();
@@ -305,8 +320,16 @@
     this.negMonths = this.funds < 0 ? this.negMonths + 1 : 0;
     this.lowSatMonths = this.sat < E.satFail ? (protect ? this.lowSatMonths : this.lowSatMonths + 1) : 0;
     const reasons = [];
-    if (this.funds < limit) reasons.push('资金低于负债下限（' + U.fmtMoney(this.funds) + '，下限 ' + U.fmtMoney(limit) + '）');
-    if (this.negMonths >= E.negMonthsLimit) reasons.push('连续 ' + this.negMonths + ' 个月负余额（上限 ' + E.negMonthsLimit + ' 个月）');
+    if (this.cityAccounts && CM.Guangfo) {
+      const A = this.cityAccounts; CM.Guangfo.align(this);
+      for (const id of CM.Guangfo.ids) {
+        const debtLimit = CM.Guangfo.debtLimitOf(id) * this.costIndex(y);
+        A.negative[id] = A.cash[id] < 0 ? A.negative[id] + 1 : 0;
+        if (A.cash[id] < debtLimit) reasons.push(CM.Guangfo.names[id] + '资金低于负债下限（' + U.fmtMoney(debtLimit) + '）');
+        else if (A.negative[id] >= E.negMonthsLimit) reasons.push(CM.Guangfo.names[id] + '连续 ' + A.negative[id] + ' 个月负余额');
+      }
+    } else if (this.funds < limit) reasons.push('资金低于负债下限（' + U.fmtMoney(this.funds) + '，下限 ' + U.fmtMoney(limit) + '）');
+    if (!this.cityAccounts && this.negMonths >= E.negMonthsLimit) reasons.push('连续 ' + this.negMonths + ' 个月负余额（上限 ' + E.negMonthsLimit + ' 个月）');
     if (this.lowSatMonths >= E.satFailMonths) reasons.push('居民满意度连续 ' + this.lowSatMonths + ' 个月低于 ' + E.satFail + '，交通持续恶化');
     if (reasons.length) { this.failed = { reasons: reasons, funds: this.funds }; return this.failed; }
     return null;
@@ -414,14 +437,39 @@
   // 与 canAffordBuild（含 capex）区分开。移植 Starry 的站城开发时漏了这个方法，
   // 导致「站城开发」页一打开就抛 g.econ.canAfford is not a function。
   Economy.prototype.canAfford = function (amount) { return this.isFree() || amount <= MONEY_EPS || Math.max(0, this.funds) >= amount; };
-  Economy.prototype.canAffordBuild = function (amount) { return this.isFree() || amount <= MONEY_EPS || Math.max(0, this.funds) + Math.max(0, this.capex) >= amount; };
-  Economy.prototype.spendBuild = function (byKind, note, when, side) {
+  Economy.prototype.canAffordBuild = function (amount, accounts) {
+    if (this.isFree() || amount <= MONEY_EPS) return true;
+    if (!this.cityAccounts || !CM.Guangfo) return Math.max(0, this.funds) + Math.max(0, this.capex) >= amount;
+    return !this.shortBuildAccount(amount, accounts);
+  };
+  Economy.prototype.shortBuildAccount = function (amount, accounts) {
+    const A = this.cityAccounts;
+    if (!A || !CM.Guangfo || this.isFree()) return null;
+    CM.Guangfo.align(this);
+    return CM.Guangfo.ids.find(id => {
+      const cost = accounts ? BUILD_KINDS.reduce((v, k) => v + (accounts[id]?.[k] || 0), 0) : (id === A.active ? amount : 0);
+      return cost > MONEY_EPS && cost > Math.max(0, A.cash[id]) + A.capital[id] + MONEY_EPS;
+    }) || null;
+  };
+  Economy.prototype.spendBuild = function (byKind, note, when, side, accounts) {
     let total = 0; for (const k of BUILD_KINDS) total += byKind[k] || 0;
     if (total <= 0) return { total: 0, capex: 0, gen: 0 };
     for (const k of BUILD_KINDS) if (byKind[k] > 0) this.cur[k] = (this.cur[k] || 0) + byKind[k];
     if (!side) this.built = (this.built || 0) + total;   // 累计建设支出（v2.3，含自由建造）：预算类挑战按接受后的增量计算；车站商业开发（side）不计入
+    const A = this.cityAccounts;
+    let use = 0;
+    if (A && CM.Guangfo) {
+      CM.Guangfo.align(this);
+      for (const id of CM.Guangfo.ids) {
+        const cost = accounts ? BUILD_KINDS.reduce((v, k) => v + (accounts[id]?.[k] || 0), 0) : (id === A.active ? total : 0);
+        const credit = this.isFree() ? 0 : Math.min(A.capital[id], cost);
+        A.capital[id] -= credit; use += credit;
+        A.cur[id].build += cost;
+        if (!this.isFree()) A.cash[id] -= cost - credit;
+      }
+    } else if (!this.isFree()) use = Math.min(Math.max(0, this.capex), total);
     if (this.isFree()) return { total: total, capex: 0, gen: 0 };
-    const use = Math.min(Math.max(0, this.capex), total), gen = total - use;
+    const gen = total - use;
     this.capex -= use; this.funds -= gen; this.cur.capexUse = (this.cur.capexUse || 0) + use;
     if (use > 0.5) this.log('build', -use, 'capex', (note || '地铁建设') + '（专项资金）', when);
     if (gen > 0.5) this.log('build', -gen, 'gen', (note || '地铁建设') + (use > 0.5 ? '（专项不足部分）' : ''), when);
@@ -469,6 +517,14 @@
     return null;
   };
   Economy.prototype.bondRoom = function (kind, y) {
+    if (this.cityAccounts && CM.Guangfo) {
+      const id = this.cityAccounts.active, w = CM.Guangfo.grantWeights(y), sum = CM.Guangfo.sum(w) || 1, fraction = w[id] / sum;
+      const defId = CM.Guangfo.ids[0];
+      const bonds = this.bonds.filter(b => b.kind === kind && (b.account || defId) === id);
+      const issued = bonds.reduce((sum, b) => sum + (b.issued[0] === y ? b.amount : 0), 0);
+      const outstanding = bonds.reduce((sum, b) => sum + (b.done ? b.principalArrears || 0 : b.amount), 0);
+      return Math.max(0, Math.min(this.bondQuota(kind, y) * fraction - issued, this.bondCap(kind, y) * fraction - outstanding));
+    }
     return Math.max(0, Math.min(this.bondQuota(kind, y) - this.issuedIn(kind, y), this.bondCap(kind, y) - this.principalDebt(kind)));
   };
   Economy.prototype.issueBond = function (kind, term, amount, when) {
@@ -482,25 +538,29 @@
     if (amount > room + MONEY_EPS) return { ok: false, error: '超出本年度可发行额度（剩余 ' + U.fmtMoney(room) + '）' };
     const q = this.bondQuote(kind, y, term), rate = q.rate;
     // 合同利率在发行时固定，并记录当时的报价构成（之后的市场与财政变化不影响已发行债券）
-    const b = { id: 'B' + (this.bondSeq++), kind: kind, amount: amount, rate: rate, term: term, issued: [when.y, when.m, when.d || 1], ym0: U.ymIndex(when.y, when.m), paidYears: 0, interestPaid: 0, interestArrears: 0, principalArrears: 0, done: false,
+    const b = { id: 'B' + (this.bondSeq++), account: this.cityAccounts?.active, kind: kind, amount: amount, rate: rate, term: term, issued: [when.y, when.m, when.d || 1], ym0: U.ymIndex(when.y, when.m), paidYears: 0, interestPaid: 0, interestArrears: 0, principalArrears: 0, done: false,
       quote: q.parts.map(function (p) { return [p.label, Math.round(p.v * 1e6) / 1e6]; }) };
     this.bonds.push(b);
     (this.bondIssued[y] || (this.bondIssued[y] = { local: 0, ct: 0 }))[kind] += amount;
     this.capex += amount;
+    if (this.cityAccounts && CM.Guangfo) CM.Guangfo.align(this);
     this.cur.bond = (this.cur.bond || 0) + amount;
     this.log('bond', amount, 'capex', BOND_DEF[kind].name + ' ' + term + ' 年期 · 年利率 ' + (rate * 100).toFixed(2) + '%', when);
     return { ok: true, bond: b };
   };
   // 从一般资金付款：只用正的余额；不足部分记为逾期
-  Economy.prototype.payFromFunds = function (kind, amount, note, when, bond) {
+  Economy.prototype.payFromFunds = function (kind, amount, note, when, bond, account) {
     if (amount <= 0) return 0;
-    const paid = Math.min(Math.max(0, this.funds), amount);
-    if (paid > 0) { this.funds -= paid; this.cur[kind] = (this.cur[kind] || 0) + paid; this.log(kind, -paid, 'gen', note, when); }
+    const A = this.cityAccounts && CM.Guangfo ? this.cityAccounts : null, id = account || bond?.account || (A ? CM.Guangfo.ids[0] : null);
+    if (A) CM.Guangfo.align(this);
+    const paid = Math.min(Math.max(0, A ? A.cash[id] : this.funds), amount);
+    if (paid > 0) { if (A) CM.Guangfo.booking(this, 'debt', paid, false, id); this.funds -= paid; this.cur[kind] = (this.cur[kind] || 0) + paid; this.log(kind, -paid, 'gen', note, when); }
     const short = amount - paid;
     if (bond && kind === 'interest') bond.interestPaid = (bond.interestPaid || 0) + paid;
     if (short > MONEY_EPS) {
       const P = this.odParts(); this.overdue += short; P[kind] = (P[kind] || 0) + short;
       if (bond) bond[kind + 'Arrears'] = (bond[kind + 'Arrears'] || 0) + short;
+      if (A && kind === 'penalty') A.penalties[id] += short;
       this.log('overdue', -short, 'gen', note + '：资金不足，转为逾期', when);
     }
     return paid;
@@ -513,7 +573,8 @@
     if (this._svc === ym) return;
     this._svc = ym;
     // 偿还旧逾期：按费用、利息、本金的顺序，分别记入对应科目
-    if (this.overdue > MONEY_EPS && this.funds > 0) {
+    if (this.overdue > MONEY_EPS && this.cityAccounts && CM.Guangfo) CM.Guangfo.repayArrears(this, when);
+    else if (this.overdue > MONEY_EPS && this.funds > 0) {
       const P = this.odParts();
       for (const k of ['penalty', 'interest', 'principal']) {
         const pay = Math.min(Math.max(0, this.funds), P[k] || 0); if (pay <= 0) continue;
@@ -552,7 +613,9 @@
     if (this.overdue > MONEY_EPS) {
       this.overdueMonths++;
       const rate = this.overdueMonths >= 12 ? 0.02 : (this.overdueMonths >= 6 ? 0.015 : 0.01);
-      this.payFromFunds('penalty', this.overdue * rate, '逾期费用（月 ' + (rate * 100).toFixed(1) + '%，已逾期 ' + this.overdueMonths + ' 个月）', when);
+      const note = '逾期费用（月 ' + (rate * 100).toFixed(1) + '%，已逾期 ' + this.overdueMonths + ' 个月）';
+      if (this.cityAccounts && CM.Guangfo) for (const id of CM.Guangfo.ids) this.payFromFunds('penalty', CM.Guangfo.overdue(this, id) * rate, note, when, null, id);
+      else this.payFromFunds('penalty', this.overdue * rate, note, when);
     } else { this.overdue = 0; this.overdueMonths = 0; this.overdueParts = { interest: 0, principal: 0, penalty: 0 }; }
   };
   // 未来偿债预测：按年汇总已发行债券的利息与到期本金（不含尚未发生的逾期费用）
@@ -582,7 +645,7 @@
   Economy.prototype.serialize = function () {
     return { mode: this.mode, funds: this.funds, fare: this.fare, cross: this.cross, cur: this.cur, ledger: this.ledger, sat: this.sat, mods: this.mods, negMonths: this.negMonths, lowSatMonths: this.lowSatMonths, failed: this.failed, satFactors: this.satFactors, lastDay: this.lastDay,
       capex: this.capex, bonds: this.bonds, bondIssued: this.bondIssued, overdue: this.overdue, overdueParts: this.overdueParts || null, overdueMonths: this.overdueMonths, flow: this.flow, bondSeq: this.bondSeq, svc: this._svc == null ? null : this._svc,
-      fisc: this.fisc || null, built: this.built || 0, rate: this.rate || undefined, fareMark: this.fareMark != null ? this.fareMark : undefined, fareAuto: this.fareAuto || undefined, fareNote: this.fareNote || undefined, fareTram: this.fareTram, fareBus: this.fareBus };
+      fisc: this.fisc || null, built: this.built || 0, rate: this.rate || undefined, fareMark: this.fareMark != null ? this.fareMark : undefined, fareAuto: this.fareAuto || undefined, fareNote: this.fareNote || undefined, fareTram: this.fareTram, fareBus: this.fareBus, cityAccounts: this.cityAccounts };
   };
   // 当前账本日期缺失时使用存档时钟。同一条已封账记录还能恢复旧版的月末断点。
   Economy.recoverMonth = function (s, clock) {
@@ -1888,7 +1951,7 @@
         // 部分完成：主体目标已达成、其余未达成。按比例给奖励，不扣拨款
         t.status = 'done'; t.partial = true; t.closedAt = [y, m]; t.reward *= Tasks.PARTIAL;
         this.active.splice(this.active.indexOf(t), 1); this.done.push(t);
-        if (challenge) { g.econ.income('reward', t.reward); g.econ.log('reward', t.reward, 'gen', '任务奖励（部分完成）：' + t.title, { y: y, m: m, d: 1 }); g.econ.mods.push({ kind: 'sat', delta: 2, until: ym + 5, reason: '部分完成任务「' + t.title + '」' }); }
+        if (challenge) { g.econ.income('reward', t.reward, g.econ.cityAccounts && CM.Guangfo ? (t.account = CM.Guangfo.taskCity(g, t)) : null); g.econ.log('reward', t.reward, 'gen', '任务奖励（部分完成）：' + t.title, { y: y, m: m, d: 1 }); g.econ.mods.push({ kind: 'sat', delta: 2, until: ym + 5, reason: '部分完成任务「' + t.title + '」' }); }
         if (t.kind === 'opt' && t.coolKey) { this.cool = this.cool || {}; this.cool[t.coolKey] = ym + 36; }
         out.push({ type: 'done', task: t });
       } else if (t.optional && ym >= U.ymIndex(t.deadline[0], t.deadline[1])) {
@@ -1905,7 +1968,7 @@
           if (t.coolKey) { this.cool = this.cool || {}; this.cool[t.coolKey] = ym + 24; }
         } else if (challenge) {
           const P = Tasks.failPenalty(t);
-          g.econ.mods.push({ kind: 'grant', factor: P.factor, until: ym + P.months - 1, reason: '任务未完成：' + t.title });
+          g.econ.mods.push({ kind: 'grant', factor: P.factor, until: ym + P.months - 1, reason: '任务未完成：' + t.title, account: g.econ.cityAccounts && CM.Guangfo ? (t.account = CM.Guangfo.taskCity(g, t)) : undefined });
           g.econ.mods.push({ kind: 'sat', delta: P.sat, until: ym + P.months - 1, reason: '任务未完成：' + t.title });
         }
         out.push({ type: 'failed', task: t });
@@ -1929,7 +1992,7 @@
     }
     if (t.kind === 'opt' && t.coolKey) this.cool[t.coolKey] = ym + 36;
     if (g.econ.mode === 'challenge') {
-      g.econ.income('reward', t.reward);
+      g.econ.income('reward', t.reward, g.econ.cityAccounts && CM.Guangfo ? (t.account = CM.Guangfo.taskCity(g, t)) : null);
       g.econ.log('reward', t.reward, 'gen', '任务奖励：' + t.title, { y: y, m: m, d: day });
       g.econ.mods.push({ kind: 'sat', delta: 4, until: ym + 5, reason: '完成任务「' + t.title + '」' });
     }

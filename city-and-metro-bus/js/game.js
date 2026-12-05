@@ -69,6 +69,7 @@
       g.model.setNetwork(g.compiled);
       lp(0.3, '建立交通模型');
       g.econ = new CM.Economy(g.mode, g.clock.y, g.clock.m);
+      if (CM.Guangfo) CM.Guangfo.seed(g.econ);
       g.model.fare = g.econ.fare; g.model.crossFee = g.econ.cross;
       g.model.fareTram = g.econ.fareTram;
       g.model.fareBus = g.econ.fareBus;
@@ -202,6 +203,7 @@
     try { if (sync) model.solveNow(4); else { yield* model.solveGen(2); model.wake(4); } } finally { model.onSolveProgress = null; }
     // 按所选年份重新开账：票价、拨款口径与任务从这一年开始；开局前的任务与统计不保留
     this.econ = new CM.Economy(this.mode, this.clock.y, this.clock.m);
+    if (CM.Guangfo) CM.Guangfo.seed(this.econ);
     model.fare = this.econ.fare; model.fareTram = this.econ.fareTram; model.fareBus = this.econ.fareBus; model.crossFee = this.econ.cross;
     if (this.macro && CM.Macro) CM.Macro.sync(this);
     this.startYear = this.clock.y;
@@ -286,7 +288,8 @@
 
   Game.prototype.settlementCheckpoint = function (monthEnd) {
     const { clock, econ, rev } = this;
-    const lastDay = { clock: { ...clock }, rev, speed: this.speed, cur: { ...econ.cur }, funds: econ.funds, lastDay: econ.lastDay };
+    const lastDay = { clock: { ...clock }, rev, speed: this.speed, cur: { ...econ.cur }, funds: econ.funds, lastDay: econ.lastDay,
+      cityAccounts: econ.cityAccounts && { ...econ.cityAccounts, cash: { ...econ.cityAccounts.cash }, capital: { ...econ.cityAccounts.capital }, cur: M.clone(econ.cityAccounts.cur) } };
     if (!monthEnd) return lastDay;
 
     const { ledger, flow, ...accounts } = econ;
@@ -313,6 +316,7 @@
     this.speed = lastDay.speed;
     if (!lastDay.city) {
       Object.assign(this.econ, { cur: lastDay.cur, funds: lastDay.funds, lastDay: lastDay.lastDay });
+      if (lastDay.cityAccounts) this.econ.cityAccounts = lastDay.cityAccounts;
       this.model.setDayType(this.dayType());
       return;
     }
@@ -471,9 +475,9 @@
   Game.prototype.dayType = function () { return CM.Model.dayType(this.clock.y, this.clock.m, this.clock.d); };
   Game.prototype.endDay = function () {
     const dt = this.dayType();
-    this.econ.day(this.model.dailyFor(dt), this.compiled, this.clock.y, dt, CM.CityLink.dayIncome(this, dt));
+    this.econ.day(this.model.dailyFor(dt), this.compiled, this.clock.y, dt, CM.CityLink.dayIncome(this, dt), this.econ.cityAccounts && CM.Guangfo ? CM.Guangfo.trafficWeights(this, dt) : null);
     // 车站商业开发（TOD，v2.3）：广告与商铺租金，按当天客流逐日计入非票务收入；v2.5 起逐日扣除开发后的运营与维护成本
-    if (CM.TOD) { const v = CM.TOD.daily(this, dt); if (v.rev > 0) this.econ.income('commerce', v.rev); if (v.cost > 0) this.econ.spend('todCost', v.cost); }
+    if (CM.TOD) { const v = CM.TOD.daily(this, dt); if (v.rev > 0) this.econ.income('commerce', v.rev, v.revBy); if (v.cost > 0) this.econ.spend('todCost', v.cost, v.costBy); }
     this.clock.d++;
     this.rev++;
     if (this.clock.d > U.daysInMonth(this.clock.y, this.clock.m)) {
@@ -1035,7 +1039,11 @@
     if (this.draft && this.draft.liveSnap) return { ok: false, reason: '请先松开鼠标或结束当前拖动，再确认建设' };
     if (!ev.changed) return { ok: false, reason: '草案没有变化' };
     if (ev.conflicts.length) return { ok: false, reason: '存在 ' + ev.conflicts.length + ' 处冲突，需先解决' };
-    if (!this.econ.canAffordBuild(ev.total)) return { ok: false, reason: '资金不足：需要 ' + U.fmtMoney(ev.total) + '，当前一般资金 ' + U.fmtMoney(this.econ.funds) + (this.econ.capex > 0.5 ? ' + 建设专项资金 ' + U.fmtMoney(this.econ.capex) : '') };
+    const targetNet = phase ? phase.net : this.draft.net;
+    const accounts = this.econ.cityAccounts && CM.Guangfo ? CM.Guangfo.building(this, ev, targetNet) : null;
+    const short = this.econ.shortBuildAccount ? this.econ.shortBuildAccount(ev.total, accounts) : null;
+    if (short) return { ok: false, reason: CM.Guangfo.names[short] + '账户资金不足，无法共同确认这份草案' };
+    if (!this.econ.canAffordBuild(ev.total, accounts)) return { ok: false, reason: '资金不足：需要 ' + U.fmtMoney(ev.total) + '，当前一般资金 ' + U.fmtMoney(this.econ.funds) + (this.econ.capex > 0.5 ? ' + 建设专项资金 ' + U.fmtMoney(this.econ.capex) : '') };
     if (this.jumping || this.pending) return { ok: false, reason: '正在结算，请稍候' };
     return { ok: true };
   };
@@ -1047,7 +1055,8 @@
     const d = this.draft, ev = partial ? phase.ev : this.draftEval(), targetNet = partial ? phase.net : d.net, beforeNet = M.clone(this.net);
     // 扣费（按类别记入当月收支）
     // 建设费用先从建设专项资金（债券募集）支付，不足部分用一般资金
-    this.econ.spendBuild(ev.byKind, '地铁建设（' + ev.changes.add.length + ' 项新建、' + ev.changes.mod.length + ' 项修改）', { y: this.clock.y, m: this.clock.m, d: this.clock.d });
+    const accounts = this.econ.cityAccounts && CM.Guangfo ? CM.Guangfo.building(this, ev, targetNet) : null;
+    this.econ.spendBuild(ev.byKind, '地铁建设（' + ev.changes.add.length + ' 项新建、' + ev.changes.mod.length + ' 项修改）', { y: this.clock.y, m: this.clock.m, d: this.clock.d }, false, accounts);
     // 建设凭证随车站与轨道保存（上游 v3.0）：编号标识同一笔费用，共线区段只计一次
     this.buildSeq = (this.buildSeq || 0) + 1;
     M.recordBuildPayments(targetNet, ev.items || [], this.buildSeq);
@@ -1394,6 +1403,7 @@
       // 先设置存档年份，再构建一次需求，避免构造器按开局年完整求一遍后立即丢弃。
       const repairedLedger = !s.econ || s.econ.cur == null || s.econ.cur.y == null || s.econ.cur.m == null;
       g.econ = CM.Economy.restore(s.econ, g.clock);
+      if (CM.Guangfo) CM.Guangfo.seed(g.econ, s.econ && s.econ.cityAccounts, s.mapUpgrade?.guangfoSource);
       g.model = new CM.Model(g.city, {deferDemand:true});
       g.model.habitAge = Game.habitAge(g);
       g.model.fare = g.econ.fare; g.model.crossFee = g.econ.cross;

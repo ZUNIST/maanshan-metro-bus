@@ -34,7 +34,20 @@ for(const [id,m]of Object.entries(C.MAPS)){
   assert.deepEqual(Array.from(p.net.stations.s1.site),[2.5+dx,3.5+dy],'Paid site must move with its station');
   assert.equal(p.net.stations.s1.name,'Custom name');assert.equal(p.net.stations.s1.angle,30);
   assert.deepEqual(Array.from(p.net.segments.g1.pts[0]),[4.5+dx,5.5+dy]);
-  const z=1+dx/4+dy/4*(m.cfg.W/4);assert.equal(p.tasks.active[0].zone,z);assert.equal(p.tasks.active[0].coolKey,'cong:'+z);assert.equal(p.tasks.cool['cov:'+z],20);
+  let z=1;
+  {
+    const hasZ=steps.some(s=>s.newZone); let curZ=hasZ?(steps.find(s=>s.oldZone)?.oldZone||4):(m.cfg.ZONE||4);
+    for(const st of steps){
+      const oZ=st.oldZone||curZ,nZ=st.newZone||oZ;
+      if(applicable.includes(st)){
+        const oZW=st.oldW/oZ,nZW=(st.newW||m.cfg.W)/nZ;
+        const gx=(z%oZW)*oZ+oZ/2+st.dx,gy=((z/oZW)|0)*oZ+oZ/2+st.dy;
+        z=((gx/nZ)|0)+((gy/nZ)|0)*nZW;
+      }
+      curZ=nZ;
+    }
+  }
+  assert.equal(p.tasks.active[0].zone,z);assert.equal(p.tasks.active[0].coolKey,'cong:'+z);assert.equal(p.tasks.cool['cov:'+z],20);
   assert.equal(p.city.fillT,m.cfg.START.y+1/12);
   assert.equal(p.tasks.offers[0].parts[0].zone,z);
   assert.equal(p.tasks.offers[0].parts[0].anchors[0].y,9+dy);

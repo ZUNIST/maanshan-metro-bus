@@ -1797,6 +1797,7 @@
     const tabs = [['ov', '收支', 'chart']];
     if (mv) tabs.push(['econ', '经济', 'trend']);
     tabs.push(['fisc', '财政', 'bank']);
+    if (E.cityAccounts && CM.Guangfo) tabs.push(['gf', CM.Guangfo.tabLabel(), 'coin']);
     if (!free && E.canBorrow()) tabs.push(['debt', '融资', 'wallet']);
     let tab = id || this.finTab || 'ov';
     if (!tabs.some(function (t) { return t[0] === tab; })) tab = 'ov';
@@ -1809,12 +1810,30 @@
     }));
     const body = h('div', { class: 'fin-body page-enter' });
     el.appendChild(body);
-    if (tab === 'econ') this.finEcon(body, mv);
+    if (tab === 'gf' && E.cityAccounts && CM.Guangfo) this.finGuangfo(body);
+    else if (tab === 'econ') this.finEcon(body, mv);
     else if (tab === 'fisc') this.finFiscal(body, mv);
     else if (tab === 'debt') this.finDebt(body);
     else this.finOverview(body, mv);
     if (g.macroError) body.appendChild(this.callout('warn', 'warn', g.macroError));
     return { title: '财政与经济', el: el };
+  };
+  UI.prototype.finGuangfo = function (body) {
+    const self = this, g = this.g(), E = g.econ, A = E.cityAccounts;
+    if (!A || !CM.Guangfo) return;
+    CM.Guangfo.align(E);
+    for (const id of CM.Guangfo.ids) {
+      const row = A.cur[id], active = A.active === id;
+      body.appendChild(h('section', { class: 'fin-box' },
+        h('div', { class: 'row wrap' }, h('h3', { class: 'grow' }, CM.Guangfo.names[id]),
+          h('button', { class: 'btn sm', disabled: active ? true : null, onclick: function () {
+            A.active = id; g.touch(); self.markUnsaved(); self.rerenderPage();
+          } }, active ? '当前融资账户' : '用于融资与车辆段采购')),
+        this.kv([['一般资金', E.isFree() ? '无限' : U.fmtMoney(A.cash[id])], ['建设专项资金', U.fmtMoney(A.capital[id])],
+          ['本月政府拨款', U.fmtMoney(row.grant)], ['本月票款', U.fmtMoney(row.fare)], ['本月运营费', U.fmtMoney(row.ops)],
+          ['本月建设支出', U.fmtMoney(row.build)], ['本地任务奖励', U.fmtMoney(row.reward)], ['本月债务支出', U.fmtMoney(row.debt)]])));
+    }
+    body.appendChild(h('div', { class: 'note' }, '建设费用按所在城市分摊。跨市列车的票款按乘客公里、运行费用按行驶里程分账。'));
   };
   const goFin = function (self, t) {
     const go = function () { self.finTab = t; self.openPage('finance', t, { replaceTop: self.topIs(['finance']), root: !self.topIs(['finance']) }); };
@@ -2560,7 +2579,13 @@
     }));
     const body = h('div', { class: 'page-enter' });
     el.appendChild(body);
-    const kindTag = function (t) { return t.optional ? h('span', { class: 'tk-tags' }, kindTag0(t), h('span', { class: 'tag opt', style: { marginLeft: '4px' } }, '可选')) : kindTag0(t); };
+    const kindTag = function (t) {
+      const city = g.econ.cityAccounts && CM.Guangfo ? CM.Guangfo.names[CM.Guangfo.taskCity(g, t)] : null;
+      if (!city && !t.optional) return kindTag0(t);
+      return h('span', { class: 'tk-tags' }, kindTag0(t),
+        city ? h('span', { class: 'tag info', style: { marginLeft: '4px' } }, city) : null,
+        t.optional ? h('span', { class: 'tag opt', style: { marginLeft: '4px' } }, '可选') : null);
+    };
     const kindTag0 = function (t) { return t.kind === 'hist' ? h('span', { class: 'tag hist' }, '历史参考') : (t.kind === 'opt' || t.kind === 'offer' ? h('span', { class: 'tag opt' }, t.scenario ? '城市难题' : '可选挑战') : (t.cause ? h('span', { class: 'tag hist' }, '事件引发') : t.cityId ? h('span', { class: 'tag est' }, '本城动态') : h('span', { class: 'tag info' }, '动态任务'))); };
     // 可选挑战的主题与思路（v2.3）
     // 事件引发的任务（v3.1）：标出起因的历史事件

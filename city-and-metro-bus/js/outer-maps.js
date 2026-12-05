@@ -3,7 +3,7 @@
 (function (CM) {
   const spec = {
     sh:{ dx:144, dy:48, title:'嘉定、昆山、青浦、松江、金山、奉贤、临港与浦东机场' },
-    gz:{ dx:48, dy:144, title:'佛山核心区、花都、白云机场、从化城区、增城与南沙' },
+    gz:{ dx:48, dy:144, extDy:64, title:'佛山核心区、花都、白云机场、从化城区、增城与南沙' },
   };
   // 外围地铁建设开放前已有居民。新城与沿线乡镇使用不同的开局密度和增量权重。
   const townGrowth = { initial: 0.22, early: 0.28, mature: 0.72 };
@@ -51,18 +51,20 @@
   CM.expandOriginalMap = function (m) {
     const geo = CM.GEO_OUTER?.[m.id];
     if (!geo) return;
-    const d = m.data, old = m.geo, {dx,dy,title} = spec[m.id], {lon0,lat0,kx,ky} = geo.proj;
+    const d = m.data, old = m.geo, {dx,dy,extDy,title} = spec[m.id], {lon0,lat0,kx,ky} = geo.proj;
+    const stepDy = extDy ?? dy;
     const xy = (lon,lat) => [(lon-lon0)*kx,(lat0-lat)*ky];
     const at = (lon,lat) => { const [x,y] = xy(lon,lat); return {x,y}; };
     const box = (w,s,e,n) => [xy(w,n),xy(e,n),xy(e,s),xy(w,s)];
     const oldW = m.cfg.W, oldH = m.cfg.H;
     const portal = m.id === 'sh' ? 'sh_pvgair' : 'gz_newair';
-    m.extent = [
-      Object.assign({},m.extent,{newW:oldW,newH:oldH}),
-      { from:2, dx,dy, oldW,oldH, newZone:8, retirePortal:portal, note:'外围扩展至' + title,
-        oldRegionIds:[...d.regions.map(r=>r.id),d.defaultRegion.id], oldLandmarkIds:d.landmarks.map(l=>l.id) },
-    ];
-    m.mapVersion = 3;
+    const prev = Array.isArray(m.extent) ? m.extent : (m.extent ? [m.extent] : []);
+    const nextFrom = m.mapVersion || (prev.length + 1);
+    m.extent = prev.map((s, i) => i === prev.length - 1 ? Object.assign({}, s, { newW: oldW, newH: oldH }) : s).concat([{
+      from: nextFrom, dx, dy: stepDy, oldW, oldH, oldZone: m.cfg.ZONE || 4, newZone: 8, retirePortal: portal, note: '外围扩展至' + title,
+      oldRegionIds: [...d.regions.map(r => r.id), d.defaultRegion.id], oldLandmarkIds: d.landmarks.map(l => l.id),
+    }]);
+    m.mapVersion = nextFrom + 1;
     m.cfg = Object.assign({},m.cfg,{W:geo.w,H:geo.h,ZONE:8});
     m.cam = Object.assign({},m.cam,{cx:m.cam.cx+dx,cy:m.cam.cy+dy});
     m.facts[0][1] = geo.w/4 + ' km × ' + geo.h/4 + ' km';
