@@ -141,20 +141,43 @@
 
   // ======================== 选择地图 ========================
   UI.prototype.showMapSelect = function (selId, tr) {
-    const self = this, all = [], added = new Set();
+    const self = this, allRaw = [], added = new Set();
     const linked = id => CM.MAPS[id].data.cityLink?.map;
     for (const id of (CM.MAP_LIST || CM.MAP_ORDER)) {
       if (added.has(id)) continue;
-      all.push(id); added.add(id);
+      allRaw.push(id); added.add(id);
       const other = linked(id);
-      if (other && CM.MAPS[other] && !added.has(other)) { all.push(other); added.add(other); }
+      if (other && CM.MAPS[other] && !added.has(other)) { allRaw.push(other); added.add(other); }
     }
+    // 同城多剧本合并（参考 Starry 社区版）：同一城市的多个年份/版本剧本归在同一张城市卡片下，双城独立剧本保留独立入口
+    const variants = {
+      ms: ['ms', 'ms27', 'ms30'],
+      hx: ['hx', 'hx27'],
+      ny: ['ny', 'ny1900'],
+      sg: ['sg', 'sg1980'],
+    };
+    const SCENARIO_TAG = {
+      ms: '无地铁开局', ms27: '宁马初通', ms30: '扩网模拟',
+      hx: '历史开局', hx27: '现状开局',
+      ny: '社区剧本', ny1900: '原作者剧本',
+      sg: '社区剧本', sg1980: '原作者剧本',
+    };
+    const cardOf = function (id) {
+      for (const k in variants) if (variants[k].includes(id) && CM.MAPS[k]) return k;
+      return id;
+    };
+    const scenarios = function (id) {
+      const k = cardOf(id);
+      return (variants[k] || [k]).filter(function (x) { return CM.MAPS[x]; });
+    };
+    const all = allRaw.filter(function (id) { return cardOf(id) === id; });
+    const remembered = this._scenarioChoice || (this._scenarioChoice = {});
     const selNorm = CM.mapSelectionId ? CM.mapSelectionId(selId || this._mapSel) : (selId || this._mapSel);
-    let sel = selNorm && all.includes(selNorm) ? selNorm : all[0];
+    let sel = selNorm && CM.MAPS[selNorm] && all.includes(cardOf(selNorm)) ? selNorm : all[0];
     const F = this._mapFilter || (this._mapFilter = { q: '', era: 'all', region: 'all' }), freeOpts = this._freeOpts || (this._freeOpts = {});
     if (selId) { F.q = ''; F.era = 'all'; F.region = 'all'; }
     const theme = document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light';
-    const eras = Array.from(new Set(all.map(function (id) { return eraOf(CM.MAPS[id]); }))).sort();
+    const eras = Array.from(new Set(allRaw.map(function (id) { return eraOf(CM.MAPS[id]); }))).sort();
     const regions = REGION_ORDER.filter(function (r) { return all.some(function (id) { return CM.MAPS[id].region === r; }); });
     const back = function () { self.showStart('back'); };
 
@@ -194,14 +217,17 @@
     };
     all.forEach(function (id, k) {
       const other = CM.MAPS[linked(id)];
-      const mp = CM.MAPS[id], n = CM.Save.list(id).length;
-      const it = h('button', { class: 'ms2-item', role: 'option', 'data-id': id, style: { animationDelay: (0.03 * Math.min(k, 8)) + 's' }, onclick: function () { pick(id); }, ondblclick: function () { pick(id); goPrimary(); } },
+      const mp = CM.MAPS[id], group = scenarios(id);
+      const n = group.reduce(function (tot, key) { return tot + CM.Save.list(key).length; }, 0);
+      const cardName = mp.tutorial ? (mp.data.city || mp.name) : (group.length > 1 ? (mp.data.city || mp.name) : mp.name);
+      const yearStr = group.map(function (key) { return CM.MAPS[key].cfg.START.y; }).join(' / ');
+      const it = h('button', { class: 'ms2-item', role: 'option', 'data-id': id, style: { animationDelay: (0.03 * Math.min(k, 8)) + 's' }, onclick: function () { pickCard(id); }, ondblclick: function () { pickCard(id); goPrimary(); } },
         h('span', { class: 'ms2-thumb' }, CM.thumbInto(h('img', { alt: '' }), id, theme), mp.tutorial ? h('span', { class: 'ms2-flag' }, '教程')
           : (CM.Twin && CM.Twin.info(mp.id)) ? h('span', { class: 'ms2-flag twin', 'data-tip': '双城：与「' + CM.Twin.info(mp.id).name + '」共用一份存档与日期，可在两城之间切换（' + (CM.Keys.hint('city.switch') || 'Q') + '）' }, '双城')
           : (CM.Guangfo && CM.Guangfo.info(mp)) ? h('span', { class: 'ms2-flag twin', 'data-tip': '双城独立剧本：' + Object.values(CM.Guangfo.info(mp).names || {}).join(' ⇄ ') + ' · 共用一张线网，两市分别结算，' + (CM.Keys.hint('city.switch') || 'Q') + ' 切换城市' }, '双城')
           : other ? h('span', { class: 'ms2-flag link', 'data-tip': '与' + other.name + '口岸相连' }, '口岸') : null),
         h('span', { class: 'ms2-it' },
-          h('span', { class: 'ms2-name' }, h('b', null, mp.tutorial ? (mp.data.city || mp.name) : mp.name), h('em', null, String(mp.cfg.START.y))),
+          h('span', { class: 'ms2-name' }, h('b', null, cardName), h('em', null, yearStr)),
           h('small', null, mp.tagline || mp.sub),
           h('span', { class: 'ms2-meta' }, levelEl(mp.difficulty || 2), h('span', { class: 'ms2-reg' }, mp.region || ''), n ? h('span', { class: 'ms2-prog', 'data-tip': n + ' 个进度' }, ic('save', 12), String(n)) : null)));
       items[id] = it; list.appendChild(it);
@@ -209,11 +235,15 @@
     list.appendChild(empty);
     const drawList = function () {
       let shown = 0;
-      for (const id of all) { const ok = match(id); items[id].classList.toggle('hidden-el', !ok); if (ok) shown++; }
+      for (const id of all) { const ok = scenarios(id).some(match); items[id].classList.toggle('hidden-el', !ok); if (ok) shown++; }
       empty.classList.toggle('hidden-el', shown > 0);
-      count.textContent = shown === all.length ? '共 ' + all.length + ' 张' : shown + ' / ' + all.length + ' 张';
-      // 当前选中的地图被筛掉时，选中第一张可见的地图
-      if (shown && items[sel].classList.contains('hidden-el')) { const first = all.find(function (id) { return !items[id].classList.contains('hidden-el'); }); if (first) pick(first, true); }
+      count.textContent = shown === all.length ? '共 ' + all.length + ' 座' : shown + ' / ' + all.length + ' 座';
+      // 当前选中的剧本被筛掉时，优先切到同城符合条件的剧本，否则选中第一座可见城市
+      if (shown && !match(sel)) {
+        const card = cardOf(sel);
+        const next = !items[card].classList.contains('hidden-el') ? card : all.find(function (id) { return !items[id].classList.contains('hidden-el'); });
+        if (next) pickCard(next, true);
+      }
     };
 
     // ---- 右侧舞台 ----
@@ -321,8 +351,24 @@
         if (col) ev.style.setProperty('--ec', col);
         tl.appendChild(ev);
       });
-      // 开始方式：经营挑战（主按钮）、自由建造（弹出选项）、继续、读取存档
+      // 开始方式：多剧本城市在顶部展示 Starry 风格的开局剧本切换条
       const acts = h('div', { class: 'ms2-acts' });
+      const group = scenarios(cardOf(sel));
+      if (group.length > 1) {
+        const chooser = h('div', { class: 'fchips map-scenarios', role: 'group', 'aria-label': '开局剧本' });
+        for (const sid of group) {
+          const sc = CM.MAPS[sid];
+          const sn = CM.Save.list(sid).length;
+          const tag = SCENARIO_TAG[sid] || (sid === cardOf(sid) ? '标准剧本' : '扩展剧本');
+          const label = sc.cfg.START.y + ' 年 · ' + tag + (sn ? '（' + sn + '）' : '');
+          chooser.appendChild(h('button', {
+            class: 'fchip' + (sid === sel ? ' on' : ''),
+            'aria-pressed': String(sid === sel),
+            onclick: function () { pick(sid); const onBtn = stage.querySelector('.map-scenarios [aria-pressed="true"]'); if (onBtn) onBtn.focus(); },
+          }, label));
+        }
+        acts.appendChild(chooser);
+      }
       if (mp.tutorial) acts.appendChild(modeBtn('free', 'play', 'b-teal', '开始教程', '主线 13 步、约 12 分钟：规划、管理与经营（不限资金）', true));
       else {
         const ch = modeBtn('challenge', 'trophy', 'b-gold', '经营挑战', '初始资金 ' + U.fmtMoney(mp.cfg.economy.startFunds, undefined, mp.cfg.money), true);
@@ -344,7 +390,9 @@
     let first = true;
     const drawStage = function () {
       self._mapSel = sel;
-      for (const id in items) { items[id].classList.toggle('on', id === sel); items[id].setAttribute('aria-selected', id === sel ? 'true' : 'false'); }
+      const card = cardOf(sel);
+      remembered[card] = sel;
+      for (const id in items) { items[id].classList.toggle('on', id === card); items[id].setAttribute('aria-selected', id === card ? 'true' : 'false'); }
       const nd = buildStage();
       if (!first) nd.classList.add('swap-in');
       stage.replaceChildren(nd);
@@ -354,7 +402,11 @@
       if (sel === id) return;
       sel = id; if (!quiet) snd('soft');
       drawStage();
-      const it = items[id]; if (it && it.scrollIntoView) it.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+      const it = items[cardOf(id)]; if (it && it.scrollIntoView) it.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    };
+    const pickCard = function (id, quiet) {
+      const group = scenarios(id), preferred = remembered[id] || id;
+      pick(group.includes(preferred) && match(preferred) ? preferred : (group.find(match) || preferred), quiet);
     };
 
     const rail = h('aside', { class: 'ms2-rail' },
@@ -363,24 +415,25 @@
       filters,
       h('div', { class: 'ms2-lh' }, h('span', null, '由易到难'), h('span', { class: 'tiny muted' }, '↑↓ 切换 · Enter 开始')),
       list,
-      h('div', { class: 'ms2-note' }, '每张地图的进度与存档各自独立；进入游戏时默认暂停，可以先规划线路。'));
+      h('div', { class: 'ms2-note' }, '同城不同年份剧本合并展示，可在右侧切换开局剧本；进入游戏时默认暂停，可以先规划线路。'));
     const root = h('div', { class: 'ms2', tabindex: '-1' }, rail, stage);
     // 键盘：↑↓ 切换地图，Enter 开始（主按钮）
     root.addEventListener('keydown', function (e) {
       if (e.isComposing || e.keyCode === 229 || e.defaultPrevented) return;
       if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp' && e.key !== 'Enter') return;
-      if (e.key === 'Enter') { if ((e.target === search || e.target === root) && items[sel] && !items[sel].classList.contains('hidden-el')) { e.preventDefault(); goPrimary(); } return; }
+      if (e.target && e.target.closest && e.target.closest('.map-scenarios')) return;
+      if (e.key === 'Enter') { if ((e.target === search || e.target === root) && items[cardOf(sel)] && !items[cardOf(sel)].classList.contains('hidden-el')) { e.preventDefault(); goPrimary(); } return; }
       if (e.target !== root && e.target !== search && !list.contains(e.target)) return;
       const vis = all.filter(function (id) { return !items[id].classList.contains('hidden-el'); });
       if (!vis.length) return;
       e.preventDefault();
-      const k = vis.indexOf(sel), dir = e.key === 'ArrowDown' ? 1 : -1;
+      const k = vis.indexOf(cardOf(sel)), dir = e.key === 'ArrowDown' ? 1 : -1;
       const n = vis[k < 0 ? (dir > 0 ? 0 : vis.length - 1) : (k + dir + vis.length) % vis.length];
-      pick(n);
+      pickCard(n);
     });
     drawStage(); drawList();
     this.openScreen(root, back, 'msel2', tr || 'fwd');
-    requestAnimationFrame(function () { root.focus({ preventScroll: true }); const it = items[sel]; if (it) it.scrollIntoView({ block: 'nearest' }); });
+    requestAnimationFrame(function () { root.focus({ preventScroll: true }); const it = items[cardOf(sel)]; if (it) it.scrollIntoView({ block: 'nearest' }); });
   };
 
   // ======================== 开局简报 ========================

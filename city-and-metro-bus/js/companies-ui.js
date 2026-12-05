@@ -191,7 +191,28 @@
     });
     subBox.appendChild(seg3);
     subBox.appendChild(h('div', { class: 'tiny muted', style: { marginTop: '6px' } },
-      '上月票款抵不了运营成本时，政府按月补上缺口的一部分。只补一半时客流差的线路仍然亏钱，提高客流依然有回报。'));
+      '公营线路出现运营缺口时的财政补贴力度（直营口径）。'));
+    // 私营铁路专属补贴力度（公私分账：实际从政府账户支出并入私铁现金）
+    if (CM.Private && CM.Private.enabled(g)) {
+      const psr = CM.Economy && CM.Economy.privSubRate ? CM.Economy.privSubRate(g) : 0.35;
+      subBox.appendChild(h('div', { class: 'row between', style: { marginTop: '8px', paddingTop: '6px', borderTop: '1px solid rgba(128,128,128,.16)' } },
+        h('b', { class: 'tiny' }, '私营铁道运营补贴（公私分账实付）'),
+        h('span', { class: 'tiny muted' }, '补缺口的 ' + U.fmtPct(psr, 0))));
+      const segPriv = h('div', { class: 'seg-ctl sm', style: { marginTop: '6px' } });
+      [[0, '不补贴 0%'], [0.35, '补三成五'], [0.7, '补七成']].forEach(function (o) {
+        segPriv.appendChild(h('button', {
+          class: Math.abs(psr - o[0]) < 0.01 ? 'on' : '',
+          onclick: function () {
+            g.coRule.privSubRate = o[0];
+            g.touch(); self.markUnsaved(); rerender();
+            self.toast('私铁运营补贴改为「' + o[1] + '」', 'good');
+          },
+        }, o[1]));
+      });
+      subBox.appendChild(segPriv);
+      subBox.appendChild(h('div', { class: 'tiny muted', style: { marginTop: '4px' } },
+        '公私严格分账：私铁票款与运营费不进政府主账；此补贴按月从财政实付给私铁，降为 0% 可倒逼亏损私铁重组或等待折价收购。'));
+    }
     body.appendChild(subBox);
 
     // 公司列表
@@ -230,10 +251,21 @@
         const line = g.net.lines[lid]; if (!line || line.rail || R.lineCo(line) !== c.id) continue;
         any = true;
         const label = h('span', { class: 'tiny grow' }, h('i', { style: { display: 'inline-block', width: '8px', height: '8px', borderRadius: '50%', background: line.color || '#888', marginRight: '6px' } }), line.name);
-        // 私营公司自己修的线是它的资产，不参与划转（v3.91）
+        // 私营公司线路：支持定向补贴增车与溢价/折价收购国有化（v4.04）
         if (line.owner != null && CM.Private && CM.Private.isPrivate(g, line.owner)) {
-          list.appendChild(h('div', { class: 'row between', style: { margin: '2px 0' } }, label,
-            h('span', { class: 'tiny', style: { color: '#854f0b' } }, '私营资产')));
+          const bVal = CM.Private.buyoutValue ? CM.Private.buyoutValue(g, lid) : 0;
+          list.appendChild(h('div', { class: 'row between', style: { margin: '3px 0', gap: '4px', flexWrap: 'wrap' } }, label,
+            h('div', { class: 'row', style: { gap: '4px' } },
+              CM.Fleet && CM.Fleet.subsidizePrivateFleet ? h('button', { class: 'btn xs ghost', title: '由政府出资为该私铁线路增配 1 列推荐编组列车以缓解拥挤', onclick: function () {
+                const r = CM.Fleet.subsidizePrivateFleet(g, lid);
+                if (!r.ok) return self.toast(r.why, 'bad');
+                changed('已补贴 ' + U.fmtMoney(r.cost) + ' 为「' + line.name + '」增配 1 列车');
+              } }, '补贴增车') : null,
+              CM.Private.buyoutLine ? h('button', { class: 'btn xs', title: '买断线路产权与配属车辆并转归公营，立即解锁自由编辑', onclick: function () {
+                const r = CM.Private.buyoutLine(g, lid);
+                if (!r.ok) return self.toast(r.why, 'bad');
+                changed('已出资 ' + U.fmtMoney(r.price) + ' 收购「' + line.name + '」归入公营');
+              } }, '收购 · ' + U.fmtMoney(bVal)) : h('span', { class: 'tiny', style: { color: '#854f0b' } }, '私营资产'))));
           continue;
         }
         const sel = h('select', { 'aria-label': '线路归属', onchange: function () {

@@ -2899,9 +2899,14 @@
   // ---------------- 汇总指标 ----------------
   Model.prototype.aggregate = function (perList, net) {
     // carKm：车厢公里；carKmW：按车型运营成本系数加权的车厢公里（v2.5 车队：编组取投入的列车，老旧车型更费钱）
-    const D = { trips: 0, metro: 0, car: 0, timeSum: 0, commTrips: 0, commTime: 0, fare: 0, metroPkm: 0, vkt: 0, carPkm: 0, congNum: 0, congDen: 0, crowdPkm: 0, carKm: 0, carKmW: 0, metroTime: 0, carTime: 0 };
+    const D = { trips: 0, metro: 0, car: 0, timeSum: 0, commTrips: 0, commTime: 0, fare: 0, metroPkm: 0, vkt: 0, carPkm: 0, congNum: 0, congDen: 0, crowdPkm: 0, carKm: 0, carKmW: 0, privCarKm: 0, privCarKmW: 0, metroTime: 0, carTime: 0 };
     let ok = true;
     const plan = net && net.R ? this.fleetOf(net) : null;
+    const cos = net && net.C && net.C.net && net.C.net.companies;
+    let privSet = null;
+    if (Array.isArray(cos)) {
+      for (const c of cos) if (c && c.kind === 'private') (privSet || (privSet = new Set())).add(c.id);
+    }
     for (let p = 0; p < NP; p++) {
       const P = perList[p];
       if (!P || !P.stats) { ok = false; continue; }
@@ -2915,7 +2920,11 @@
           if (rt.line.rail && !rt.line.railOwned) continue;   // 国铁未接管：列车不由玩家承担，不计车厢公里成本
           const svcH = p === 3 ? 5 : h, fd = P.freqDir && P.freqDir.length === 2 * net.R ? P.freqDir[2 * r] + P.freqDir[2 * r + 1] : 2 * P.freq[r];
           const ck = fd * (rt.lenM / 1000) * (fp ? fp.cars : rt.cars) * svcH;
-          D.carKm += ck; D.carKmW += ck * (fp ? fp.opsF : 1);
+          const ckw = ck * (fp ? fp.opsF : 1);
+          D.carKm += ck; D.carKmW += ckw;
+          if (privSet && rt.line && privSet.has(rt.line.coId != null ? rt.line.coId : 0)) {
+            D.privCarKm += ck; D.privCarKmW += ckw;
+          }
         }
       }
     }

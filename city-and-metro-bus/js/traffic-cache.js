@@ -2,7 +2,7 @@
 // Optional, bounded browser cache. Game saves remain complete and independent.
 (function(CM){
   const compact=(navigator.deviceMemory&&navigator.deviceMemory<=4)||matchMedia('(pointer:coarse)').matches;
-  const MAX_ENTRY=(compact?24:64)*1024*1024,MAX_TOTAL=(compact?48:128)*1024*1024,MAX_COUNT=2;
+  const MAX_ENTRY=(compact?24:64)*1024*1024,MAX_TOTAL=(compact?48:256)*1024*1024,MAX_COUNT=compact?2:6;
   const scalars=['dt','stats','iters','solveSteps','quiet','stable','demandTotal','error','facKey','reviewLimit'];
   let dbPromise,currentDb,chain=Promise.resolve(),leasedBytes=0;const pending=new Map(),verified=new WeakSet(),leases=new WeakMap();
   const clone=x=>JSON.parse(JSON.stringify(x));

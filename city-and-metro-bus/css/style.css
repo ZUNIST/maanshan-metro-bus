@@ -2485,6 +2485,7 @@ html.vt-theme *, html.vt-theme *::before, html.vt-theme *::after { transition: n
   #hudTop .citybar { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: auto auto; gap: 4px; }
   #hudTop .citybar .daypill { grid-column: 1; grid-row: 1; }
   #hudTop .citybar .erachip { grid-column: 2; grid-row: 1; justify-self: end; }
+  #hudTop .citybar .citychip { grid-column: 1 / -1; grid-row: 3; justify-self: start; height: 36px; }
   #hudTop .citybar .speed { grid-column: 1; grid-row: 2; justify-self: start; margin-left: 0; }
   #hudTop .citybar .jumps { grid-column: 2; grid-row: 2; justify-self: end; }
 }
@@ -2587,6 +2588,7 @@ html.vt-theme *, html.vt-theme *::before, html.vt-theme *::after { transition: n
 .ms2-acth b { font-size: 14px; }
 .ms2-acth .tiny { display: inline-flex; align-items: center; gap: 4px; }
 .ms2-acts { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr); gap: 8px; }
+.ms2-acts .map-scenarios { grid-column: 1 / -1; flex-wrap: wrap; gap: 6px; padding-bottom: 2px; }
 .ms2-acts .map-mode { min-width: 0; padding: 10px 12px; gap: 10px; }
 .ms2-acts .map-mode .grow { min-width: 0; }
 .ms2-acts .map-mode b, .ms2-acts .map-mode small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -3838,6 +3840,12 @@ body.ops-open #feed > :not(#toasts) { display: none; }
 #hudTop .daypill .tx { min-width: 128px; }
 #hudTop .pill .v { min-width: 58px; }
 #hudTop .erachip .v { min-width: 0; }
+.pill.citychip { padding: 4px 10px 4px 5px; gap: 7px; background: color-mix(in srgb, var(--accent) 9%, transparent); border: 1px solid color-mix(in srgb, var(--accent) 22%, transparent); }
+.pill.citychip:hover { background: color-mix(in srgb, var(--accent) 16%, transparent); }
+#hudTop .pill.citychip .tx { min-width: 0; }
+#hudTop .pill.citychip .k { font-size: 10.5px; line-height: 1.15; }
+#hudTop .pill.citychip .v { min-width: 0; font-size: 13.5px; color: var(--accent); line-height: 1.2; }
+#hudTop.lt960 .pill.citychip .k { display: none; }
 #draftbar .cost { min-width: 112px; justify-content: flex-end; }
 #feed { transition: top .28s var(--ease), opacity .2s; }
 

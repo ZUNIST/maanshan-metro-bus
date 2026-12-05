@@ -126,7 +126,7 @@
           const g = self.g();
           if (CM.Twin && CM.Twin.on(g)) { CM.Twin.switchTo(self); return; }
           if (CM.Guangfo && CM.Guangfo.on()) { const nx = CM.Guangfo.next(g); if (nx) CM.Guangfo.switchTo(g, self, nx); }
-        } }, ic('network'), h('span', null, '')),
+        } }, h('span', { class: 'badge b-blue' }, ic('network')), h('span', { class: 'tx' }, h('span', { class: 'k' }, '双城'), h('span', { class: 'v' }, ''))),
         h('div', { class: 'speed' }, spd('pause', '', 0, '暂停 / 继续', 'pause'), spd('s1', '1×', 1, '正常速度', 'speed1'), spd('s2', '3×', 2, '3 倍速', 'speed2'), timeFold('speed', '更多倍速与高峰慢放')),
         h('div', { class: 'jumps' }, jmp('month', '+1月', 1, '推进 1 个月', 'jumpMonth'), timeFold('jump', '更多时间推进选项'))),
       h('div', { class: 'spacer' }),
@@ -195,7 +195,6 @@
       tb('select', 'cursor', '选择', 'tool.select', function () { self.tools.setTool('select'); }),
       tb('station', 'station', '建站', 'tool.station', function () { self.tools.setTool('station'); }),
       tb('line', 'route', '绘线', 'tool.line', function () { self.tools.setTool('line'); }),
-      tb('xfer', 'merge', '换乘通道', 'tool.xfer', function () { self.tools.setTool('xfer'); }),
       tb('edit', 'pencil', '修改', 'tool.edit', function () { self.tools.setTool('edit'); }),
       tb('demolish', 'bulldozer', '拆除', 'tool.demolish', function () { self.tools.setTool('demolish'); }, 'danger'));
     // 工具条上方：建设草案栏 + 当前工具的选项条（线路、建设方式、车站规模）
@@ -1146,8 +1145,9 @@
     this.tbtns.peak.setAttribute('data-tip', '高峰慢放：' + (pk ? '已开启' : '已关闭') + ' · 开启后工作日早高峰（7–9 时）与晚高峰（17–19 时）自动按 1× 运行，高峰结束后恢复所选速度');
     const iso = this.R.cam.view === 1, vb = this.tbtns.view;
     if (vb._iso !== iso) {
-      vb._iso = iso; vb.replaceChildren(ic(iso ? 'view2d' : 'view3d'), h('span', { class: 'lb' }, iso ? '2D' : '2.5D'));
-      vb.setAttribute('data-tip', iso ? '切换到 2D 地图' : '切换到 2.5D 城市');
+      vb._iso = iso; vb.replaceChildren(ic(iso ? 'view3d' : 'view2d'), h('span', { class: 'lb' }, iso ? '2.5D' : '2D'));
+      vb.classList.toggle('on', iso);
+      vb.setAttribute('data-tip', iso ? '当前 2.5D 城市视图 · 点击切换到 2D 平面地图' : '当前 2D 平面地图 · 点击切换到 2.5D 城市视图');
     }
     fold.button.classList.toggle('peak', pk);
     if (this.layerPanelOpen()) this.renderLayerPanel();
@@ -1253,7 +1253,7 @@
     const colorLine = T.chain && net.lines[T.lineChoice];
     const lineColor = colorLine ? colorLine.color : T.nextLineColor(true);
     const nMulti = this.multi ? this.multi.stations.size + this.multi.segs.size : 0;
-    const key = [T.tool, T.chain, T.lineChoice, T.buildType, T.stationSize, T.curveMode, T.pointMode, T.bends.length, T.newLineSpeed, T.newLineSys, T.newLineGrade, T.stationSys, g.draft ? g.draft.ver : 0, g.clock.y, gridOn, snapOn, lineColor, nMulti, T.meas.pts.length, T.xlink ? T.xlink.a : '', T.xlink ? T.xlink.width : ''].join('|');
+    const key = [T.tool, T.stationMode || 'station', T.chain, T.lineChoice, T.buildType, T.stationSize, T.curveMode, T.pointMode, T.bends.length, T.newLineSpeed, T.newLineSys, T.newLineGrade, T.stationSys, g.draft ? g.draft.ver : 0, g.clock.y, gridOn, snapOn, lineColor, nMulti, T.meas.pts.length, T.xlink ? T.xlink.a : '', T.xlink ? T.xlink.width : ''].join('|');
     if (key === this._toKey && !el.classList.contains('hidden')) return;
     const scrollTop = el.dataset.tool === T.tool && !el.classList.contains('hidden') ? el.scrollTop : 0;
     el.dataset.tool = T.tool;
@@ -1419,29 +1419,38 @@
       el.append.apply(el, parts);
       el.append.apply(el, snapCtl());
     } else if (T.tool === 'station') {
-      // 建站也选制式：轻轨类车站只能小型/中型，造价按该制式打折，先在这里把口径定下来
-      const stOpts = SYS_OPTS.filter(function (o) { return M.systemOpen(o[0], g.clock.y); });
-      const stSys = grp('制式', segc(T.stationSys || 'metro', stOpts, function (v) {
-        T.stationSys = v === 'metro' ? null : v;
-        const cfg = v === 'metro' ? null : CFG[v];
-        if (cfg && (cfg.stationSizes || []).indexOf(T.stationSize) < 0) T.stationSize = 'M';
-        const types = M.systemTypes({ sys: v });
-        if (types.length === 1) T.buildType = types[0];   // 公交只有地面站
+      const modeNow = T.stationMode === 'xfer' ? 'xfer' : 'station';
+      const modeCtl = grp('模式', segc(modeNow, [
+        ['station', '建站', '点击空地新建车站，或点击既有轨道插入车站'],
+        ['xfer', '换乘通道', '在同公司两座不同线路车站间修建站内换乘通道（800 m 内、不跨江）'],
+      ], function (v) {
+        T.stationMode = v;
+        if (T.xlink) T.xlink.a = null;
         self.renderToolOpts();
       }));
-      el.append(hint('station', '点击空地建站 · 点击轨道插入车站'), stSys, typeCtl, sizeCtl('规模'));
-      el.append.apply(el, snapCtl());
+      if (modeNow === 'xfer') {
+        const x = T.xlink || (T.xlink = { a: null, width: 'standard' });
+        const first = x.a && net.stations[x.a] ? net.stations[x.a].name : null;
+        const wCtl = grp('档位', segc(x.width, [['standard', '标准', '宽 6 m 级通道，适合一般换乘站'], ['wide', '加宽', '宽 10 m 级以上，造价与运营费 ×1.4，通行能力翻倍']], function (v) { T.xlink.width = v; self.renderToolOpts(); }));
+        el.append(modeCtl, hint('merge', first ? ('已选「' + first + '」 · 再点另一座车站') : '点两座车站建站内换乘通道 · 同公司、不同线路、800 m 内'), wCtl);
+        if (first) el.appendChild(h('button', { class: 'btn sm ghost', onclick: function () { T.xlink.a = null; self.renderToolOpts(); } }, '重选起点'));
+      } else {
+        // 建站也选制式：轻轨类车站只能小型/中型，造价按该制式打折，先在这里把口径定下来
+        const stOpts = SYS_OPTS.filter(function (o) { return M.systemOpen(o[0], g.clock.y); });
+        const stSys = grp('制式', segc(T.stationSys || 'metro', stOpts, function (v) {
+          T.stationSys = v === 'metro' ? null : v;
+          const cfg = v === 'metro' ? null : CFG[v];
+          if (cfg && (cfg.stationSizes || []).indexOf(T.stationSize) < 0) T.stationSize = 'M';
+          const types = M.systemTypes({ sys: v });
+          if (types.length === 1) T.buildType = types[0];   // 公交只有地面站
+          self.renderToolOpts();
+        }));
+        el.append(modeCtl, hint('station', '点击空地建站 · 点击轨道插入车站'), stSys, typeCtl, sizeCtl('规模'));
+        el.append.apply(el, snapCtl());
+      }
     } else if (T.tool === 'edit') {
       el.appendChild(hint('pencil', '拖动车站或圆点调整线形 · 拖动菱形增加转弯点 · 双击删除转弯点 · 选中车站后拖动旋转手柄调整站台方向 · Ctrl+点击多选'));
       el.append.apply(el, snapCtl());
-    } else if (T.tool === 'xfer') {
-      const x = T.xlink || { a: null, width: 'standard' };
-      const net = g.draft ? g.draft.net : g.net;
-      const first = x.a && net.stations[x.a] ? net.stations[x.a].name : null;
-      const wCtl = grp('档位', segc(x.width, [['standard', '标准', '宽 6 m 级通道，适合一般换乘站'], ['wide', '加宽', '宽 10 m 级以上，造价与运营费 ×1.4，通行能力翻倍']], function (v) { T.xlink.width = v; self.renderToolOpts(); }));
-      el.append(hint('merge', first ? ('已选「' + first + '」 · 再点另一座车站') : '点两座车站建站内换乘通道 · 同一家公司、不同线路、800 m 内 · 不跨江'), wCtl);
-      if (first) el.appendChild(h('button', { class: 'btn sm ghost', onclick: function () { T.xlink.a = null; self.renderToolOpts(); } }, '重选起点'));
-      el.appendChild(h('button', { class: 'btn sm ghost', 'data-key': 'Esc', onclick: function () { T.setTool('select'); } }, ic('close'), '退出'));
     } else if (T.tool === 'measure') {
       el.append(hint('ruler', '依次点击量距离 · 靠近车站时吸附 · 右键结束'), typeCtl);
       if (T.meas.pts.length) el.appendChild(h('button', { class: 'btn sm ghost', onclick: function () { T.clearMeasure(); } }, '清除'));
@@ -1786,15 +1795,18 @@
     rows.forEach(function (row, i) { if (i) p.appendChild(h('i', { class: 'lp-sep' })); p.appendChild(row); });
     this.placeLayerPanel();
   };
-  // 双城切换按钮（v4.0）：顶栏显示「当前城 ⇄ 对方城」，点一下就把镜头与融资账户切过去
+  // 双城切换按钮（v4.04）：顶栏使用与其它指标一致的 badge + 双行文字排版
   UI.prototype.refreshCityChip = function (g) {
     const chip = this.cityChip; if (!chip) return;
-    // 双城（两张地图）：显示「⇄ 佛山」
+    const kEl = chip.querySelector('.k'), vEl = chip.querySelector('.v') || chip.querySelector('span');
+    // 双城（两张地图）：显示「当前·广州 / ⇄ 佛山」
     if (g && CM.Twin && CM.Twin.on(g)) {
       chip.classList.remove('hidden');
-      const nm = CM.Twin.partnerName(g), sp0 = chip.querySelector('span');
-      if (sp0) sp0.textContent = '⇄ ' + nm;
-      chip.setAttribute('data-tip', '双城：切换到「' + nm + '」（' + (CM.Keys.hint('city.switch') || 'Q') + '）');
+      const curNm = (CM.DATA && CM.DATA.city) || (CM.curMap && CM.curMap() && CM.curMap().name) || '本城';
+      const nm = CM.Twin.partnerName(g);
+      if (kEl) kEl.textContent = '当前 · ' + curNm;
+      if (vEl) vEl.textContent = '⇄ ' + nm;
+      chip.setAttribute('data-tip', '双城：当前在「' + curNm + '」，点击切换到「' + nm + '」（' + (CM.Keys.hint('city.switch') || 'Q') + '）');
       return;
     }
     const G = CM.Guangfo;
@@ -1803,8 +1815,8 @@
     if (!on) return;
     const cur = G.activeCity(g), nx = G.next(g);
     const nm = function (id) { return (G.names && G.names[id]) || id; };
-    const sp = chip.querySelector('span');
-    if (sp) sp.textContent = nm(cur) + ' ⇄ ' + nm(nx);
+    if (kEl) kEl.textContent = '当前 · ' + nm(cur);
+    if (vEl) vEl.textContent = '⇄ ' + nm(nx);
     chip.setAttribute('data-tip', '双城：当前在「' + nm(cur) + '」，点击切换到「' + nm(nx) + '」（' + (CM.Keys.hint('city.switch') || 'Q') + '）');
   };
   UI.prototype.placeLayerPanel = function () {
@@ -2721,6 +2733,17 @@
     const p = ways[0], m = (p.length / 4 | 0) * 2;
     this.R.setHighlight({ kind: 'road', ways: ways, lx: p[m], ly: p[m + 1], label: name });
     this.fitBox(x0, y0, x1, y1, 24);
+  };
+  UI.prototype.focusCorridor = function (route, label, color) {
+    if (!route || !route.pts || route.pts.length < 2) return;
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const p of route.pts) {
+      if (p[0] < x0) x0 = p[0]; if (p[0] > x1) x1 = p[0];
+      if (p[1] < y0) y0 = p[1]; if (p[1] > y1) y1 = p[1];
+    }
+    const mid = route.pts[Math.floor(route.pts.length / 2)];
+    this.R.setHighlight({ kind: 'corridor', pts: route.pts, stations: route.stations || [], color: color || '#d4537e', lx: mid[0], ly: mid[1], label: label, dur: 15 });
+    this.fitBox(x0 - 2, y0 - 2, x1 + 2, y1 + 2, 24);
   };
   UI.prototype.openSearch = function () {
     this.toggleLayerPanel(false); this.closeTimeOptions(); this.toggleMetricsMore(false);

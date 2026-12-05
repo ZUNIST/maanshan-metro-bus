@@ -459,7 +459,7 @@
     }
     const adds = []; let total = 0;
     C.routes.forEach(function (rt, r) {
-      if (rt.line.rail || rt.svc || onSvc.has(rt.lineId)) return;   // 国铁交路不由玩家配车；随线配车只补全程交路
+      if (rt.line.rail || rt.svc || onSvc.has(rt.lineId) || F.isPrivateLine(g, rt.lineId)) return;   // 国铁与私铁交路不由玩家随线配车；随线配车只补全程交路
       const old = before.get(rt.lineId + ':' + F.svcId(rt, 0));
       const floor = F.floorNeed(rt);
       if (old && rt.cars === old.cars && rt.kmh === old.kmh && floor === F.floorNeed(old) && rt.loop === old.loop
@@ -525,9 +525,9 @@
   // 车辆段智能分配（v2.6.1 玩家反馈）：闲置列车一列一列分给高峰缺口比例最大的交路，只分站台放得下、速度够的车，优先运力大的车；
   // 手动调度的线路由玩家自己安排，不参与。只返回方案，不改动车队
   F.allocPlan = function (g) {
-    const needs = [], idle = g.fleet.trains.filter(function (t) { return !t.line; }).sort(function (a, b) { return F.capOf(b) - F.capOf(a); }), total = idle.length;
+    const needs = [], idle = g.fleet.trains.filter(function (t) { return !t.line && !t.privOwner; }).sort(function (a, b) { return F.capOf(b) - F.capOf(a); }), total = idle.length;
     for (const lid of CM.Metro.sortIds(Object.keys(g.net.lines))) {
-      const o = g.fleet.ops[lid]; if (o && o.mode === 'manual') continue;
+      const o = g.fleet.ops[lid]; if ((o && o.mode === 'manual') || isPrivateLine(g, lid)) continue;
       for (const s of F.lineInfo(g, lid) || []) if (s.short > 0) needs.push({ lid: lid, svc: s.id, name: s.name, rt: s.rt, avail: s.avail, need: s.peakNeed, short: s.short, maxCars: s.maxCars, ids: [], stuck: false, sys: CM.Metro.sysOf(g.net.lines[lid]) });
     }
     const fit = function (t, x) {
@@ -606,14 +606,113 @@
     return { n: n, cost: cost, limited: limited };
   };
   F.oldIds = function (g) {
-    return g.fleet ? g.fleet.trains.filter(function (t) { return ageY(g, t) > F.model(t.model).life; }).map(function (t) { return t.id; }) : [];
+    return g.fleet ? g.fleet.trains.filter(function (t) { return ageY(g, t) > F.model(t.model).life && !t.privOwner && !isPrivateLine(g, t.line); }).map(function (t) { return t.id; }) : [];
   };
   F.overAge = function (g, t) { return ageY(g, t) > F.model(t.model).life; };
-  const isPrivateLine = function (g, lid) {
+  const isPrivateLine = F.isPrivateLine = function (g, lid) {
     const L = lid && g && g.net && g.net.lines && g.net.lines[lid];
-    if (!L || !CM.Companies || !CM.Companies.byId) return false;
-    const co = CM.Companies.byId(g, CM.Companies.lineCo(L));
+    if (!L) return false;
+    if (L.owner != null && CM.Private && CM.Private.isPrivate && CM.Private.isPrivate(g, L.owner)) return true;
+    if (!CM.Companies || !CM.Companies.get) return false;
+    const co = CM.Companies.get(g, CM.Companies.lineCo(L));
     return !!(co && co.kind === 'private');
+  };
+  // 私铁线路初配车辆：新线通车时由私铁自购初始编组，不花玩家建设费
+  F.provisionPrivate = function (g, lid, org, opt) {
+    if (!g || !lid || !g.net || !g.net.lines[lid]) return { ok: false, n: 0, cost: 0 };
+    if (!g.fleet && F.ensure) F.ensure(g, false);
+    if (!g.fleet) return { ok: false, n: 0, cost: 0 };
+    const L = g.net.lines[lid], o = opt || {}, y = g.clock.y;
+    const sys = CM.Metro && CM.Metro.sysOf ? CM.Metro.sysOf(L) : 'metro';
+    const kmh = L.kmh || 80;
+    const compiled = CM.Metro && CM.Metro.compile ? CM.Metro.compile(g.net, g.city) : g.compiled;
+    const routes = compiled && compiled.routes ? compiled.routes.filter(function (rt) { return rt.lineId === lid && !rt.svc; }) : [];
+    const rt = routes[0];
+    const maxCars = rt ? rt.cars : (L.size === 'S' ? 4 : (L.size === 'L' ? 8 : 6));
+    const need = rt ? Math.max(2, F.floorNeed(rt)) : Math.max(2, Math.round(((o.km || 6) / 3) + 1));
+    const mdl = F.recommend(g.mapId, y, kmh, sys);
+    if (!mdl) return { ok: false, n: 0, cost: 0 };
+    const cars = Math.min(maxCars, mdl.max);
+    const unit = F.price(g, mdl, cars, y);
+    const total = unit * need;
+    const svc = rt ? F.svcId(rt, 0) : '0';
+    for (let i = 0; i < need; i++) {
+      const tr = newTrain(g, mdl, cars, unit, lid, svc);
+      if (tr && org) tr.privOwner = org.id;
+    }
+    if (o.charge && org && org.fin) org.fin.cash = (org.fin.cash || 0) - total;
+    changed(g);
+    return { ok: true, n: need, cars: cars, model: mdl.id, cost: total };
+  };
+  // 私铁月度自主车队维护：缺车补底线，高满载且自有资金充裕时自主增购或更换老旧车
+  F.maintainPrivate = function (g, org) {
+    if (!g || !g.fleet || !org || !org.fin) return { bought: 0, cost: 0 };
+    const y = g.clock.y;
+    let bought = 0, cost = 0;
+    for (const lid of Object.keys(g.net.lines)) {
+      const L = g.net.lines[lid];
+      if (!L || L.rail) continue;
+      if ((L.owner || 0) !== org.id && (CM.Companies ? CM.Companies.lineCo(L) : 0) !== org.id) continue;
+      const infos = F.lineInfo(g, lid) || [];
+      const sys = CM.Metro && CM.Metro.sysOf ? CM.Metro.sysOf(L) : 'metro';
+      for (const s of infos) {
+        let maxLf = 0;
+        for (const p of s.per) if (p && p.lf > maxLf) maxLf = p.lf;
+        const belowFloor = s.avail < s.floor;
+        const crowded = (s.short > 0 || maxLf >= 1.05) && !org.fin.distress;
+        if (!belowFloor && !crowded) continue;
+        const mdl = F.recommend(g.mapId, y, (s.rt && s.rt.kmh) || L.kmh || 80, sys);
+        if (!mdl) continue;
+        const cars = Math.min(s.maxCars || 6, mdl.max);
+        const unit = F.price(g, mdl, cars, y);
+        const want = belowFloor ? Math.max(1, s.floor - s.avail) : Math.min(2, Math.max(1, s.short || 1));
+        const budget = belowFloor ? Math.max(unit, (org.fin.cash || 0)) : Math.max(0, (org.fin.cash || 0) - unit * 0.5);
+        const can = unit > 0 ? Math.min(want, Math.floor(budget / unit)) : want;
+        if (can < 1) continue;
+        for (let i = 0; i < can; i++) {
+          const tr = newTrain(g, mdl, cars, unit, lid, s.id);
+          if (tr) tr.privOwner = org.id;
+        }
+        org.fin.cash = (org.fin.cash || 0) - unit * can;
+        bought += can; cost += unit * can;
+      }
+    }
+    if (bought) changed(g);
+    return { bought: bought, cost: cost };
+  };
+  // 玩家定向补贴私铁提频：政府出资为某条拥挤的私铁线路增配 1 列推荐列车（缓解客流爆满）
+  F.subsidizePrivateFleet = function (g, lid) {
+    const L = lid && g && g.net && g.net.lines && g.net.lines[lid];
+    if (!L || !isPrivateLine(g, lid)) return { ok: false, why: '不是私营线路' };
+    const infos = F.lineInfo(g, lid) || [];
+    const s = infos[0];
+    const sys = CM.Metro && CM.Metro.sysOf ? CM.Metro.sysOf(L) : 'metro';
+    const y = g.clock.y;
+    const mdl = F.recommend(g.mapId, y, (s && s.rt && s.rt.kmh) || L.kmh || 80, sys);
+    if (!mdl) return { ok: false, why: '当前年代没有可用车型' };
+    const cars = Math.min((s && s.maxCars) || 6, mdl.max);
+    const cost = F.price(g, mdl, cars, y);
+    if (!g.econ.isFree() && !g.econ.canAffordBuild(cost)) return { ok: false, why: '资金不足：需要 ' + U.fmtMoney(cost) };
+    const svc = s ? s.id : '0';
+    if (!g.econ.isFree()) {
+      g.econ.spend('pppOut', cost);
+      g.econ.log('pppOut', -cost, 'ppp', '私铁提频购车补贴：' + L.name, { y: y, m: g.clock.m, d: g.clock.d });
+    }
+    const tr = newTrain(g, mdl, cars, cost, lid, svc);
+    if (tr) tr.privOwner = L.owner || (CM.Companies ? CM.Companies.lineCo(L) : 0);
+    changed(g);
+    if (g.logEvent) g.logEvent({ tag: '运营', title: '补贴私铁增车：' + L.name, desc: '政府定向补贴 ' + U.fmtMoney(cost) + '，为 ' + L.name + ' 增配 1 列 ' + mdl.short + '（' + cars + ' 节编组）以缓解拥挤。' });
+    return { ok: true, cost: cost, model: mdl.short, cars: cars };
+  };
+  // 线路归公时移交该线名下的私铁列车产权
+  F.transferLineTrainsToPublic = function (g, lid) {
+    if (!g || !g.fleet || !lid) return 0;
+    let n = 0;
+    for (const t of g.fleet.trains) {
+      if (t.line === lid && t.privOwner != null) { delete t.privOwner; n++; }
+    }
+    if (n) changed(g);
+    return n;
   };
   const autoBudget = function (g) {
     if (!g || !g.econ) return 0;

@@ -1,3 +1,3 @@
 'use strict';
 // Generated from this web edition's simulation inputs.
-window.CM.SIM_STAMP = '8d96e15961409d8209ad41bef08b80b62473e25cff6f1ef45ccaba326e7db20d';
+window.CM.SIM_STAMP = 'd66ce69cfca2e7bafdf9829e7f7db6b21520afeebea02c8e2647fee72519d828';

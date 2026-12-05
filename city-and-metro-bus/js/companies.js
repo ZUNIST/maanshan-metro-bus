@@ -53,6 +53,8 @@
     if (g.coRule.boardWeight == null) g.coRule.boardWeight = 0.3;
     // 运营补贴力度（补缺口的几成）。null = 用本城配置；玩家可在多公司面板里改
     if (g.coRule.subRate === undefined) g.coRule.subRate = null;
+    if (g.coRule.privSubRate === undefined) g.coRule.privSubRate = null;
+    if (g.coRule.selfApproval === undefined) g.coRule.selfApproval = true;
     if (g.net && g.net.lines) for (const id in g.net.lines) {
       const L = g.net.lines[id]; if (!L) continue;
       if (L.coId == null) L.coId = 0;

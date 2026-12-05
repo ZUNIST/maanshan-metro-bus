@@ -77,8 +77,16 @@
       g.model.fareBus = g.econ.fareBus;
       g.tasks = new CM.Tasks();
       const solveRounds = opts.twinPartner ? 1 : 4;
-      g.model.onSolveProgress = function (f) { lp(0.3 + (pre ? 0.08 : 0.62) * f, '计算居民出行'); };
-      try { if (sync) g.model.solveNow(solveRounds); else yield* g.model.solveGen(solveRounds); } finally { g.model.onSolveProgress = null; }
+      const cacheHit = !sync && !pre && !opts.twinPartner && opts.__trafficState && CM.TrafficCache && CM.TrafficCache.restore(g, opts.__trafficState);
+      if (!cacheHit) {
+        g.model.onSolveProgress = function (f) { lp(0.3 + (pre ? 0.08 : 0.62) * f, '计算居民出行'); };
+        try {
+          if (sync) g.model.solveNow(solveRounds);
+          else if (!pre && !opts.twinPartner) { yield* g.model.solveGen(2); g.model.wake(4); }
+          else yield* g.model.solveGen(solveRounds);
+        } finally { g.model.onSolveProgress = null; }
+      }
+      if (!sync && !pre && !cacheHit && opts.__trafficKey && CM.TrafficCache) CM.TrafficCache.track(g, opts.__trafficKey);
       g.econ.startMonth(g.clock.y, g.clock.m);
       const e0 = D.events && D.events[0];
       if (e0) g.logEvent({ tag: e0.tag || '史实', title: e0.title, desc: e0.desc });
@@ -488,7 +496,7 @@
   Game.prototype.dayType = function () { return CM.Model.dayType(this.clock.y, this.clock.m, this.clock.d); };
   Game.prototype.endDay = function () {
     const dt = this.dayType();
-    this.econ.day(this.model.dailyFor(dt), this.compiled, this.clock.y, dt, CM.CityLink.dayIncome(this, dt), this.econ.cityAccounts && CM.Guangfo ? CM.Guangfo.trafficWeights(this, dt) : null);
+    this.econ.day(this.model.dailyFor(dt), this.compiled, this.clock.y, dt, CM.CityLink.dayIncome(this, dt), this.econ.cityAccounts && CM.Guangfo ? CM.Guangfo.trafficWeights(this, dt) : null, this);
     // 车站商业开发（TOD，v2.3）：广告与商铺租金，按当天客流逐日计入非票务收入；v2.5 起逐日扣除开发后的运营与维护成本
     if (CM.TOD) { const v = CM.TOD.daily(this, dt); if (v.rev > 0) this.econ.income('commerce', v.rev, v.revBy); if (v.cost > 0) this.econ.spend('todCost', v.cost, v.costBy); }
     this.clock.d++;
@@ -1425,9 +1433,9 @@
       g.congRef = Game.unpackCong(s.congRef);
       g.clock = Object.assign({}, s.clock);
       if (CM.applyMoneyEra) CM.applyMoneyEra(g.clock.y, g.clock.m);
-      const previousCity = g.twinArrive && g.twinArrive.city, targetClock = g.twinArrive && g.twinArrive.clock;
-      const sameDay = !targetClock || (targetClock.y === g.clock.y && targetClock.m === g.clock.m && (targetClock.d || 1) === (g.clock.d || 1));
-      if (sameDay && !(s.twinDemolish && s.twinDemolish.length) && previousCity instanceof CM.City && previousCity.W === CFG.W && previousCity.H === CFG.H) {
+      const previousCity = g.twinArrive && g.twinArrive.city;
+      // 双城切换提速：nb.city 与 s.city 同源，即使期间跨日/跨月也直接复用它再由 catchUpGen 增量补算，无需推倒重建整城
+      if (previousCity instanceof CM.City && previousCity.W === CFG.W && previousCity.H === CFG.H) {
         g.city = previousCity;
         if (!g.city.car || !g.city.walk) { g.city.updateStreets(); yield* g.city.buildGraphsGen(); }
       } else {

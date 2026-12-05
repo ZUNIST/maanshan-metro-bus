@@ -195,7 +195,7 @@
     if (!Twin.at(g, x, y)) { watch.t = 0; return; }
     let k = 0; for (let i = -2; i <= 2; i++) for (let j = -2; j <= 2; j++) if (Twin.at(g, x + i * m / 2, y + j * m / 2)) k++;
     if (k < 20) { watch.t = 0; return; }
-    watch.t += dt; if (watch.t < 0.6) return;
+    watch.t += dt; if (watch.t < 0.85) return;
     watch.t = 0;
     Twin.switchTo(ui, x, y, { tool: tl ? tl.tool : null });
   };
@@ -236,7 +236,8 @@
           clearTimeout(wd);
           P.meta = Object.assign({}, P.meta, { map: to, gameId: g.id, name: g.name, mode: g.mode, createdAt: g.createdAt, mapVersion: mp.mapVersion || 1, scenario: mp.scenario || '', mapFp: mp.fp || '' });
           P.twin = { map: from, state: cur0 };
-          P.__twinArrive = { from: from, clock: clock, backupFailed: g.backupFailed, finance: P.twinFinance, at: null, cam: null, tool: opt && opt.tool || null, speed: g.speed, nbCity: g.city };
+          const curCam = ui.R ? { view: ui.R.cam.view, under: ui.R.cam.under } : null;
+          P.__twinArrive = { from: from, clock: clock, backupFailed: g.backupFailed, finance: P.twinFinance, at: null, cam: curCam, tool: opt && opt.tool || null, speed: g.speed, nbCity: g.city };
           CM.loadGame(P, { quiet: '正在载入' + (mp.name || to) });
         } catch (e) {
           try { CM.useMap(from); } catch (e2) { /* ignore */ }
@@ -275,7 +276,7 @@
     P.__twinArrive = {
       from: g.mapId, clock: Object.assign({}, g.clock), backupFailed: g.backupFailed, finance: P.twinFinance,
       at: at,
-      cam: preserveCam && ui.R ? { zoom: ui.R.cam.zoom, view: ui.R.cam.view, under: ui.R.cam.under } : null,
+      cam: ui.R ? { zoom: preserveCam ? ui.R.cam.zoom : null, view: ui.R.cam.view, under: ui.R.cam.under } : null,
       tool: opt && opt.tool || null, speed: g.speed, chain: chain,
     };
     const nb = g.twin.nb;

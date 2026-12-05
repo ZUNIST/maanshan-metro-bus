@@ -92,21 +92,44 @@
     stationDaily: function (level, flow, hub, y, g) { return flow / (1 + flow / 120000) * CFG.fareDefault.flat * TOD.LEVELS[level].k * (CFG.economy.todK || 1) * (hub ? TOD.HUB : 1) * TOD.pi(y) / 10000 * (g ? TOD.cycle(g, level) : 1); },
     // 单站日成本（万元）：累计投入（到该等级为止）× 年成本率 ÷ 365
     stationCost: function (level, y, size, hub) { return level ? TOD.cost(level, y, size, hub) * TOD.LEVELS[level].upkeep / 365 : 0; },
-    // 全网当天的商业收入与成本（万元）
+    // 全网当天的商业收入与成本（万元，仅含公营份额：私营线路独享站点不重复计入政府主账）
     daily: function (g, dt) {
       const m = g.model, C = m.net ? m.net.C : null, sd = dt === 'we' ? m.stDailyWe : m.stDailyWk, out = { rev: 0, cost: 0 }; if (!C) return out;
       const y = g.clock.y, live = sd && !m.dailyStale;
+      const privSet = Economy._privSet(g);
       if (g.econ.cityAccounts && CM.Guangfo) { out.revBy = CM.Guangfo.pair(0, 0); out.costBy = CM.Guangfo.pair(0, 0); }
       for (let i = 0; i < C.stations.length; i++) {
         const s = g.net.stations[C.stations[i].id], lv = s && s.tod; if (!lv) continue;
+        const pubShare = privSet ? Economy._stationPubShare(g.net, C.stationLines[i], privSet) : 1;
+        if (!(pubShare > 0)) continue;
         const hub = C.stationLines[i].size >= 2;
-        const rev = live && i < sd.inn.length ? TOD.stationDaily(lv, sd.inn[i] + sd.out[i] + sd.xfer[i], hub, y, g) : 0;
-        const cost = TOD.stationCost(lv, y, s.size, hub);
+        const rev = (live && i < sd.inn.length ? TOD.stationDaily(lv, sd.inn[i] + sd.out[i] + sd.xfer[i], hub, y, g) : 0) * pubShare;
+        const cost = TOD.stationCost(lv, y, s.size, hub) * pubShare;
         out.rev += rev; out.cost += cost;
         if (out.revBy) { const id = CM.Guangfo.cityAt(g.city, s.x, s.y); out.revBy[id] += rev; out.costBy[id] += cost; }
       }
       return out;
     },
+  };
+  // 公私分账辅助：取私营公司 id 集合与车站公营份额（单公司或无私铁时恒返回 null / 1，保持零开销）
+  Economy._privSet = function (g, compiled) {
+    const cos = (g && g.companies) || (compiled && compiled.net && compiled.net.companies);
+    if (!Array.isArray(cos)) return null;
+    let set = null;
+    for (const c of cos) if (c && c.kind === 'private') (set || (set = new Set())).add(c.id);
+    return set;
+  };
+  Economy._stationPubShare = function (lnet, lineSet, privSet) {
+    if (!privSet || !lineSet || !lnet || !lnet.lines) return 1;
+    let pub = 0, tot = 0;
+    for (const lid of lineSet) {
+      const L = lnet.lines[lid];
+      if (!L || L.rail) continue;
+      tot++;
+      const co = L.coId != null ? L.coId : 0;
+      if (!privSet.has(co)) pub++;
+    }
+    return tot > 0 ? pub / tot : 1;
   };
   // 价格指数以本地图的价格基年（CFG.econBase）为 1，涨幅可分段
   Economy.prototype.costIndex = function (year) { return U.priceIndex(year, CFG.cost.inflation, CFG.econBase || 1990); };
@@ -114,11 +137,18 @@
 
   // 每日结算：票款与运营费用，按当天的日类型（工作日 / 周末）的模拟结果逐日累计（v1.9 起；之前按典型工作日）
   // cross：当天的跨境附加费（元，v2.7），计入票款，并单独记一笔供账目显示
-  Economy.prototype.day = function (daily, compiled, year, dt, cross, weights) {
+  // 公私分账：若存在私营公司线路，政府主账剔除私铁自收票款与私铁运营费用，只留政府与私铁间的真实财政往来（PPP/补贴/收购）
+  Economy.prototype.day = function (daily, compiled, year, dt, cross, weights, game) {
     const crossWan = daily && daily.ready && cross > 0 ? cross / 10000 : 0;
-    const fareWan = daily && daily.ready ? daily.fare / 10000 + crossWan : 0;
+    let fareWan = daily && daily.ready ? daily.fare / 10000 + crossWan : 0;
+    const privSet = Economy._privSet(game, compiled);
+    if (privSet && daily && daily.ready && daily.byCo) {
+      let privYuan = 0;
+      for (const pid of privSet) privYuan += daily.byCo[pid] || 0;
+      if (privYuan > 0) fareWan = Math.max(0, fareWan - privYuan / 10000);
+    }
     if (crossWan) this.cur.crossFee = (this.cur.crossFee || 0) + crossWan;
-    const ops = this.dailyOps(daily, compiled, year);
+    const ops = this.dailyOps(daily, compiled, year, game);
     this.income('fare', fareWan, weights?.fare);
     this.spend('ops', ops, weights?.ops);
     // 国铁运营权：接管的线路若有票款分成（railShare），按已归属玩家的国铁票款每日计提
@@ -129,10 +159,11 @@
     this.lastDay = { fare: fareWan, ops: ops, dt: dt || null };
   };
 
-  Economy.prototype.dailyOps = function (daily, compiled, year) {
+  Economy.prototype.dailyOps = function (daily, compiled, year, game) {
     if (!daily || !compiled) return 0;
-    // 车厢公里按车型运营成本系数加权，旧的统计结果回退到普通车厢公里。
-    const km = daily.carKmW ?? daily.carKm ?? 0;
+    const privSet = Economy._privSet(game, compiled);
+    // 车厢公里按车型运营成本系数加权，公私分账时扣除私营公司车厢公里
+    const km = Math.max(0, (daily.carKmW ?? daily.carKm ?? 0) - (privSet ? (daily.privCarKmW || 0) : 0));
     // 国铁车站：未接管时不计运营费（列车与车站由国铁承担），接管后才由玩家承担（社区版国铁运营权）
     const owned = function (st) {
       if (!st.rail) return true;
@@ -142,13 +173,19 @@
       return false;
     };
     const lnet = compiled.net;
-    const stationCost = compiled.stations.reduce(function (cost, station) {
-      if (CM.Metro && CM.Metro.stationOpsBase) return cost + CM.Metro.stationOpsBase(lnet, station);
-      return owned(station) ? cost + CFG.ops.stationDaily[station.size] : cost;
+    const stationCost = compiled.stations.reduce(function (cost, station, idx) {
+      const base = (CM.Metro && CM.Metro.stationOpsBase) ? CM.Metro.stationOpsBase(lnet, station) : (owned(station) ? CFG.ops.stationDaily[station.size] : 0);
+      if (!base) return cost;
+      const share = privSet && compiled.stationLines ? Economy._stationPubShare(lnet, compiled.stationLines[idx], privSet) : 1;
+      return cost + base * share;
     }, 0);
-    // 付费区换乘通道（v3.94）：通道本身的照明、通风、保洁按日计（万元/天），并入车站运营费
+    // 付费区换乘通道（v3.94）：通道本身的照明、通风、保洁按日计（万元/天），并入车站运营费（跳过私营专属通道）
     let linkCost = 0;
-    if (lnet && lnet.links && CM.Metro && CM.Metro.linkOps) for (const id in lnet.links) { const l = lnet.links[id]; if (l) linkCost += CM.Metro.linkOps(lnet, l); }
+    if (lnet && lnet.links && CM.Metro && CM.Metro.linkOps) for (const id in lnet.links) {
+      const l = lnet.links[id]; if (!l) continue;
+      if (privSet && CM.Metro.linkCo && privSet.has(CM.Metro.linkCo(lnet, l))) continue;
+      linkCost += CM.Metro.linkOps(lnet, l);
+    }
     return (km * CFG.ops.carKmCost + stationCost + linkCost) * this.opsIndex(year);
   };
 
@@ -230,6 +267,12 @@
     if (gg && gg.coRule && gg.coRule.subRate != null) return U.clamp(+gg.coRule.subRate || 0, 0, 1);
     const k = CFG.economy.opsSubsidy;
     return k != null ? U.clamp(+k || 0, 0, 1) : 0.5;
+  };
+  // 私营铁路运营补贴力度：独立于公营补贴，真实从政府账户（pppOut）向私铁划转
+  Economy.privSubRate = function (g) {
+    const gg = g || CM.game;
+    if (gg && gg.coRule && gg.coRule.privSubRate != null) return U.clamp(+gg.coRule.privSubRate || 0, 0, 1);
+    return 0.35;
   };
   Economy.prototype.opsSubsidy = function () {
     const k = Economy.opsSubRate(), L = this.ledger[this.ledger.length - 1];

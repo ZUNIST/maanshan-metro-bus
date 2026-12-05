@@ -201,7 +201,8 @@
     const fareM = F.day && F.day.fare ? F.day.fare / 10000 * 30.4 : 0;
     const oi = g.econ && g.econ.opsIndex ? g.econ.opsIndex(g.clock.y) : 1;
     const CFG = CM.CFG;
-    const rate = (CM.Economy && CM.Economy.opsSubRate) ? CM.Economy.opsSubRate() : 0.5;
+    const rate = (CM.Economy && CM.Economy.opsSubRate) ? CM.Economy.opsSubRate(g) : 0.5;
+    const privRate = (CM.Economy && CM.Economy.privSubRate) ? CM.Economy.privSubRate(g) : 0.35;
     const out = {};
     const at = function (co) {
       return out[co] || (out[co] = {
@@ -261,7 +262,9 @@
       t.cost = t.stationOps + t.linkOps + t.todCost + t.train;
       t.income = t.fare + t.commerce;
       t.gap = t.cost - t.income;
-      t.sub = t.gap > 0 ? t.gap * rate : 0;
+      const coObj = R && R.get ? R.get(g, +k) : null;
+      const subR = (coObj && coObj.kind === 'private') ? privRate : rate;
+      t.sub = t.gap > 0 ? t.gap * subR : 0;
       t.net = t.income + t.sub - t.cost;
       t.cover = t.cost > 0 ? t.income / t.cost : 0;
     }

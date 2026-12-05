@@ -156,12 +156,15 @@
     if (!briefNext) ui.closeScreen();
     const mp = CM.curMap(), cam = mp.cam || { cx: CFG.W / 2, cy: CFG.H / 2, zoom: 18 };
     R.cam.cx = cam.cx; R.cam.cy = cam.cy; R.cam.zoom = R.cam.tz = cam.zoom; R.cam.view = 1; R.cam.t = 1; R.cam.under = R.cam.tu = 0; R.cam.anchor = null; R.cam.fly = null;
+    if (arrive && arrive.cam) {
+      if (arrive.cam.view != null) { R.cam.view = R.cam.t = arrive.cam.view; }
+      if (arrive.cam.under != null) { R.cam.under = R.cam.tu = arrive.cam.under; }
+    }
     if (arrive && arrive.at) {
       R.cam.cx = arrive.at[0]; R.cam.cy = arrive.at[1];
       if (arrive.cam && arrive.cam.zoom) R.cam.zoom = R.cam.tz = arrive.cam.zoom;
-      R.cam.view = R.cam.t = arrive.cam && arrive.cam.view != null ? arrive.cam.view : 1;
-      R.cam.under = R.cam.tu = (arrive.cam && arrive.cam.under) || 0;
     }
+    ui.renderToolbar();
     if (arrive && arrive.tool) tools.tool = arrive.tool;
     if (arrive && arrive.chain && g.draft) {
       const a = arrive.chain, n = g.draft.net;
@@ -181,7 +184,8 @@
     } else if (arrive) {
       g.twinArrive = null;
       ui.markUnsaved();
-      if (!g.backupFailed) ui.doAutosave();
+      // 延后 800ms 再执行自动保存，避免切换落地的第一帧被序列化卡顿
+      if (!g.backupFailed) setTimeout(function () { if (CM.game === g && !g.backupFailed) ui.doAutosave(); }, 800);
       if (arrive.speed > 0) g.setSpeed(arrive.speed);
       ui.toast('已到' + CM.DATA.city, 'good');
     } else {
@@ -209,18 +213,31 @@
   let loading = null;
   const LOAD_WAIT_LIMIT = 60000;
   CM.isLoading = function () { return loading !== null; };
+  // 零延迟宏任务让出主线程：规避浏览器对嵌套 setTimeout(..., 0) 的 4ms 强制钳制，显著提速首次进图
+  let loadCh = null, loadCb = null;
+  if (typeof MessageChannel !== 'undefined') {
+    loadCh = new MessageChannel();
+    loadCh.port1.onmessage = function () { const fn = loadCb; loadCb = null; if (fn) fn(); };
+  }
+  function scheduleLoadTick(job, fn) {
+    if (loadCh) { loadCb = fn; loadCh.port2.postMessage(0); }
+    else job.timer = setTimeout(fn, 0);
+  }
   function cancelLoad() {
     const job = loading;
     if (!job) return;
     loading = null;
+    loadCb = null;
     clearTimeout(job.timer);
     if (CM.CarPool && CM.CarPool.onReq === job.resume) CM.CarPool.onReq = null;
     if (job.gen) job.gen.return();
     if (job.releaseGeo) job.releaseGeo();
   }
-  function runLoad(mapId, message, makeGen, isNew, what, quiet) {
+  function runLoad(mapId, message, makeGen, isNew, what, quiet, extraTask) {
     if (loading) return;   // 包括尚未开始的延时任务，防止快速重复点击启动两次载入
     mapId = CM.MAPS[mapId] ? mapId : 'gz';
+    // 提前预热交通求解 Worker 池（与地图下载/栅格化并行，消除首次进图冷启动停顿）
+    try { if (CM.CarPool && CM.CarPool.ready) CM.CarPool.ready(); if (CM.OdPool && CM.OdPool.ready) CM.OdPool.ready(); if (CM.SkimPool && CM.SkimPool.ready) CM.SkimPool.ready(); } catch (e) {}
     const prev = CM.game;
     const job = loading = { gen: null, timer: null, waitAt: null, reported: -1, reportedLabel: null, mapId: CM.mapId, prevRetired: prev && prev.model && prev.model.retired };
     if (prev && prev.model) prev.model.retired = true;
@@ -228,6 +245,7 @@
     ui.showLoading(message, quiet ? 'twin' : isNew ? (message.includes('推演') ? 'pre' : 'new') : 'load', quiet ? null : mapId);
     if (!CM.geoReady(mapId)) CM.loadProgress(0.02, '正在下载地图数据…');
     const end = function () {
+      loadCb = null;
       clearTimeout(job.timer);
       if (CM.CarPool && CM.CarPool.onReq === job.resume) CM.CarPool.onReq = null;
       if (job.releaseGeo) job.releaseGeo();
@@ -259,11 +277,11 @@
               error.code = 'LOAD_TIMEOUT'; throw error;
             }
             if (CM.CarPool) CM.CarPool.onReq = job.resume;
-            job.timer = setTimeout(step, 100);   // 后台标签页或异常环境下仍可继续检查回退状态
+            job.timer = setTimeout(step, 80);   // 后台标签页或异常环境下仍可继续检查回退状态
             return;
           }
           job.waitAt = null;
-          if (performance.now() - t0 >= 8) { job.timer = setTimeout(step, 0); return; }
+          if (performance.now() - t0 >= 24) { scheduleLoadTick(job, step); return; }
         }
       } catch (e) {
         try { if (job.gen) job.gen.return(); } catch (closeError) { console.error(closeError); }
@@ -276,19 +294,22 @@
           if (prev.model) prev.model.retired = job.prevRetired;
           if (CM.applyMoneyEra) CM.applyMoneyEra(prev.clock.y, prev.clock.m);
         }
-        if (e?.code === 'GEO_LOAD') geoLoadError(e, mapId, function () { runLoad(mapId, message, makeGen, isNew, what, quiet); }, isNew);
+        if (e?.code === 'GEO_LOAD') geoLoadError(e, mapId, function () { runLoad(mapId, message, makeGen, isNew, what, quiet, extraTask); }, isNew);
         else if (what === '载入存档') ui.showLoadError(e, ui._loadingSlotId); else fail(e, what);
       }
     };
-    job.resume = function () { if (loading === job) { clearTimeout(job.timer); job.timer = setTimeout(step, 0); } };
-    const queue = function () { if (loading === job) job.timer = setTimeout(step, Math.max(60, (ui._zoomUntil || 0) - performance.now())); };
+    job.resume = function () { if (loading === job) { clearTimeout(job.timer); scheduleLoadTick(job, step); } };
+    const queue = function () { if (loading === job) { const wait = Math.max(0, (ui._zoomUntil || 0) - performance.now()); if (wait > 4) job.timer = setTimeout(step, wait); else scheduleLoadTick(job, step); } };
     const maps = [mapId, CM.Twin && CM.Twin.partnerOf(mapId)].filter(Boolean);
-    Promise.allSettled(maps.map(function (id) { return CM.holdGeo(id); })).then(function (results) {
-      const held = maps.filter(function (id, i) { return results[i].status === 'fulfilled'; });
+    const tasks = maps.map(function (id) { return CM.holdGeo(id); });
+    if (extraTask) tasks.push(extraTask);
+    Promise.allSettled(tasks).then(function (results) {
+      const geoRes = results.slice(0, maps.length);
+      const held = maps.filter(function (id, i) { return geoRes[i].status === 'fulfilled'; });
       const release = function () { job.releaseGeo = null; for (const id of held) CM.unholdGeo(id); };
       if (loading !== job) { release(); return; }
       job.releaseGeo = release;
-      const err = results.find(function (r) { return r.status === 'rejected'; });
+      const err = geoRes.find(function (r) { return r.status === 'rejected'; });
       if (err) job.geoError = err.reason;
       queue();
     });
@@ -299,7 +320,14 @@
     ui._loadingSlotId = null;
     if (CM.Soundscape) CM.Soundscape.reset();
     const mp = CM.MAPS[opts.map] || CM.MAPS.gz;
-    runLoad(mp.id, opts.startYear > mp.cfg.START.y ? '从 ' + mp.cfg.START.y + ' 年推演到 ' + opts.startYear + ' 年的' + mp.data.city : '正在生成 ' + mp.cfg.START.y + ' 年的' + mp.data.city + '，并计算居民出行…', function () { return CM.Game.createGen(opts); }, true, '创建新游戏');
+    const o = Object.assign({}, opts);
+    const seed = o.seed || (mp.cfg.START.y * 10000 + 101);
+    const key = 'new:' + mp.id + ':' + (o.mode || '') + ':' + seed + ':' + (o.startYear || 0) + ':' + (o.unlockAll ? 1 : 0) + ':' + (o.tutorial ? 1 : 0);
+    o.__trafficKey = key;
+    const prefetch = (!o.tutorial && !(o.startYear > mp.cfg.START.y) && CM.TrafficCache && CM.TrafficCache.get)
+      ? CM.TrafficCache.get(key).then(function (snap) { if (snap) o.__trafficState = snap; }).catch(function () {})
+      : null;
+    runLoad(mp.id, o.startYear > mp.cfg.START.y ? '从 ' + mp.cfg.START.y + ' 年推演到 ' + o.startYear + ' 年的' + mp.data.city : '正在生成 ' + mp.cfg.START.y + ' 年的' + mp.data.city + '，并计算居民出行…', function () { return CM.Game.createGen(o); }, true, '创建新游戏', false, prefetch);
   };
   CM.loadGame = function (data, options) {
     if (CM.Soundscape) CM.Soundscape.reset();

@@ -15,7 +15,8 @@
     this.curveMode = CM.Settings.get('curveMode') === 'pass' ? 'pass' : 'smooth';   // 绘线线形（v2.1）
     this.chain = null; this.bends = []; this.pointMode = '';
     this.cursor = null; this.hover = null; this.hint = null; this.meas = { pts: [], done: false };
-    this.xlink = { a: null, width: 'standard' };   // 换乘通道工具（v3.94）：先点的车站与通道档位
+    this.xlink = { a: null, width: 'standard' };   // 换乘通道（并入建站工具）：先点的车站与通道档位
+    this.stationMode = 'station';                  // 'station' 建站 / 'xfer' 换乘通道
     this.ptr = null; this.drag = null;
     this.touches = new Map(); this.pinch = null; this.multiTouch = false;
     this.keys = new Set();
@@ -24,16 +25,21 @@
   CM.Tools = Tools;
 
   Tools.prototype.game = function () { return CM.game; };
+  Tools.prototype.isXferMode = function () { return this.tool === 'station' && this.stationMode === 'xfer'; };
   Tools.prototype.setTool = function (t) {
-    if (this.tool === t) return;
+    const wantXfer = t === 'xfer';
+    const nextTool = wantXfer ? 'station' : t;
+    const nextMode = wantXfer ? 'xfer' : 'station';
+    if (this.tool === nextTool && (nextTool !== 'station' || this.stationMode === nextMode)) return;
     this.cancelDrag();
     if (this.ui.closeLinePicker) this.ui.closeLinePicker();
-    this.tool = t;
+    this.tool = nextTool;
+    this.stationMode = nextTool === 'station' ? nextMode : 'station';
     this.pointMode = '';
     this.chain = null; this.bends = []; this.drag = null; this.hint = null; this.hover = null; this.lineLock = false; this.snapPt = null; this.lastSeg = null; this.meas = { pts: [], done: false };
     this.xlink = { a: null, width: (this.xlink && this.xlink.width) || 'standard' };
     this.ui.setTooltip(null);
-    this.ui.onToolChange(t);
+    this.ui.onToolChange(this.tool);
   };
   // 中断未完成的拖动：恢复拖动前草案，不留下阻塞保存的 liveSnap。
   Tools.prototype.cancelDrag = function () {
@@ -310,14 +316,42 @@
     return o;
   };
   Tools.prototype.updateHover = function (sx, sy, mod, bend) {    const g = this.game(), R = this.R;
-    // 换乘通道（v3.94）：点第一座车站 → 点第二座车站 → 进草案
-    if (this.tool === 'xfer' && !mod && !bend) {
-      this.xferClick(sx, sy);
-      return;
-    }
     let w = this.world(sx, sy, this.buildH());
     this.cursor = { sx: sx, sy: sy, x: w.x, y: w.y, mod: mod, bend: bend }; this.cursorOut = false;
     this.snapPt = null;
+    // 换乘通道模式（并入建站内）：仅悬停预览与提示，不在移动时触发点击
+    if (this.isXferMode() && !mod && !bend) {
+      const sid = R.pickStation(sx, sy), net = this.net();
+      this.hover = sid ? { kind: 'station', id: sid } : null;
+      const x = this.xlink || { a: null, width: 'standard' };
+      if (!sid) {
+        this.hint = null; this.ui.setTooltip(null);
+        R.cv.style.cursor = '';
+        return;
+      }
+      const st = net.stations[sid];
+      if (!x.a) {
+        this.hint = { title: '换乘通道起点：' + st.name, lines: ['点击设为起点，再点另一座车站修建站内通道'] };
+      } else if (x.a === sid) {
+        this.hint = { title: st.name, lines: ['点击取消起点选择'] };
+      } else {
+        const dup = M.findTransferLink(net, x.a, sid);
+        if (dup) {
+          this.hint = { title: '拆除换乘通道：' + net.stations[x.a].name + '–' + st.name, lines: ['两站之间已有换乘通道，点击可拆除（进入草案）'] };
+        } else {
+          const chk = M.canTransferLink(g, net, x.a, sid, x.width);
+          if (chk.ok) {
+            const sp = M.transferSpec(net, { a: x.a, b: sid, width: x.width });
+            this.hint = { title: '建换乘通道：' + net.stations[x.a].name + '–' + st.name, lines: ['长度约 ' + Math.round(sp.metres) + ' m · 站内换乘 ' + sp.time.toFixed(1) + ' 分钟 · 约 ' + U.fmtMoney(sp.cost)] };
+          } else {
+            this.hint = { title: '不可连接：' + st.name, lines: [chk.error || '不符合修建条件'] };
+          }
+        }
+      }
+      this.ui.setTooltip(this.hint, sx, sy);
+      R.cv.style.cursor = 'var(--cur-pointer)';
+      return;
+    }
     const pp = !mod && !bend ? this.portalPick(sx, sy, R.pickStation(sx, sy)) : null;    if (pp) {
       this.hover = pp.sid ? { kind: 'station', id: pp.sid } : null;
       this.portalHover = pp.f.id;
@@ -811,6 +845,7 @@
         break;
       }
       case 'station': {
+        if (this.isXferMode()) { this.xferClick(sx, sy); break; }
         if (st) { ui.select({ kind: 'station', id: st }); break; }
         if (seg) {
           const r = g.edit((net) => M.splitSegment(net, seg, w.x, w.y, { size: this.stationSize, type: this.buildType }, g.city));
@@ -1140,7 +1175,10 @@
       case 'tool.edit': this.setTool('edit'); break;
       case 'tool.demolish': this.setTool('demolish'); break;
       case 'tool.measure': this.setTool(this.tool === 'measure' ? 'select' : 'measure'); break;
-      case 'tool.xfer': this.setTool(this.tool === 'xfer' ? 'select' : 'xfer'); break;
+      case 'tool.xfer':
+        if (this.isXferMode()) { this.stationMode = 'station'; if (this.xlink) this.xlink.a = null; this.ui.renderToolOpts(); }
+        else this.setTool('xfer');
+        break;
       case 'build.finish': if (this.tool === 'line') this.endChain(); else return; break;
       case 'build.back':
         if (this.tool === 'line' && this.undoBend()) break;
@@ -1191,7 +1229,8 @@
     if (this.tool === 'line' && (this.chain || this.bends.length)) { this.endChain(); return; }
     if (this.tool === 'demolish' && ui.multi) { ui.clearMulti(); return; }
     if (this.tool === 'measure' && this.meas.pts.length) { this.clearMeasure(); return; }
-    if (this.tool === 'xfer' && this.xlink && this.xlink.a) { this.xlink.a = null; this.ui.renderToolOpts(); return; }
+    if (this.isXferMode() && this.xlink && this.xlink.a) { this.xlink.a = null; this.ui.renderToolOpts(); return; }
+    if (this.isXferMode()) { this.stationMode = 'station'; this.ui.renderToolOpts(); return; }
     // 3. 图层面板与搜索
     if (ui.layerPanelOpen()) { ui.toggleLayerPanel(false); return; }
     if (ui.searchEl) { ui.closeSearch(); return; }
@@ -1368,10 +1407,30 @@
       ctx.beginPath(); ctx.arc(q.x, q.y, 6, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
       this.drawNameTag(ctx, R, cur.x, cur.y, hb, !ok);
     }
+    // 换乘通道预览（并入建站工具）
+    if (this.isXferMode() && this.xlink && this.xlink.a && net.stations[this.xlink.a]) {
+      const sa = net.stations[this.xlink.a], pa = R.P(sa.x, sa.y, R.trackH(sa.type));
+      ctx.strokeStyle = '#1e88e5'; ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.arc(pa.x, pa.y, 11, 0, Math.PI * 2); ctx.stroke();
+      const hbId = this.hover && this.hover.kind === 'station' && this.hover.id !== this.xlink.a ? this.hover.id : null;
+      const sb = hbId ? net.stations[hbId] : null;
+      const pb = sb ? R.P(sb.x, sb.y, R.trackH(sb.type)) : (cur ? R.P(cur.x, cur.y, 0) : null);
+      if (pb) {
+        let col = '#1e88e5';
+        if (sb) {
+          if (M.findTransferLink(net, this.xlink.a, hbId)) col = '#e67e22';
+          else col = M.canTransferLink(g, net, this.xlink.a, hbId, this.xlink.width).ok ? '#0f7f5c' : '#d63031';
+        }
+        ctx.save();
+        ctx.strokeStyle = col; ctx.lineWidth = 3.5; ctx.setLineDash([7, 5]);
+        ctx.beginPath(); ctx.moveTo(pa.x, pa.y); ctx.lineTo(pb.x, pb.y); ctx.stroke();
+        ctx.restore();
+      }
+    }
     // 建站工具指向轨道：在轨道上插入车站
-    if (this.tool === 'station' && cur && this.hover && this.hover.kind === 'seg') this.drawNameTag(ctx, R, cur.x, cur.y, R.trackH(this.buildType), false);
+    if (this.tool === 'station' && !this.isXferMode() && cur && this.hover && this.hover.kind === 'seg') this.drawNameTag(ctx, R, cur.x, cur.y, R.trackH(this.buildType), false);
     // 建站预览
-    if (this.tool === 'station' && cur && !this.hover) {
+    if (this.tool === 'station' && !this.isXferMode() && cur && !this.hover) {
       const q = R.P(cur.x, cur.y, R.trackH(this.buildType));
       const ok = this.portalHover ? true : M.checkSite(g.city, cur.x, cur.y, this.buildType, this.tool === 'station' ? this.stationSys : this.newLineSys).ok;
       this.drawNameTag(ctx, R, cur.x, cur.y, R.trackH(this.buildType), !ok);

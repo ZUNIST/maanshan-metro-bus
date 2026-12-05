@@ -268,8 +268,8 @@
   // v3.48：本分支的四个剧本固定在教程之后最上面（马鞍山 2000 / 2027、和县 2000 / 2027），
   // 玩家打开选图页先看到它们；其余城市仍按难度排序排在后面。
   // v3.54：马鞍山 2030 排在同城 2027 之后（教程 → 马鞍山 2000 → 马鞍山 2027 → 马鞍山 2030 → 和县 2000 → 和县 2027）。
-  const PINNED = ['tutorial', 'ms', 'ms27', 'ms30', 'hx', 'hx27', 'mshx', 'msnj'];
-  const mapOrder = ['tutorial', 'ms', 'ms27', 'ms30', 'hx', 'hx27', 'mshx', 'msnj', 'gz', 'gf', 'hz', 'hk', 'tp', 'tk'];
+  const PINNED = ['tutorial', 'ms', 'ms27', 'ms30', 'hx', 'hx27', 'mshx', 'mshx_hx', 'msnj', 'msnj_ms'];
+  const mapOrder = ['tutorial', 'ms', 'ms27', 'ms30', 'hx', 'hx27', 'mshx', 'mshx_hx', 'msnj', 'msnj_ms', 'gz', 'gf', 'hz', 'hk', 'tp', 'tk'];
   for (const id of Object.keys(MAPS)) if (mapOrder.indexOf(id) < 0) mapOrder.push(id);
   const mapRank = new Map(mapOrder.map(function (id, i) { return [id, i]; }));
   const pinRank = new Map(PINNED.map(function (id, i) { return [id, i]; }));
@@ -324,16 +324,18 @@
       };
       const timer = setTimeout(function () { finish(null); }, GEO_LOAD_TIMEOUT);
       const settle = function () {
-        // 同一份地理文件可能被多个剧本共用（马鞍山 2000/2027、和县 2000/2027）：脚本只把数据写到
-        // 文件自身对应的 GEOS 键（如 ms），所以先按地图 id 找，找不到再按文件名找已加载的那一份。
-        let full = CM.GEOS[m.id];
+        // 同一份地理文件可能被多个剧本或双城搭档共用（马鞍山 2000/2027、马和双城、宁马双城）：脚本只把数据写到
+        // 文件自身对应的 GEOS 键（如 ms / msnj），先按地图 id 或文件归属键找，再按要素条数兜底认领，并恢复原桩引用。
+        const fkey = /geo_([A-Za-z0-9]+)\.js$/.exec(stub.file || '');
+        const ownerId = fkey ? fkey[1] : m.id;
+        let full = CM.GEOS[m.id] && Array.isArray(CM.GEOS[m.id].water) ? CM.GEOS[m.id] : CM.GEOS[ownerId];
         if (!full || !Array.isArray(full.water)) {
-          // 地理脚本只写数据、不带 file 字段，所以按「水系/道路条数与桩记一致」认领（各省市数据量互不相同，不会误配）
           for (const k in CM.GEOS) {
             const g = CM.GEOS[k];
             if (g && Array.isArray(g.water) && Array.isArray(g.roads) && (!stub.count || (g.water.length === stub.count.water && g.roads.length === stub.count.roads))) { full = g; break; }
           }
         }
+        if (MAPS[ownerId]) CM.GEOS[ownerId] = MAPS[ownerId].geo;
         CM.GEOS[m.id] = stub;   // 超时后的迟到脚本也只恢复原引用，不能替换当前数据。
         const valid = full && full !== stub && Array.isArray(full.water) && Array.isArray(full.roads) &&
           (!stub.count || (full.water.length === stub.count.water && full.roads.length === stub.count.roads));
@@ -385,15 +387,35 @@
       document.head.appendChild(script);
     });
   }
+  const geoFileLoads = {};
   CM.loadGeo = function (id) {
     const m = MAPS[id];
     if (!m || CM.geoReady(id)) return Promise.resolve(m || null);
-    if (!geoLoads[id]) geoLoads[id] = (async function () {
-      let full = await requestGeo(m, false);
-      if (!full) {
-        await new Promise(function (resolve) { setTimeout(resolve, 400); });
-        full = await requestGeo(m, true);
+    // 多张地图（如双城搭档 mshx/mshx_hx、msnj/msnj_ms 或多年代同城剧本）共用同一份 geo_*.js 时，
+    // 先复用任意已就绪的同文件地理数组，避免并发二次解析与双倍内存
+    const file = m.geo && m.geo.file;
+    if (file) {
+      for (const k in MAPS) {
+        const o = MAPS[k];
+        if (o && o !== m && o.geo && o.geo.file === file && o.geo.water && o.geo.roads) {
+          for (const key of GEO_HEAVY) m.geo[key] = o.geo[key];
+          return Promise.resolve(m);
+        }
       }
+    }
+    const loadKey = file || id;
+    if (!geoLoads[id]) geoLoads[id] = (async function () {
+      if (!geoFileLoads[loadKey]) {
+        geoFileLoads[loadKey] = (async function () {
+          let full = await requestGeo(m, false);
+          if (!full) {
+            await new Promise(function (resolve) { setTimeout(resolve, 400); });
+            full = await requestGeo(m, true);
+          }
+          return full;
+        })().finally(function () { delete geoFileLoads[loadKey]; });
+      }
+      const full = await geoFileLoads[loadKey];
       if (!full) {
         const error = new Error('地图数据载入失败：' + (m.data.city || id));
         error.code = 'GEO_LOAD'; error.file = m.geo.file;

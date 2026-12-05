@@ -627,20 +627,69 @@
     ctx.restore();
   };
 
+  Renderer.prototype.dropTwinStash = function () {
+    const st = this._twinStash; this._twinStash = null;
+    if (!st) return;
+    for (const cache of [st.ground, st.iso]) if (cache) for (const e of cache.values()) freeTile(e);
+    if (st.overview) { if (st.overview.close) st.overview.close(); else { st.overview.width = st.overview.height = 1; } }
+  };
   Renderer.prototype.setGame = function (g) {
-    const prevTwinGround = this.game && this.game.twin && this.game.twin.nb && this.game.twin.nb.webGround;
+    const prevGame = this.game;
+    const isTwinSwap = !!(g && g.twinArrive && prevGame && prevGame.mapId && prevGame.mapId !== g.mapId);
+    const prevTwinGround = prevGame && prevGame.twin && prevGame.twin.nb && prevGame.twin.nb.webGround;
     if (prevTwinGround) {
       if (prevTwinGround.tiles) { for (const cv of prevTwinGround.tiles.values()) { cv.width = 0; cv.height = 0; } prevTwinGround.tiles.clear(); }
       if (prevTwinGround.base) { prevTwinGround.base.width = 0; prevTwinGround.base.height = 0; }
-      this.game.twin.nb.webGround = null;
+      prevGame.twin.nb.webGround = null;
+    }
+    // 双城切城提速：离开前把当前城市正在显示的瓦片与总览图暂存 1 份，切回来直接 0ms 复用，避免整图黑屏/重绘卡顿
+    let nextStash = null;
+    if (isTwinSwap && prevGame.city) {
+      const keep = this.frame, limit = this.cacheLimit() * 0.45;
+      const sg = new Map(), si = new Map();
+      let px = 0;
+      for (const pair of [[this.ground, sg], [this.iso, si]]) {
+        for (const [k, e] of pair[0]) {
+          if (e.used >= keep - 2 && !e.stale && px + e.px <= limit) { pair[1].set(k, e); px += e.px; }
+          else freeTile(e);
+        }
+        pair[0].clear();
+      }
+      this.cachePx = 0;
+      nextStash = {
+        mapId: prevGame.mapId, cityVer: prevGame.city.version, roadVer: prevGame.city.roadVersion,
+        theme: this.themeName, styleEpoch: this.styleEpoch, dpr: this.dpr, detailTier: this.detail ? this.detail.tier : 0,
+        ground: sg, iso: si, px: px, overview: this.overview,
+      };
+      this.overview = null;
     }
     this.game = g;
     this._facS = null;   // 设施图层的显示缓存属于上一座城市：不清掉时上一城的设施会画在新城市的地图上
     this._sitePlans=new WeakMap();this._siteStamp=null;
     this.displayedLevel = this.requestedLevel = null;
-    this.clearImages(); this.dropThemeStash();
-    if (this.overview) { if (this.overview.close) this.overview.close(); else { this.overview.width = this.overview.height = 1; } }
-    this.overview = null; this.overviewJob = null; this.overviewStale = true;
+    if (!isTwinSwap) {
+      this.clearImages();
+      this.dropTwinStash();
+    } else {
+      this.cancelIsoJob(); this.cancelGroundJob();
+    }
+    this.dropThemeStash();
+    const back = this._twinStash; this._twinStash = nextStash;
+    const newEpoch = g ? Math.floor(g.clock.y / 5) : null;
+    const hitBack = isTwinSwap && back && g && g.city && back.mapId === g.mapId
+      && back.cityVer === g.city.version && back.roadVer === g.city.roadVersion
+      && back.theme === this.themeName && back.styleEpoch === newEpoch && back.dpr === this.dpr;
+    if (hitBack) {
+      this.ground = back.ground; this.iso = back.iso; this.cachePx = back.px;
+      this.overview = back.overview; this.overviewJob = null; this.overviewStale = !this.overview;
+    } else {
+      if (back) {
+        for (const cache of [back.ground, back.iso]) if (cache) for (const e of cache.values()) freeTile(e);
+        if (back.overview) { if (back.overview.close) back.overview.close(); else { back.overview.width = back.overview.height = 1; } }
+      }
+      if (this.overview) { if (this.overview.close) this.overview.close(); else { this.overview.width = this.overview.height = 1; } }
+      this.overview = null; this.overviewJob = null; this.overviewStale = true;
+    }
     if (this.heat) { this.heat.width = this.heat.height = 1; } this.heat = null; this.heatKey = '';
     if (this.tiles && this.tiles.geo && this.tiles.geo !== CM.GEO) this.tiles.stop();
     if (g && typeof document !== 'undefined' && !this.tiles) this.tiles = new TilePool(this);
@@ -5939,6 +5988,25 @@
       for (const p of hl.ways) for (let q = 0; q < p.length; q += 2) { this.P(p[q], p[q + 1], 0, tmp); if (q) ctx.lineTo(tmp.x, tmp.y); else ctx.moveTo(tmp.x, tmp.y); }
       ctx.strokeStyle = U.rgb(col, 0.25 + 0.2 * pulse); ctx.lineWidth = 14; ctx.stroke();
       outline(4);
+    } else if (hl.kind === 'corridor' && hl.pts && hl.pts.length >= 2) {
+      const hex = hl.color || '#d4537e';
+      path(hl.pts, false);
+      ctx.strokeStyle = TH.halo; ctx.lineWidth = 10; ctx.stroke();
+      ctx.save();
+      ctx.setLineDash([12, 8]); ctx.lineDashOffset = -age * 28;
+      ctx.strokeStyle = hex; ctx.lineWidth = 5; ctx.stroke();
+      ctx.restore();
+      // 绘制拟建站点圆圈（既有换乘站用双圈，新建站用白底彩框圆）
+      for (const st of (hl.stations || [])) {
+        this.P(st.x, st.y, 0, tmp);
+        ctx.beginPath(); ctx.arc(tmp.x, tmp.y, st.fixed ? 7.5 : 5.5, 0, Math.PI * 2);
+        ctx.fillStyle = '#fff'; ctx.fill();
+        ctx.strokeStyle = hex; ctx.lineWidth = st.fixed ? 3 : 2.2; ctx.stroke();
+        if (st.fixed) {
+          ctx.beginPath(); ctx.arc(tmp.x, tmp.y, 3, 0, Math.PI * 2);
+          ctx.fillStyle = hex; ctx.fill();
+        }
+      }
     }
     // 名称标签
     if (hl.label) {
