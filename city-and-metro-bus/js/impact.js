@@ -8,10 +8,18 @@
   CM.Impact = Impact;
   const WALK = CFG.walk.maxAccessM / CFG.CELL_M;   // 步行 15 分钟约 4.5 格
 
-  // 运营费用口径（与 Economy.day 相同）：开通前后全网车站的日运营费；列车车公里在对照结果中（carKm）
+  // 运营费用口径（与 Economy.dailyOps 相同）：开通前后全网车站与换乘通道的日运营费；列车车公里在对照结果中（carKm）
   Impact.opsInputs = function (g, beforeC, afterC) {
-    const oi = g.econ.opsIndex(g.clock.y);
-    const sd = function (C) { let s = 0; if (C) for (const st of C.stations) s += CFG.ops.stationDaily[st.size] || 0; return s * oi; };
+    const oi = g.econ.opsIndex(g.clock.y), M = CM.Metro;
+    const sd = function (C) {
+      let s = 0;
+      if (C) {
+        const net = C.net;
+        for (const st of C.stations) s += M && M.stationOpsBase ? M.stationOpsBase(net, st) : (CFG.ops.stationDaily[st.size] || 0);
+        if (net && net.links && M && M.linkOps) for (const id in net.links) { const l = net.links[id]; if (l) s += M.linkOps(net, l); }
+      }
+      return s * oi;
+    };
     return { oi: oi, st0: sd(beforeC), st1: sd(afterC) };
   };
 

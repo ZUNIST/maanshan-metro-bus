@@ -5,7 +5,7 @@
 (function (CM) {
   const U = CM.U, M = CM.Metro, h = U.h, AX = CM.Accessibility;
   const SN = 22;   // 每段路线的取样点数
-  let A = null, S = null, preparing = null;
+  let A = null, S = null, preparing = null, recording = null;
 
   const timeOf = function (b, fb) { return b ? b[0] + (b[1] - 1) / 12 : fb; };
   const ease = function (x) { x = U.clamp(x, 0, 1); return x * x * (3 - 2 * x); };
@@ -49,8 +49,9 @@
     };
     for (const id in gone.segments) if (!net.segments[id]) add(gone.segments[id], timeOf(gone.segments[id].gone, Infinity));
     for (const id in net.segments) add(net.segments[id], Infinity);
+    const links = Object.values(net.links || {}).concat(Object.values(gone.links || {})).filter(function (L) { return L && stations[L.a] && stations[L.b]; });
     // 本月也要完整播放；否则本月新建的区段要到进度 100% 才开始生长。
-    return { stations: stations, segs: segs, lines: lines, T0: T0, now: T1, T1: T1 + 1 / 12 };
+    return { stations: stations, segs: segs, lines: lines, links: links, T0: T0, now: T1, T1: T1 + 1 / 12 };
   }
   // 某一时刻的线网（只读，用来排版）
   function subnet(H, t) {
@@ -60,6 +61,7 @@
       return s.virtualAfter && timeOf(s.gone, Infinity) <= t + 1e-6 ? s.virtualAfter : s;
     };
     for (const x of H.segs) if (x.t0 <= t + 1e-6 && t < x.t1) { n.segments[x.id] = x.s; n.stations[x.a] = at(x.a); n.stations[x.b] = at(x.b); n.lines[x.line] = H.lines[x.line]; }
+    n.links = (H.links || []).filter(function (L) { return timeOf(L.replayFrom || L.built, H.now) <= t + 1e-6 && t < timeOf(L.gone, Infinity); });
     return n;
   }
   function resample(pts) {
@@ -348,12 +350,13 @@
     }
     return null;
   }
-  function paint(dt) {
-    const D = S.D, cv = S.cv, c = S.ctx, host = A.canvas(); if (!host) return;
-    const cw = host.clientWidth, ch = host.clientHeight, dpr = Math.min(2, window.devicePixelRatio || 1);
+  function paint(dt, state = S) {
+    const D = state.D, cv = state.cv, c = state.ctx, host = A.canvas(); if (!state.video && !host) return;
+    const cw = state.video ? cv.width : host.clientWidth, ch = state.video ? cv.height : host.clientHeight;
+    const dpr = state.video ? 1 : Math.min(2, window.devicePixelRatio || 1);
     if (!cw || !ch) return;
-    if (cv.width !== Math.round(cw * dpr) || cv.height !== Math.round(ch * dpr)) { cv.width = Math.round(cw * dpr); cv.height = Math.round(ch * dpr); }
-    const p = S.p, T = Math.min(D.H.now, D.W.p2t(p)), F = D.layout, P = S.P, H = D.H;
+    if (!state.video && (cv.width !== Math.round(cw * dpr) || cv.height !== Math.round(ch * dpr))) { cv.width = Math.round(cw * dpr); cv.height = Math.round(ch * dpr); }
+    const p = state.p, T = Math.min(D.H.now, D.W.p2t(p)), F = D.layout, P = state.P, H = D.H;
     const stationPos = function (sid) { return F.pos.get(sid); };
     // 可见区段和车站
     const vis = [], stLines = new Map();
@@ -370,9 +373,9 @@
     }
     // 运镜（v3.4）：有变化时镜头只跟这一组（一条线），跟着生长的线头平移、逐渐收进整段新线，变化结束后稍作停留；
     // 两次变化之间退回能看见全部已建线网的远景。玩家拖动或缩放后不再自动运镜
-    const V = A.view(), shot = shotAt(D, p);
-    S.cameraMoving = false;
-    if (S.follow && V) {
+    const V = state.video ? state.view : A.view(), shot = shotAt(D, p);
+    state.cameraMoving = false;
+    if (state.follow && V) {
       let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
       const addP = function (q) { if (!q) return; x0 = Math.min(x0, q[0]); x1 = Math.max(x1, q[0]); y0 = Math.min(y0, q[1]); y1 = Math.max(y1, q[1]); };
       if (shot) {
@@ -385,16 +388,17 @@
         if (x0 === Infinity) for (const x of shot.segs) { addP(stationPos(x.a)); break; }
       } else stLines.forEach(function (l, sid) { addP(stationPos(sid)); });
       if (x0 < Infinity) {
-        const pad = shot ? 140 : 150, minW = shot ? 900 : 1200, bw = Math.max(minW, x1 - x0 + pad * 2), bh = Math.max(minW * ch / cw, y1 - y0 + pad * 2), sc = Math.min(cw / bw, Math.max(120, ch - 96) / bh), tw = cw / sc, th = ch / sc, tx = (x0 + x1) / 2 - tw / 2, ty = (y0 + y1) / 2 - th / 2 + 34 / sc;
-        S.cameraMoving = !S.snap && Math.max(Math.abs(tx - V.x), Math.abs(ty - V.y), Math.abs(tw - V.w), Math.abs(th - V.h)) > tw * 0.0001;
-        const k = S.snap || !S.cameraMoving || CM.Settings.reducedMotion() ? 1 : 1 - Math.exp(-dt * (shot ? 2.2 : 1.3));
-        if (k === 1) S.cameraMoving = false;
-        V.x += (tx - V.x) * k; V.y += (ty - V.y) * k; V.w += (tw - V.w) * k; V.h += (th - V.h) * k; S.snap = false;
-        A.setView(S.cameraMoving);
+        const pad = shot ? 140 : 150, minW = shot ? 900 : 1200, bw = Math.max(minW, x1 - x0 + pad * 2), bh = Math.max(minW * ch / cw, y1 - y0 + pad * 2), sc = Math.min(cw / bw, Math.max(120, ch - (state.video ? 140 : 96)) / bh), tw = cw / sc, th = ch / sc, tx = (x0 + x1) / 2 - tw / 2, ty = (y0 + y1) / 2 - th / 2 + (state.video ? -30 : 34) / sc;
+        state.cameraMoving = !state.snap && Math.max(Math.abs(tx - V.x), Math.abs(ty - V.y), Math.abs(tw - V.w), Math.abs(th - V.h)) > tw * 0.0001;
+        const k = state.snap || !state.cameraMoving || CM.Settings.reducedMotion() ? 1 : 1 - Math.exp(-dt * (shot ? 2.2 : 1.3));
+        if (k === 1) state.cameraMoving = false;
+        V.x += (tx - V.x) * k; V.y += (ty - V.y) * k; V.w += (tw - V.w) * k; V.h += (th - V.h) * k; state.snap = false;
+        if (!state.video) A.setView(state.cameraMoving);
       }
     }
     const sc = Math.min(cw / V.w, ch / V.h), ox = (cw - V.w * sc) / 2 - V.x * sc, oy = (ch - V.h * sc) / 2 - V.y * sc;
-    c.setTransform(dpr, 0, 0, dpr, 0, 0); c.clearRect(0, 0, cw, ch);
+    c.setTransform(dpr, 0, 0, dpr, 0, 0);
+    if (state.video) { c.fillStyle = P.paper; c.fillRect(0, 0, cw, ch); } else c.clearRect(0, 0, cw, ch);
     c.setTransform(dpr * sc, 0, 0, dpr * sc, dpr * ox, dpr * oy);
     const kz = Math.min(1, (cw / 1200) / sc);
     const geo = A.geographic(), LW = (geo ? 8.5 : 11) * kz;
@@ -415,7 +419,7 @@
     for (const o of vis) if (trace(o)) c.stroke();
     for (const o of vis) {
       if (!trace(o)) continue;
-      c.globalAlpha = shot && S.follow && shot.line !== o.x.line ? 0.55 : 1;
+      c.globalAlpha = shot && state.follow && shot.line !== o.x.line ? 0.55 : 1;
       c.strokeStyle = lineColor(H.lines[o.x.line]); c.lineWidth = LW; c.setLineDash([]); c.stroke();
       const ty = o.x.s.type;
       if (ty === 'elevated') { c.strokeStyle = P.elev; c.lineWidth = 2.2; c.stroke(); }
@@ -431,6 +435,22 @@
       }
       c.globalAlpha = 1;
     }
+    // 换乘通道（按建成或改接的月份显示，拆除后消失）
+    const linked = new Set();
+    const diffLines = function (la, lb) {
+      if (!la || !lb || !la.length || !lb.length) return false;
+      for (const a of la) if (lb.indexOf(a) < 0) return true;
+      for (const b of lb) if (la.indexOf(b) < 0) return true;
+      return false;
+    };
+    for (const L of H.links || []) {
+      if (T + 1e-6 < timeOf(L.replayFrom || L.built, H.now) || T + 1e-6 >= timeOf(L.gone, Infinity) || !diffLines(stLines.get(L.a), stLines.get(L.b))) continue;
+      const a = stationPos(L.a), b = stationPos(L.b); if (!a || !b) continue;
+      linked.add(L.a); linked.add(L.b);
+      c.beginPath(); c.moveTo(a[0], a[1]); c.lineTo(b[0], b[1]); c.lineCap = 'round';
+      c.strokeStyle = P.ring; c.lineWidth = ((L.width === 'wide' || L.w === 'wide') ? 10 : 8) * kz; c.stroke();
+      c.strokeStyle = P.disc; c.lineWidth = ((L.width === 'wide' || L.w === 'wide') ? 6 : 4) * kz; c.stroke();
+    }
     // 站标
     const labels = [];
     stLines.forEach(function (ls, sid) {
@@ -438,7 +458,7 @@
       if (!info || p < info.p0 || (former.virtualAfter && p >= D.W.t2p(timeOf(former.gone, Infinity)))) return;
       const q = stationPos(sid); if (!q) return;
       const pop = ease((p - info.p0) / 0.006), scale = 0.4 + 0.6 * pop;
-      if (ls.length > 1) {
+      if (ls.length > 1 || linked.has(sid)) {
         const hub = F.hub.get(sid), hx = hub ? hub.x : q[0], hy = hub ? hub.y : q[1], gr = hub ? hub.r : (geo ? 11 : 12.5);
         drawHub(c, hx, hy, gr * scale * kz, ls.map(function (l) { return lineColor(H.lines[l]); }), P);
         labels.push({ sid: sid, x: hx, y: hy, r: gr * 1.15 * kz, hub: 1, name: info.name, a: pop });
@@ -460,35 +480,46 @@
         if (l.x < x0 || l.x > x1 || l.y < y0 || l.y > y1) continue;
         c.font = (l.hub ? '700 ' : '500 ') + fs.toFixed(1) + 'px ' + font;
         const name = CM.I18n ? CM.I18n.text(String(l.name)) : l.name, key = name + '|' + l.hub + '|' + fs.toFixed(1);
-        const w = S.tw.get(key) || (S.tw.set(key, c.measureText(name).width), S.tw.get(key)), gap = l.r + 6 * kz;
-        const sides = [[l.x + gap, l.y, 'left'], [l.x, l.y - gap - 11, 'center'], [l.x - gap, l.y, 'right'], [l.x, l.y + gap + 11, 'center']], dir = stDir.get(l.sid), natural = dir && Math.abs(dir[1]) * 2.4 < Math.abs(dir[0]) ? 1 : 0, pref = S.side.has(l.sid) ? S.side.get(l.sid) : natural;
+        const w = state.tw.get(key) || (state.tw.set(key, c.measureText(name).width), state.tw.get(key)), gap = l.r + 6 * kz;
+        const sides = [[l.x + gap, l.y, 'left'], [l.x, l.y - gap - 11, 'center'], [l.x - gap, l.y, 'right'], [l.x, l.y + gap + 11, 'center']], dir = stDir.get(l.sid), natural = dir && Math.abs(dir[1]) * 2.4 < Math.abs(dir[0]) ? 1 : 0, pref = state.side.has(l.sid) ? state.side.get(l.sid) : natural;
         let placed = false;
         for (let k = 0; k < 4 && !placed; k++) {
           const sd = sides[(pref + k) % 4], bx = sd[2] === 'left' ? sd[0] : sd[2] === 'right' ? sd[0] - w : sd[0] - w / 2, b = [bx - 2, sd[1] - 12, bx + w + 2, sd[1] + 12];
           if (hit(b)) continue;
-          boxes.push(b); placed = true; if (k) S.side.set(l.sid, (pref + k) % 4);
+          boxes.push(b); placed = true; if (k) state.side.set(l.sid, (pref + k) % 4);
           c.globalAlpha = l.a; c.textAlign = sd[2]; c.strokeText(name, sd[0], sd[1]); c.fillText(name, sd[0], sd[1]); c.globalAlpha = 1;
         }
       }
     }
     // 信息
-    const ym = Math.floor(T * 12 + 1e-6);
-    if (ym !== S.lastYM) {
-      S.lastYM = ym;
-      const y = Math.floor(ym / 12), m = ym % 12 + 1, er = eraAt(D.eras, T);
-      S.hud.year.textContent = y + ' 年 ' + m + ' 月';
-      if (er && er !== S.lastEra) { S.lastEra = er; S.hud.era.textContent = er.name; S.hud.era.classList.remove('flash'); void S.hud.era.offsetWidth; S.hud.era.classList.add('flash'); }
-      if (CM.I18n) { CM.I18n.localize(S.hud.box); }
-    }
+    const ym = Math.floor(T * 12 + 1e-6), y = Math.floor(ym / 12), m = ym % 12 + 1, er = eraAt(D.eras, T);
+    const date = y + ' 年 ' + m + ' 月';
     const lineSet = new Set(), spans = new Map();
     for (const o of vis) { lineSet.add(o.x.line); spans.set(o.x.base, Math.max(spans.get(o.x.base) || 0, o.g)); }
     let km = 0; for (const [id, progress] of spans) km += (D.km.get(id) || 0) * progress;
     const stat = lineSet.size + ' 条线路 · ' + stLines.size + ' 座车站' + (D.kmOK ? ' · ' + km.toFixed(0) + ' km' : '');
-    if (stat !== S.lastStat) { S.lastStat = stat; S.hud.stat.textContent = stat; if (CM.I18n) CM.I18n.localize(S.hud.stat); }
+    if (state.video) {
+      c.setTransform(1, 0, 0, 1, 0, 0);
+      c.fillStyle = P.paper;
+      c.fillRect(0, 0, cw, 102);
+      c.textAlign = 'left'; c.textBaseline = 'middle'; c.fillStyle = P.text;
+      c.font = '700 30px ' + A.mapFont();
+      c.fillText(state.title + '  ·  ' + date, 38, 37);
+      c.font = '500 22px ' + A.mapFont();
+      c.fillText(stat + (er ? '  ·  ' + er.name : ''), 38, 76, cw - 76);
+      return;
+    }
+    if (ym !== state.lastYM) {
+      state.lastYM = ym;
+      state.hud.year.textContent = date;
+      if (er && er !== state.lastEra) { state.lastEra = er; state.hud.era.textContent = er.name; state.hud.era.classList.remove('flash'); void state.hud.era.offsetWidth; state.hud.era.classList.add('flash'); }
+      if (CM.I18n) { CM.I18n.localize(state.hud.box); }
+    }
+    if (stat !== state.lastStat) { state.lastStat = stat; state.hud.stat.textContent = stat; if (CM.I18n) CM.I18n.localize(state.hud.stat); }
     // 播报：播放经过的事件；拖动进度时只跳过，不补报
-    while (S.ni < D.news.length && D.news[S.ni].p <= p) { const e = D.news[S.ni++]; if (S.playing && !S.dragging) pushNews(e.text, lineColor(H.lines[e.line])); }
-    while (S.ni > 0 && D.news[S.ni - 1].p > p) S.ni--;
-    if (!S.dragging) S.range.value = Math.round(p * 1000);
+    while (state.ni < D.news.length && D.news[state.ni].p <= p) { const e = D.news[state.ni++]; if (state.playing && !state.dragging) pushNews(e.text, lineColor(H.lines[e.line])); }
+    while (state.ni > 0 && D.news[state.ni - 1].p > p) state.ni--;
+    if (!state.dragging) state.range.value = Math.round(p * 1000);
   }
   function pushNews(text, color) {
     const n = h('div', { class: 'nr-news' }, h('i', { style: { background: color } }), CM.I18n ? CM.I18n.text(text) : text);
@@ -502,6 +533,73 @@
     const dt = Math.min(0.05, (now - (S.last || now)) / 1000); S.last = now;
     if (S.playing && !S.dragging) { S.p = Math.min(1, S.p + dt / S.D.W.dur); S.dirty = true; if (S.p >= 1) { S.playing = false; S.ended = true; syncBtn(); } }
     if (S.dirty || S.cameraMoving) { S.dirty = false; try { paint(dt); } catch (e) { console.error(e); stop(true); } }
+  }
+  function exportVideo(button) {
+    if (recording) { recording.finish(false); return; }
+    const source = S, cv = document.createElement('canvas'), ui = A.ui();
+    if (!source || typeof cv.captureStream !== 'function' || typeof MediaRecorder === 'undefined') {
+      ui?.toast('当前浏览器不支持导出回放视频', 'bad'); return;
+    }
+    cv.width = 1920; cv.height = 1080;
+    const title = (CM.DATA.city || '') + '地铁线网成长回放';
+    const state = { D: source.D, cv: cv, ctx: cv.getContext('2d'), video: true, view: Object.assign({}, A.view()),
+      p: 0, follow: true, snap: true, P: source.P, tw: new Map(), side: new Map(), title: title };
+    const parts = [];
+    const mimeType = ['video/webm;codecs=vp8', 'video/webm', 'video/mp4'].find(function (type) { return MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(type); });
+    let recorder, stream;
+    try {
+      stream = cv.captureStream(30);
+      recorder = new MediaRecorder(stream, Object.assign(mimeType ? { mimeType: mimeType } : {}, { videoBitsPerSecond: 8000000 }));
+      paint(0, state);
+      recorder.start(1000);
+    } catch (err) {
+      if (stream) stream.getTracks().forEach(function (track) { track.stop(); });
+      ui?.toast('视频导出启动失败', 'bad'); return;
+    }
+    const started = performance.now(), duration = state.D.W.dur, wasPlaying = source.playing;
+    let raf, previous = started, save = false;
+    const clean = function () {
+      stream.getTracks().forEach(function (track) { track.stop(); });
+      recording = null;
+      button.textContent = '导出视频';
+      if (S === source) { source.playing = wasPlaying; source.last = 0; syncBtn(); }
+    };
+    const finish = function (download) {
+      if (!recording) return;
+      save = download;
+      cancelAnimationFrame(raf);
+      if (recorder.state !== 'inactive') recorder.stop();
+      else clean();
+    };
+    recording = { finish: finish };
+    source.playing = false; syncBtn();
+    recorder.ondataavailable = function (event) { if (event.data.size) parts.push(event.data); };
+    recorder.onerror = function () { save = false; finish(false); ui?.toast('视频导出失败', 'bad'); };
+    recorder.onstop = function () {
+      clean();
+      if (!save) return;
+      if (!parts.length) { ui?.toast('视频没有录制到画面', 'bad'); return; }
+      const type = recorder.mimeType || parts[0].type || 'video/webm';
+      const url = URL.createObjectURL(new Blob(parts, { type: type }));
+      const link = document.createElement('a');
+      link.href = url; link.download = title + (type.includes('mp4') ? '.mp4' : '.webm');
+      document.body.appendChild(link); link.click(); link.remove();
+      setTimeout(function () { URL.revokeObjectURL(url); }, 60000);
+      ui?.toast('回放视频已导出', 'good');
+    };
+    const renderFrame = function (now) {
+      const elapsed = (now - started) / 1000;
+      if (document.hidden) { finish(false); ui?.toast('导出时请保持回放页面可见', 'info'); return; }
+      state.p = Math.min(1, elapsed / duration);
+      try { paint(Math.min(0.1, (now - previous) / 1000), state); }
+      catch (err) { console.error(err); finish(false); ui?.toast('视频绘制失败', 'bad'); return; }
+      previous = now;
+      button.textContent = '取消导出 ' + Math.round(state.p * 100) + '%';
+      if (elapsed >= duration + 1.5) finish(true);
+      else raf = requestAnimationFrame(renderFrame);
+    };
+    button.textContent = '取消导出 0%';
+    raf = requestAnimationFrame(renderFrame);
   }
   function syncBtn() { if (!S) return; S.btn.innerHTML = ''; S.btn.appendChild(CM.icon(S.playing ? 'pause' : 'play')); S.btn.setAttribute('aria-label', S.playing ? '暂停' : '播放'); S.btn.dataset.tip = S.playing ? '暂停' : (S.ended ? '重播' : '播放'); if (CM.I18n) CM.I18n.localize(S.btn); }
 
@@ -519,7 +617,8 @@
     const ticks = h('div', { class: 'nr-ticks' });
     for (const e of D.eras) { if (e.from <= D.H.T0 || e.from >= D.H.T1) continue; ticks.appendChild(h('i', { style: { left: (D.W.t2p(e.from) * 100).toFixed(2) + '%' }, 'data-tip': e.name + ' · ' + Math.floor(e.from) + ' 年起' })); }
     // 只有一种速度（v2.7 玩家反馈：去掉倍速）；没有变化的月份自动快速过去
-    const bar = h('div', { class: 'nr-bar' }, btn, h('div', { class: 'nr-track' }, ticks, range), h('button', { class: 'btn sm', onclick: function () { stop(); } }, '退出回放'));
+    const video = h('button', { class: 'btn sm', onclick: function () { exportVideo(video); } }, '导出视频');
+    const bar = h('div', { class: 'nr-bar' }, btn, h('div', { class: 'nr-track' }, ticks, range), video, h('button', { class: 'btn sm', onclick: function () { stop(); } }, '退出回放'));
     host.append(hud.box, hud.news, bar);
     return { cv: cv, hud: hud, btn: btn, range: range, bar: bar, finishScrub: finishScrub };
   }
@@ -552,6 +651,7 @@
     }, 30);
   }
   function stop(silent) {
+    if (recording) recording.finish(false);
     if (!S && !preparing) return;
     if (preparing) { clearTimeout(preparing.timer); preparing.wait.remove(); preparing = null; }
     if (S) { cancelAnimationFrame(S.raf); window.removeEventListener('resize', S.onResize); window.removeEventListener('blur', S.onBlur); if (S.observer) S.observer.disconnect(); }

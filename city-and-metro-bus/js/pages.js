@@ -69,6 +69,15 @@
     this.rerenderPage();
     return { ok: true, old: old };
   };
+  UI.stationNameButtons = function (names, choose) {
+    if (!names || !names.length) return null;
+    return h('div', { class: 'station-name-options', role: 'group', 'aria-label': '候选站名' },
+      names.map(function (name) {
+        return h('button', { type: 'button', class: 'btn sm ghost',
+          onpointerdown: function (e) { e.preventDefault(); },
+          onclick: function (e) { e.stopPropagation(); choose(name); } }, name);
+      }));
+  };
   UI.sgnPeople = function (d) { return Math.abs(d) < 0.5 ? '±0' : (d > 0 ? '+' : '−') + U.fmtPeople(Math.abs(d)); };
   UI.prototype.predictionBlock = function () {
     const g = this.g(), self = this, d = g.draft;
@@ -150,6 +159,11 @@
           return bx;
         }, true));
       }
+      if (res.existingLines && res.existingLines.length) {
+        wrap.appendChild(this.sec('pr-diversion', '既有线客流变化（日上车人次）', '', function () {
+          return diversionTable(res.existingLines);
+        }, true, 'route'));
+      }
       if (res.lines.length) {
         wrap.appendChild(this.sec('pr-lines', '相关线路客流（日上车人次）', '', function () {
           const t = h('table', { class: 'tbl' }, h('tr', null, h('th', null, '线路'), h('th', null, '当前'), h('th', null, '草案')));
@@ -186,12 +200,27 @@
   };
   // ======================== 页面：建设效果报告（v2.3） ========================
   // 关键数字（分担率、通勤、客运量、运营盈亏）→ 为什么 → 可以尝试 → 沿线车站客流 → 道路变化 → 对照口径
+  function diversionTable(lines) {
+    const table = h('table', { class: 'tbl' }, h('tr', null, h('th', null, '线路'), h('th', null, '建设前'), h('th', null, '建设后'), h('th', null, '变化')));
+    for (const l of lines) {
+      const delta = l.after - l.before;
+      table.appendChild(h('tr', null,
+        h('td', null, h('span', { class: 'swatch', style: { background: AX.line(l), marginRight: '6px' } }), l.name),
+        h('td', null, U.fmtPeople(l.before)),
+        h('td', null, U.fmtPeople(l.after)),
+        h('td', { class: delta > 0 ? 'good' : (delta < 0 ? 'bad' : 'muted') }, UI.sgnPeople(delta))));
+    }
+    return table;
+  }
   UI.prototype.page_impact=function(){
     const g=this.g(),r=g.impactReport,self=this,el=h('div');
     if(!r){el.appendChild(h('div',{class:'tk-empty'},ic('report',26),h('b',null,'还没有建设效果报告'),h('span',null,'确认建设后，系统会以相同的人口、岗位、道路和票价，对比保留与撤回这次建设的网络，生成报告。')));return{title:'建设效果报告',el};}
     if(r.status!=='done'){el.appendChild(h('div',{class:'callout info'},h('span',{class:'spinner',style:{width:'14px',height:'14px',borderWidth:'2px'}}),'正在评估本次建设的交通效果（不影响游戏进行），完成后自动显示。'));return{title:'建设效果报告',el};}
     el.appendChild(h('div', { class: 'tiny muted', style: { margin: '0 0 6px' } }, r.at[0] + '年' + r.at[1] + '月建成',
       r.summary ? h('span', null, ' · ' + r.summary) : null, r.cost > 0 ? h('span', null, ' · 费用 ' + U.fmtMoney(r.cost)) : null));
+    if (r.existingLines && r.existingLines.length) el.appendChild(this.sec('imp-diversion', '既有线客流变化（日上车人次）', '', function () {
+      return diversionTable(r.existingLines);
+    }, true, 'route'));
     if(r.lines&&r.lines.length)el.appendChild(h('div',{class:'row',style:{flexWrap:'wrap',gap:'4px',marginBottom:'6px'}},r.lines.map(l=>h('span',{class:'tag clickable',style:{background:AX.line(l)+'22',color:AX.line(l)},onclick:()=>{if(g.net.lines[l.id])self.openPage('line',l.id);}},'● '+l.name+' · 日上车 '+U.fmtPeople(l.after)+' 人次'))));
     el.appendChild(CM.Impact.view(this,r,{open:true}));
     const roads=[...(r.roads||[]),...(r.roadsWorse||[])];
@@ -275,7 +304,8 @@
       const I = self.todInfo(id);
       if (!I || I.lv >= level) { q.skip++; return; }
       const cost = Math.max(0, T.cost(level, y, I.s.size, I.hub) - T.cost(I.lv, y, I.s.size, I.hub));
-      q.items.push({ id: id, cost: cost }); q.cost += cost; if (I.net(level) < 0) q.loss++;
+      const net = I.net(level), gain = net - (I.lv ? I.net(I.lv) : 0), payback = gain > 0 ? cost / (gain * 12) : Infinity;
+      q.items.push({ id: id, cost: cost, net: net, gain: gain, payback: payback }); q.cost += cost; if (net < 0) q.loss++;
     });
     return q;
   };
@@ -394,7 +424,9 @@
       const moved = U.dist(official.x, official.y, s.x, s.y) * CFG.CELL_M;
       el.appendChild(h('div', { class: 'draft-diff' }, h('span', { class: 'dd-k' }, '已建'), h('span', null, desc(official, g.net)), h('span', { class: 'dd-arrow' }, '→'), h('span', { class: 'dd-k draft' }, '草案'), h('span', null, desc(s, net) + (moved > 1 ? ' · 移动 ' + Math.round(moved) + ' m' : ''))));
     } else if (changed) el.appendChild(h('div', { class: 'callout info clickable', onclick: function () { self.openObj('station', id, 'build'); } }, '草案中有修改，确认建设后生效 · 查看'));
-    const ret = { title: s.name + ' 站', el: el, highlightLine: null, titleEdit: { value: s.name, max: 16, apply: function (v) { return self.setStationName(id, v); } } };
+    const ret = { title: s.name + ' 站', el: el, highlightLine: null, titleEdit: { value: s.name, max: 16,
+      options: function () { return M.stationNameOptions ? M.stationNameOptions(g.draft ? g.draft.net : g.net, id, g.city) : []; },
+      apply: function (v) { return self.setStationName(id, v); } } };
     if (tab === 'build') { el.appendChild(this.stationBuild(id)); return ret; }
     const C = g.model.net ? g.model.net.C : null;
     const k = C && official ? C.sIndex.get(id) : undefined;
@@ -473,7 +505,8 @@
       el.appendChild(this.sec('st-ops', '运营与费用', '', function () {
         const oi = g.econ.opsIndex(g.clock.y);
         const pw = g.model.stDailyWk, pe = g.model.stDailyWe;
-        return self.kv([['车站容量', U.fmtInt(cap) + ' 人次/小时'], ['日运营费用', U.fmtMoney(CFG.ops.stationDaily[C.stations[k].size] * oi)], ['建成时间', official.built ? official.built[0] + '年' + official.built[1] + '月' : '—'], ['高峰小时客流', CM.Settings.get('detail') === 'pro' && pw && pe ? '工作日 ' + U.fmtInt(pw.peak[k]) + ' · 周末 ' + U.fmtInt(pe.peak[k]) + ' 人次' : U.fmtInt(sd.peak[k]) + ' 人次']]);
+        const opsD = (M.stationOpsBase ? M.stationOpsBase(g.net, C.stations[k]) : (CFG.ops.stationDaily[C.stations[k].size] || 0)) * oi;
+        return self.kv([['车站容量', U.fmtInt(cap) + ' 人次/小时'], ['日运营费用', U.fmtMoney(opsD)], ['建成时间', official.built ? official.built[0] + '年' + official.built[1] + '月' : '—'], ['高峰小时客流', CM.Settings.get('detail') === 'pro' && pw && pe ? '工作日 ' + U.fmtInt(pw.peak[k]) + ' · 周末 ' + U.fmtInt(pe.peak[k]) + ' 人次' : U.fmtInt(sd.peak[k]) + ' 人次']]);
       }));
       el.appendChild(this.todBlock(id));
       el.appendChild(this.decorBlock(id));

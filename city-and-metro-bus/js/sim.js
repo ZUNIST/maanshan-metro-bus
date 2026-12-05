@@ -2956,6 +2956,17 @@
         const ln = draftC.net.lines[lid];
         result.lines.push({ id: lid, name: ln ? ln.name : '（已拆除）', color: ln ? ln.color : '#999', before: lb0.get(lid) || 0, after: lb1.get(lid) || 0 });
       }
+      // 既有线的分流：草案未改动但客流受明显影响的既有线（变化超过 max(200, 2%)），减少最多的排前
+      const affSet = new Set(affectedLineIds), others = [];
+      new Set(Array.from(lb0.keys()).concat(Array.from(lb1.keys()))).forEach(function (lid) {
+        if (affSet.has(lid)) return;
+        const b = lb0.get(lid) || 0, a = lb1.get(lid) || 0;
+        if (Math.abs(a - b) < Math.max(200, b * 0.02)) return;
+        const ln = draftC.net.lines[lid] || (baseNet && baseNet.C && baseNet.C.net && baseNet.C.net.lines[lid]);
+        others.push({ id: lid, name: ln ? ln.name : '（已拆除）', color: ln ? ln.color : '#999', before: b, after: a, other: true });
+      });
+      others.sort(function (x, y) { return (x.after - x.before) - (y.after - y.before); });
+      result.existingLines = others.slice(0, 8);
       // 建设效果归因（v2.3，impact.js）：受影响线路各站的日客流（周平均，进出站 + 换乘）与工作日早高峰最大满载率
       const stFlow = function (perSet, net) {
         if (!perSet || !net) return null;

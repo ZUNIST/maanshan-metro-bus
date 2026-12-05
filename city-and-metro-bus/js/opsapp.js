@@ -825,6 +825,8 @@
         self.toast('已把 ' + n + ' 座车站改为' + mc.sizeName[sz] + '车站，加入草案' + (cost > 0 ? '（约 ' + U.fmtMoney(cost) + '）' : '') + '，确认建设后生效，可以撤销', 'good', { label: '确认建设', fn: function () { const can = g.canConfirm(); if (can.ok) self.confirmDraft(); else self.toast(can.reason, 'bad'); } });
       };
       const T = CM.TOD, levels = T.LEVELS.map(function (L, l) { return l; }).filter(Boolean);
+      let todLevel = st.todPick || levels[0] || 1;
+      const todCandidates = new Map();
       const applyDecor = function (patch, renov) {
         const n = self.applyBatchDecor(Array.from(st.sel), patch, renov);
         if (n) self.toast(renov ? '已把 ' + n + ' 座车站按 ' + g.clock.y + ' 年的风格翻新' : '已更新 ' + n + ' 座车站的外观', 'good');
@@ -872,11 +874,24 @@
       st.syncBatch = function () {
         if (!st.batch) { batch.replaceChildren(); batch.hidden = true; return; }
         batch.hidden = false;
+        if (todLevel && !todCandidates.has(todLevel)) {
+          const quote = self.batchTodQuote(list.map(function (r) { return r.sid; }), todLevel);
+          todCandidates.set(todLevel, quote.items.filter(function (item) { return Number.isFinite(item.payback) && item.net > 0; }));
+        }
+        const profitable = todCandidates.get(todLevel) || [];
         const n = st.sel.size, inList = list.filter(function (r) { return st.sel.has(r.sid); }).length;
         // 原生 replaceChildren 会把 null 写成文字 "null"，只传实际存在的节点
         batch.replaceChildren.apply(batch, [
           h('b', null, n ? '已选 ' + n + ' 座车站' : '勾选车站后可以批量操作'),
           h('button', { class: 'btn sm ghost', disabled: list.length && inList < list.length ? null : true, onclick: function () { st.ask = 0; for (const r of list) st.sel.add(r.sid); fill(); } }, '全选当前 ' + list.length + ' 座'),
+          h('div', { class: 'seg-ctl sm', 'aria-label': '筛选商业等级' }, levels.map(function (l) {
+            return h('button', { class: todLevel === l ? 'on' : '', 'aria-pressed': String(todLevel === l),
+              onclick: function () { todLevel = st.todPick = l; st.ask = 0; st.syncBatch(); } }, l + ' · ' + T.LEVELS[l].name);
+          })),
+          h('button', { class: 'btn sm', disabled: !todLevel || !profitable.length ? true : null,
+            'data-tip': '按当前客流估算，筛选目标等级月净收益和升级净增收益均为正的车站',
+            onclick: function () { st.sel.clear(); for (const item of profitable) st.sel.add(item.id); st.ask = 0; fill(); } },
+            '选择能盈利的车站' + (todLevel ? '（' + profitable.length + '）' : '')),
           n ? h('button', { class: 'btn sm ghost', onclick: function () { st.ask = 0; st.sel.clear(); fill(); } }, '取消选择') : null,
           n ? opsBar() : null,
           n && st.ask ? askBar() : null].filter(Boolean));
@@ -885,6 +900,7 @@
       const fill = function () {
         const q = st.q.stations.toLowerCase();
         list = base.filter(function (r) { return matches(r.s.name, q) && (st.lineF === 'all' || r.lines.indexOf(st.lineF) >= 0); });
+        todCandidates.clear();
         const pages = Math.max(1, Math.ceil(list.length / PAGE));
         st.page = Math.min(st.page, pages - 1);
         host.replaceChildren(list.length ? table('stations', st.batch ? [selCol].concat(stationCols) : stationCols, list, function (r) { if (!st.batch) { openStation(r.sid); return; } st.ask = 0; if (st.sel.has(r.sid)) st.sel.delete(r.sid); else st.sel.add(r.sid); fill(); }, fill, function (r) { return { 'data-sid': r.sid }; }) : (rows.length ? empty('search', '没有符合条件的车站') : empty('metro', '还没有车站', '回到地图用「建站」或「绘线」放下第一座车站。')));

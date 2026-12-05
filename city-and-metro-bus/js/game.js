@@ -874,60 +874,195 @@
     if (d.compVer !== d.ver) { d.compiled = CM.RailConcessions.compile(d.net, this); d.compVer = d.ver; }
     return d.compiled;
   };
-  Game.prototype.canConfirm = function () {
-    const ev = this.draftEval();
+  // 草案分期建设（#12）：支持勾选部分区段与车站改造分批确认，其余规划留在草案中
+  Game.prototype.draftStationEdits = function (id) {
+    const before = this.net.stations[id], after = this.draft && this.draft.net.stations[id];
+    if (!before || !after) return [];
+    const edits = [];
+    if (JSON.stringify(before.passing || {}) !== JSON.stringify(after.passing || {})) edits.push('越行线');
+    if (before.size !== after.size) edits.push('规模');
+    if (before.pl !== after.pl) edits.push('站台长度');
+    if (before.pf !== after.pf) edits.push('站台形式');
+    if (before.x !== after.x || before.y !== after.y) edits.push('位置');
+    if (before.type !== after.type || before.elev !== after.elev) edits.push('标高');
+    if (M.platDirsChanged && M.platDirsChanged(this.net, this.draft.net, id)) edits.push('站台方向');
+    if (M.stationLines(this.net, id).some(function (lid) { return this.draft.net.lines[lid] && M.platType(before, lid) !== M.platType(after, lid); }, this)) edits.push('站台层');
+    return edits;
+  };
+  Game.prototype.draftTrackSelectable = function (s) {
+    const before = this.net.segments[s.id];
+    if (!before) return !(s.base && s.base.length);
+    if (before.a !== s.a || before.b !== s.b || before.line !== s.line) return false;
+    return ['type', 'transition', 'tunnel', 'pts', 'curve', 'speed', 'noiseBarrier'].some(function (key) { return JSON.stringify(before[key]) !== JSON.stringify(s[key]); });
+  };
+  Game.prototype.draftPhase = function (ids) {
+    const d = this.draft;
+    if (!d || d.liveSnap || !ids || !ids.length) return { reason: '请选择要建设的区段或车站改造' };
+    const net = M.clone(this.net), plan = d.net;
+    net.nextId = plan.nextId;
+    const selected = new Set(ids), stations = new Set(), lines = new Set(), tracks = [], renovations = new Set();
+    for (const id of selected) {
+      if (!this.draftStationEdits(id).length) continue;
+      const s = plan.stations[id];
+      Object.assign(net.stations[id], { size: s.size, pl: s.pl, pf: s.pf, x: s.x, y: s.y, type: s.type, elev: s.elev, passing: s.passing ? Object.assign({}, s.passing) : undefined });
+      const station = net.stations[id];
+      const lv = {};
+      for (const lid of M.stationLines(this.net, id)) {
+        const pt = M.platType(plan.lines[lid] ? s : this.net.stations[id], lid);
+        if (pt !== station.type) lv[lid] = pt;
+      }
+      station.lv = Object.keys(lv).length ? lv : undefined;
+      station.pd = s.pd ? Object.assign({}, s.pd) : undefined;
+      renovations.add(id);
+    }
+    for (const id of selected) {
+      if (renovations.has(id)) continue;
+      const s = plan.segments[id];
+      if (!s && plan.stations[id] && !net.stations[id]) {
+        net.stations[id] = M.clone(plan.stations[id]); stations.add(id); continue;
+      }
+      if (!s || !this.draftTrackSelectable(s)) return { reason: '所选项目涉及线路拆分或重接，请一并确认整份草案' };
+      net.segments[id] = M.clone(s);
+      tracks.push(id);
+      lines.add(s.line); stations.add(s.a); stations.add(s.b);
+    }
+    for (const id of stations) {
+      if (!net.stations[id]) net.stations[id] = M.clone(plan.stations[id]);
+      else if (U.dist(net.stations[id].x, net.stations[id].y, plan.stations[id].x, plan.stations[id].y) > 0.0001) {
+        return { reason: '所选区段依赖草案中的移站，请同时勾选对应车站改造' };
+      }
+    }
+    for (const lid of lines) {
+      const hasNew = tracks.some(function (id) { return !this.net.segments[id] && plan.segments[id].line === lid; }, this);
+      if (hasNew && Object.values(this.net.segments).some(function (s) { return s.line === lid && (!plan.segments[s.id] || plan.segments[s.id].line !== lid); })) {
+        return { reason: '所选线路含拆除或拆分，需与重建区段一起确认' };
+      }
+      const segs = Object.values(net.segments).filter(function (s) { return s.line === lid; });
+      if (!segs.length) continue;
+      const reached = new Set([segs[0].a]);
+      for (let size = 0; size !== reached.size;) {
+        size = reached.size;
+        for (const s of segs) if (reached.has(s.a) || reached.has(s.b)) { reached.add(s.a); reached.add(s.b); }
+      }
+      if (!net.lines[lid]) {
+        const l = plan.lines[lid];
+        net.lines[lid] = Object.assign({}, M.clone(l), { root: reached.has(l.root) ? l.root : segs[0].a });
+      }
+      if (segs.some(function (s) { return !reached.has(s.a); })) net.lines[lid].phased = true;
+    }
+    const candidate = M.clone(net);
+    for (const id of tracks) {
+      const s = candidate.segments[id];
+      for (const sid of [s.a, s.b]) {
+        const station = candidate.stations[sid];
+        if (!station.lv) station.lv = {};
+        station.lv[s.line] = M.platType(plan.stations[sid], s.line);
+      }
+    }
+    M.normalizeLevels(candidate);
+    const ev = M.evaluate(candidate, this.net, this.city, this.clock.y);
+    if (CM.Fleet && this.fleet) CM.Fleet.draftExtra(this, ev, CM.RailConcessions.compile(candidate, this));
+    return { net: candidate, ev: ev, selected: selected, stations: stations, tracks: tracks, renovations: renovations };
+  };
+  Game.prototype.draftPriceKey = function () {
+    return [this.draft.ver, this.netVersion, this.clock.y, this.city.geoVer, this.city.lockVer, (this.fleet && this.fleet.ver) || 0].join('|');
+  };
+  Game.prototype.draftPhaseQuote = function (ids, refresh) {
+    const d = this.draft;
+    if (!d || d.liveSnap || !ids || !ids.length) return this.draftPhase(ids);
+    const key = this.draftPriceKey() + '|' + ids.slice().sort().join(',');
+    if (refresh || !d.phaseQuote || d.phaseQuote.key !== key) d.phaseQuote = { key: key, phase: this.draftPhase(ids) };
+    return d.phaseQuote.phase;
+  };
+  Game.prototype.draftSegmentPrices = function () {
+    const d = this.draft, key = this.draftPriceKey();
+    if (!d.segmentPrices || d.segmentPrices.key !== key) {
+      const ev = this.draftEval(), rows = new Map(), stations = new Map(), lines = new Map(), renovations = new Map();
+      for (const id of Object.keys(this.net.stations)) if (this.draftStationEdits(id).length) renovations.set(id, 0);
+      for (const s of Object.values(d.net.stations)) if (!this.net.stations[s.id] && !M.stationLines(d.net, s.id).length) renovations.set(s.id, 0);
+      const add = function (map, id, row) { if (!map.has(id)) map.set(id, []); map.get(id).push(row); };
+      for (const s of Object.values(d.net.segments)) {
+        if (!this.draftTrackSelectable(s)) continue;
+        const row = { track: 0, station: 0, fleet: 0 };
+        rows.set(s.id, row);
+        if (!this.net.segments[s.id]) { add(stations, s.a, row); add(stations, s.b, row); }
+        add(lines, s.line, row);
+      }
+      let other = 0;
+      for (const it of ev.items) {
+        const row = rows.get(it.ref), stops = stations.get(it.ref), route = lines.get(it.ref);
+        if (row) row.track += it.amount;
+        else if (renovations.has(it.ref)) renovations.set(it.ref, renovations.get(it.ref) + it.amount);
+        else if (stops) for (const share of stops) share.station += it.amount / stops.length;
+        else if (route) for (const share of route) share.fleet += it.amount / route.length;
+        else other += it.amount;
+      }
+      d.segmentPrices = { key: key, rows: rows, renovations: renovations, other: other, total: ev.total };
+    }
+    return d.segmentPrices;
+  };
+  Game.prototype.canConfirm = function (phase) {
+    if (phase && phase.reason) return { ok: false, reason: phase.reason };
+    const ev = phase ? phase.ev : this.draftEval();
     if (!ev) return { ok: false, reason: '没有草案' };
-    if (this.draft.liveSnap) return { ok: false, reason: '请先松开鼠标或结束当前拖动，再确认建设' };
+    if (this.draft && this.draft.liveSnap) return { ok: false, reason: '请先松开鼠标或结束当前拖动，再确认建设' };
     if (!ev.changed) return { ok: false, reason: '草案没有变化' };
     if (ev.conflicts.length) return { ok: false, reason: '存在 ' + ev.conflicts.length + ' 处冲突，需先解决' };
     if (!this.econ.canAffordBuild(ev.total)) return { ok: false, reason: '资金不足：需要 ' + U.fmtMoney(ev.total) + '，当前一般资金 ' + U.fmtMoney(this.econ.funds) + (this.econ.capex > 0.5 ? ' + 建设专项资金 ' + U.fmtMoney(this.econ.capex) : '') };
     if (this.jumping || this.pending) return { ok: false, reason: '正在结算，请稍候' };
     return { ok: true };
   };
-  Game.prototype.confirmDraft = function () {
-    const can = this.canConfirm();
+  Game.prototype.confirmDraft = function (phaseIds) {
+    const partial = Array.isArray(phaseIds) && phaseIds.length > 0;
+    const phase = partial ? this.draftPhaseQuote(phaseIds, true) : null;
+    const can = this.canConfirm(phase);
     if (!can.ok) return can;
-    const ev = this.draftEval(), d = this.draft, beforeNet = M.clone(this.net);
+    const d = this.draft, ev = partial ? phase.ev : this.draftEval(), targetNet = partial ? phase.net : d.net, beforeNet = M.clone(this.net);
     // 扣费（按类别记入当月收支）
     // 建设费用先从建设专项资金（债券募集）支付，不足部分用一般资金
     this.econ.spendBuild(ev.byKind, '地铁建设（' + ev.changes.add.length + ' 项新建、' + ev.changes.mod.length + ' 项修改）', { y: this.clock.y, m: this.clock.m, d: this.clock.d });
     // 建设凭证随车站与轨道保存（上游 v3.0）：编号标识同一笔费用，共线区段只计一次
     this.buildSeq = (this.buildSeq || 0) + 1;
-    M.recordBuildPayments(d.net, ev.items || [], this.buildSeq);
+    M.recordBuildPayments(targetNet, ev.items || [], this.buildSeq);
     // 考古发现（v3.0）：保护区内的地下工点在这里判定一次（草案和原线网都还在），发现后另付调查与保护费，工期不变
     const arch = CM.Traits && CM.Traits.Arch.on() ? CM.Traits.Arch.judge(this, ev) : null;
     for (const dm of ev.demolitions) this.city.demolish(dm.c, dm.frac);
-    for (const id in d.net.stations) if (!this.net.stations[id]) d.net.stations[id].built = [this.clock.y, this.clock.m];
+    for (const id in targetNet.stations) if (!this.net.stations[id]) targetNet.stations[id].built = [this.clock.y, this.clock.m];
     // 新建、改建与搬迁后的位置成为新的“付费选址”，之后的免费微调以此为基准
-    for (const id in d.net.stations) { const s = d.net.stations[id], o = this.net.stations[id]; if (o && !s.site) s.site = [o.x, o.y]; }
-    for (const id of ev.siteReset || []) { const s = d.net.stations[id]; if (s) s.site = [s.x, s.y]; }
-    for (const id in d.net.segments) {
-      const s = d.net.segments[id];
+    for (const id in targetNet.stations) { const s = targetNet.stations[id], o = this.net.stations[id]; if (o && !s.site) s.site = [o.x, o.y]; }
+    for (const id of ev.siteReset || []) { const s = targetNet.stations[id]; if (s) s.site = [s.x, s.y]; }
+    for (const id in targetNet.segments) {
+      const s = targetNet.segments[id];
       if (!this.net.segments[id] && !(s.tk && s.built && s.tkSplit)) s.built = [this.clock.y, this.clock.m];
       if (s.tkSplit) s.replayFrom = [this.clock.y, this.clock.m];
       delete s.tkSplit;
     }
+    // 新建换乘通道的建成月份在确认当月落账，用于回放按月显示
+    if (targetNet.links) for (const id in targetNet.links) {
+      const l = targetNet.links[id];
+      if (l && (!this.net.links || !this.net.links[id])) l.built = [this.clock.y, this.clock.m];
+    }
     // 轨道的“已付费长度”：之后的免费小幅调整以此为基准累计
-    for (const id in d.net.segments) { const v = ev.paidLen && ev.paidLen[id]; if (v != null) d.net.segments[id].paidLen = Math.round(v); }
+    for (const id in targetNet.segments) { const v = ev.paidLen && ev.paidLen[id]; if (v != null) targetNet.segments[id].paidLen = Math.round(v); }
     // 收藏：记下被拆除或改名对象的最新名称（读档后已拆除的收藏仍显示原名）
     const fv = this.favs; fv.names = fv.names || {};
-    for (const id of fv.stations) { const s = d.net.stations[id] || this.net.stations[id]; if (s) fv.names[id] = s.name; }
-    for (const id of fv.lines) { const L = d.net.lines[id] || this.net.lines[id]; if (L) fv.names[id] = L.name; }
-    M.normalizeLines(d.net);
-    for (const id in d.net.segments) d.net.segments[id].base = null;
+    for (const id of fv.stations) { const s = targetNet.stations[id] || this.net.stations[id]; if (s) fv.names[id] = s.name; }
+    for (const id of fv.lines) { const L = targetNet.lines[id] || this.net.lines[id]; if (L) fv.names[id] = L.name; }
+    M.normalizeLines(targetNet);
+    for (const id in targetNet.segments) targetNet.segments[id].base = null;
     const summary = ev.changes.add.length + ' 项新建、' + ev.changes.mod.length + ' 项修改、' + ev.changes.del.length + ' 项拆除';
     // 拥堵变化的对比基准：新增车站的建设确认前，记下此刻的工作日早高峰道路拥堵（拥堵图层「建设以来」与之对比）
-    const newSt = Object.keys(d.net.stations).filter(function (id) { return !this.net.stations[id]; }, this);
+    const newSt = Object.keys(targetNet.stations).filter(function (id) { return !this.net.stations[id]; }, this);
     if (newSt.length) {
       const sn = this.congSnapshot();
-      if (sn) { const names = Array.from(ev.affectedLines).map(function (lid) { return d.net.lines[lid] && d.net.lines[lid].name; }).filter(Boolean); sn.label = names.length ? names.slice(0, 2).join('、') + (names.length > 2 ? ' 等' : '') : newSt.length + ' 座新站'; (this.congRef || (this.congRef = {})).build = sn; }
+      if (sn) { const names = Array.from(ev.affectedLines).map(function (lid) { return targetNet.lines[lid] && targetNet.lines[lid].name; }).filter(Boolean); sn.label = names.length ? names.slice(0, 2).join('、') + (names.length > 2 ? ' 等' : '') : newSt.length + ' 座新站'; (this.congRef || (this.congRef = {})).build = sn; }
     }
-    // 线网成长回放：记下拆除的站线与合并前的轨道端点
-    const merges = d.net.stationMerges;
+    // 线网成长回放：记下拆除的站线、合并前的轨道端点与拆除的换乘通道
+    const merges = targetNet.stationMerges;
     { const off = this.net, gone = this.netGone || { stations: {}, segments: {}, lines: {} }, at = [this.clock.y, this.clock.m]; let any = false;
       const keepLine = function (lid) { const L = off.lines[lid]; if (L) gone.lines[lid] = { id: lid, name: L.name, color: L.color }; };
       for (const id in off.segments) {
-        const o = off.segments[id], s = d.net.segments[id];
+        const o = off.segments[id], s = targetNet.segments[id];
         const rewired = s && merges && (merges[o.a] === s.a || merges[o.b] === s.b);
         if (s && !rewired) {
           // 轨道只改归线路时保留几何，记录 [年, 月, 原线路]。
@@ -943,25 +1078,51 @@
         if (rewired) { s.replayFrom = at; delete s.lh; }
       }
       for (const id in off.stations) {
-        const s = off.stations[id], next = d.net.stations[id];
+        const s = off.stations[id], next = targetNet.stations[id];
         if (!next || (!M.isVirt(s) && M.isVirt(next))) { gone.stations[id] = Object.assign(M.clone(s), { built: s.built || null, gone: at }); any = true; }
       }
-      for (const id in off.lines) if (!d.net.lines[id]) { keepLine(id); any = true; }
+      for (const id in off.lines) if (!targetNet.lines[id]) { keepLine(id); any = true; }
+      if (off.links) for (const id in off.links) {
+        const o = off.links[id];
+        if (!o) continue;
+        if (!targetNet.links || !targetNet.links[id]) {
+          gone.links = gone.links || {};
+          gone.links[id] = Object.assign(M.clone(o), { built: o.built || null, gone: at });
+          any = true;
+        }
+      }
       if (any) this.netGone = gone; }
     const netBefore = this.net;
-    delete d.net.stationMerges;
-    this.net = d.net;
+    delete targetNet.stationMerges;
+    this.net = targetNet;
     this.netVersion++;
     this.rev++;
     this.compiled = CM.RailConcessions.compile(this.net, this);
-    if (CM.Fleet && this.fleet) { CM.Fleet.applyAdd(this, ev.fleetAdd); CM.Fleet.sync(this, merges); this.fleet.ver++; }   // 随线配车落实；拆除线路的列车回到车辆段    if (CM.OpsAlerts) { try { CM.OpsAlerts.restructure(this, netBefore); } catch (e) { console.error(e); } }   // 贯通、拆开后地铁芯的历史记录跟着调整（只影响显示）
+    if (CM.Fleet && this.fleet) { CM.Fleet.applyAdd(this, ev.fleetAdd); CM.Fleet.sync(this, merges); this.fleet.ver++; }   // 随线配车落实；拆除线路的列车回到车辆段
+    if (CM.OpsAlerts) { try { CM.OpsAlerts.restructure(this, netBefore); } catch (e) { console.error(e); } }   // 贯通、拆开后地铁芯的历史记录跟着调整（只影响显示）
     this.model.cancelPredict();
     // 沿线拆迁减少了人口与就业：立即重算小区人口岗位与出行需求，不等到月度结算
     if (ev.demolitions.length) { this.model.buildZones(); this.model.buildDemand(); }
     this.model.setNetwork(this.compiled);
     this._impactPlan = { before: beforeNet, version: this.netVersion, lines: Array.from(ev.affectedLines), cost: ev.total || 0, summary: summary };
     this.impactReport = { status: 'waiting', at: [this.clock.y, this.clock.m] };
-    this.draft = null;
+    if (partial) {
+      // 把已落地的 built / site / paidLen / pay 同步回剩余草案，若仍有未建项目则保留草案供下期继续确认
+      for (const id in targetNet.stations) {
+        if (d.net.stations[id]) Object.assign(d.net.stations[id], { built: targetNet.stations[id].built, site: targetNet.stations[id].site, pay: targetNet.stations[id].pay });
+      }
+      for (const id in targetNet.segments) {
+        if (d.net.segments[id]) Object.assign(d.net.segments[id], { built: targetNet.segments[id].built, paidLen: targetNet.segments[id].paidLen, pay: targetNet.segments[id].pay, base: null });
+      }
+      const rest = M.evaluate(d.net, this.net, this.city, this.clock.y);
+      if (rest.changed) {
+        d.phaseIds = []; d.phaseQuote = null; d.segmentPrices = null;
+        d.ver++; d.evalVer = -1; d.compVer = -1;
+        this.invalidatePrediction('已确认本期建设，剩余草案需重新预测');
+      } else this.draft = null;
+    } else {
+      this.draft = null;
+    }
     this.logEvent({ tag: '建设', title: '建设完成并投入运营', desc: summary + (ev.total > 0 ? '，费用 ' + U.fmtMoney(ev.total) : '，无费用') });
     this.tasks?.quickCheck?.(this).forEach((o) => this.logTask(o));
     if (CM.Milestones) CM.Milestones.onNetwork(this);
@@ -1204,7 +1365,8 @@
         if (k >= 0 && !g.city.regionOpen[k] && g.city.regions[k].open != null && g.city.regions[k].open <= g.clock.y) { g.city.openRegion(k, g.clock.y, g.clock.m); airportOpened = g.city.regions[k]; }
       }
       // 先设置存档年份，再构建一次需求，避免构造器按开局年完整求一遍后立即丢弃。
-      g.econ = CM.Economy.restore(s.econ);
+      const repairedLedger = !s.econ || s.econ.cur == null || s.econ.cur.y == null || s.econ.cur.m == null;
+      g.econ = CM.Economy.restore(s.econ, g.clock);
       g.model = new CM.Model(g.city, {deferDemand:true});
       g.model.habitAge = Game.habitAge(g);
       g.model.fare = g.econ.fare; g.model.crossFee = g.econ.cross;
@@ -1345,6 +1507,15 @@
       }
       if (airportOpened) g.logEvent({ tag: '规则', title: '新区域开放：' + airportOpened.name, desc: (D.airport.name || '机场') + '照常运营，用地不开发；范围内可以地下设站与地下穿越（v1.9 起）。' });
       g.econ.restoreOpeningGrant(g.clock);
+      if (s.__saveRepair || repairedLedger) {
+        const notes = [];
+        if (s.__saveRepair && s.__saveRepair.clock) notes.push('存档日期已从本地记录恢复');
+        if (repairedLedger) notes.push(g.econ.cur.recovered
+          ? '当月账本部分明细缺失，已保留账户余额、已结算历史与可核实的记录'
+          : '当月账本日期已恢复，账户余额与已结算历史保留');
+        if (g.backupFailed) notes.push('原存档备份未能写入，本次不会自动保存');
+        g.upgradeNote = [g.upgradeNote, ...notes].filter(Boolean).join('；');
+      }
       complete = true;
       return g;
     } finally {

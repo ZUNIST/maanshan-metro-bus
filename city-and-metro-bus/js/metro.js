@@ -1374,6 +1374,42 @@
     for (let k = 1; k < 99; k++) { const nm = base + k + '站'; if (!used.has(nm)) return nm; }
     return '新站';
   };
+  // 站名候选（#2）：复用本站命名评分体系（保留马鞍山/和县地名类目优势）并补充附近已建成道路名，供详情改名快捷按钮一键选用
+  M.stationNameOptions = function (net, sid, city) {
+    const st = net && net.stations && net.stations[sid];
+    if (!st) return [];
+    const used = new Set(Object.values(net.stations).map(function (o) { return o.name; }));
+    const rg = city && city.regionAt ? city.regionAt(st.x, st.y) : null;
+    const ui = rg && rg.urban ? 1 : 0;
+    const lines = M.stationLines(net, sid), firstLine = lines.length ? net.lines[lines[0]] : null;
+    const opts = M.nameOpts(firstLine ? M.sysOf(firstLine) : null);
+    const cands = [];
+    for (const p of (D.places || [])) {
+      const t = p[3] || 0, n = p[0], c = p[5] || 0;
+      const d = U.dist(st.x, st.y, p[1], p[2]);
+      const sc = kindScore(kindOf(t, c, n), ui, c, opts);
+      if (d > sc.r * 1.15 || !usable(n, c, opts) || used.has(n)) continue;
+      cands.push({ n: n, d: d, s: d - sc.bon });
+    }
+    if (city && city.roadWays && city.roadGroups && city.roadsBuilt) {
+      const r = 3.2, ways = city.roadWays;
+      const nearby = city.roadWayBk && CM.Geo && CM.Geo.query ? CM.Geo.query(city.roadWayBk, st.x - r, st.y - r, st.x + r, st.y + r).map(function (i) { return ways[i]; }) : ways;
+      for (const way of nearby) {
+        const road = city.roadGroups[way.g], name = road && road.name ? road.name.trim() : '';
+        if (!name || !city.roadsBuilt[way.g] || (road.flags & 4) || used.has(name) || name.length > 12 || !/[路街道巷]$/.test(name) || /高速|快速|匝道/.test(name)) continue;
+        const bb = way.bbox;
+        if (bb && (st.x < bb[0] - r || st.x > bb[2] + r || st.y < bb[1] - r || st.y > bb[3] + r)) continue;
+        const p = way.p;
+        let best = Infinity;
+        for (let i = 0; i + 3 < p.length; i += 2) { const d = U.distToSeg(st.x, st.y, p[i], p[i + 1], p[i + 2], p[i + 3]); if (d < best) best = d; }
+        if (best <= r) cands.push({ n: name, d: best, s: best + 0.6 });
+      }
+    }
+    cands.sort(function (a, b) { return (a.s - b.s) || (a.d - b.d); });
+    const out = [], seen = new Set();
+    for (const c of cands) { if (seen.has(c.n)) continue; seen.add(c.n); out.push(c.n); if (out.length >= 4) break; }
+    return out;
+  };
 
   // ---------------- 选址检查 ----------------
   // 风景区内可设景区站的景点：位于风景区、当前年份已运营的非枢纽重要设施，设施中心约 600 m（2.4 格）内
@@ -1717,6 +1753,28 @@
       ops: CFG.ops.stationDaily.S * LK.opsK * (wide ? LK.opsWide : 1) };
   };
   M.linkOps = function (net, link) { const A = net.stations[link.a], B = net.stations[link.b]; if (!A || !B) return 0; return CFG.ops.stationDaily.S * CFG.metro.link.opsK * (link.width === 'wide' ? CFG.metro.link.opsWide : 1); };
+  // 车站基础日运营费（未计年代运营指数）：供运营账本（economy.js）与建设预测/效果报告（impact.js）共用同一口径
+  M.stationOpsBase = function (net, st) {
+    if (!st || M.isVirt(st)) return 0;
+    if (st.rail && net && net.lines) {
+      let owned = false;
+      for (const id in net.lines) { const L = net.lines[id]; if (L && L.rail === st.rail && L.railOwned) { owned = true; break; } }
+      if (!owned) return 0;
+    }
+    const base = (CFG.ops.stationDaily && CFG.ops.stationDaily[st.size]) || 0;
+    if (!base) return 0;
+    const lids = net ? M.stationLines(net, st.id) : [];
+    let k = 1;
+    if (lids.length) {
+      k = 0;
+      for (const lid of lids) {
+        const sc = M.sysCfg(M.sysOf(net.lines[lid]));
+        const sk = sc && sc.stationOps != null ? sc.stationOps : 1;
+        if (sk > k) k = sk;
+      }
+    }
+    return base * (k || 1);
+  };
   // 一座车站上各家公司的集合（不含国铁线路）
   function cosAt(net, sid) {
     const out = new Set();

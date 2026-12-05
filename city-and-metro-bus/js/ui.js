@@ -340,6 +340,9 @@
       px('--mobile-app-bottom', inline ? innerHeight - v.bottom + 10 : innerHeight - toolbar.top + 8);
       const footerTop = Math.min(toolbar.top, visible(this.brDock) && apps.height ? this.brDock.getBoundingClientRect().top : toolbar.top);
       px('--mobile-build-bottom', innerHeight - footerTop + 8);
+      const detailBottom = visible(this.bstack) && visible(this.draftbar) ? Math.min(footerTop, this.draftbar.getBoundingClientRect().top) : footerTop;
+      px('--mobile-detail-bottom', innerHeight - detailBottom + 8);
+      if (v.w > v.h) px('--mobile-time-bottom', this.top.firstElementChild.getBoundingClientRect().bottom + 6);
     }
     let controlsTop = toolbar.top;
     const follow = document.getElementById('followCard');
@@ -1244,7 +1247,10 @@
     const colorLine = T.chain && net.lines[T.lineChoice];
     const lineColor = colorLine ? colorLine.color : T.nextLineColor(true);
     const nMulti = this.multi ? this.multi.stations.size + this.multi.segs.size : 0;
-    const key = [T.tool, T.chain, T.lineChoice, T.buildType, T.stationSize, T.curveMode, T.pointMode, T.bends.length, T.newLineSpeed, T.newLineSys, T.newLineGrade, T.stationSys, g.draft ? g.draft.ver : 0, g.clock.y, gridOn, snapOn, lineColor, nMulti, T.meas.pts.length, T.xlink ? T.xlink.a : '', T.xlink ? T.xlink.width : ''].join('|');    if (key === this._toKey && !el.classList.contains('hidden')) return;
+    const key = [T.tool, T.chain, T.lineChoice, T.buildType, T.stationSize, T.curveMode, T.pointMode, T.bends.length, T.newLineSpeed, T.newLineSys, T.newLineGrade, T.stationSys, g.draft ? g.draft.ver : 0, g.clock.y, gridOn, snapOn, lineColor, nMulti, T.meas.pts.length, T.xlink ? T.xlink.a : '', T.xlink ? T.xlink.width : ''].join('|');
+    if (key === this._toKey && !el.classList.contains('hidden')) return;
+    const scrollTop = el.dataset.tool === T.tool && !el.classList.contains('hidden') ? el.scrollTop : 0;
+    el.dataset.tool = T.tool;
     this._toKey = key;
     const self = this, mc = CFG.metro, y = g.clock.y;
     const segc = function (cur, opts, set) {
@@ -1260,7 +1266,7 @@
       const b = h('button', { class: snapOn ? 'on' : '', 'aria-pressed': snapOn ? 'true' : 'false', 'data-silent': '1', 'data-act': 'view.gridSnap',
         'data-tip': snapOn ? '已吸附：新车站、线路点与转弯点落在网格交叉点（间隔随缩放变化）；点击关闭' : '点击开启：新车站、线路点与转弯点落在网格交叉点',
         onclick: function () { CM.Grid.toggleSnap(); snd('soft'); } }, ic('graticule', 14), '吸附交点');
-      return [h('span', { class: 'to-sep' }), h('div', { class: 'seg-ctl sm' }, b)];
+      return [h('div', { class: 'seg-ctl sm' }, b)];
     };
     // 制式：只在新线时选，延长既有线路沿用该线制式（三制式：地铁 / 有轨电车 / 公共汽车）
     // 当前选中制式（沿用既有线时取该线制式），null 一律按地铁处理
@@ -1399,12 +1405,13 @@
               return [kmh, String(kmh), kmh + ' km/h：最小转弯半径 ' + x.minR + ' m，运营成本 ×' + x.ops.toFixed(2)];
             }), function (v) { T.newLineSpeed = v; });
           })()));
-      el.prepend(...[nodeButton, bendButton, undoBend].filter(Boolean));
-      const parts = [colorGroup, h('span', { class: 'to-sep' }), sysCtl, typeCtl, sizeCtl('新站'), curveCtl];
+      const finish = T.chain ? h('button', { class: 'btn sm ghost', 'data-tip': '结束本次绘线', 'data-key-pre': self.compact() ? null : '右键', 'data-act': 'build.finish', onclick: function () { T.endChain(); } }, ic('check'), '完成') : null;
+      el.prepend(...[finish, nodeButton, bendButton, undoBend].filter(Boolean));
+      const parts = [colorGroup, sysCtl, typeCtl, sizeCtl('新站'), curveCtl];
       if (gradeCtl) parts.push(gradeCtl);
       parts.push(speedCtl);
-      el.append.apply(el, parts);      el.append.apply(el, snapCtl());
-      if (T.chain) el.appendChild(h('button', { class: 'btn sm ghost', 'data-tip': '结束本次绘线', 'data-key-pre': self.compact() ? null : '右键', 'data-act': 'build.finish', onclick: function () { T.endChain(); } }, ic('check'), '完成'));
+      el.append.apply(el, parts);
+      el.append.apply(el, snapCtl());
     } else if (T.tool === 'station') {
       // 建站也选制式：轻轨类车站只能小型/中型，造价按该制式打折，先在这里把口径定下来
       const stOpts = SYS_OPTS.filter(function (o) { return M.systemOpen(o[0], g.clock.y); });
@@ -1416,7 +1423,7 @@
         if (types.length === 1) T.buildType = types[0];   // 公交只有地面站
         self.renderToolOpts();
       }));
-      el.append(hint('station', '点击空地建站 · 点击轨道插入车站'), h('span', { class: 'to-sep' }), stSys, typeCtl, sizeCtl('规模'));
+      el.append(hint('station', '点击空地建站 · 点击轨道插入车站'), stSys, typeCtl, sizeCtl('规模'));
       el.append.apply(el, snapCtl());
     } else if (T.tool === 'edit') {
       el.appendChild(hint('pencil', '拖动车站或圆点调整线形 · 拖动菱形增加转弯点 · 双击删除转弯点 · 选中车站后拖动旋转手柄调整站台方向 · Ctrl+点击多选'));
@@ -1426,15 +1433,15 @@
       const net = g.draft ? g.draft.net : g.net;
       const first = x.a && net.stations[x.a] ? net.stations[x.a].name : null;
       const wCtl = grp('档位', segc(x.width, [['standard', '标准', '宽 6 m 级通道，适合一般换乘站'], ['wide', '加宽', '宽 10 m 级以上，造价与运营费 ×1.4，通行能力翻倍']], function (v) { T.xlink.width = v; self.renderToolOpts(); }));
-      el.append(hint('merge', first ? ('已选「' + first + '」 · 再点另一座车站') : '点两座车站建站内换乘通道 · 同一家公司、不同线路、800 m 内 · 不跨江'), h('span', { class: 'to-sep' }), wCtl);
+      el.append(hint('merge', first ? ('已选「' + first + '」 · 再点另一座车站') : '点两座车站建站内换乘通道 · 同一家公司、不同线路、800 m 内 · 不跨江'), wCtl);
       if (first) el.appendChild(h('button', { class: 'btn sm ghost', onclick: function () { T.xlink.a = null; self.renderToolOpts(); } }, '重选起点'));
       el.appendChild(h('button', { class: 'btn sm ghost', 'data-key': 'Esc', onclick: function () { T.setTool('select'); } }, ic('close'), '退出'));
     } else if (T.tool === 'measure') {
-      el.append(hint('ruler', '依次点击量距离 · 靠近车站时吸附 · 右键结束'), h('span', { class: 'to-sep' }), typeCtl);
+      el.append(hint('ruler', '依次点击量距离 · 靠近车站时吸附 · 右键结束'), typeCtl);
       if (T.meas.pts.length) el.appendChild(h('button', { class: 'btn sm ghost', onclick: function () { T.clearMeasure(); } }, '清除'));
       el.appendChild(h('button', { class: 'btn sm ghost', 'data-key': 'Esc', onclick: function () { T.setTool('select'); } }, ic('close'), '退出测距'));
     } else if (T.tool === 'demolish') {
-      if (nMulti) el.append(hint('bulldozer', '已选 ' + nMulti + ' 项 · 点击已选对象或按 Enter 拆除 · 点击别处取消'), h('span', { class: 'to-sep' }),
+      if (nMulti) el.append(hint('bulldozer', '已选 ' + nMulti + ' 项 · 点击已选对象或按 Enter 拆除 · 点击别处取消'),
         h('button', { class: 'btn sm danger', 'data-tip': '拆除所选（进入草案，可一次撤销）', onclick: function () { self.demolishMulti(); } }, ic('bulldozer'), '拆除所选'),
         h('button', { class: 'btn sm ghost', 'data-key': 'Esc', onclick: function () { self.clearMulti(); } }, '取消选择'));
       else el.appendChild(hint('bulldozer', '悬停查看变化 · 点击拆除 · Ctrl+点击多选 · Shift+拖动框选'));
@@ -1442,6 +1449,7 @@
     el.classList.toggle('has-snap', gridOn && T.tool !== 'demolish' && T.tool !== 'measure' && T.tool !== 'xfer');   // 窄窗口中把说明文字收成图标，给吸附开关留出位置
     el.classList.toggle('has-color', T.tool === 'line');
     el.classList.remove('hidden');
+    if (scrollTop) el.scrollTop = scrollTop;
   };
   // 绘线起点是多条线路的端点时：在车站旁弹出选择框，确认延长哪条线路（或改为新线路）。
   // 默认项已预选（当前选中的线路优先）；不选择而直接继续点击地图时按默认项绘制。数字键 1–9 选择，Esc 关闭
@@ -1582,20 +1590,18 @@
     const el = this.rBody.querySelector('.cf-list');
     if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
-  UI.prototype.confirmDraft = function () {
+  UI.prototype.confirmDraft = function (phaseIds) {
     const g = this.g();
     // 记录新增的线路、车站与区段，用于建成反馈
-    const dn = g.draft ? g.draft.net : null, on = g.net;
-    const newLines = [], newSt = [], newSeg = [];
-    if (dn) {
-      for (const id in dn.lines) if (!on.lines[id]) newLines.push(dn.lines[id]);
-      for (const id in dn.stations) if (!on.stations[id]) newSt.push(dn.stations[id]);
-      for (const id in dn.segments) if (!on.segments[id]) newSeg.push(dn.segments[id]);
-    }
-    const r = g.confirmDraft();
+    const on = g.net;
+    const r = g.confirmDraft(phaseIds);
     if (!r.ok) { this.toast(r.reason, 'bad'); snd('error'); return; }
     snd('build');
     const R = this.R, net = g.net;
+    const newLines = [], newSt = [], newSeg = [];
+    for (const id in net.lines) if (!on.lines[id]) newLines.push(net.lines[id]);
+    for (const id in net.stations) if (!on.stations[id]) newSt.push(net.stations[id]);
+    for (const id in net.segments) if (!on.segments[id]) newSeg.push(net.segments[id]);
     for (const s of newSeg) {
       const ln = net.lines[s.line]; if (!ln || !net.segments[s.id]) continue;
       try { R.addFx('trace', 0, 0, { pts: M.segGeom(net, net.segments[s.id], g.city).pts, color: AX.line(ln), type: net.segments[s.id].type }); } catch (e) { /* 几何不可用时跳过 */ }
@@ -2174,8 +2180,12 @@
       self.rerenderPage();
     };
     input.addEventListener('keydown', function (e) { if (e.isComposing || e.keyCode === 229) return; if (e.key === 'Enter') { e.preventDefault(); finish(true); } else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); finish(false); } });
-    input.addEventListener('blur', function () { finish(true); });
-    t.textContent = ''; t.appendChild(input); input.focus(); input.select();
+    const options = spec.options && UI.stationNameButtons ? UI.stationNameButtons(spec.options(), function (name) { input.value = name; finish(true); }) : null;
+    const editor = h('div', { class: 'p-title-editor' }, input, options);
+    editor.addEventListener('focusout', function (e) { if (!editor.contains(e.relatedTarget)) finish(true); });
+    t.textContent = ''; t.appendChild(editor);
+    if (CM.I18n) CM.I18n.localize(editor);
+    input.focus(); input.select();
   };
   // 打开车站或线路详情的指定分页（概况 info / 建设 build）
   UI.prototype.openObj = function (kind, id, tab) {
@@ -2313,6 +2323,114 @@
   UI.prototype.flyTo = function (x, y, z) { this.R.flyTo(x, y, z || Math.max(this.R.cam.zoom, 22)); };
 
   // ======================== 页面：建设 ========================
+  // 草案分段建设（#12）：按线路勾选要先行建设的区段或车站改造
+  UI.prototype.draftPhaseBlock = function () {
+    const g = this.g(), self = this, d = g.draft, plan = d.net, groups = new Map(), available = new Set();
+    for (const s of Object.values(plan.segments)) {
+      if (!g.draftTrackSelectable || !g.draftTrackSelectable(s)) continue;
+      if (!groups.has(s.line)) groups.set(s.line, []);
+      groups.get(s.line).push(s);
+      available.add(s.id);
+    }
+    const renovations = [];
+    for (const s of Object.values(plan.stations)) {
+      const edits = g.draftStationEdits ? g.draftStationEdits(s.id) : [];
+      if (!g.net.stations[s.id] && !M.stationLines(plan, s.id).length) edits.push('独立建站');
+      if (!edits.length) continue;
+      renovations.push({ id: s.id, label: s.name + ' · ' + edits.join('、') });
+      available.add(s.id);
+    }
+    const selection = new Set((d.phaseIds || []).filter(function (id) { return available.has(id); }));
+    d.phaseIds = Array.from(selection);
+    if (available.size < 2) return null;
+    return this.sec('dr-phases', '分段建设', available.size + ' 项', function () {
+      const prices = new Map();
+      const box = h('div', null, h('p', { class: 'note' }, '可勾选部分区段或车站改造分期建设，未勾选的规划保留在草案中。单段报价按整份草案分摊，本期总价按实际选中项单独核算。'));
+      for (const [lid, segs] of groups) {
+        const lineObj = plan.lines[lid];
+        const master = h('input', { type: 'checkbox', 'aria-label': '全选 ' + (lineObj ? lineObj.name : lid) });
+        const rows = h('div', { style: { paddingLeft: '14px' } });
+        const inputs = segs.map(function (s) {
+          const sa = plan.stations[s.a], sb = plan.stations[s.b];
+          const label = (g.net.segments[s.id] ? '改建 · ' : '') + (sa ? sa.name : s.a) + ' — ' + (sb ? sb.name : s.b);
+          const input = h('input', { type: 'checkbox', checked: selection.has(s.id) });
+          input.addEventListener('change', function () {
+            if (input.checked) selection.add(s.id); else selection.delete(s.id);
+            syncMaster();
+            updateSelection();
+          });
+          const price = h('span', { class: 'num muted' });
+          prices.set(s.id, price);
+          rows.appendChild(h('label', { class: 'row small' }, input, h('span', { class: 'grow' }, label), price));
+          return input;
+        });
+        const syncMaster = function () {
+          master.checked = inputs.every(function (x) { return x.checked; });
+          master.indeterminate = !master.checked && inputs.some(function (x) { return x.checked; });
+        };
+        syncMaster();
+        master.addEventListener('change', function () {
+          segs.forEach(function (s, i) {
+            inputs[i].checked = master.checked;
+            if (master.checked) selection.add(s.id); else selection.delete(s.id);
+          });
+          updateSelection();
+        });
+        box.appendChild(h('details', { open: groups.size === 1 || segs.some(function (s) { return selection.has(s.id); }) },
+          h('summary', null, (lineObj ? lineObj.name : lid) + ' · ' + segs.length + ' 段'),
+          h('label', { class: 'row small' }, master, '全选本线路'), rows));
+      }
+      if (renovations.length) {
+        const rows = h('details', { open: true }, h('summary', null, '车站改造 · ' + renovations.length + ' 项'));
+        for (const it of renovations) {
+          const input = h('input', { type: 'checkbox', checked: selection.has(it.id) });
+          input.addEventListener('change', function () {
+            if (input.checked) selection.add(it.id); else selection.delete(it.id);
+            updateSelection();
+          });
+          const price = h('span', { class: 'num muted' });
+          prices.set(it.id, price);
+          rows.appendChild(h('label', { class: 'row small' }, input, h('span', { class: 'grow' }, it.label), price));
+        }
+        box.appendChild(rows);
+      }
+      const status = h('p', { class: 'note', role: 'status' });
+      const reconciliation = h('p', { class: 'small muted' });
+      let phase, lastPrices;
+      const build = h('button', { class: 'btn sm primary', disabled: true, onclick: function () {
+        self.confirmDraft(d.phaseIds);
+        if (g.draft === d) refresh();
+      } }, '确认所选建设');
+      const refresh = function () {
+        if (g.draft !== d) return;
+        const amounts = g.draftSegmentPrices();
+        if (amounts !== lastPrices) {
+          for (const [id, el2] of prices) {
+            if (amounts.renovations.has(id)) { el2.textContent = U.fmtMoney(amounts.renovations.get(id)); continue; }
+            const row = amounts.rows.get(id);
+            if (!row) continue;
+            el2.textContent = U.fmtMoney(row.track + row.station + row.fleet);
+            el2.title = '轨道 ' + U.fmtMoney(row.track) + ' · 车站 ' + U.fmtMoney(row.station) + ' · 列车 ' + U.fmtMoney(row.fleet);
+          }
+          const stationCost = Array.from(amounts.renovations.values()).reduce(function (sum, cost) { return sum + cost; }, 0);
+          reconciliation.textContent = '区段合计 ' + U.fmtMoney(Math.max(0, amounts.total - amounts.other - stationCost)) +
+            (renovations.length ? ' + 车站改造 ' + U.fmtMoney(stationCost) : '') +
+            (amounts.other ? ' + 其他改动 ' + U.fmtMoney(amounts.other) : '') + ' · 整份草案 ' + U.fmtMoney(amounts.total);
+          lastPrices = amounts;
+        }
+        phase = g.draftPhaseQuote(d.phaseIds);
+        const can = g.canConfirm(phase);
+        const text = (phase && phase.ev ? '本期费用 ' + U.fmtMoney(phase.ev.total) : '') + (can.ok ? ' · 资金已到位' : (phase && phase.ev ? ' · ' : '') + can.reason);
+        if (status.textContent !== text) status.textContent = text;
+        build.disabled = !can.ok;
+      };
+      const updateSelection = function () { d.phaseIds = Array.from(selection); refresh(); };
+      box.append(reconciliation, build, status);
+      refresh();
+      self.live.push(refresh);
+      return box;
+    }, false, 'route');
+  };
   UI.prototype.page_build = function () {
     const g = this.g(), self = this;
     const el = h('div');
@@ -2323,6 +2441,7 @@
     const ev = g.draftEval();
     if (ev.conflicts.length) el.appendChild(this.conflictBlock(ev));
     else if (ev.changed) el.appendChild(this.callout('good', 'good', '没有冲突，可以确认建设。'));
+    const phaseBlock = this.draftPhaseBlock(); if (phaseBlock) el.appendChild(phaseBlock);
     const nAdd = ev.changes.add.length, nMod = ev.changes.mod.length, nDel = ev.changes.del.length;
     el.appendChild(this.sec('dr-changes', '变更内容', nAdd + ' 新建 · ' + nMod + ' 修改 · ' + nDel + ' 拆除', function () {
       const box = h('div');

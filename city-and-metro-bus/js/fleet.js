@@ -416,9 +416,9 @@
 
   // ---------------- 随线配车（草案） ----------------
   // 新线与延长后，各交路的列车补到早高峰最低服务水平所需：先用车辆段闲置（及因拆除、贯通而空出）的列车，不够再按推荐车型购买，费用计入建设
-  F.draftExtra = function (g, ev) {
-    const fl = g.fleet; if (!fl || !g.draft || !ev) return;
-    const C = g.draftCompiled(); if (!C) return;
+  F.draftExtra = function (g, ev, C_override) {
+    const fl = g.fleet; if (!fl || (!g.draft && !C_override) || !ev) return;
+    const C = C_override || g.draftCompiled(); if (!C) return;
     const merges = C.net.stationMerges, byLine = routesOfLine(C), manual = manualSchedules(C, byLine, fl.ops, merges);
     const y = g.clock.y, have = C.routes.map(function () { return [0, 0]; }), before = new Map();
     for (const rt of g.compiled.routes) {
@@ -585,6 +585,133 @@
   F.oldIds = function (g) {
     return g.fleet ? g.fleet.trains.filter(function (t) { return ageY(g, t) > F.model(t.model).life; }).map(function (t) { return t.id; }) : [];
   };
+  F.overAge = function (g, t) { return ageY(g, t) > F.model(t.model).life; };
+  const isPrivateLine = function (g, lid) {
+    const L = lid && g && g.net && g.net.lines && g.net.lines[lid];
+    if (!L || !CM.Companies || !CM.Companies.byId) return false;
+    const co = CM.Companies.byId(g, CM.Companies.lineCo(L));
+    return !!(co && co.kind === 'private');
+  };
+  const autoBudget = function (g) {
+    if (!g || !g.econ) return 0;
+    if (g.econ.isFree()) return Infinity;
+    return Math.max(0, (Math.max(0, g.econ.funds) + Math.max(0, g.econ.capex)) * 0.25);
+  };
+  F.autoModel = function (g, rt, maxCars, minCap, minCars) {
+    const y = g.clock.y, limit = maxCars || (rt && rt.cars) || 6, kmh = (rt && rt.kmh) || 80;
+    const sys = (rt && (rt.sys || (rt.line && CM.Metro && CM.Metro.sysOf(rt.line)))) || 'metro';
+    let best = null;
+    for (const m of F.available(g.mapId, y, sys)) {
+      if (kmh > 80 && m.kmh < kmh) continue;
+      const cars = Math.min(limit, m.max);
+      if (cars < Math.max(m.min || 1, minCars || 1)) continue;
+      const cap = m.cap * cars;
+      if (cap < (minCap || 0)) continue;
+      const unitOps = m.ops / Math.max(1, m.cap);
+      const price = F.price(g, m, cars, y);
+      if (!best || cars > best.cars || (cars === best.cars && unitOps < best.unitOps) || (cars === best.cars && unitOps === best.unitOps && price < best.price)) {
+        best = { m: m, cars: cars, cap: cap, unitOps: unitOps, price: price };
+      }
+    }
+    return best;
+  };
+  // 月初回收富余列车：非手动、非私铁自建交路上超过高峰需求与最低服务的富余列车调回车辆段
+  F.releaseSurplus = function (g) {
+    if (!g.fleet) return 0;
+    const byId = new Map(g.fleet.trains.map(function (t) { return [t.id, t]; }));
+    let count = 0;
+    for (const lid of Object.keys(g.net.lines)) {
+      if ((g.fleet.ops[lid] && g.fleet.ops[lid].mode === 'manual') || isPrivateLine(g, lid)) continue;
+      for (const s of F.lineInfo(g, lid) || []) {
+        if (!s.per.some(Boolean)) continue;
+        let maxRun = 0; for (const p of s.per) if (p && p.run > maxRun) maxRun = p.run;
+        const keep = Math.max(s.floor, s.peakNeed, maxRun);
+        for (const unit of s.units.slice(keep)) {
+          const train = byId.get(unit.id);
+          if (train) { train.line = null; train.svc = null; count++; }
+        }
+      }
+    }
+    if (count) changed(g);
+    return count;
+  };
+  // 自动换超龄车：按同制式同编组（不越权操作私铁自建线）在预算内买入新车并出售旧车
+  F.replaceOverAge = function (g, budget) {
+    if (!g.fleet) return { count: 0, total: 0 };
+    if (budget == null) budget = autoBudget(g);
+    const old = g.fleet.trains.filter(function (t) { return F.overAge(g, t) && !isPrivateLine(g, t.line); }).sort(function (a, b) { return ageY(g, b) - ageY(g, a); });
+    if (!old.length) return { count: 0, total: 0 };
+    const C = g.compiled, byLine = routesOfLine(C), groups = new Map(), y = g.clock.y;
+    for (const t of old) {
+      const routes = byLine.get(t.line), pos = routes && placeOf(C, routes, t);
+      if (t.line && !pos) continue;
+      const rt = pos && C.routes[pos.r], svc = rt ? F.svcId(rt, pos.d) : null;
+      if (rt && t.cars > rt.cars) continue;
+      const limit = rt ? rt.cars : 8, cars = Math.min(limit, t.cars);
+      const sys = rt ? (rt.sys || (rt.line && CM.Metro && CM.Metro.sysOf(rt.line)) || 'metro') : F.sysOfModel(F.model(t.model));
+      const minimum = rt && !tooSlow(t, rt) ? F.capOf(t) : 0;
+      const fit = F.autoModel(g, rt || { kmh: 80, sys: sys }, cars, minimum, cars);
+      if (!fit) continue;
+      const key = JSON.stringify([t.line || '', svc || '', fit.m.id, cars]);
+      if (!groups.has(key)) groups.set(key, { line: t.line, svc: svc, model: fit.m, cars: cars, ids: [] });
+      groups.get(key).ids.push(t.id);
+    }
+    const sold = [];
+    let total = 0;
+    for (const row of groups.values()) {
+      const each = F.price(g, row.model, row.cars, y);
+      const count = g.econ.isFree() || each <= 0 ? row.ids.length : Math.min(row.ids.length, Math.floor((budget - total) / each));
+      if (count < 1) continue;
+      const result = F.buy(g, row.line, row.svc, row.model.id, row.cars, count, true);
+      if (!result.ok) continue;
+      total += result.cost;
+      for (let i = 0; i < count; i++) sold.push(row.ids[i]);
+    }
+    if (sold.length) F.sell(g, sold);
+    return { count: sold.length, total: total };
+  };
+  // 拥挤交路自动升级长编组：优先用同制式车辆段库存，不足则在预算内购置，旧短编组退回车辆段
+  F.upgradeCrowdedTrains = function (g, budget) {
+    if (!g.fleet) return { count: 0, total: 0 };
+    if (budget == null) budget = autoBudget(g);
+    const routes = [];
+    for (const lid of Object.keys(g.net.lines)) {
+      if ((g.fleet.ops[lid] && g.fleet.ops[lid].mode === 'manual') || isPrivateLine(g, lid)) continue;
+      for (const s of F.lineInfo(g, lid) || []) {
+        let load = 0; for (const p of s.per) if (p && p.lf > load) load = p.lf;
+        if (load >= 1 && s.units.some(function (t) { return t.cars < s.maxCars; })) routes.push({ lid: lid, s: s, load: load });
+      }
+    }
+    routes.sort(function (a, b) { return b.load - a.load; });
+    const byId = new Map(g.fleet.trains.map(function (t) { return [t.id, t]; }));
+    const idle = g.fleet.trains.filter(function (t) { return !t.line; });
+    let count = 0, total = 0;
+    for (const item of routes) {
+      const lid = item.lid, s = item.s, wantSys = s.rt.sys || (CM.Metro && CM.Metro.sysOf(s.rt.line)) || 'metro';
+      const short = s.units.filter(function (t) { return t.cars < s.maxCars; }).sort(function (a, b) { return a.cap - b.cap; });
+      for (const t of short) {
+        const index = idle.findIndex(function (car) {
+          const m = F.model(car.model);
+          return car.cars > t.cars && car.cars <= s.maxCars && F.sysOfModel(m) === wantSys && (s.rt.kmh <= 80 || m.kmh >= s.rt.kmh) && F.capOf(car) > t.cap && !F.overAge(g, car);
+        });
+        if (index >= 0) {
+          const car = idle.splice(index, 1)[0];
+          car.line = lid; car.svc = s.id;
+        } else {
+          const purchase = F.autoModel(g, s.rt, s.maxCars, t.cap + 1, t.cars + 1);
+          if (!purchase || (!g.econ.isFree() && purchase.price > budget - total)) continue;
+          const result = F.buy(g, lid, s.id, purchase.m.id, purchase.cars, 1, true);
+          if (!result.ok) continue;
+          total += result.cost;
+        }
+        const old = byId.get(t.id);
+        if (old) { old.line = null; old.svc = null; idle.push(old); }
+        count++;
+      }
+    }
+    if (count) changed(g);
+    return { count: count, total: total };
+  };
   F.sellOld = function (g) {
     const ids = F.oldIds(g);
     return ids.length ? F.sell(g, ids) : { error: '没有超龄列车' };
@@ -673,9 +800,22 @@
     const ym = g.ym(), note = fl.note || (fl.note = {});
     const autoBuy = fl.autoAlloc && fl.autoBuy === true;
     if (fl.autoAlloc) {
+      const released = F.releaseSurplus(g);
       let p = F.allocPlan(g); if (p.moved) F.applyAlloc(g, p);
+      if (released) g.emit('toast', { kind: 'info', text: '富余列车已调回车辆段：' + released + ' 列' });
       // 买车后高峰所需列车会随运力重新估算，最多补三轮
-      for (let k = 0; autoBuy && k < 3; k++) { p = F.allocPlan(g); if (!(p.unmet > 0)) break; const b = F.autoBuy(g, p); if (b.limited) fl._limited = ym; if (!b.n) break; p = F.allocPlan(g); if (p.moved) F.applyAlloc(g, p); }
+      let spent = 0;
+      for (let k = 0; autoBuy && k < 3; k++) { p = F.allocPlan(g); if (!(p.unmet > 0)) break; const b = F.autoBuy(g, p); spent += b.cost || 0; if (b.limited) fl._limited = ym; if (!b.n) break; p = F.allocPlan(g); if (p.moved) F.applyAlloc(g, p); }
+      if (autoBuy) {
+        const rem = Math.max(0, autoBudget(g) - spent);
+        const upg = F.upgradeCrowdedTrains(g, rem);
+        if (upg.count) {
+          const p2 = F.allocPlan(g); if (p2.moved) F.applyAlloc(g, p2);
+          g.emit('toast', { kind: 'info', text: '拥挤交路已换上 ' + upg.count + ' 列长编组车' });
+        }
+        const rep = F.replaceOverAge(g, Math.max(0, rem - upg.total));
+        if (rep.count) g.emit('toast', { kind: 'info', text: '自动更换 ' + rep.count + ' 列超龄列车' });
+      }
     }
     // 运力不足提示（v3.0 玩家反馈：提示太多）：缺口至少 2 列且达到所需的 15% 才提示；同一个月的几条线路合成一条；
     // 打开智能分配与自动购车时（缺车只因为资金不够）同一线路每 12 个月最多提一次，没打开时 6 个月
@@ -779,6 +919,28 @@
         s.svc && (s.d === 0 || !s.rt.loop) ? h('button', { class: 'btn sm ghost', 'data-tip': '取消这个交路，列车回到全程交路', onclick: function () { const r = F.removeService(g, lid, s.svc); if (r.error) self.toast(r.error, 'bad'); else { sfx('serviceDel'); self.toast('已取消交路，列车回到全程交路', 'info'); done(); } } }, ic('close', 13), '取消') : null));
       card.appendChild(h('div', { class: 'fo-svc-h' }, h('span', { class: 'swatch', style: { background: lineColor(g, lid) } }), h('b', { class: 'grow' }, s.name),
         h('span', { class: 'tag' }, '周转 ' + Math.round(s.cycleMin) + ' 分钟'), h('span', { class: 'tag' }, '最长 ' + s.maxCars + ' 节')));
+      // 快车交路：按早高峰跟车延误推荐最省时的越行站，支持一键加入草案
+      if (s.skipped && CM.Metro && CM.Metro.following && g.model && g.model.net && g.model.net.C) {
+        const metro = CM.Metro, C = g.model.net.C;
+        const base = info.find(function (x) { return x.r === s.rt.baseId && x.d === s.d; });
+        const localFreq = base && base.per && base.per[0] ? base.per[0].f : 0;
+        const sumArr = function (a) { return a ? a.reduce(function (acc, n) { return acc + n; }, 0) : 0; };
+        const delay = sumArr(metro.following(C, s.rt, localFreq));
+        const draftNet = g.draft ? g.draft.net : null;
+        let choice = null, saving = 0;
+        const local = C.routes[s.rt.baseId];
+        for (const sid of (local && local.stIds) || []) {
+          const station = (draftNet || C.net).stations[sid];
+          if (!station || (station.passing && station.passing[lid]) || s.rt.stIds.indexOf(sid) >= 0) continue;
+          const benefit = delay - sumArr(metro.following(C, s.rt, localFreq, sid));
+          if (benefit > saving) { choice = station; saving = benefit; }
+        }
+        if (delay > 0.01) card.appendChild(h('div', { class: 'note' },
+          '早高峰快车跟车约 ' + U.fmtNum(delay / 60, 1) + ' 分钟。',
+          choice && saving >= 3 ? h('button', { class: 'btn sm', style: { marginLeft: '6px' }, onclick: function () {
+            g.edit(function (n) { metro.setPassing(n, choice.id, lid, true); }); self.rerenderPage();
+          } }, choice.name + '增设越行线 · 预计节省 ' + U.fmtNum(saving / 60, 1) + ' 分钟') : null));
+      }
       const ids = new Set((pl[s.r] ? pl[s.r].units[s.d] : []).map(function (u) { return u.id; })); ids.forEach(function (id) { onRoute.add(id); });
       const gs = groupTrains(g, all.filter(function (t) { return ids.has(t.id); }));
       const units = h('div', { class: 'fo-units' });
@@ -1005,7 +1167,7 @@
     const q = qtyInput(1, o.max, function (k) { n = k; upd(); });
     upd();
     this.openScreen(h('div', { class: 'card' }, this.cardHead(o.icon, 'b-blue', o.title),
-      h('div', { class: 'fo-qty-row' }, h('small', null, '数量'), q.el, h('span', { class: 'tiny muted' }, '共 ' + o.max + ' 列'), h('button', { class: 'btn sm ghost', onclick: function () { q.set(o.max); } }, '全部')),
+      h('div', { class: 'fo-qty-row' }, h('small', null, '数量'), q.el, h('span', { class: 'tiny muted' }, '共 ' + o.max + ' 列'), h('button', { class: 'btn sm ghost', onclick: function () { q.set(o.max); } }, '全部'), o.extra || null),
       noteEl,
       h('div', { class: 'modal-actions' }, h('button', { class: 'btn', onclick: function () { self.closeScreen(); } }, '取消'), h('button', { class: 'btn primary', onclick: function () { self.closeScreen(); o.apply(n); } }, ic('check', 14), o.btn))), function () { self.closeScreen(); });
     q.inp.focus(); q.inp.select();
@@ -1015,7 +1177,55 @@
     const g = this.g(), self = this;
     const worth = function (k) { const pick = x.ids.slice(0, k); let v = 0; for (const t of g.fleet.trains) if (pick.indexOf(t.id) >= 0) v += F.residual(g, t); return v; };
     this.showTrainQty({ title: '出售列车 · ' + F.shortOf(x.m) + ' ' + x.cars + ' 节', icon: 'train', max: x.ids.length, btn: '出售', note: function (k) { return '先卖最旧的 ' + k + ' 列，按残值回收约 ' + U.fmtMoney(worth(k)) + '。'; },
+      extra: g.fleet.trains.some(function (t) { return F.overAge(g, t); }) ? h('button', { class: 'btn sm', onclick: function () { self.showOverAgeSell(done, true); } }, '全选超龄列车') : null,
       apply: function (k) { const r = F.sell(g, x.ids.slice(0, k)); if (r.ok) { sfx('trainSell'); self.toast('已出售 ' + r.n + ' 列，回收 ' + U.fmtMoney(r.value), 'good'); } done(); } });
+  };
+  UI.prototype.showOverAgeSell = function (done, selectAll) {
+    const g = this.g(), self = this, old = g.fleet.trains.filter(function (t) { return F.overAge(g, t); });
+    const box = h('div'), selected = new Set(selectAll ? old.map(function (t) { return t.id; }) : []);
+    const summary = h('p', { class: 'note', role: 'status' });
+    const sell = h('button', { class: 'btn danger', disabled: true, onclick: function () {
+      const result = F.sell(g, Array.from(selected));
+      if (!result.ok) { self.toast(result.error, 'bad'); return; }
+      self.closeScreen(); sfx('trainSell');
+      self.toast('已出售 ' + result.n + ' 列超龄车，回收 ' + U.fmtMoney(result.value), 'good');
+      done();
+    } }, '出售所选');
+    const update = function () {
+      const value = old.reduce(function (sum, t) { return sum + (selected.has(t.id) ? F.residual(g, t) : 0); }, 0);
+      summary.textContent = '已选 ' + selected.size + ' / ' + old.length + ' 列 · 回收 ' + U.fmtMoney(value);
+      sell.disabled = !selected.size;
+    };
+    const list = h('div', { class: 'fo-units', style: { maxHeight: '240px', overflowY: 'auto', margin: '8px 0' } });
+    for (const grp of groupTrains(g, old)) {
+      const cb = h('input', { type: 'checkbox', checked: grp.ids.every(function (id) { return selected.has(id); }) });
+      cb.addEventListener('change', function () { for (const id of grp.ids) { if (cb.checked) selected.add(id); else selected.delete(id); } update(); });
+      list.appendChild(h('label', { class: 'fo-unit clickable' }, cb,
+        h('div', { class: 'grow' }, h('b', null, F.shortOf(grp.m) + ' · ' + grp.cars + ' 节 × ' + grp.ids.length), h('small', null, '残值约 ' + U.fmtMoney(grp.value)))));
+    }
+    box.append(h('div', { class: 'row', style: { gap: '6px' } },
+      h('button', { class: 'btn sm', disabled: !old.length ? true : null, onclick: function () { for (const t of old) selected.add(t.id); list.querySelectorAll('input').forEach(function (i) { i.checked = true; }); update(); } }, '全选超龄列车'),
+      h('button', { class: 'btn sm ghost', onclick: function () { selected.clear(); list.querySelectorAll('input').forEach(function (i) { i.checked = false; }); update(); } }, '取消全选')),
+      list, summary, h('p', { class: 'small muted' }, '范围包括各线路及车辆段。出售配属列车可能影响班次。'),
+      h('div', { class: 'modal-actions' }, h('button', { class: 'btn', onclick: function () { self.closeScreen(); } }, '取消'), sell));
+    update();
+    this.openScreen(h('div', { class: 'card' }, this.cardHead('train', 'b-blue', '出售超龄列车'), box), function () { self.closeScreen(); });
+  };
+  UI.prototype.showLowCapacitySell = function (done) {
+    const g = this.g(), self = this;
+    const groups = groupTrains(g, g.fleet.trains.filter(function (t) { return !t.line; }))
+      .sort(function (a, b) { return a.cars * a.m.cap - b.cars * b.m.cap || a.m.kmh - b.m.kmh; });
+    const rows = groups.map(function (group) {
+      return h('div', { class: 'fo-unit' },
+        h('div', { class: 'grow' }, h('b', null, F.shortOf(group.m) + ' · ' + group.cars + ' 节 × ' + group.ids.length),
+          h('small', null, '每列定员 ' + U.fmtInt(group.cars * group.m.cap) + ' 人 · ' + group.m.kmh + ' km/h')),
+        h('button', { class: 'btn sm', onclick: function () { self.showTrainSell(group, done); } }, '选择出售数量'));
+    });
+    this.openScreen(h('div', { class: 'card wide' }, this.cardHead('train', 'b-blue', '按运力出售库存列车'),
+      h('p', { class: 'note' }, '车辆段列车按每列定员从低到高排列。'),
+      h('div', { class: 'fo-units' }, rows),
+      h('div', { class: 'modal-actions' }, h('button', { class: 'btn', onclick: function () { self.closeScreen(); } }, '关闭'))),
+      function () { self.closeScreen(); });
   };
   // 车辆段智能分配：先看方案再确认；分配后还差的可以一次买够
   UI.prototype.showFleetAlloc = function () {
@@ -1186,6 +1396,9 @@
       setting('autoBuy', '缺车时自动购车', '开启智能分配后，按资金购买推荐车型补足缺口。', buyOn, !allocOn));
     if (!depot.length) el.appendChild(h('div', { class: 'note' }, '没有闲置列车。线路调整后没有归属的列车、从线路调回的列车和买入车辆段的列车停在这里。'));
     const refresh = function () { self.markUnsaved(); self.scheduleAutosave(); self.rerenderPage(); };
+    if (depot.length || old) el.appendChild(h('div', { class: 'row', style: { gap: '6px', margin: '6px 0', flexWrap: 'wrap' } },
+      depot.length ? h('button', { class: 'btn sm', onclick: function () { self.showLowCapacitySell(refresh); } }, '按运力出售库存列车') : null,
+      old ? h('button', { class: 'btn sm', onclick: function () { self.showOverAgeSell(refresh, true); } }, '筛选出售超龄列车（' + old + ' 列）') : null));
     for (const x of groupTrains(g, depot)) el.appendChild(h('div', { class: 'fo-unit' },
       h('span', { class: 'fo-pic', html: F.sideSVG(x.m, '#2f6fa8', 84) }),
       h('div', { class: 'grow' }, h('b', null, F.shortOf(x.m) + ' · ' + x.cars + ' ' + (x.m.bus ? '辆' : '节') + ' × ' + x.ids.length), h('small', null, '残值约 ' + U.fmtMoney(x.value) + (x.old ? ' · ' + x.old + (x.m.bus ? ' 辆' : ' 列') + '超龄' : ''))),

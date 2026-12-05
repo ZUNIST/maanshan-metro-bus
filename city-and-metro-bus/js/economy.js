@@ -135,10 +135,13 @@
       for (const id in lines) { const L = lines[id]; if (L && L.rail === st.rail) return !!L.railOwned; }
       return false;
     };
-    const stationCost = compiled.stations.reduce(function (cost, station) { return owned(station) ? cost + CFG.ops.stationDaily[station.size] : cost; }, 0);
+    const lnet = compiled.net;
+    const stationCost = compiled.stations.reduce(function (cost, station) {
+      if (CM.Metro && CM.Metro.stationOpsBase) return cost + CM.Metro.stationOpsBase(lnet, station);
+      return owned(station) ? cost + CFG.ops.stationDaily[station.size] : cost;
+    }, 0);
     // 付费区换乘通道（v3.94）：通道本身的照明、通风、保洁按日计（万元/天），并入车站运营费
     let linkCost = 0;
-    const lnet = compiled.net;
     if (lnet && lnet.links && CM.Metro && CM.Metro.linkOps) for (const id in lnet.links) { const l = lnet.links[id]; if (l) linkCost += CM.Metro.linkOps(lnet, l); }
     return (km * CFG.ops.carKmCost + stationCost + linkCost) * this.opsIndex(year);
   };
@@ -194,7 +197,7 @@
       this.openMonth(y, m);
     }
     const cur = this.cur;
-    if (this.mode !== 'challenge' || this.failed || cur.y !== y || cur.m !== m ||
+    if (this.mode !== 'challenge' || this.failed || cur.recovered || cur.y !== y || cur.m !== m ||
         cur.closed || cur.days !== 0 || cur.grant !== 0 || !last?.closed ||
         U.ymIndex(last.y, last.m) + 1 !== U.ymIndex(y, m)) return;
     if (this.flow.some(function (entry) { return entry.kind === 'grant' && entry.y === y && entry.m === m; })) return;
@@ -581,9 +584,32 @@
       capex: this.capex, bonds: this.bonds, bondIssued: this.bondIssued, overdue: this.overdue, overdueParts: this.overdueParts || null, overdueMonths: this.overdueMonths, flow: this.flow, bondSeq: this.bondSeq, svc: this._svc == null ? null : this._svc,
       fisc: this.fisc || null, built: this.built || 0, rate: this.rate || undefined, fareMark: this.fareMark != null ? this.fareMark : undefined, fareAuto: this.fareAuto || undefined, fareNote: this.fareNote || undefined, fareTram: this.fareTram, fareBus: this.fareBus };
   };
-  Economy.restore = function (s) {
-    const e = new Economy(s.mode, s.cur.y, s.cur.m);
-    Object.assign(e, { funds: s.funds, fare: Economy.normFare(s.fare), cross: {}, cur: s.cur, ledger: s.ledger || [], sat: s.sat, mods: s.mods || [], negMonths: s.negMonths || 0, lowSatMonths: s.lowSatMonths || 0, failed: s.failed || null, satFactors: s.satFactors || null, lastDay: s.lastDay || null,
+  // 当前账本日期缺失时使用存档时钟。同一条已封账记录还能恢复旧版的月末断点。
+  Economy.recoverMonth = function (s, clock) {
+    const cur = s.cur;
+    if (cur?.y != null && cur?.m != null) return cur;
+    if (!clock || !Number.isFinite(s.funds)) throw new Error('存档当月账本缺少可核实的日期或余额');
+    const last = s.ledger && s.ledger.length ? s.ledger[s.ledger.length - 1] : null;
+    const previous = clock.d === 1 && last?.closed && Number.isSafeInteger(last.y) && Number.isSafeInteger(last.m) &&
+      U.ymIndex(last.y, last.m) + 1 === U.ymIndex(clock.y, clock.m) && last.days === U.daysInMonth(last.y, last.m) &&
+      last.end === s.funds && (last.capexEnd || 0) === (s.capex || 0);
+    if (previous && !cur) return Object.assign({}, last);
+    const date = previous && cur?.closed ? last : clock;
+    const y = cur?.y ?? date.y, m = cur?.m ?? date.m;
+    const row = blankMonth(y, m, s.funds, s.capex);
+    if (cur) return Object.assign({}, row, cur, { y: y, m: m });
+    // 账本已遗失时只取仍存在的记录。原余额已包含历史收支，不能再次发款。
+    const flow = Array.isArray(s.flow) ? s.flow : [];
+    row.grant = flow.reduce(function (total, entry) { return total + (entry?.kind === 'grant' && entry.y === y && entry.m === m && Number.isFinite(entry.amount) ? entry.amount : 0); }, 0);
+    row.start -= row.grant;
+    row.days = Math.max(0, clock.d - 1);
+    row.recovered = true;
+    return row;
+  };
+  Economy.restore = function (s, clock) {
+    const cur = Economy.recoverMonth(s, clock);
+    const e = new Economy(s.mode, cur.y, cur.m);
+    Object.assign(e, { funds: s.funds, fare: Economy.normFare(s.fare), cross: {}, cur: cur, ledger: s.ledger || [], sat: s.sat, mods: s.mods || [], negMonths: s.negMonths || 0, lowSatMonths: s.lowSatMonths || 0, failed: s.failed || null, satFactors: s.satFactors || null, lastDay: s.lastDay || null,
       capex: s.capex || 0, bonds: s.bonds || [], bondIssued: s.bondIssued || {}, overdue: s.overdue || 0, overdueParts: s.overdueParts || null, overdueMonths: s.overdueMonths || 0, flow: s.flow || [], bondSeq: s.bondSeq || 1, built: s.built || 0 });
     for (const id of Object.keys(s.cross || {})) if (Number.isFinite(s.cross[id]) && s.cross[id] >= 0) e.cross[id] = s.cross[id];
     e._svc = s.svc == null ? null : s.svc;
