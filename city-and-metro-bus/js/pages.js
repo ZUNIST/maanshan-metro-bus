@@ -171,6 +171,8 @@
           return t;
         }, true));
       }
+      const surfNote = surfaceCrossingNote(res.surfaceCrossings);
+      if (surfNote) wrap.appendChild(surfNote);
       wrap.appendChild(this.sec('pr-roads', '道路影响（工作日早高峰拥堵指数）', res.roads.length ? res.roads.length + ' 条变化' : '变化不明显', function () {
         const bx = h('div');
         if (!res.roads.length) bx.appendChild(h('div', { class: 'note' }, '早高峰主要道路拥堵指数变化不明显。新增地铁不保证道路拥堵一定改善。'));
@@ -200,6 +202,13 @@
   };
   // ======================== 页面：建设效果报告（v2.3） ========================
   // 关键数字（分担率、通勤、客运量、运营盈亏）→ 为什么 → 可以尝试 → 沿线车站客流 → 道路变化 → 对照口径
+  function surfaceCrossingNote(x) {
+    if (!x || (!x.added && !x.removed)) return null;
+    const labels = [];
+    if (x.added) labels.push(x.added + ' 段道路新增车行绕行或通行受限');
+    if (x.removed) labels.push(x.removed + ' 段道路的车行影响减轻');
+    return h('div', { class: 'callout ' + (x.added ? 'warn' : 'info') }, '地面轨道 · ' + labels.join('，'));
+  }
   function diversionTable(lines) {
     const table = h('table', { class: 'tbl' }, h('tr', null, h('th', null, '线路'), h('th', null, '建设前'), h('th', null, '建设后'), h('th', null, '变化')));
     for (const l of lines) {
@@ -223,6 +232,8 @@
     }, true, 'route'));
     if(r.lines&&r.lines.length)el.appendChild(h('div',{class:'row',style:{flexWrap:'wrap',gap:'4px',marginBottom:'6px'}},r.lines.map(l=>h('span',{class:'tag clickable',style:{background:AX.line(l)+'22',color:AX.line(l)},onclick:()=>{if(g.net.lines[l.id])self.openPage('line',l.id);}},'● '+l.name+' · 日上车 '+U.fmtPeople(l.after)+' 人次'))));
     el.appendChild(CM.Impact.view(this,r,{open:true}));
+    const crossing = surfaceCrossingNote(r.surfaceCrossings);
+    if (crossing) el.appendChild(crossing);
     const roads=[...(r.roads||[]),...(r.roadsWorse||[])];
     el.appendChild(this.sec('imp-roads','道路变化（工作日早高峰拥堵指数）',roads.length?roads.length+' 条':'变化不明显',function(){
       const b=h('div');

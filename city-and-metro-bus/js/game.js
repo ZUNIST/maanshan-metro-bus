@@ -293,6 +293,7 @@
     lastDay.accounts = { ...accounts, ...M.clone(accounts), revIdx: econ.revIdx, ledger: ledger.slice(), flow: flow.slice() };
     lastDay.city = this.city.monthCheckpoint(clock.y + (clock.m === 12 ? 1 : 0));
     lastDay.trafficYear = this.model.year;
+    if (this.jumping) lastDay.jumpTraffic = { lastRefresh: this.jumping.lastRefresh, deferred: this.jumping.deferred };
     const state = lastDay.state = {
       compiled: this.compiled, events: this.events.slice(), history: this.history.slice(),
       congRef: this.congRef && { ...this.congRef }, eraBase: this.eraBase, xlNoted: this.xlNoted,
@@ -316,6 +317,7 @@
       return;
     }
     Object.assign(this, lastDay.state);
+    if (this.jumping && lastDay.jumpTraffic) Object.assign(this.jumping, lastDay.jumpTraffic, { weekendModel: null });
     for (const [target, state] of [[this.econ, lastDay.accounts], [this.city, lastDay.city]]) {
       for (const key of Object.keys(target)) if (!Object.hasOwn(state, key)) delete target[key];
       Object.assign(target, state);
@@ -328,6 +330,7 @@
   Game.prototype.rebuildSettlementTraffic = function* (year) {
     // 从当前城市和正式线网重建，全部时段可用后才替换半途中断的交通模型。
     const previous = this.model;
+    if (this.jumping) this.jumping.weekendModel = null;
     this._settlementTrafficNeedsRebuild = true;
     previous.cancelPredict();
     previous.epoch = (previous.epoch || 0) + 1;
@@ -414,7 +417,7 @@
       this._impactPlan = null;
 
       this.impactReport = { status: 'done', at: [this.clock.y, this.clock.m], stable: !!res.stable,
-        base: res.base, draft: res.draft, roads: res.roads || [], roadsWorse: res.roadsWorse || [], lines: res.lines || [], stations: res.stations || [], lineLF: res.lineLF || [], hot: res.hot || [], induced: res.induced || null, cost: plan.cost || 0, summary: plan.summary || "", ops: CM.Impact ? CM.Impact.opsInputs(this, beforeC, this.compiled) : null };
+        base: res.base, draft: res.draft, roads: res.roads || [], roadsWorse: res.roadsWorse || [], lines: res.lines || [], existingLines: res.existingLines || [], stations: res.stations || [], lineLF: res.lineLF || [], hot: res.hot || [], induced: res.induced || null, surfaceCrossings: res.surfaceCrossings || null, cost: plan.cost || 0, summary: plan.summary || "", ops: CM.Impact ? CM.Impact.opsInputs(this, beforeC, this.compiled) : null };
       this.touch(); this.emit('trafficImpact');
     }, beforeC);
   };
@@ -628,7 +631,25 @@
     const bgChanged = !!(CM.BgNet && CM.BgNet.lines() && CM.BgNet.keyAt(yr) !== CM.BgNet.keyAt(model.year));
     // 长跳（半年以上）时新城区只随节奏刷新，不再单独触发求解（v2.9 性能）
     const longJump = this.jumping && this.jumping.months >= 6;
-    const bigChange = roadsChanged || regionOpened || railChanged || bgChanged || (!longJump && gr.newUrban >= Math.max(32, Math.ceil(city.N * .005)));    if (this.trafficDue(yr, bigChange)) {
+    const bigChange = roadsChanged || regionOpened || railChanged || bgChanged || (!longJump && gr.newUrban >= Math.max(32, Math.ceil(city.N * .005)));
+    // 快进仍逐日结算（保留公司/私铁/PPP/开发按月推进）。连续的小幅客流刷新可合并，重要变化与任务到期月保留完整求解（#15）。
+    const jump = this.jumping && this.jumping.months >= 3 ? this.jumping : null, ym = this.ym();
+    const structural = roadsChanged || regionOpened || railChanged || bgChanged;
+    const deadline = this.tasks.active.some(t => t.deadline && U.ymIndex(...t.deadline) <= ym);
+    const last = jump && ym >= U.ymIndex(jump.target[0], jump.target[1]);
+    const activeContract = this.corp && this.corp.contracts && this.corp.contracts.some(c => c.status === 'active');
+    const ready = model.trafficReady(jump && jump.weekendModel === model);
+    let due = this.trafficDue(yr, bigChange);
+    if (jump) {
+      const gap = longJump ? 3 : 2;
+      const urgent = structural || deadline || last || !ready || this._settlementTrafficNeedsRebuild || this._pppDirty;
+      if (due && !urgent && !activeContract && jump.lastRefresh != null && ym - jump.lastRefresh < gap) {
+        jump.deferred = true;
+        due = false;
+      } else if (urgent || (jump.deferred && ym - jump.lastRefresh >= gap)) due = true;
+    }
+    if (due) {
+      const previousRoad = model.road, previousCompiled = this.compiled;
       model.setYear(yr);
       if (this._graphsDirty || roadsChanged) { if (roadsChanged) city.updateStreets(); yield* city.buildGraphsGen(); this._graphsDirty = false; yield; }
       // 编译与模型刷新分多步执行；this.compiled 与模型网络在同一步内一起替换
@@ -641,9 +662,13 @@
       this.compiled = C;
       // Small monthly growth uses one warm-start round; topology/facility changes get four.
       const majorTrafficChange = bigChange || model.fn.key !== oldFacKey;
-      // 跳月 / 跳年时只算两轮，下一次刷新接着收敛（v2.6）；结束后实时求解继续补足
-      yield* model.solveGen(majorTrafficChange ? (this.jumping ? 2 : 4) : 1);
+      // 跳月 / 跳年时平稳月只算工作日一轮并复用周末（#15）；结束后实时求解继续补足
+      const reuseWeekend = !!(jump && ready && !bigChange && !deadline && !last && !this.tasks.active.length &&
+        !activeContract && previousRoad === model.road && previousCompiled === C && model.fn.key === oldFacKey);
+      if (jump) jump.weekendModel = reuseWeekend ? model : null;
+      yield* model.solveGen(reuseWeekend ? 1 : majorTrafficChange ? (this.jumping ? 2 : 4) : 1, reuseWeekend ? ['wd'] : undefined);
       yield* this.ensureSettlementTraffic();
+      if (jump) { jump.lastRefresh = ym; jump.deferred = false; }
       model = this.model;   // 交通重建会换掉模型，后续按新模型记录背景交通基准
       this._demandRef = CM.Eras ? CM.Eras.demand(yr) : null;
     }
@@ -733,13 +758,15 @@
       this.jumping.progress = Math.min(0.98, ++n / total);
       if ((n & 7) === 0) yield;
     }
+    this.jumping.weekendModel = null;
     if (!this.econ.failed) yield* this.ensureSettlementTraffic();
   };
   Game.prototype.ensureSettlementTraffic = function* () {
     const model = this.model;
     if (!this._settlementTrafficNeedsRebuild) {
       try {
-        if (model.trafficReady()) return;
+        if (model.trafficReady(this.jumping && this.jumping.weekendModel === model)) return;
+        if (this.jumping) this.jumping.weekendModel = null;
         yield* model.solveGen(1);
         if (model.trafficReady()) return;
       } catch (error) { console.warn('客流计算异常，正在重建交通', error); }
