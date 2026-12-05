@@ -7,13 +7,18 @@
   const U = CM.U, CFG = CM.CFG;
   const G = CM.Guangfo = CM.DualCity = {};
   const n = v => Number.isFinite(v) ? v : 0;
-  const cfgOf = G.cfg = function () {
-    const raw = CM.DATA && (CM.DATA.dualCity || CM.DATA.guangfo);
+  // 双城配置的规范化读取：广佛地图用 guangfo 字段（来自上游），自制双城图用 dualCity 字段
+  const norm = function (raw) {
     if (!raw) return null;
     const ids = raw.ids || ['gz', 'fs'];
     const names = raw.names || { [ids[0]]: '广州', [ids[1]]: '佛山' };
     return { ids, names, tab: raw.tab || '双城账户', funds: raw.funds, grants: raw.grants, debtLimit: raw.debtLimit || null };
   };
+  G.info = function (mp) {
+    const d = mp && mp.data; if (!d) return null;
+    return norm(d.dualCity || d.guangfo);
+  };
+  const cfgOf = G.cfg = function () { return norm(CM.DATA && (CM.DATA.dualCity || CM.DATA.guangfo)); };
   Object.defineProperty(G, 'ids', { enumerable: true, get: function () { return cfgOf()?.ids || ['gz', 'fs']; } });
   Object.defineProperty(G, 'names', { enumerable: true, get: function () { return cfgOf()?.names || { gz: '广州', fs: '佛山' }; } });
   G.tabLabel = function () { return cfgOf()?.tab || '双城账户'; };
@@ -94,6 +99,49 @@
     const [a, b] = G.ids;
     return city && Number.isFinite(x) && Number.isFinite(y) && city.regionAt(x, y)?.account === b ? b : a;
   };
+  // ---------------- 双城切换（v4.0） ----------------
+  // 单图双账模式下「切换城市」= 融资账户切到该城 + 镜头飞到该城片区，当前城市随存档保存。
+  // 与美国原版 twin（两张地图、共享存档、闲置期补算）不同：这里两市共用一张连续底图与一套线网，
+  // 所以不需要跨图补算，切换只影响账户与视角，不会中断时间。
+  G.cities = function () { const c = cfgOf(); return c ? c.ids.map(function (id) { return { id: id, name: c.names[id] || id }; }) : []; };
+  G.activeCity = function (g) {
+    const A = g && g.econ && g.econ.cityAccounts, c = cfgOf();
+    if (!A || !c) return null;
+    return A.active && c.ids.indexOf(A.active) >= 0 ? A.active : c.ids[0];
+  };
+  // 一座城市的片区质心（按该城所有片区占的格数加权）：用于把镜头送到它身上
+  G.centerOf = function (g, id) {
+    const city = g && g.city; if (!city || !city.regions) return null;
+    const W = city.W, HH = city.H; let sx = 0, sy = 0, n = 0;
+    for (let c = 0; c < W * HH; c++) {
+      const k = city.region[c]; if (k < 0) continue;
+      const rg = city.regions[k]; if (!rg) continue;
+      // 与 cityAt 同一口径：没有 account 的片区属于第一座城市（广佛图只给佛山片标了 account）
+      const acc = rg.account || G.ids[0];
+      if (acc !== id) continue;
+      sx += (c % W) + 0.5; sy += ((c / W) | 0) + 0.5; n++;
+    }
+    return n ? { x: sx / n, y: sy / n, n: n } : null;
+  };
+  G.switchTo = function (g, ui, id) {
+    const A = g && g.econ && g.econ.cityAccounts, c = cfgOf();
+    if (!A || !c || c.ids.indexOf(id) < 0) return false;
+    if (A.active === id) return false;
+    A.active = id;
+    if (g.touch) g.touch();
+    const cen = G.centerOf(g, id);
+    if (cen && CM.R && CM.R.flyTo) {
+      const z = CM.R.cam && CM.R.cam.zoom ? Math.max(13, CM.R.cam.zoom) : 14;
+      CM.R.flyTo(cen.x, cen.y, z);
+    }
+    if (ui) {
+      if (ui.markUnsaved) ui.markUnsaved();
+      if (ui.toast) ui.toast('已切换到「' + (c.names[id] || id) + '」· 融资账户、拨款与票款按该城结算', 'good');
+      if (ui.rerenderPage) ui.rerenderPage(); else if (ui.renderPage) ui.renderPage(false);
+    }
+    return true;
+  };
+  G.next = function (g) { const c = cfgOf(); if (!c) return null; const cur = G.activeCity(g); const i = c.ids.indexOf(cur); return c.ids[(i + 1) % c.ids.length]; };
   const owner = (g, p) => G.cityAt(g.city, p?.x, p?.y);
   G.taskCity = function (g, t) {
     const ids = G.ids;

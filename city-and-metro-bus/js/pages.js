@@ -1826,14 +1826,14 @@
       const row = A.cur[id], active = A.active === id;
       body.appendChild(h('section', { class: 'fin-box' },
         h('div', { class: 'row wrap' }, h('h3', { class: 'grow' }, CM.Guangfo.names[id]),
-          h('button', { class: 'btn sm', disabled: active ? true : null, onclick: function () {
-            A.active = id; g.touch(); self.markUnsaved(); self.rerenderPage();
-          } }, active ? '当前融资账户' : '用于融资与车辆段采购')),
+          h('button', { class: 'btn sm' + (active ? ' ghost' : ''), disabled: active ? true : null, 'data-tip': active ? '当前所在城市' : '切换融资账户并把镜头移到该城', onclick: function () {
+            if (!CM.Guangfo.switchTo(g, self, id)) { A.active = id; g.touch(); self.markUnsaved(); self.rerenderPage(); }
+          } }, active ? '当前所在' : '切换到该城')),
         this.kv([['一般资金', E.isFree() ? '无限' : U.fmtMoney(A.cash[id])], ['建设专项资金', U.fmtMoney(A.capital[id])],
           ['本月政府拨款', U.fmtMoney(row.grant)], ['本月票款', U.fmtMoney(row.fare)], ['本月运营费', U.fmtMoney(row.ops)],
           ['本月建设支出', U.fmtMoney(row.build)], ['本地任务奖励', U.fmtMoney(row.reward)], ['本月债务支出', U.fmtMoney(row.debt)]])));
     }
-    body.appendChild(h('div', { class: 'note' }, '建设费用按所在城市分摊。跨市列车的票款按乘客公里、运行费用按行驶里程分账。'));
+    body.appendChild(h('div', { class: 'note' }, '建设费用按所在城市分摊。跨市列车的票款按乘客公里、运行费用按行驶里程分账。按 ' + (CM.Keys.hint('city.switch') || 'Q') + ' 可在两城之间快速切换（镜头与融资账户一起切）。'));
   };
   const goFin = function (self, t) {
     const go = function () { self.finTab = t; self.openPage('finance', t, { replaceTop: self.topIs(['finance']), root: !self.topIs(['finance']) }); };

@@ -122,6 +122,10 @@
     this.top = h('header', { id: 'hudTop', class: 'hud hidden' },
       h('div', { class: 'cluster glass citybar' },
         datePill,
+        this.cityChip = h('button', { class: 'pill citychip hidden', 'data-tip': '双城切换', onclick: function () {
+          const g = self.g();
+          if (CM.Guangfo && CM.Guangfo.on()) { const nx = CM.Guangfo.next(g); if (nx) CM.Guangfo.switchTo(g, self, nx); }
+        } }, ic('network'), h('span', null, '')),
         h('div', { class: 'speed' }, spd('pause', '', 0, '暂停 / 继续', 'pause'), spd('s1', '1×', 1, '正常速度', 'speed1'), spd('s2', '3×', 2, '3 倍速', 'speed2'), timeFold('speed', '更多倍速与高峰慢放')),
         h('div', { class: 'jumps' }, jmp('month', '+1月', 1, '推进 1 个月', 'jumpMonth'), timeFold('jump', '更多时间推进选项'))),
       h('div', { class: 'spacer' }),
@@ -782,6 +786,7 @@
     const mt = '菜单 · ' + this.saveStatusText();
     if (mt !== this._menuTip) { this._menuTip = mt; this.hbtns.menu.setAttribute('data-tip', mt); }
     this.pauseChip.classList.toggle('hidden', !(g.speed === 0 && !g.jumping && this.screen.classList.contains('hidden')));
+    this.refreshCityChip(g);
     const metrics = this.top.querySelector('.cluster.metrics');
     if (metrics && !this._metricsObserver && typeof ResizeObserver === 'function') {
       this._metricsObserver = new ResizeObserver(() => { this._fitKey = null; });
@@ -1148,7 +1153,7 @@
     this.tbtns.under.classList.toggle('on', this.R.cam.tu === 1);
     if (this.tbtns.grid) this.tbtns.grid.classList.toggle('on', !!(CM.Grid && CM.Grid.on()));
     this.renderToolOpts();
-    if (g) this.pauseChip.classList.toggle('hidden', !(sp === 0 && !g.jumping && this.screen.classList.contains('hidden')));
+    if (g) { this.pauseChip.classList.toggle('hidden', !(sp === 0 && !g.jumping && this.screen.classList.contains('hidden'))); this.refreshCityChip(g); }
   };
   UI.prototype.setSpeed = function (s) {
     this.closeTimeOptions();
@@ -1779,6 +1784,19 @@
       opt('flag', '任务标记', '在地图上标出进行中任务的地点，点击查看任务', !!S.get('taskPins'), null, flip('taskPins'))));
     rows.forEach(function (row, i) { if (i) p.appendChild(h('i', { class: 'lp-sep' })); p.appendChild(row); });
     this.placeLayerPanel();
+  };
+  // 双城切换按钮（v4.0）：顶栏显示「当前城 ⇄ 对方城」，点一下就把镜头与融资账户切过去
+  UI.prototype.refreshCityChip = function (g) {
+    const chip = this.cityChip; if (!chip) return;
+    const G = CM.Guangfo;
+    const on = !!(g && G && G.on() && g.econ && g.econ.cityAccounts);
+    chip.classList.toggle('hidden', !on);
+    if (!on) return;
+    const cur = G.activeCity(g), nx = G.next(g);
+    const nm = function (id) { return (G.names && G.names[id]) || id; };
+    const sp = chip.querySelector('span');
+    if (sp) sp.textContent = nm(cur) + ' ⇄ ' + nm(nx);
+    chip.setAttribute('data-tip', '双城：当前在「' + nm(cur) + '」，点击切换到「' + nm(nx) + '」（' + (CM.Keys.hint('city.switch') || 'Q') + '）');
   };
   UI.prototype.placeLayerPanel = function () {
     const p = this.layerPanel;

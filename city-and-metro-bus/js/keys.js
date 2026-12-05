@@ -39,6 +39,7 @@
     ['view.layer', '下一个分析图层', 'view', ['KeyX']],
     ['view.layerPrev', '上一个分析图层', 'view', ['KeyZ']],
     ['view.grid', '网格', 'view', ['KeyG']],
+    ['city.switch', '切换双城城市', 'view', ['KeyQ']],
     ['view.gridSnap', '网格吸附', 'view', ['Shift+KeyG']],
     ['ui.search', '搜索', 'ui', ['Slash']],
     ['ui.tasks', '任务', 'ui', ['KeyJ']],

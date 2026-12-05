@@ -195,7 +195,9 @@
       const other = CM.MAPS[linked(id)];
       const mp = CM.MAPS[id], n = CM.Save.list(id).length;
       const it = h('button', { class: 'ms2-item', role: 'option', 'data-id': id, style: { animationDelay: (0.03 * Math.min(k, 8)) + 's' }, onclick: function () { pick(id); }, ondblclick: function () { pick(id); goPrimary(); } },
-        h('span', { class: 'ms2-thumb' }, CM.thumbInto(h('img', { alt: '' }), id, theme), mp.tutorial ? h('span', { class: 'ms2-flag' }, '教程') : other ? h('span', { class: 'ms2-flag link', 'data-tip': '与' + other.name + '口岸相连' }, '口岸') : null),
+        h('span', { class: 'ms2-thumb' }, CM.thumbInto(h('img', { alt: '' }), id, theme), mp.tutorial ? h('span', { class: 'ms2-flag' }, '教程')
+          : (CM.Guangfo && CM.Guangfo.info(mp)) ? h('span', { class: 'ms2-flag twin', 'data-tip': '双城独立剧本：' + Object.values(CM.Guangfo.info(mp).names || {}).join(' ⇄ ') + ' · 共用一张线网，两市分别结算，' + (CM.Keys.hint('city.switch') || 'Q') + ' 切换城市' }, '双城')
+          : other ? h('span', { class: 'ms2-flag link', 'data-tip': '与' + other.name + '口岸相连' }, '口岸') : null),
         h('span', { class: 'ms2-it' },
           h('span', { class: 'ms2-name' }, h('b', null, mp.tutorial ? (mp.data.city || mp.name) : mp.name), h('em', null, String(mp.cfg.START.y))),
           h('small', null, mp.tagline || mp.sub),

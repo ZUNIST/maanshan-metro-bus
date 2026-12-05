@@ -1150,6 +1150,11 @@
       case 'view.toggle': ui.toggleView(); break;
       case 'view.under': ui.toggleUnder(); break;
       case 'view.netmap': ui.openNetMap(); break;
+      case 'city.switch': {
+        const g0 = this.game();
+        if (CM.Guangfo && CM.Guangfo.on()) { const nx = CM.Guangfo.next(g0); if (nx) CM.Guangfo.switchTo(g0, ui, nx); }
+        break;
+      }
       case 'view.layer': ui.cycleLayer(e.shiftKey ? -1 : 1); break;
       case 'ui.help': ui.openPage('help', null, { root: true }); break;
       case 'ui.settings': this.keys.clear(); ui.showSettings(); break;
