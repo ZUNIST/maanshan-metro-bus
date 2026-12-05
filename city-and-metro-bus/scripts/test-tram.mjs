@@ -191,7 +191,7 @@ const F = C.Fleet;
 assert.ok(F.available('ms', 2000, 'tram').every(m => m.kmh <= 60), '2000 年电车车型最高 60 km/h');
 assert.equal(F.speedOpen('ms', 2000, 70, 'tram').ok, false, '2000 年选 70 km/h 应提示车型不足');
 assert.equal(F.speedOpen('ms', 2027, 70, 'tram').ok, true, '2027 年有 70 km/h 的车型');
-assert.ok(F.MODELS.filter(m => m.tram).length === 6, '6 款通用电车车型');
+assert.ok(F.MODELS.filter(m => m.tram && !m.maps).length === 6, '6 款通用电车车型（各城市专属电车车型按 maps 限定，不计入通用款）');
 
 // ---- 6. 电车之间的同站规则（v3.26）：默认完全不允许，开关打开后按平面区分 ----
 {
