@@ -3697,7 +3697,7 @@
   Renderer.prototype.lineWidthPx = function () { return U.clamp(this.z * 0.1, 2.8, 9); };
   // 某种建设方式的线路在画面上的高度（与线路本身的绘制一致：高架抬高，地下线只在地下视图中下沉）。
   // 绘线预览、控制点、冲突与拖动提示都画在这个高度上，2D 与 3D 指向同一条线（v2.3）
-  Renderer.prototype.trackH = function (type) { let hh = CFG.metro.height[type] || 0; if (hh < 0) hh = hh * U.smooth(this.cam.under) * UNDER_DEPTH; return hh; };
+  Renderer.prototype.trackH = function (type, metres) { let hh = CM.Metro.levelH ? CM.Metro.levelH(type, metres) : (CFG.metro.height[type] || 0); if (hh < 0) hh = hh * U.smooth(this.cam.under) * UNDER_DEPTH; return hh; };
   Renderer.prototype.segScreen = function (cs, under, out) {
     const pts = cs.g.pts, hs = cs.h, n = pts.length;
     // 缓存键每帧（及地下视图进度变化时）只拼一次
@@ -3837,7 +3837,7 @@
     for (let i = 0; i < n; i++) {
       const s = C.stations[i];
       if (s.x < v.x0 - 1 || s.x > v.x1 + 1 || s.y < v.y0 - 1 || s.y > v.y1 + 1) { out[i] = null; continue; }
-      let hh = CFG.metro.height[s.type]; if (hh < 0) hh = hh * under * UNDER_DEPTH;
+      let hh = CM.Metro.levelH(s.type, CM.Metro.stationLevel(s)); if (hh < 0) hh = hh * under * UNDER_DEPTH;
       const o = objs[i]; this.P(s.x, s.y, hh, o);
       o.r = R0 * (s.size === 'S' ? 0.8 : s.size === 'L' ? 1.3 : s.size === 'XL' ? 1.55 : 1) * (rs.inter[i] ? 1.4 : 1); o.id = s.id;
       out[i] = o;
@@ -3920,7 +3920,7 @@
       for (const m of marks) { ctx.lineWidth = Math.max(1.2, m[1] * 0.3); this.strokeArr(ctx, m[0]); }
       ctx.setLineDash([]); ctx.lineDashOffset = 0; ctx.globalAlpha = 1;
     }
-    const stH = function (s) { let hh = CFG.metro.height[s.type]; if (hh < 0) hh = hh * under * UNDER_DEPTH; return hh; };
+    const stH = function (s) { let hh = CM.Metro.levelH(s.type, CM.Metro.stationLevel(s)); if (hh < 0) hh = hh * under * UNDER_DEPTH; return hh; };
     if (rs.xLinks.length && lyrDim > 0.01) {
       ctx.strokeStyle = TH.stInter; ctx.globalAlpha = 0.55 * lyrDim; ctx.lineWidth = Math.max(2, lw * 0.45); ctx.setLineDash([3, 4]); ctx.lineCap = 'round';
       ctx.beginPath();
@@ -3953,7 +3953,7 @@
       const lvs = C.stLevels && C.stLevels[i];
       if (lvs && this.tEase > 0.05) for (const t3 of lvs) {
         if (t3 === s.type) continue;
-        let hh = CFG.metro.height[t3]; if (hh < 0) hh = hh * under * UNDER_DEPTH;
+        let hh = CM.Metro.levelH(t3, CM.Metro.stationLevel(s, t3)); if (hh < 0) hh = hh * under * UNDER_DEPTH;
         const q = this.P(s.x, s.y, hh);
         if (Math.hypot(q.x - p.x, q.y - p.y) < 1.5) continue;
         ctx.lineCap = 'round';
@@ -3990,7 +3990,7 @@
       if (s.x < v.x0 - 1 || s.x > v.x1 + 1 || s.y < v.y0 - 1 || s.y > v.y1 + 1) continue;
       if (!show && sel.id !== id) continue;
       const lid = M.stationLines(net, id)[0], L = lid ? net.lines[lid] : null;
-      let hh = CFG.metro.height[s.type]; if (hh < 0) hh = hh * under * UNDER_DEPTH;
+      let hh = CM.Metro.levelH(s.type, CM.Metro.stationLevel(s)); if (hh < 0) hh = hh * under * UNDER_DEPTH;
       const p = this.P(s.x, s.y, hh, tmp), on = sel && sel.kind === 'station' && sel.id === id;
       px.push({ id: id, x: p.x, y: p.y });
       ctx.globalAlpha = 1; ctx.fillStyle = TH.stFill || '#fff'; ctx.strokeStyle = L ? AX.line(L) : '#607080'; ctx.lineWidth = on ? 2.4 : 1.6;
@@ -4067,7 +4067,7 @@
       ix.changed = new Set();
       C.segs.forEach(function (cs) {
         const s = cs.seg, o = g.net.segments[s.id], A = C.net.stations[s.a], B = C.net.stations[s.b];
-        if (!o || o.type !== s.type || JSON.stringify(o.pts) !== JSON.stringify(s.pts) || g.net.stations[s.a].x !== A.x || g.net.stations[s.a].y !== A.y || !g.net.stations[s.b] || g.net.stations[s.b].x !== B.x || g.net.stations[s.b].y !== B.y) ix.changed.add(s.id);
+        if (!o || o.type !== s.type || JSON.stringify(o.transition || null) !== JSON.stringify(s.transition || null) || JSON.stringify(o.tunnel || null) !== JSON.stringify(s.tunnel || null) || JSON.stringify(o.pts) !== JSON.stringify(s.pts) || g.net.stations[s.a].x !== A.x || g.net.stations[s.a].y !== A.y || !g.net.stations[s.b] || g.net.stations[s.b].x !== B.x || g.net.stations[s.b].y !== B.y) ix.changed.add(s.id);
       });
     }
     this.segPx.begin(C, ix, under, lw);
@@ -4118,9 +4118,10 @@
     const wet = new Uint8Array(n);
     for (let i = 0; i < n; i++) wet[i] = city.waterDistAt(pts[i][0], pts[i][1]) < 0 ? 1 : 0;
     const elevH = CFG.metro.height.elevated;
-    // 桥墩：高出地面的部分约每 50 m 一座，水中约每 100 m
+    // 桥墩：高出地面的部分约每 50 m 一座，水中约每 100 m；山体隧道段按地下绘制不立桥墩
+    const inTunnel = function (i) { return !!(cs.g.tunnel && cum[i] * CFG.CELL_M >= cs.g.tunnel[0] && cum[i] * CFG.CELL_M <= cs.g.tunnel[1]); };
     const piers = []; let next = -1, raised = false;
-    for (let i = 0; i < n; i++) if (hs[i] > DECO_FLAT * 3) { raised = true; if (cum[i] >= next) { piers.push(i); next = cum[i] + (wet[i] ? 0.4 : 0.2); } }
+    for (let i = 0; i < n; i++) if (!inTunnel(i) && hs[i] > DECO_FLAT * 3) { raised = true; if (cum[i] >= next) { piers.push(i); next = cum[i] + (wet[i] ? 0.4 : 0.2); } }
     // 与运营中铁路的交叉：取铁路在交叉点的走向
     const rails = [];
     for (const kind of ['railSurf', 'railVia']) for (const p of cs.g[kind] || []) {
@@ -4133,10 +4134,10 @@
     d = {
       tv: tv, wet: wet, piers: piers, raised: raised, rails: rails,
       water: decoRuns(n, function (i) { return wet[i] === 1; }),
-      buried: decoRuns(n, function (i) { return hs[i] < DECO_BURIED; }),
-      ground: decoRuns(n, function (i) { return Math.abs(hs[i]) <= DECO_FLAT; }),
-      high: decoRuns(n, function (i) { return hs[i] > DECO_FLAT; }),
-      ramp: decoRuns(n, function (i) { return hs[i] > DECO_FLAT && hs[i] < elevH - DECO_FLAT; }),
+      buried: decoRuns(n, function (i) { return inTunnel(i) || hs[i] < DECO_BURIED; }),
+      ground: decoRuns(n, function (i) { return !inTunnel(i) && Math.abs(hs[i]) <= DECO_FLAT; }),
+      high: decoRuns(n, function (i) { return !inTunnel(i) && hs[i] > DECO_FLAT; }),
+      ramp: decoRuns(n, function (i) { return !inTunnel(i) && hs[i] > DECO_FLAT && hs[i] < elevH - DECO_FLAT; }),
     };
     this.segDecos.set(cs, d);
     return d;
@@ -5600,7 +5601,8 @@
     for (const m of list) {
       const s = m.s;
       const E = ERA_ST[m.pal] || ERA_ST[m.era] || ERA_ST.current, glass = E.glass ? dim(E.glass) : glass0, roof = E.roof ? dim(E.roof) : roof0, slab = E.slab ? dim(E.slab) : slab0, pier = E.pier ? dim(E.pier) : pier0, wall = E.wall ? dim(E.wall) : glass;
-      const len = SM_LEN[s.size] || 0.36, ca = Math.cos(m.a), sa = Math.sin(m.a), off = m.off || 0;
+      const len = SM_LEN[CM.Metro.platKey(s)] || 0.36, ca = Math.cos(m.a), sa = Math.sin(m.a), off = m.off || 0;
+      const eh = CM.Metro.levelH('elevated', CM.Metro.stationLevel(s, 'elevated'));
       // 以站台方向为轴的矩形：沿轴 along ± hl，横向 side ± hw（换乘站的并排站台整体横移 off）
       const R4 = function (along, side, hl, hw) { side += off; const cx = s.x + ca * along - sa * side, cy = s.y + sa * along + ca * side; return [[cx - ca * hl + sa * hw, cy - sa * hl - ca * hw], [cx + ca * hl + sa * hw, cy + sa * hl - ca * hw], [cx + ca * hl - sa * hw, cy + sa * hl + ca * hw], [cx - ca * hl - sa * hw, cy - sa * hl + ca * hw]]; };
       const bc = m.tc || m.col, band = E.glow ? bc : mixRgb(roof, bc, m.tc ? 0.9 : 0.75);   // 屋面色带：主题色优先，否则线路色
@@ -5675,7 +5677,7 @@
         const stLines = MT.stationLines(net, id) || [];
         // 公交与地铁 / 电车不能共站，所以纯公交站可以安全地按站牌尺寸收窄占地
         const busOnly = stLines.length > 0 && stLines.every(function (l) { const L = net.lines && net.lines[l]; return L && MT.isBus(L); });
-        const len = busOnly ? (BUS_ST_LEN[st.size] || 0.04) : (ST_LEN[st.size] || 0.4);
+        const len = busOnly ? (BUS_ST_LEN[st.size] || 0.04) : (ST_LEN[MT.platKey(st)] || 0.4);
         const half = busOnly ? BUS_ST_HALF : ST_HALF;
         const step = busOnly ? BUS_STEP : MT_STEP;
         // 换乘站每条线路的地面 / 高架站台都占地（v2.3，与车站模型的站台一致）

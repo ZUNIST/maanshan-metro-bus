@@ -95,6 +95,9 @@
       fMax: 30,                 // 最小间隔 2 分钟
       targetLF: 0.85,
       stationCap: { S: 15000, M: 35000, L: 70000, XL: 140000 }, // 车站每小时进出站+换乘能力 DEFAULT
+      platCapPerCar: 6200,      // 站台能力（#16）：每条线每小时上下车人次 = 站台可停节数 × 该值 × 站台形式系数
+      platForm: { island: { cap: 1, dwell: 1, cost: 1 }, side: { cap: 1, dwell: 1, cost: 0.95, costUnder: 1 }, spanish: { cap: 1.5, dwell: 0.7, cost: 1.3 } },
+      platShare: 0.4, platOpsShare: 0.3, // 车站造价、运营费里站台部分的比例（站厅规模与站台长度分开计价）
       minSpacingM: 100,         // 独立车站最小间距；站外换乘仍按实际步行路径上限判断
       // 线形约束（参考城市轨道交通设计规范的量级，DEFAULT）
       minRadiusM: 250,          // 正线最小曲线半径：低于此值不允许

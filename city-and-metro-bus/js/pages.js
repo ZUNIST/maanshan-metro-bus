@@ -539,19 +539,55 @@
     const latest = function () { return (g.draft ? g.draft.net : g.net).stations[id]; };
     const lines = M.stationLines(net, id).map(function (l) { return net.lines[l]; }).filter(Boolean);
     const b = h('div');
-    b.appendChild(h('div', { class: 'field' }, h('label', null, '车站规模'), self.sizeCards({
-      type: s.type, cur: s.size, base: official ? official.size : null, rebuild: !!official && official.type !== s.type,
-      // v3.30：容量卡片按本站制式显示（公交站只有 S/M 两档、人次/时远小于地铁站）
-      sys: (function () {
-        const ls = M.stationLines(net, id).map(function (l) { return net.lines[l]; }).filter(Boolean);
-        const s0 = M.sysOf(ls[0]);
-        return ls.length && ls.every(function (L) { return M.sysOf(L) === s0; }) ? s0 : 'metro';
-      })(),
-      onPick: function (sz) { const c = latest(); if (c && c.size !== sz) g.edit(function (n) { n.stations[id].size = sz; }); },
-    })));
+    const stSys = (function () {
+      const s0 = lines.length ? M.sysOf(lines[0]) : 'metro';
+      return lines.length && lines.every(function (L) { return M.sysOf(L) === s0; }) ? s0 : 'metro';
+    })();
+    const isLightSt = stSys === 'bus' || stSys === 'tram';
+    const rebuild = !!official && official.type !== s.type;
+    if (isLightSt) {
+      b.appendChild(h('div', { class: 'field' }, h('label', null, '车站规模'), self.sizeCards({
+        type: s.type, cur: s.size, base: official ? official.size : null, rebuild: rebuild,
+        sys: stSys,
+        onPick: function (sz) { const c = latest(); if (c && c.size !== sz) g.edit(function (n) { n.stations[id].size = sz; }); },
+      })));
+    } else {
+      const pl = M.platLen(s);
+      b.appendChild(h('div', { class: 'field' }, h('label', null, '站厅规模（进出站与换乘能力）'), self.sizeCards({
+        type: s.type, cur: s.size, base: official ? official.size : null, rebuild: rebuild,
+        sys: stSys, pl: pl,
+        onPick: function (sz) { const c = latest(); if (c && c.size !== sz) g.edit(function (n) { M.setHall(n.stations[id], sz); }); },
+      })));
+      b.appendChild(h('div', { class: 'field' }, h('label', null, '站台长度（最长编组）'), self.platCards({
+        net: net, sid: id, type: s.type, size: s.size, cur: pl, base: official ? M.platLen(official) : null, rebuild: rebuild,
+        onPick: function (v) { const c = latest(); if (c && M.platLen(c) !== v) g.edit(function (n) { M.setPlatLen(n.stations[id], v); }); },
+      }), h('div', { class: 'tiny muted' }, '线路的编组受沿线最短的站台限制；加长站台不用扩站厅。')));
+      const pf = M.platForm(s), opf = official ? M.platForm(official) : null, fc = h('div', { class: 'seg-ctl' });
+      const tipOf = { island: '一座站台夹在两条轨道中间，两个方向共用；地下站默认', side: '两侧各一座站台，轨道在中间；地面、高架站默认，高架/地面略便宜', spanish: '中间岛式加两侧侧式：上车走中间、下车走两侧，停站更短（0.7×）、站台能力 ×1.5，造价约 1.3 倍' };
+      for (const f of M.PF_LIST) fc.appendChild(h('button', { class: pf === f ? 'on' : '', 'data-tip': tipOf[f], onclick: function () { const c = latest(); if (c && M.platForm(c) !== f) g.edit(function (n) { const t = n.stations[id]; if (f !== M.defPf(t.type)) t.pf = f; else delete t.pf; }); } }, M.pfName[f], opf === f && pf !== f ? h('small', null, '（已建）') : null));
+      b.appendChild(h('div', { class: 'field' }, h('label', null, '站台形式'), fc, h('div', { class: 'tiny muted' }, tipOf[pf] + (official && opf !== pf ? '。改造已建站台另付费用。' : ''))));
+    }
     const tc = h('div', { class: 'seg-ctl' });
-    for (const t of ['underground', 'surface', 'elevated']) tc.appendChild(h('button', { class: s.type === t ? 'on' : '', onclick: function () { const c = latest(); if (c && c.type !== t) g.edit(function (n) { n.stations[id].type = t; M.normalizeLevels(n); }); } }, CFG.metro.typeName[t], official && official.type === t && s.type !== t ? h('small', null, '（已建）') : null));
+    for (const t of ['underground', 'surface', 'elevated']) tc.appendChild(h('button', { class: s.type === t ? 'on' : '', onclick: function () { const c = latest(); if (c && c.type !== t) g.edit(function (n) { n.stations[id].type = t; delete n.stations[id].elev; M.normalizeLevels(n); }); } }, CFG.metro.typeName[t], official && official.type === t && s.type !== t ? h('small', null, '（已建）') : null));
     b.appendChild(h('div', { class: 'field' }, h('label', null, (lines.length > 1 ? '主站台形式' : '车站形式') + (official ? '（改建按新建计费；选回已建形式即撤销改建）' : '')), tc));
+    // 车站轨面标高（#17，源自 Starry 1.6）：公交站牌固定贴地，其余制式可在允许范围内调整相对地面高度
+    if (stSys !== 'bus') {
+      const rg = M.levelRange[s.type] || [0, 0], minZ = rg[0], maxZ = rg[1], level = M.stationLevel(s);
+      b.appendChild(h('div', { class: 'field' }, h('label', null, '主站台轨面相对地面高度（米）'),
+        minZ === maxZ ? h('div', { class: 'tiny muted' }, '地面站固定 0 m') : h('div', { class: 'row', style: { gap: '6px' } },
+          h('input', { type: 'number', min: minZ, max: maxZ, step: 1, value: level, style: { width: '92px' }, 'aria-label': '主站台轨面相对地面高度（米）',
+            onchange: function (e) {
+              const input = e.target, value = input.valueAsNumber;
+              if (!Number.isInteger(value) || value < minZ || value > maxZ) { input.value = level; return; }
+              if (value !== level) g.edit(function (n) {
+                const st = n.stations[id];
+                if (value === CFG.metro.levelM[st.type]) delete st.elev;
+                else st.elev = value;
+              });
+            } }),
+          h('span', { class: 'tiny muted' }, '范围 ' + minZ + ' ~ ' + maxZ + ' m（默认 ' + CFG.metro.levelM[s.type] + ' m）'),
+          s.elev != null ? h('button', { class: 'btn sm ghost', onclick: function () { g.edit(function (n) { delete n.stations[id].elev; }); } }, '默认') : null)));
+    }
     // 天地换乘：换乘站可为每条线路分别选择站台层（地下线与高架线同站换乘）
     if (lines.length > 1) {
       const box = h('div', { class: 'plat-levels' });
@@ -1071,9 +1107,51 @@
           const tc = h('div', { class: 'seg-ctl', style: { marginTop: '8px' } });
           for (const t of ['underground', 'surface', 'elevated']) {
             const cost = M.trackCost(geo, t, g.clock.y);
-            tc.appendChild(h('button', { class: seg.type === t ? 'on' : '', 'data-tip': '约 ' + U.fmtMoney(cost), onclick: function () { const c = (g.draft ? g.draft.net : g.net).segments[segId]; if (c && c.type !== t) g.edit(function (n) { const s = n.segments[segId], co = M.coTrackSegs(n, s); s.type = t; M.syncCoTrack(n, s, co); }); } }, CFG.metro.typeName[t]));
+            tc.appendChild(h('button', { class: !seg.transition && !seg.tunnel && seg.type === t ? 'on' : '', 'data-tip': '约 ' + U.fmtMoney(cost), onclick: function () { const c = (g.draft ? g.draft.net : g.net).segments[segId]; if (c && (c.type !== t || c.transition || c.tunnel)) g.edit(function (n) { const s = n.segments[segId], co = M.coTrackSegs(n, s); s.type = t; delete s.transition; delete s.tunnel; M.syncCoTrack(n, s, co); }); } }, CFG.metro.typeName[t]));
           }
           b.appendChild(h('div', { class: 'field' }, h('label', null, '改变建设方式（按新建计费；跨江：地下=隧道，地面/高架=桥梁）'), tc));
+          // 山体隧道与区间高度转换（#17，源自 Starry 1.6）：公交为虚拟路面线路不适用
+          if (!M.isBus(line)) {
+            if (seg.type !== 'underground' || (seg.transition && seg.transition.to !== 'underground')) {
+              const limit = Math.floor(geo.lenM);
+              const form = h('form', { class: 'field', onsubmit: function (e) {
+                e.preventDefault();
+                const a = startIn.valueAsNumber, b2 = endIn.valueAsNumber;
+                endIn.setCustomValidity(b2 > a ? '' : '出口必须在入口之后');
+                if (!endIn.reportValidity()) return;
+                if (a >= 0 && b2 <= limit) g.edit(function (n) { n.segments[segId].tunnel = [a, b2]; });
+              } });
+              const startIn = h('input', { type: 'number', min: 0, max: limit, required: true, style: { width: '90px' }, 'aria-label': '入口距区间起点（米）', placeholder: '入口米数', oninput: function () { endIn.setCustomValidity(''); }, value: seg.tunnel ? seg.tunnel[0] : '' });
+              const endIn = h('input', { type: 'number', min: 0, max: limit, required: true, style: { width: '90px' }, 'aria-label': '出口距区间起点（米）', placeholder: '出口米数', oninput: function (e) { e.target.setCustomValidity(''); }, value: seg.tunnel ? seg.tunnel[1] : '' });
+              form.append(h('label', null, '山体隧道（洞口距区间起点米数，保留两端轨面标高）'),
+                h('div', { class: 'row', style: { gap: '6px', flexWrap: 'wrap' } }, startIn, endIn,
+                  h('button', { class: 'btn sm', type: 'submit' }, '设置洞口'),
+                  seg.tunnel ? h('button', { class: 'btn sm ghost', type: 'button', onclick: function () { g.edit(function (n) { delete n.segments[segId].tunnel; }); } }, '移除隧道') : null));
+              b.appendChild(form);
+            }
+            if (geo.transitionTo) {
+              const metres = Math.round(geo.transitionAt * CFG.CELL_M);
+              b.appendChild(h('div', { class: 'field' }, h('label', null, '区间高度转换（' + CFG.metro.typeName[seg.type] + ' → ' + CFG.metro.typeName[geo.transitionTo] + '，距起点米数）'),
+                h('div', { class: 'row', style: { gap: '6px' } },
+                  h('input', { type: 'number', min: 0, max: Math.floor(geo.lenM), value: metres, style: { width: '100px' }, 'aria-label': '转换点距区间起点（米）',
+                    onchange: function (e) {
+                      const input = e.target, value = input.valueAsNumber;
+                      if (!Number.isFinite(value) || value < 0 || value > geo.lenM) { input.value = metres; return; }
+                      const p = U.posAt(geo.pts, geo.cum, value / CFG.CELL_M, {});
+                      g.edit(function (n) { Object.assign(n.segments[segId].transition, { x: p.x, y: p.y }); });
+                    } }),
+                  h('button', { class: 'btn sm ghost', onclick: function () { g.edit(function (n) { delete n.segments[segId].transition; }); } }, '移除转换'))));
+            } else {
+              const trRow = h('div', { class: 'row', style: { gap: '6px', flexWrap: 'wrap' } });
+              for (const t2 of ['underground', 'surface', 'elevated']) if (t2 !== seg.type) {
+                trRow.appendChild(h('button', { class: 'btn sm ghost', onclick: function () {
+                  const p = U.posAt(geo.pts, geo.cum, geo.lenC / 2, {});
+                  g.edit(function (n) { n.segments[segId].transition = { x: p.x, y: p.y, to: t2 }; });
+                } }, CFG.metro.typeName[seg.type] + ' → ' + CFG.metro.typeName[t2]));
+              }
+              b.appendChild(h('div', { class: 'field' }, h('label', null, '区间内切换高度（无需插入虚拟节点）'), trRow));
+            }
+          }
           // 线形（v2.1）：平滑曲线（转弯点为控制柄）或穿过转弯点；长度变化按线形调整规则计费
           const cc = h('div', { class: 'seg-ctl', style: { marginTop: '8px' } });
           for (const cv of [['smooth', '平滑曲线'], ['pass', '穿过转弯点']]) cc.appendChild(h('button', { class: !!seg.curve === (cv[0] === 'smooth') ? 'on' : '', onclick: function () { const c = (g.draft ? g.draft.net : g.net).segments[segId]; if (c && !!c.curve !== (cv[0] === 'smooth')) g.edit(function (n) { const s2 = n.segments[segId], co = M.coTrackSegs(n, s2); if (cv[0] === 'smooth') s2.curve = 'arc'; else delete s2.curve; M.syncCoTrack(n, s2, co); }); } }, cv[1]));

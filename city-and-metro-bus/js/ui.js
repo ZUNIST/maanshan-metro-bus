@@ -2483,8 +2483,9 @@
     const cars = scfg && scfg.carsBySize ? scfg.carsBySize : mc.carsBySize;
     const wrap = h('div');
     const cards = h('div', { class: 'size-cards' });
-    // v3.46：造价按制式取（公交四档绝对表 / 电车折扣 / 地铁原价），预览与计费同源
-    const costOf = function (sz) { return scfg ? M.stationCostFor(opts.sys, opts.type, sz, y) : M.stationCost(opts.type, sz, y); };
+    // v3.46：造价按制式取（公交四档绝对表 / 电车折扣 / 地铁原价），预览与计费同源；#16 地铁支持站厅/站台分开计价
+    const costOf = function (sz) { return scfg ? M.stationCostFor(opts.sys, opts.type, sz, y) : M.stationCost(opts.type, sz, y, opts.pl || M.defPl(sz)); };
+    const opsOf = function (sz) { return (scfg ? (CFG.ops.stationDaily[sz] || 0) : M.stationOpsBase(null, { size: sz, pl: opts.pl || M.defPl(sz) })) * oi; };
     const upCost = function (sz) { return (costOf(sz) - costOf(opts.base)) * CFG.cost.upgradeFactor; };
     for (const sz of ord) {
       let line;
@@ -2496,22 +2497,44 @@
       cards.appendChild(h('button', { class: 'size-card' + (opts.cur === sz ? ' on' : ''), 'aria-pressed': opts.cur === sz ? 'true' : 'false', onclick: function () { if (opts.cur !== sz) opts.onPick(sz); } },
         h('div', { class: 'sc-h' }, h('b', null, M.sizeText({ sys: opts.sys || 'metro' }, sz)), opts.base === sz ? h('span', { class: 'sc-tag' }, '当前') : null),
         h('div', { class: 'sc-v' }, U.fmtInt(caps[sz] || mc.stationCap[sz] || 0), h('small', null, ' 人次/时')),
-        h('div', { class: 'sc-k' }, '编组上限 ' + (cars[sz] || mc.carsBySize[sz]) + ' 节'),
-        h('div', { class: 'sc-k' }, '运营 ' + U.fmtMoney(CFG.ops.stationDaily[sz] * oi) + '/日'),
+        h('div', { class: 'sc-k' }, opts.pl ? '进出站与换乘能力' : ('编组上限 ' + (cars[sz] || mc.carsBySize[sz]) + ' 节')),
+        h('div', { class: 'sc-k' }, '运营 ' + U.fmtMoney(opsOf(sz)) + '/日'),
         h('div', { class: 'sc-cost' }, line)));
     }
     wrap.appendChild(cards);
     // 升级前后对比与本次费用
     if (opts.base && opts.cur !== opts.base && !opts.rebuild) {
       const a = opts.base, b = opts.cur, up = ord.indexOf(b) > ord.indexOf(a);
-      const dOps = (CFG.ops.stationDaily[b] - CFG.ops.stationDaily[a]) * oi;
+      const dOps = opsOf(b) - opsOf(a);
       // 名称按制式取：公交的 XL 是「BRT 站台」，不能显示成地铁的「超大型」
       const nm = function (sz) { return M.sizeText({ sys: opts.sys || 'metro' }, sz); };
       const unit = scfg ? ' 辆' : ' 节';
       wrap.appendChild(h('div', { class: 'size-diff ' + (up ? 'up' : 'down') },
         h('div', null, h('b', null, nm(a) + ' → ' + nm(b)), up ? '，本次升级费用 ' + U.fmtMoney(upCost(b)) : '，缩减不退还建设费'),
-        h('div', { class: 'tiny' }, '容量 ' + U.fmtInt(caps[a]) + ' → ' + U.fmtInt(caps[b]) + ' 人次/时 · 编组上限 ' + cars[a] + ' → ' + cars[b] + unit + ' · 运营费 ' + (dOps >= 0 ? '+' : '−') + U.fmtMoney(Math.abs(dOps)) + '/日')));
+        h('div', { class: 'tiny' }, '容量 ' + U.fmtInt(caps[a]) + ' → ' + U.fmtInt(caps[b]) + ' 人次/时' + (opts.pl ? '' : ' · 编组上限 ' + cars[a] + ' → ' + cars[b] + unit) + ' · 运营费 ' + (dOps >= 0 ? '+' : '−') + U.fmtMoney(Math.abs(dOps)) + '/日')));
     }
+    return wrap;
+  };
+  // 站台长度卡片（#16，源自上游 v3.7）：可停的最长编组、站台能力与加长费用
+  UI.prototype.platCards = function (opts) {
+    const g = this.g(), y = g.clock.y, mc = CFG.metro, wrap = h('div'), cards = h('div', { class: 'size-cards' });
+    const lines = M.stationLines(opts.net, opts.sid), nL = Math.max(1, lines.length), st = opts.net.stations[opts.sid], F = (mc.platForm && mc.platForm[M.platForm(st)]) || {};
+    const carsOf = function (pl) {
+      let n = 0;
+      for (const l of lines) { const L = opts.net.lines[l]; if (!L) continue; const CB = M.cfgOf(L).carsBySize || mc.carsBySize; n = Math.max(n, CB[pl] || 0); }
+      return n || mc.carsBySize[pl];
+    };
+    const costOf = function (pl) { return M.stationCostOf(opts.net, opts.sid, opts.type, opts.size, y, pl, M.platForm(st)); };
+    for (const pl of M.PL_LIST) {
+      const cars = carsOf(pl), d = opts.base ? M.PL_LIST.indexOf(pl) - M.PL_LIST.indexOf(opts.base) : 0;
+      const line = !opts.base || opts.rebuild ? '' : (d === 0 ? '已建长度' : d > 0 ? '加长 ' + U.fmtMoney((costOf(pl) - costOf(opts.base)) * CFG.cost.upgradeFactor) : '缩短 · 不退款');
+      cards.appendChild(h('button', { class: 'size-card' + (opts.cur === pl ? ' on' : ''), 'aria-pressed': opts.cur === pl ? 'true' : 'false', onclick: function () { if (opts.cur !== pl) opts.onPick(pl); } },
+        h('div', { class: 'sc-h' }, h('b', null, cars + ' 节'), opts.base === pl ? h('span', { class: 'sc-tag' }, '当前') : null),
+        h('div', { class: 'sc-v' }, U.fmtInt(cars * (mc.platCapPerCar || 6200) * (F.cap || 1) * nL), h('small', null, ' 人次/时')),
+        h('div', { class: 'sc-k' }, '站台上下车' + (nL > 1 ? '（' + nL + ' 条线合计）' : '')),
+        line ? h('div', { class: 'sc-cost' }, line) : null));
+    }
+    wrap.appendChild(cards);
     return wrap;
   };
   // 冲突列表：编号与地图图钉一致，说明原因、怎么解决，并提供一键修复
