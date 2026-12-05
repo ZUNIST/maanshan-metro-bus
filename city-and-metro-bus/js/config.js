@@ -3,7 +3,7 @@
 (function (CM) {
   CM.CFG = {
     GAME_VERSION: '2.9.5',   // 上游引擎版本（合并到 2.9.5）
-    APP_VERSION: '3.93',     // 本分支（马鞍山公交版）的发布版本：只用于更新公告与「关于」页显示
+    APP_VERSION: '3.97',     // 本分支（马鞍山公交版）的发布版本：只用于更新公告与「关于」页显示
     TRAFFIC_MODEL: 6,      // 背景交通与共用区段采用新模型，旧可重建缓存作废
     RULES_REVISION: 18,    // 任务、接管铁路和站名修订，加载前保留原存档备份
     SAVE_FORMAT: 'city-metro-save',
@@ -113,6 +113,23 @@
       levelM: { underground: -15, surface: 0, elevated: 12 }, // 轨面高程（米）
       levelFactor: 0.6,         // 天地换乘：同站增设另一层站台按该建设方式车站造价的 60% 计（共用站厅与出入口）DEFAULT
       levelXferMin: 1.5,        // 天地换乘：进出非主站台层多走的垂直通道时间（分钟，上下车各计一次）DEFAULT
+
+      // 付费区换乘通道（v3.94）：同岸 800 m 内两座车站之间修一条站内通道，进出站不用出闸机，
+      // 换乘时间按通道步行算，取代站外步行。只在同一家公司的两座不同线路车站之间可建。
+      link: {
+        maxM: 800,               // 两站最大距离
+        detour: 1.1,             // 通道绕行系数（直线 → 实际步行）
+        gateM: 30,               // 进出闸机与站厅的等效步行距离
+        baseMin: 1,              // 刷卡、找方向的固定耗时
+        levelMin: 1.5,           // 天地换乘多一次垂直提升（与 levelXferMin 同值）
+        mPerMin: { standard: 90, wide: 120 },   // 通道步速（长通道配自动步道，快于露天步行 75）
+        costPerKm: 0.33,         // 每公里按地下线造价的该比例计
+        stationK: { same: 0.16, level: 0.32 },  // 站内改造：普通 / 天地（要加垂直通道）
+        wideCost: 1.4,
+        capacity: { standard: 30000, wide: 60000 },  // 每小时通行能力（人次）
+        opsK: 0.15,              // 日运营费 = 地下小型站日运营费 × 该系数
+        opsWide: 1.4,
+      },
       sizeName: { S: '小型', M: '中型', L: '大型', XL: '超大型' },
       typeName: { underground: '地下', surface: '地面', elevated: '高架' },
       height: { underground: -0.11, surface: 0.0, elevated: 0.075 }, // 视觉高度（格）

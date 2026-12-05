@@ -520,6 +520,35 @@
       b.appendChild(h('div', { class: 'field' }, h('label', null, '各线路站台层（天地换乘）'), box,
         h('div', { class: 'tiny muted' }, '每条线可用不同的站台层；新增一层按 ' + Math.round((CFG.metro.levelFactor || 0.6) * 100) + '% 车站造价计费。')));
     }
+    // 站内越行线（v3.95）：快车跳过的车站可以加双向越行线，快车在这里超越站站停列车
+    if (lines.length) {
+      const C = g.compiled, idx = C && C.sIndex ? C.sIndex.get(id) : undefined;
+      const fastHere = function (lid) {
+        if (!C || idx == null) return false;
+        for (const rt of C.routes) {
+          if (rt.lineId !== lid || !rt.skipped) continue;
+          const base = C.routes[rt.baseId];
+          if (!base) continue;
+          if (base.stIdx.indexOf(idx) >= 0 && rt.stIdx.indexOf(idx) < 0) return true;
+        }
+        return false;
+      };
+      const rows = [];
+      for (const l of lines) {
+        const on = M.passingOf(net, id, l.id);
+        if (!on && !fastHere(l.id)) continue;
+        const price = M.passingCost(net, id, g.clock.y, s.type);
+        rows.push(h('div', { class: 'plat-row' }, h('span', { class: 'plat-line' }, h('span', { class: 'dot', style: { background: AX.line(l) } }), l.name),
+          h('span', { class: 'tiny muted grow' }, on ? '已建 · 双向越行线' : ('快车在此通过 · 约 ' + U.fmtMoney(price))),
+          h('button', { class: 'btn sm ' + (on ? 'danger' : ''), onclick: function () {
+            const c = latest(); if (!c) return;
+            g.edit(function (n) { M.setPassing(n, id, l.id, !M.passingOf(n, id, l.id)); });
+          } }, on ? '撤销' : '加越行线')));
+      }
+      if (rows.length) b.appendChild(h('div', { class: 'field' }, h('label', null, '站内越行线'),
+        h('div', { class: 'plat-levels' }, rows),
+        h('div', { class: 'tiny muted' }, '快车不停车通过本站时，站站停列车在侧线待避，快车不会被堵在后面；造价按同站造价的 55% 计。')));
+    }
     // 站台方向（v2.1 玩家反馈）：每条线路的站台直线段朝向，草案中随时可调（含尚未确认建设的车站）；自动时随相邻轨道取顺直方向
     if (lines.length) {
       const box = h('div', { class: 'plat-levels' });

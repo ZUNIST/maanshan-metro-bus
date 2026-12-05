@@ -58,6 +58,9 @@
     if (c && c.P === P && c.it === (P.iters || 0)) return c;
     const Model = CM.Model, prm = m.params(), nE = net.nE, N = net.N, cost = new Float64Array(nE), tAct = new Float32Array(nE), open = new Uint8Array(N);
     for (let r = 0; r < net.R; r++) if (Model.boardFreq(P, net, r) > 0) for (const s of net.C.routes[r].stIdx) open[s] = 1;
+    // 快车跟车延误（v3.95）：与 sim.js 口径一致，否则显示的分段用时与仿真不符
+    const follow = net.C.routes.some(function (rt) { return rt.skipped; })
+      ? net.C.routes.map(function (rt) { return CM.Metro.following(net.C, rt, P.freq[rt.baseId] || 0); }) : null;
     for (let e = 0; e < nE; e++) {
       const ty = net.eType[e], r = net.eRoute[e];
       if (ty === 0) {
@@ -73,10 +76,14 @@
         if (!(Model.boardFreq(P, net, r) > 0)) cost[e] = INF;
         else if (net.eT0[e] > 0) { cost[e] = prm.walkW * net.eT0[e]; tAct[e] = net.eT0[e]; }
       } else if (ty === 2) {
-        if (Model.dirFreq(P, net, r, net.eDir[e]) > 0) { cost[e] = net.eT0[e] * P.crowd[e]; tAct[e] = net.eT0[e]; } else cost[e] = INF;
+        const fd = follow && follow[r], dl = fd ? (fd[net.eLeg[e]] || 0) / 60 : 0;
+        if (Model.dirFreq(P, net, r, net.eDir[e]) > 0) { cost[e] = (net.eT0[e] + dl) * P.crowd[e]; tAct[e] = net.eT0[e] + dl; } else cost[e] = INF;
       } else if (ty === 3) {
         const from = net.eFrom[e];
         if ((from >= N || open[from]) && open[net.eTo[e]]) { cost[e] = prm.walkW * net.eT0[e] + prm.opn + (prm.tpen - prm.xpen); tAct[e] = net.eT0[e]; } else cost[e] = INF;
+      } else if (ty === 6) {
+        const from = net.eFrom[e];
+        if ((from >= N || open[from]) && open[net.eTo[e]]) { cost[e] = prm.walkW * net.eT0[e]; tAct[e] = net.eT0[e]; } else cost[e] = INF;
       } else if (ty === 4) {
         if (Model.boardFreq(P, net, r) > 0) { cost[e] = prm.walkW * net.eT0[e]; tAct[e] = net.eT0[e]; } else cost[e] = INF;
       }
@@ -137,6 +144,11 @@
       } else if (ty === 3) {
         const b = net.eSt[e];
         legs.push({ k: 'xfer', min: t, inSt: false, st: name(lastSt), to: name(b), m: net.eWm[e], pts: [xy(lastSt), xy(b)] });
+        lastSt = b;
+      } else if (ty === 6) {
+        // 付费区换乘通道（v3.94）：不出闸机的站内通道
+        const b = net.eSt[e];
+        legs.push({ k: 'xfer', min: t, inSt: true, link: true, st: name(lastSt), to: name(b), m: net.eWm[e], pts: [xy(lastSt), xy(b)] });
         lastSt = b;
       }
     }

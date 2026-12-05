@@ -15,6 +15,7 @@
     this.curveMode = CM.Settings.get('curveMode') === 'pass' ? 'pass' : 'smooth';   // 绘线线形（v2.1）
     this.chain = null; this.bends = []; this.pointMode = '';
     this.cursor = null; this.hover = null; this.hint = null; this.meas = { pts: [], done: false };
+    this.xlink = { a: null, width: 'standard' };   // 换乘通道工具（v3.94）：先点的车站与通道档位
     this.ptr = null; this.drag = null;
     this.touches = new Map(); this.pinch = null; this.multiTouch = false;
     this.keys = new Set();
@@ -30,6 +31,7 @@
     this.tool = t;
     this.pointMode = '';
     this.chain = null; this.bends = []; this.drag = null; this.hint = null; this.hover = null; this.lineLock = false; this.snapPt = null; this.lastSeg = null; this.meas = { pts: [], done: false };
+    this.xlink = { a: null, width: (this.xlink && this.xlink.width) || 'standard' };
     this.ui.setTooltip(null);
     this.ui.onToolChange(t);
   };
@@ -306,6 +308,11 @@
     return o;
   };
   Tools.prototype.updateHover = function (sx, sy, mod, bend) {    const g = this.game(), R = this.R;
+    // 换乘通道（v3.94）：点第一座车站 → 点第二座车站 → 进草案
+    if (this.tool === 'xfer' && !mod && !bend) {
+      this.xferClick(sx, sy);
+      return;
+    }
     let w = this.world(sx, sy, this.buildH());
     this.cursor = { sx: sx, sy: sy, x: w.x, y: w.y, mod: mod, bend: bend }; this.cursorOut = false;
     this.snapPt = null;
@@ -691,6 +698,40 @@
   };
 
   // ---------------- 点击 ----------------
+  // 换乘通道：两次点击选车站，校验通过后写进草案（造价在草案栏里一并确认）
+  Tools.prototype.xferClick = function (sx, sy) {
+    const g = this.game(), R = this.R;
+    const sid = R.pickStation(sx, sy);
+    if (!sid) { this.ui.toast('换乘通道：请点一座车站', 'info'); return; }
+    const net = this.net(), st = net.stations[sid];
+    if (!st) return;
+    const x = this.xlink || (this.xlink = { a: null, width: 'standard' });
+    if (!x.a) {
+      x.a = sid;
+      sfx('place');
+      this.ui.toast('已选「' + st.name + '」 · 再点同一家公司的另一座车站（不同线路，800 m 内）', 'info');
+      this.ui.renderToolOpts();
+      return;
+    }
+    if (x.a === sid) { x.a = null; this.ui.renderToolOpts(); return; }
+    // 已经有一条通道：再点一次就是拆除（进草案，可撤销）
+    const dup = M.findTransferLink(net, x.a, sid);
+    if (dup) {
+      const a0 = x.a; x.a = null;
+      g.edit(function (n) { return M.removeTransferLink(n, dup.id) ? { ok: true } : { error: '通道已不存在' }; });
+      sfx('place');
+      this.ui.toast('换乘通道已拆除：' + net.stations[a0].name + '–' + st.name + '（在草案栏确认）', 'info');
+      this.ui.renderToolOpts();
+      return;
+    }
+    const r = g.edit(function (n) { return M.addTransferLink(g, n, x.a, sid, x.width); });
+    if (r && r.error) { this.ui.toast(r.error, 'warn'); return; }
+    sfx('place');
+    const a = x.a; x.a = null;
+    this.ui.toast('换乘通道已加入草案：' + net.stations[a].name + '–' + st.name + ' · ' + (r.link && r.link.width === 'wide' ? '加宽' : '标准') + ' · 在草案栏确认建设', 'good');
+    this.ui.renderToolOpts();
+    if (this.ui.refreshDraft) this.ui.refreshDraft();
+  };
   Tools.prototype.onClick = function (sx, sy, mod, multiKey, bend) {
     const g = this.game(), R = this.R;
     if (g.jumping) return;
@@ -1093,6 +1134,7 @@
       case 'tool.edit': this.setTool('edit'); break;
       case 'tool.demolish': this.setTool('demolish'); break;
       case 'tool.measure': this.setTool(this.tool === 'measure' ? 'select' : 'measure'); break;
+      case 'tool.xfer': this.setTool(this.tool === 'xfer' ? 'select' : 'xfer'); break;
       case 'build.finish': if (this.tool === 'line') this.endChain(); else return; break;
       case 'build.back':
         if (this.tool === 'line' && this.undoBend()) break;
@@ -1137,6 +1179,7 @@
     if (this.tool === 'line' && (this.chain || this.bends.length)) { this.endChain(); return; }
     if (this.tool === 'demolish' && ui.multi) { ui.clearMulti(); return; }
     if (this.tool === 'measure' && this.meas.pts.length) { this.clearMeasure(); return; }
+    if (this.tool === 'xfer' && this.xlink && this.xlink.a) { this.xlink.a = null; this.ui.renderToolOpts(); return; }
     // 3. 图层面板与搜索
     if (ui.layerPanelOpen()) { ui.toggleLayerPanel(false); return; }
     if (ui.searchEl) { ui.closeSearch(); return; }

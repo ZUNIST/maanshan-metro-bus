@@ -4074,6 +4074,7 @@
     this.updateStationPx(C, rs, under);
     if (!draft && under === 0 && t === 0 && C.segs.size >= 150) this.blitMetroLayer(ctx, C, ix, rs, lw, LS, hlLine, lyrDim);
     else this.paintMetro(ctx, C, ix, rs, v, under, t, lw, LS, hlLine, lyrDim, draft);
+    this.drawTransferLinks(ctx, C, under, lyrDim);
     // 选中的区段
     if (sel && sel.kind === 'seg') {
       const cs = C.segs.get(sel.id), L = cs && C.net.lines[cs.seg.line];
@@ -4175,6 +4176,46 @@
     const n = arr.length / 2, a = Math.max(0, i - 1), b = Math.min(n - 1, i + 1);
     return Math.atan2(arr[b * 2 + 1] - arr[a * 2 + 1], arr[b * 2] - arr[a * 2]);
   }
+  // 付费区换乘通道（v3.94）：站与站之间的站内通道，画成带白衬边的粗线（加宽档更粗），
+  // 与站外步行换乘的虚线区分开；天地换乘的两端落在各自站台高度上。
+  Renderer.prototype.drawTransferLinks = function (ctx, C, under, dim) {
+    const net = C && C.net, links = net && net.links;
+    if (!links) return;
+    const tmp = {};
+    ctx.save();
+    ctx.lineCap = 'round';
+    const a = dim == null ? 1 : dim;
+    const stroke = function (pts, col, wid) {
+      ctx.strokeStyle = col; ctx.lineWidth = wid;
+      ctx.beginPath();
+      for (let i = 0; i < pts.length; i++) { if (i) ctx.lineTo(pts[i].x, pts[i].y); else ctx.moveTo(pts[i].x, pts[i].y); }
+      ctx.stroke();
+    };
+    for (const id in links) {
+      const l = links[id]; if (!l || !net.stations[l.a] || !net.stations[l.b]) continue;
+      const A = net.stations[l.a], B = net.stations[l.b];
+      const hA = this.trackH(A.type), hB = this.trackH(B.type);
+      const pa = this.P(A.x, A.y, hA, tmp), ax = pa.x, ay = pa.y;
+      const pb = this.P(B.x, B.y, hB);
+      const pts = [{ x: ax, y: ay }];
+      // 天地换乘：先在同一层走到高站的正下方，再竖向提升到它的站台（2.5D 里能看出是竖向通道）
+      if (A.type !== B.type) { const q = this.P(B.x, B.y, Math.min(hA, hB), tmp); pts.push({ x: q.x, y: q.y }); }
+      pts.push({ x: pb.x, y: pb.y });
+      const wide = l.width === 'wide';
+      const w = wide ? 5.4 : 3.6;
+      ctx.globalAlpha = 0.92 * a;
+      stroke(pts, '#ffffff', w + 2.6);
+      stroke(pts, wide ? '#1f7f9c' : '#5b7b93', w);
+      // 中点的小方块：加宽通道是实心方块，标准通道是空心（图例用同一符号）
+      const seg = pts.length > 2 ? [pts[0], pts[1]] : [pts[0], pts[1]];
+      const mx = (seg[0].x + seg[1].x) / 2, my = (seg[0].y + seg[1].y) / 2, r = wide ? 3.2 : 2.6;
+      ctx.lineWidth = 1.4;
+      if (wide) { ctx.fillStyle = '#1f7f9c'; ctx.fillRect(mx - r, my - r, r * 2, r * 2); }
+      else { ctx.fillStyle = '#ffffff'; ctx.fillRect(mx - r, my - r, r * 2, r * 2); ctx.strokeStyle = '#5b7b93'; ctx.strokeRect(mx - r, my - r, r * 2, r * 2); }
+    }
+    ctx.globalAlpha = 1;
+    ctx.restore();
+  };
   Renderer.prototype.drawWalkTransferHints = function (ctx,C,ui,existing) {
     this.walkTransferHints=[];const g=this.game,T=CM.tools,model=g.model;
     if(this.cam.under>.5||g.preview||g.pending||g.jumping||!model||!model.walkTransferPreview||!T||T.tool!=='line'||(ui&&ui.blocking()))return;

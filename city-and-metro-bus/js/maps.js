@@ -7,6 +7,9 @@
   // fareDist：里程计价的起步里程与加价规则（各城市不同，如南京地铁 2 元/10 km、每 10 km 加 1 元）
   const CFG_KEYS = ['W', 'H', 'ZONE', 'START', 'growth', 'money', 'econBase', 'cost', 'ops', 'fareDefault', 'fareRange', 'fareDist', 'economy', 'macro', 'choice', 'road', 'workWeek'];
   const GZ_CFG = {}; for (const k of CFG_KEYS) GZ_CFG[k] = k === 'START' ? Object.assign({}, CFG.START) : CFG[k];
+  // 制式表（v3.97）：全局默认（地铁 / 电车 / 公交）打底，各图可以在 cfg.systems 里加自己的制式——
+  // 重庆的跨座式单轨（mono）、天津的市域快轨（rapid）。list 决定这张图能建哪几种，def 是默认制式。
+  const SYS_BASE = JSON.parse(JSON.stringify(CFG.systems));
   // 广州图内人口与岗位按独立版校准；其他地图与青湾使用各自的增长曲线。
   GZ_CFG.growth = Object.assign({}, GZ_CFG.growth, {
     popCurve: [[1990, 4.1e6], [1995, 5.0e6], [2000, 6.9e6], [2005, 8.4e6], [2010, 10.3e6], [2015, 12.0e6], [2020, 14.0e6], [2030, 15.4e6], [2045, 16.3e6], [2070, 16.9e6], [2300, 17.3e6]],
@@ -400,6 +403,14 @@
     CM.GEO = m.geo;
     // 未在本图声明的配置项（如 fareDist）回落到通用默认值，避免被写成 undefined
     for (const k of CFG_KEYS) CFG[k] = k === 'START' ? Object.assign({}, m.cfg.START) : (m.cfg[k] === undefined ? GZ_CFG[k] : m.cfg[k]);
+    // 制式表跟着地图换：本图声明了 cfg.systems 就叠加到全局默认之上（未列出的制式仍在，但界面只列 list）
+    const ms = m.cfg.systems;
+    if (ms) {
+      const t = Object.assign({}, SYS_BASE, ms);
+      t.list = (ms.list || SYS_BASE.list).slice();
+      t.def = ms.def || t.list[0];
+      CFG.systems = t;
+    } else CFG.systems = SYS_BASE;
     if (CM.Geo) CM.Geo.init();
     if (CM.Metro && CM.Metro.clearCaches) CM.Metro.clearCaches();
     return m;

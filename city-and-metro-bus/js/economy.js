@@ -136,7 +136,11 @@
       return false;
     };
     const stationCost = compiled.stations.reduce(function (cost, station) { return owned(station) ? cost + CFG.ops.stationDaily[station.size] : cost; }, 0);
-    return (km * CFG.ops.carKmCost + stationCost) * this.opsIndex(year);
+    // 付费区换乘通道（v3.94）：通道本身的照明、通风、保洁按日计（万元/天），并入车站运营费
+    let linkCost = 0;
+    const lnet = compiled.net;
+    if (lnet && lnet.links && CM.Metro && CM.Metro.linkOps) for (const id in lnet.links) { const l = lnet.links[id]; if (l) linkCost += CM.Metro.linkOps(lnet, l); }
+    return (km * CFG.ops.carKmCost + stationCost + linkCost) * this.opsIndex(year);
   };
 
   // 拨款与满意度调整（mods）：until 为最后一个生效的月份（含当月），N 个月的效果记为 ym + N − 1

@@ -1738,11 +1738,40 @@
       }
     });
     const walkEnds = new Set();
+    // 付费区换乘通道（v3.94）：两站之间修了通道就走通道（不出闸机），时间按通道规格算；
+    // 通道还能把本来超出步行换乘距离（500 m）的两站连起来，最远 800 m。
+    const linkMap = new Map(), linkSeen = new Set();
+    if (C.net && C.net.links) for (const id in C.net.links) {
+      const l = C.net.links[id]; if (!l || !C.net.stations[l.a] || !C.net.stations[l.b]) continue;
+      linkMap.set(CM.Metro.linkKey(l.a, l.b), l);
+    }
+    const linkTime = function (l) { return CM.Metro.transferSpec(C.net, l); };
     for (const tr of acc.transfers) {
-      const time = tr.m / CFG.walk.mPerMin;
-      push(tr.a, tr.b, 3, -1, -1, 0, tr.b, 0, time, tr.m);
-      if (exits[tr.a] !== tr.a) push(exits[tr.a], tr.b, 3, -1, -1, 0, tr.b, 0, time, tr.m);
+      const lk = linkMap.get(CM.Metro.linkKey(tr.a, tr.b));
+      let time = tr.m / CFG.walk.mPerMin, metres = tr.m;
+      if (lk) { const sp = linkTime(lk); time = sp.time; metres = sp.metres; linkSeen.add(CM.Metro.linkKey(tr.a, tr.b)); }
+      // 修了通道就是站内换乘（类型 6）：不再收「出站—再进站」的惩罚
+      const ty = lk ? 6 : 3;
+      push(tr.a, tr.b, ty, -1, -1, 0, tr.b, 0, time, metres);
+      if (exits[tr.a] !== tr.a) push(exits[tr.a], tr.b, ty, -1, -1, 0, tr.b, 0, time, metres);
       if (exits[tr.b] !== tr.b) walkEnds.add(tr.b);
+    }
+    // 只在通道里成立的两站（彼此超出站外步行换乘距离）：直接补一条双向换乘边
+    if (linkMap.size) {
+      const sIx = new Map();
+      for (let i = 0; i < C.stations.length; i++) sIx.set(C.stations[i].id, i);
+      for (const [key, lk] of linkMap) {
+        if (linkSeen.has(key)) continue;
+        const ia = sIx.get(lk.a), ib = sIx.get(lk.b);
+        if (ia == null || ib == null || ia === ib) continue;
+        const sp = linkTime(lk), time = sp.time, metres = sp.metres;
+        for (const [x, y] of [[ia, ib], [ib, ia]]) {
+          if (C.serviced && (!C.serviced[x] || !C.serviced[y])) continue;
+          push(x, y, 6, -1, -1, 0, y, 0, time, metres);
+          if (exits[x] !== x) push(exits[x], y, 6, -1, -1, 0, y, 0, time, metres);
+          if (exits[y] !== y) walkEnds.add(y);
+        }
+      }
     }
     for (const s of walkEnds) push(s, exits[s], 5, -1, -1, 0, s, 0, 0, 0);
     const nE = E.from.length;
@@ -1816,6 +1845,32 @@
 
   // 共用区间（v3.0）：① 同一区间各交路的合计客流按运力（频率 × 载客量）分摊，满载率一致；
   // ② 智能调度的所需频率：先按各交路独有的区间配车，共用区间按合计断面补足差额，差额加给其中最短的交路（小交路；等长的支线平分）。返回各路线的所需频率（环线不参与，为 null）
+  // 共用轨道合计频率封顶（v3.95）：net.sharedSec 里每段轨道列出共用它的交路与方向，
+  // 合计超过 CFG.metro.fMax（最小间隔 2 分钟）就按比例压缩，并把环路两侧同步。
+  Model.prototype.capSharedFreq = function (net, P) {
+    const sec = net.sharedSec; if (!sec) return;
+    const mc = CFG.metro, C = net.C;
+    for (const L of sec) {
+      const seen = [], idx = [];
+      let sum = 0;
+      for (const x of L) {
+        const i = 2 * x.r + (C.routes[x.r].loop ? x.d : 0);
+        if (idx.indexOf(i) >= 0) continue;
+        idx.push(i); seen.push(x);
+        sum += Math.max(0, P.freqDir[i] || 0);
+      }
+      if (sum <= mc.fMax + 1e-6) continue;
+      const k = mc.fMax / sum;
+      for (let t = 0; t < idx.length; t++) {
+        const i = idx[t];
+        P.freqDir[i] *= k;
+        const rt = C.routes[seen[t].r];
+        if (!rt.loop) P.freqDir[i ^ 1] = P.freqDir[i];
+        const nd = rt.loop ? 2 : 1;
+        P.freq[seen[t].r] = nd === 2 ? (P.freqDir[2 * seen[t].r] + P.freqDir[2 * seen[t].r + 1]) / 2 : P.freqDir[2 * seen[t].r];
+      }
+    }
+  };
   Model.prototype.shareSections = function (net, P, plan, p) {
     const C = net.C, mc = CFG.metro, R = net.R, sec = net.sharedSec, tLF = mc.targetLF;
     const capOf = function (r) { const fp = plan && plan[r]; return fp ? fp.cap : C.routes[r].cap; };
@@ -1956,6 +2011,9 @@
     // 没有任何路线开行的车站这一时段关站，不能进出，也不能借站外换乘穿过
     open.fill(0);
     for (let r = 0; r < net.R; r++) if (Model.boardFreq(P, net, r) > 0) for (const s of net.C.routes[r].stIdx) open[s] = 1;
+    // 快车追不上：站站停列车占着区间时，快车在某段省下的时间超过可用间隔就只能干等（v3.95，越行线可解除）
+    const follow = net.C.routes.some(function (rt) { return rt.skipped; })
+      ? net.C.routes.map(function (rt) { return CM.Metro.following(net.C, rt, P.freq[rt.baseId] || 0); }) : null;
     let same=store.valid&&store.skimKey===key&&store.transferPen===prm.xpen;store.valid=false;
     for (let e = 0; e < nE; e++) {
       const before=cost[e],beforeT=tAct[e];cost[e]=0;tAct[e]=0;
@@ -1975,7 +2033,8 @@
         if (!(Model.boardFreq(P, net, r) > 0)) cost[e] = INF;
         else if (net.eT0[e] > 0) { cost[e] = prm.walkW * net.eT0[e]; tAct[e] = net.eT0[e]; }
       } else if (ty === 2) {
-        if (Model.dirFreq(P, net, r, net.eDir[e]) > 0) { cost[e] = net.eT0[e] * P.crowd[e]; tAct[e] = net.eT0[e]; }
+        const fd = follow && follow[r], dl = fd ? (fd[net.eLeg[e]] || 0) / 60 : 0;
+        if (Model.dirFreq(P, net, r, net.eDir[e]) > 0) { cost[e] = (net.eT0[e] + dl) * P.crowd[e]; tAct[e] = net.eT0[e] + dl; }
         else cost[e] = INF;
       } else if (ty === 3) {
         const from = net.eFrom[e];
@@ -1983,6 +2042,11 @@
         else cost[e] = INF;
       } else if (ty === 4) {
         if (Model.boardFreq(P, net, r) > 0) { cost[e] = prm.walkW * net.eT0[e]; tAct[e] = net.eT0[e]; }
+        else cost[e] = INF;
+      } else if (ty === 6) {
+        // 付费区换乘通道（v3.94）：站内通行，只算通道步行，不收出站—再进站的惩罚
+        const from = net.eFrom[e];
+        if ((from >= N || open[from]) && open[net.eTo[e]]) { cost[e] = prm.walkW * net.eT0[e]; tAct[e] = net.eT0[e]; }
         else cost[e] = INF;
       }
       if(before!==cost[e]||beforeT!==tAct[e])same=false;
@@ -2260,14 +2324,20 @@
         }
         P.freq[r] = nd === 2 ? (P.freqDir[2 * r] + P.freqDir[2 * r + 1]) / 2 : P.freqDir[2 * r];
 
-        for (let q = 0; q < re.length; q++) {
-          const e = re[q];
-          const LF = P.load[e] / Math.max(1, P.freqDir[2 * r + (nd === 2 ? (q & 1) : 0)] * cap);
+      }
+      // 共用轨道合计频率封顶（v3.95）：同一段轨道上各交路（含支线、大小交路）的合计不能超过 fMax；
+      // 超出时按比例压到可用余量——小交路与支线会让主干上的实际间隔变短，压不下去就只能少开。
+      if (net.sharedSec) this.capSharedFreq(net, P);
+      // 满载与拥挤放到封顶之后再算，共用区间的拥挤才反映实际开行密度
+      for (let r = 0; r < net.R; r++) {
+        const rt = net.C.routes[r], re2 = net.rideEdge[r], fp2 = plan && plan[r], cap2 = fp2 ? fp2.cap : rt.cap, nd2 = rt.loop ? 2 : 1;
+        for (let q = 0; q < re2.length; q++) {
+          const e = re2[q];
+          const LF = P.load[e] / Math.max(1, P.freqDir[2 * r + (nd2 === 2 ? (q & 1) : 0)] * cap2);
           let cf = 1;
           if (LF > 0.6) cf = 1 + 0.25 * Math.min(1, (LF - 0.6) / 0.4);
           if (LF > 1) cf = 1.25 + 1.6 * (LF - 1);
           const oldCrowd = P.crowd[e]; P.crowd[e] = Math.min(3.5, oldCrowd * 0.5 + cf * 0.5);
-
           if (LF > 1) st.crowdPkm += P.load[e] * net.eKm[e];
         }
       }

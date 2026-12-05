@@ -205,7 +205,7 @@
     const out = {};
     const at = function (co) {
       return out[co] || (out[co] = {
-        fare: 0, commerce: 0, stationOps: 0, todCost: 0, train: 0, km: 0,
+        fare: 0, commerce: 0, stationOps: 0, linkOps: 0, todCost: 0, train: 0, km: 0,
         pkm: 0, ckm: 0, stations: 0, lines: 0,
       });
     };
@@ -227,6 +227,13 @@
       }
       at(cos[0]).stations++;
     });
+    // 付费区换乘通道（v3.94）：只在同一家公司的两站之间建，运营费归那家公司
+    if (g.net && g.net.links && CM.Metro && CM.Metro.linkCo) {
+      for (const id in g.net.links) {
+        const l = g.net.links[id]; if (!l || !g.net.stations[l.a] || !g.net.stations[l.b]) continue;
+        at(CM.Metro.linkCo(g.net, l)).linkOps += CM.Metro.linkOps(g.net, l) * 30.4;
+      }
+    }
     // 线路：车厢公里与周转量直接归所属公司
     (F.lines || []).forEach(function (L) {
       if (!L.L || L.L.rail) return;
@@ -251,7 +258,7 @@
       t.share = dir ? (dir.by[k] || 0) / dir.total : (sh[k] || 0);
       t.train = t.ckm * CFG.ops.carKmCost * oi * 30.4;
       if (t.train <= 0 && t.km > 0) t.train = t.km * 36 * oi;   // 万元/km/月 的兜底（≈432 万/km/年）
-      t.cost = t.stationOps + t.todCost + t.train;
+      t.cost = t.stationOps + t.linkOps + t.todCost + t.train;
       t.income = t.fare + t.commerce;
       t.gap = t.cost - t.income;
       t.sub = t.gap > 0 ? t.gap * rate : 0;

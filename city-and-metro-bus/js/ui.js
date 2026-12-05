@@ -190,6 +190,7 @@
       tb('select', 'cursor', '选择', 'tool.select', function () { self.tools.setTool('select'); }),
       tb('station', 'station', '建站', 'tool.station', function () { self.tools.setTool('station'); }),
       tb('line', 'route', '绘线', 'tool.line', function () { self.tools.setTool('line'); }),
+      tb('xfer', 'merge', '换乘通道', 'tool.xfer', function () { self.tools.setTool('xfer'); }),
       tb('edit', 'pencil', '修改', 'tool.edit', function () { self.tools.setTool('edit'); }),
       tb('demolish', 'bulldozer', '拆除', 'tool.demolish', function () { self.tools.setTool('demolish'); }, 'danger'));
     // 工具条上方：建设草案栏 + 当前工具的选项条（线路、建设方式、车站规模）
@@ -1243,7 +1244,7 @@
     const colorLine = T.chain && net.lines[T.lineChoice];
     const lineColor = colorLine ? colorLine.color : T.nextLineColor(true);
     const nMulti = this.multi ? this.multi.stations.size + this.multi.segs.size : 0;
-    const key = [T.tool, T.chain, T.lineChoice, T.buildType, T.stationSize, T.curveMode, T.pointMode, T.bends.length, T.newLineSpeed, T.newLineSys, T.newLineGrade, T.stationSys, g.draft ? g.draft.ver : 0, g.clock.y, gridOn, snapOn, lineColor, nMulti, T.meas.pts.length].join('|');    if (key === this._toKey && !el.classList.contains('hidden')) return;
+    const key = [T.tool, T.chain, T.lineChoice, T.buildType, T.stationSize, T.curveMode, T.pointMode, T.bends.length, T.newLineSpeed, T.newLineSys, T.newLineGrade, T.stationSys, g.draft ? g.draft.ver : 0, g.clock.y, gridOn, snapOn, lineColor, nMulti, T.meas.pts.length, T.xlink ? T.xlink.a : '', T.xlink ? T.xlink.width : ''].join('|');    if (key === this._toKey && !el.classList.contains('hidden')) return;
     this._toKey = key;
     const self = this, mc = CFG.metro, y = g.clock.y;
     const segc = function (cur, opts, set) {
@@ -1275,8 +1276,9 @@
     }
     const setSys = function (v) {
       T.newLineSys = v === 'metro' ? null : v;
-      const cfg = v === 'metro' ? null : CFG[v];
-      T.newLineSpeed = cfg ? cfg.defaultSpeed : null;
+      // v3.97：电车/公交用各自的整份配置；单轨、快轨这类只在制式表里写差异项的，用合并后的参数
+      const cfg = v === 'metro' ? null : (CFG[v] || M.sysCfg(v));
+      T.newLineSpeed = cfg && (cfg.defaultSpeed || cfg.defaultKmh) ? (cfg.defaultSpeed || cfg.defaultKmh) : null;
       T.newLineGrade = cfg && cfg.grades ? cfg.defaultGrade : null;
       if (cfg && (cfg.stationSizes || []).indexOf(T.stationSize) < 0) T.stationSize = 'M';
       // 可建方式从制式表取：types 只有 surface 的（公交）锁回地面
@@ -1387,7 +1389,16 @@
               const vName = SYS_META[selSysLine].name;
               return [v, String(v), v + ' km/h 标称运营速度' + (open.ok ? '' : '（当年没有能跑 ' + v + ' km/h 的' + vName + '车型' + (open.year ? '，' + open.year + ' 年开放' : '') + '）') + '；实际旅速由站距与平交道口决定，可在「列车运营」里改'];
             }), function (v) { T.newLineSpeed = v; })
-          : segc(T.newLineSpeed || 80, mc.speedGrades.filter(function (x) { return !CM.Fleet || CM.Fleet.speedOpen(g.mapId, y, x.kmh).ok; }).map(function (x) { return [x.kmh, String(x.kmh), x.kmh + ' km/h：最小转弯半径 ' + x.minR + ' m，运营成本 ×' + x.ops.toFixed(2)]; }), function (v) { T.newLineSpeed = v; })));
+          : (function () {
+            // v3.97：速度档以地铁表为底；本图制式上限更高时（市域快轨 160）补上 140 / 160，半径按 M.gradeFor 外推
+            const maxK = ((M.system({ sys: selSysLine }) || {}).maxKmh) || 120;
+            const list = mc.speedGrades.map(function (x) { return x.kmh; });
+            for (const k of [140, 160, 180, 200]) if (k <= maxK && list.indexOf(k) < 0) list.push(k);
+            return segc(T.newLineSpeed || 80, list.filter(function (kmh) { return !CM.Fleet || CM.Fleet.speedOpen(g.mapId, y, kmh).ok; }).map(function (kmh) {
+              const x = M.gradeFor(kmh);
+              return [kmh, String(kmh), kmh + ' km/h：最小转弯半径 ' + x.minR + ' m，运营成本 ×' + x.ops.toFixed(2)];
+            }), function (v) { T.newLineSpeed = v; });
+          })()));
       el.prepend(...[nodeButton, bendButton, undoBend].filter(Boolean));
       const parts = [colorGroup, h('span', { class: 'to-sep' }), sysCtl, typeCtl, sizeCtl('新站'), curveCtl];
       if (gradeCtl) parts.push(gradeCtl);
@@ -1410,6 +1421,14 @@
     } else if (T.tool === 'edit') {
       el.appendChild(hint('pencil', '拖动车站或圆点调整线形 · 拖动菱形增加转弯点 · 双击删除转弯点 · 选中车站后拖动旋转手柄调整站台方向 · Ctrl+点击多选'));
       el.append.apply(el, snapCtl());
+    } else if (T.tool === 'xfer') {
+      const x = T.xlink || { a: null, width: 'standard' };
+      const net = g.draft ? g.draft.net : g.net;
+      const first = x.a && net.stations[x.a] ? net.stations[x.a].name : null;
+      const wCtl = grp('档位', segc(x.width, [['standard', '标准', '宽 6 m 级通道，适合一般换乘站'], ['wide', '加宽', '宽 10 m 级以上，造价与运营费 ×1.4，通行能力翻倍']], function (v) { T.xlink.width = v; self.renderToolOpts(); }));
+      el.append(hint('merge', first ? ('已选「' + first + '」 · 再点另一座车站') : '点两座车站建站内换乘通道 · 同一家公司、不同线路、800 m 内 · 不跨江'), h('span', { class: 'to-sep' }), wCtl);
+      if (first) el.appendChild(h('button', { class: 'btn sm ghost', onclick: function () { T.xlink.a = null; self.renderToolOpts(); } }, '重选起点'));
+      el.appendChild(h('button', { class: 'btn sm ghost', 'data-key': 'Esc', onclick: function () { T.setTool('select'); } }, ic('close'), '退出'));
     } else if (T.tool === 'measure') {
       el.append(hint('ruler', '依次点击量距离 · 靠近车站时吸附 · 右键结束'), h('span', { class: 'to-sep' }), typeCtl);
       if (T.meas.pts.length) el.appendChild(h('button', { class: 'btn sm ghost', onclick: function () { T.clearMeasure(); } }, '清除'));
@@ -1420,7 +1439,7 @@
         h('button', { class: 'btn sm ghost', 'data-key': 'Esc', onclick: function () { self.clearMulti(); } }, '取消选择'));
       else el.appendChild(hint('bulldozer', '悬停查看变化 · 点击拆除 · Ctrl+点击多选 · Shift+拖动框选'));
     }
-    el.classList.toggle('has-snap', gridOn && T.tool !== 'demolish' && T.tool !== 'measure');   // 窄窗口中把说明文字收成图标，给吸附开关留出位置
+    el.classList.toggle('has-snap', gridOn && T.tool !== 'demolish' && T.tool !== 'measure' && T.tool !== 'xfer');   // 窄窗口中把说明文字收成图标，给吸附开关留出位置
     el.classList.toggle('has-color', T.tool === 'line');
     el.classList.remove('hidden');
   };
