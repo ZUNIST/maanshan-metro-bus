@@ -54,7 +54,10 @@ self.matchMedia = function () { return {matches:false}; };
       const q = m.roads, groups = [], ways = [];
       for (let i = 0; i < q.cls.length; i++) groups.push({ cls: q.cls[i], flags: q.flags[i], sim: !!q.synthetic[i] });
       for (let i = 0; i < q.wayRoad.length; i++) {
-        const k = q.wayRoad[i], rd = k >= 0 ? Geo.roads[k] : null, p = rd ? rd.p : q.extra[-1 - k];
+        const k = q.wayRoad[i];
+        if (k < 0 && q.extra[-1 - k] === undefined) continue;   // 主线程标记为「无点串」的路段（wayRoad = -1）
+        const rd = k >= 0 ? Geo.roads[k] : null, p = rd ? rd.p : q.extra[-1 - k];
+        if (!p || !p.length) continue;
         ways.push({ g: q.wayGroup[i], p: p, bbox: rd ? rd.bbox : Geo.bbox(p) });
       }
       city.roadGroups = groups; city.roadWays = ways; city.roadWayBk = Geo.buckets(ways, 4, city.W, city.H);

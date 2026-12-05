@@ -150,7 +150,12 @@
       const regionalRailYears = D.railByRegion ? CM.Geo.rail.map(function (r) { return r.year || 0; }) : null;
       // geoFile 只保留文件名（去掉 ?v= 完整性参数）：线程里 importScripts 相对 js/ 取同一个文件。
       // 单文件版没有可请求的文件，直接把主线程已载入的 geo 对象 postMessage 给线程。
-      const geoFile = CM.SINGLE_FILE ? null : id === 'gz' ? 'geo_gz.js' : mp && mp.geo.file ? CM.geoAssetPath(mp.geo).split('/').pop().split('?')[0] : null;
+      // 线程必须跟主线程用**同一份**地理数据：扩图（广州、上海）后主线程用的是 GEO_OUTER 的合并底图，
+      // 再让线程去 importScripts 原始 geo 文件，roads 的下标就会对不上——之前广州就是这样中途整块退回主线程的。
+      // 所以：单文件版、或这张图被扩过图，都把主线程已载入的 geo 对象直接 postMessage 给线程。
+      const expanded = !!(CM.GEO_OUTER && CM.GEO_OUTER[id]);
+      const geoFile = (CM.SINGLE_FILE || expanded) ? null
+        : (mp && mp.geo && mp.geo.file ? CM.geoAssetPath(mp.geo).split('/').pop().split('?')[0] : null);
       // 派生剧本共用基剧本的地理文件（geo_ms.js → GEOS.ms），线程按文件名回填真实键，见 tile-worker.js
       const geoKey = geoFile ? ((/^geo_([A-Za-z0-9_]+)\.js$/.exec(geoFile) || [])[1] || null) : null;
       const msg = { type: 'map', regionalRailYears: regionalRailYears, data: data, cfg: { W: CFG.W, H: CFG.H, START: CFG.START }, region: mp ? mp.region : null, geoId: id, geoKey: geoKey, geoFile: geoFile, geo: geoFile ? null : CM.GEO };
@@ -192,7 +197,13 @@
       const byP = new Map(); CM.Geo.roads.forEach(function (rd, i) { byP.set(rd.p, i); });
       const nG = c.roadGroups.length, nW = c.roadWays.length, cls = new Uint8Array(nG), flags = new Uint8Array(nG), synthetic = new Uint8Array(nG), wayRoad = new Int32Array(nW), wayGroup = new Int32Array(nW), extra = [];
       for (let i = 0; i < nG; i++) { cls[i] = c.roadGroups[i].cls; flags[i] = c.roadGroups[i].flags; synthetic[i] = !!c.roadGroups[i].sim; }
-      for (let i = 0; i < nW; i++) { const w = c.roadWays[i], k = byP.get(w.p); wayGroup[i] = w.g; if (k !== undefined) wayRoad[i] = k; else { wayRoad[i] = -1 - extra.length; extra.push(w.p); } }
+      for (let i = 0; i < nW; i++) {
+        const w = c.roadWays[i], p = w && w.p;
+        wayGroup[i] = w ? w.g : 0;
+        if (!p) { wayRoad[i] = -1; continue; }   // 没有点串的路段（数据缺项）：线程侧跳过，不要传 undefined
+        const k = byP.get(p);
+        if (k !== undefined) wayRoad[i] = k; else { wayRoad[i] = -1 - extra.length; extra.push(p); }
+      }
       msg.roads = { cls: cls, flags: flags, synthetic: synthetic, wayRoad: wayRoad, wayGroup: wayGroup, extra: extra };
       s.roads = c.roadGroups; any = true;
     }
