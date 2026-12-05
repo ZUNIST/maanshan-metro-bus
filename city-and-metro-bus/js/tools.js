@@ -1152,6 +1152,7 @@
       case 'view.netmap': ui.openNetMap(); break;
       case 'city.switch': {
         const g0 = this.game();
+        if (CM.Twin && CM.Twin.on(g0)) { CM.Twin.switchTo(ui); break; }
         if (CM.Guangfo && CM.Guangfo.on()) { const nx = CM.Guangfo.next(g0); if (nx) CM.Guangfo.switchTo(g0, ui, nx); }
         break;
       }

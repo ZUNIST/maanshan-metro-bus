@@ -124,6 +124,7 @@
         datePill,
         this.cityChip = h('button', { class: 'pill citychip hidden', 'data-tip': '双城切换', onclick: function () {
           const g = self.g();
+          if (CM.Twin && CM.Twin.on(g)) { CM.Twin.switchTo(self); return; }
           if (CM.Guangfo && CM.Guangfo.on()) { const nx = CM.Guangfo.next(g); if (nx) CM.Guangfo.switchTo(g, self, nx); }
         } }, ic('network'), h('span', null, '')),
         h('div', { class: 'speed' }, spd('pause', '', 0, '暂停 / 继续', 'pause'), spd('s1', '1×', 1, '正常速度', 'speed1'), spd('s2', '3×', 2, '3 倍速', 'speed2'), timeFold('speed', '更多倍速与高峰慢放')),
@@ -1788,6 +1789,14 @@
   // 双城切换按钮（v4.0）：顶栏显示「当前城 ⇄ 对方城」，点一下就把镜头与融资账户切过去
   UI.prototype.refreshCityChip = function (g) {
     const chip = this.cityChip; if (!chip) return;
+    // 双城（两张地图）：显示「⇄ 佛山」
+    if (g && CM.Twin && CM.Twin.on(g)) {
+      chip.classList.remove('hidden');
+      const nm = CM.Twin.partnerName(g), sp0 = chip.querySelector('span');
+      if (sp0) sp0.textContent = '⇄ ' + nm;
+      chip.setAttribute('data-tip', '双城：切换到「' + nm + '」（' + (CM.Keys.hint('city.switch') || 'Q') + '）');
+      return;
+    }
     const G = CM.Guangfo;
     const on = !!(g && G && G.on() && g.econ && g.econ.cityAccounts);
     chip.classList.toggle('hidden', !on);

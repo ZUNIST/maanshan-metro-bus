@@ -1355,6 +1355,7 @@
       eraBase: this.eraBase || undefined, startBase: this.startBase || undefined,
       favs: this.favs,
       tutorial: this.tutorial || null,
+      twin: this.twin || undefined,   // 双城（v4.1）：对方地图与它的完整状态（一份存档装两座城）
       voices: this.voices || undefined,   // 地铁圈：关注的市民与他们的动态存档（v2.3）
       folks: this.folks ? { ...this.folks, netVersion: this.netVersion } : undefined,   // 市民人物志（v3.4）：人设、家与去处、通勤历史与动态
       development: this.development || undefined,   // 城市发展（Starry 社区版）：片区分期开发进度
@@ -1380,6 +1381,7 @@
       g.digs = s.digs || null; g.finds = s.finds || null;   // 考古发现（v3.0）：已判定的工点与发现，建需求之前接上
       if (CM.Traits) CM.Traits.Arch.attach(g);
       if (s.tutorial) g.tutorial = s.tutorial;
+      g.twin = s.twin || undefined;   // 双城：先接上（真正的对方城市留到切换时载入）
       if (s.voices) g.voices = s.voices;
       if (CM.Folks) CM.Folks.restore(g, s.folks);
       g.congRef = Game.unpackCong(s.congRef);

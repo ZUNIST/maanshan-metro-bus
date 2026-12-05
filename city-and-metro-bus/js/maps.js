@@ -33,6 +33,8 @@
       // 第 2 版（v2.1）：向北扩大 16 格到同和、京溪，向南扩大 32 格到市桥与广州南站；
       // 第 3 版（v2.9）：向北扩大 80 格到新白云机场与花都城区，向东扩大 32 格到知识城、永和与新塘西缘，向南扩大 4 格。旧存档载入时依次迁移（见 extentMigration）
       modes: ['challenge', 'free'], kind: 'real', mapVersion: 3, scenario: 'gz-1990',
+      // 广佛一对（v4.1 试点）：广州这张图与佛山图共用一份存档与日期，可切换（上游 twin 机制）
+      twin: { map: 'fs', name: '佛山', title: '广佛', ox: 0, oy: 0, region: 'foshan' },
       extent: [{ from: 1, dx: 0, dy: 16, oldW: 120, oldH: 96, newW: 120, newH: 144, note: '地图向北扩大到同和、京溪，向南扩大到市桥与广州南站',
         oldRegionIds: ['bys', 'hls', 'airport', 'oldcity', 'cbd', 'tianhe_w', 'sanyuanli', 'fangcun', 'haizhu_n', 'huangpu', 'changzhou', 'kaifaqu', 'tianhe_e', 'haizhu_s', 'tianhe_n', 'baiyun_n', 'baiyun_w', 'tonghe', 'panyu_n', 'pazhou', 'guanzhou', 'longdong', 'tianhe_ne', 'unicity', 'luogang', 'foshan', 'panyu_e', 'outer'],
         oldLandmarkIds: ['zsjnt', 'zhl', 'cjc', 'gxs', 'lrs', 'hss', 'wxg', 'sssx', 'sm', 'nyw', 'njs', 'lsly', 'hhg', 'yxst', 'hpjx', 'sysu', 'scut', 'jnu', 'thty', 'gzzhan', 'gzdz', 'tcity', 'citic', 'xhyyt', 'gdmsg', 'pzhz', 'bycc', 'gzt', 'ifc', 'opera', 'gdmus', 'gzlib', 'ctf'] },
@@ -73,6 +75,9 @@
     m.cfg = cfg;
     MAPS[m.id] = m;
   }
+  // 广佛一对（v4.1 试点）：佛山图反向指向广州，双向都用 twin 声明，切换才能回到原城。
+  if (MAPS.fs && !MAPS.fs.twin) MAPS.fs.twin = { map: 'gz', name: '广州', title: '广佛', ox: 0, oy: 0, region: 'gz' };
+  if (MAPS.gz && !MAPS.gz.twin) MAPS.gz.twin = { map: 'fs', name: '佛山', title: '广佛', ox: 0, oy: 0, region: 'foshan' };
   // Starry 社区版：上海、广州外围扩图。GEO_OUTER 是完整底图（含外围），替换桩后 geoReady 直接为真，不再走按需加载。
   for (const id of ['gz', 'sh']) if (CM.expandOriginalMap && MAPS[id]) CM.expandOriginalMap(MAPS[id]);
   // 默认命名、地名搜索和坐标对齐使用同一份清理后的地点。

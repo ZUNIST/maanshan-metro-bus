@@ -135,6 +135,7 @@
     if (CM.Tutorial) CM.Tutorial.detach();
     if (CM.game && CM.game !== g && CM.game.model) CM.game.model.retired = true;   // 旧进度的交通求解不再占用工作线程
     CM.game = g;
+    if (CM.Twin) CM.Twin.arrived(g, ui);   // 双城：接上对方地图（切换后清锁、镜头交回玩家）
     if (CM.Fleet) CM.Fleet.ensure(g, isNew);   // 车队（v2.5）：新局的既有线路与旧存档按当前运营所需建立车队，并接入模拟
     R.setGame(g);
     CM.releaseGeos();
