@@ -3652,6 +3652,7 @@
     this.drawVirtualNodes(ctx, g.draft && g.draft.compiled || g.compiled, ui, under);
     CM.CityLink.draw(this, ctx, (1 - under) * (1 - this.layerFade));
     if (CM.Twin && CM.Twin.draw) CM.Twin.draw(this, ctx, (1 - under) * (1 - this.layerFade));
+    if (CM.Guangfo && CM.Guangfo.draw) CM.Guangfo.draw(this, ctx, (1 - under) * (1 - this.layerFade));
     this.drawPortals(ctx, (1 - under) * (1 - this.layerFade));
     if (CM.BgTransit && this.game === CM.game) CM.BgTransit.draw2D(ctx, this, agentAlpha);
     if (agents) agents.drawTrains(ctx, this, ui);

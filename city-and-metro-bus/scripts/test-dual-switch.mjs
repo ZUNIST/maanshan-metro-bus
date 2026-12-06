@@ -1,10 +1,9 @@
-﻿// 马鞍山–和县（mshx ↔ mshx_hx）与 南京–马鞍山（msnj ↔ msnj_ms）真实 CM.Twin 双城互联全链路验证：
-// 1. 选图合并：仅显主入口 mshx / msnj（带双城徽标），隐藏搭档 mshx_hx / msnj_ms，mapSelectionId 正确归并
-// 2. 领土划分：
-//    - mshx ↔ mshx_hx：长江为界，和县侧完整涵盖和县、含山、沈巷、郑蒲港；马鞍山侧涵盖江东主城、当涂、博望
-//    - msnj ↔ msnj_ms：苏皖省界为界，南京侧涵盖南京既有全图范围；马鞍山侧涵盖马鞍山全域（含当涂、博望、和县、含山、沈巷）
-// 3. 邻城附挂（attachGen）、市界虚线（nb.bounds）、跨界绘线（xc 接口）、联合确认（jointCheck / confirmDraft）、跨市客流分账（xcSolve）
-// 4. Q 键 / 自动越界往返切换（Twin.switchTo）+ 闲置补算（catchUpGen）与独立财政账本
+﻿// 双城免刷新切换（v4.08）全链路验证：
+// 覆盖 广州–佛山(gf)、马鞍山–和县(mshx)、南京–马鞍山(msnj) 三张双城地图：
+// 1. 均采用 CM.Guangfo 单图双账（无 twin 切图重载，无冗余 gffs / mshx_hx / msnj_ms）
+// 2. 自动生成两城市界虚线（boundary），两城片区质心与 cityAt 领土划分准确
+// 3. autoSwitch(ui, dt)：拖动镜头越过市界时，仅自动切换城市财政账户，不调用 loadGame、不调用 flyTo、不弹打扰提示
+// 4. 手动 switchTo：切换城市财政并平滑飞镜；跨市建线成本分摊与存档 active 字段保留
 import fs from 'node:fs/promises';
 import vm from 'node:vm';
 
@@ -23,156 +22,117 @@ for (const m of html.matchAll(/<script src="([^"]+)"([^>]*)>/g)) {
   if (m[2].includes('application/city-metro-geo')) continue;
   try { await load(m[1]); } catch (e) {}
 }
-const C = c.CM, T = C.Twin;
+const C = c.CM, G = C.Guangfo;
 let fail = 0;
 const ok = (v, m) => { console.log((v ? 'PASS ' : 'FAIL ') + m); if (!v) fail++; };
 
-// 按需载入共享地理文件并填充所有同源地图桩
-const loadSharedGeo = async (geoKey, file, mapIds) => {
-  const prev = C.GEOS[geoKey];
+const loadGeoFor = async (id, file) => {
+  const prev = C.GEOS[id];
   await load(file);
-  const full = C.GEOS[geoKey];
-  if (prev) C.GEOS[geoKey] = prev;
-  for (const id of mapIds) {
-    const stub = C.MAPS[id].geo;
-    for (const k of ['water', 'roads', 'streets', 'rail', 'parks', 'reserves', 'woods', 'admin']) stub[k] = full[k];
-  }
+  const full = C.GEOS[id];
+  if (prev) C.GEOS[id] = prev;
+  const stub = C.MAPS[id].geo;
+  for (const k of ['water', 'roads', 'streets', 'rail', 'parks', 'reserves', 'woods', 'admin']) stub[k] = full[k];
 };
 
-ok(!!T, 'CM.Twin 双城引擎已加载');
-ok(!C.MAPS.mshx.data.dualCity && !C.MAPS.msnj.data.dualCity, 'mshx 与 msnj 已彻底移除旧版假双城 dualCity 字段');
-ok(C.MAP_LIST.includes('mshx') && !C.MAP_LIST.includes('mshx_hx'), '选图列表只显「马鞍山–和县」主卡 mshx，隐藏搭档 mshx_hx');
-ok(C.MAP_LIST.includes('msnj') && !C.MAP_LIST.includes('msnj_ms'), '选图列表只显「南京–马鞍山」主卡 msnj，隐藏搭档 msnj_ms');
-ok(C.mapSelectionId('mshx_hx') === 'mshx' && C.mapSelectionId('msnj_ms') === 'msnj', 'mapSelectionId 将搭档图准确归并到各自双城主入口');
+ok(!!G && typeof G.autoSwitch === 'function' && typeof G.boundary === 'function', 'CM.Guangfo 免刷新双账与市界引擎已加载');
+ok(!C.MAPS.gffs && !C.MAPS.mshx_hx && !C.MAPS.msnj_ms, '冗余搭档子地图 gffs / mshx_hx / msnj_ms 已移除');
 
-await loadSharedGeo('ms', 'js/geo_ms.js', ['ms', 'mshx', 'mshx_hx']);
-await loadSharedGeo('msnj', 'js/geo_msnj.js', ['msnj', 'msnj_ms']);
-ok(C.geoReady('mshx') && C.geoReady('mshx_hx') && C.geoReady('msnj') && C.geoReady('msnj_ms'), '两对双城的地理数据均已就绪');
+await loadGeoFor('gf', 'js/geo_gf.js');
+await loadGeoFor('ms', 'js/geo_ms.js');
+for (const k of ['water', 'roads', 'streets', 'rail', 'parks', 'reserves', 'woods', 'admin']) C.MAPS.mshx.geo[k] = C.MAPS.ms.geo[k];
+await loadGeoFor('msnj', 'js/geo_msnj.js');
 
-const findCenter = (mp, regId) => {
-  const r = (mp.data.regions || []).find(x => x.id === regId);
-  if (!r || !r.poly || !r.poly.length) return null;
-  let sx = 0, sy = 0;
-  for (const p of r.poly) { sx += p[0]; sy += p[1]; }
-  return { x: sx / r.poly.length, y: sy / r.poly.length };
-};
-
-async function verifyTwinPair(spec) {
-  const { mainId, partnerId, label, mainPts, partnerPts, lineA1, lineA2, lineB1, lineB2 } = spec;
-  console.log('\n--- 验证双城对：' + label + ' (' + mainId + ' ↔ ' + partnerId + ') ---');
-  const tMain = T.info(mainId), tPart = T.info(partnerId);
-  ok(!!tMain && tMain.map === partnerId && tMain.ox === 0 && tMain.oy === 0, mainId + ' 声明 twin → ' + partnerId);
-  ok(!!tPart && tPart.map === mainId && tPart.ox === 0 && tPart.oy === 0, partnerId + ' 反向声明 twin → ' + mainId);
-
-  C.useMap(mainId);
-  const g = C.Game.create({ mode: 'challenge', seed: 20000101 });
-  ok(T.on(g) && T.ready(g), mainId + ' 开局自动完成邻城 attachGen');
-  ok(g.twin.nb.bounds && g.twin.nb.bounds.length > 20, label + ' 生成真实市界虚线（' + (g.twin.nb.bounds?.length || 0) + ' 段）');
-  ok(g.econ.funds !== g.twin.state.econ.funds || g.econ !== g.twin.state.econ, label + ' 两城拥有完全独立的财政实例（主城 ' + Math.round(g.econ.funds) + ' 万 / 邻城 ' + Math.round(g.twin.state.econ.funds) + ' 万）');
-
-  for (const [nm, pt] of mainPts) {
-    ok(!!pt && !T.at(g, pt.x, pt.y), mainId + ' 侧领土识别准确：' + nm + ' (' + Math.round(pt.x) + ',' + Math.round(pt.y) + ') 归属本城');
-  }
-  for (const [nm, pt] of partnerPts) {
-    ok(!!pt && T.at(g, pt.x, pt.y), partnerId + ' 侧领土识别准确：' + nm + ' (' + Math.round(pt.x) + ',' + Math.round(pt.y) + ') 归属邻城');
-  }
-
-  // 跨市连续绘线 + 两城联合确认 + 跨市客流分账
-  g.city.unlockAll = true;
-  g.twin.nb.city.unlockAll = true;
-  g.econ.funds = 5e6;
-  g.twin.state.econ.funds = 5e6;
-
-  let stA = null, stB = null, lid0 = null;
-  g.edit(net => {
-    lid0 = C.Metro.newLine(net);
-    stA = C.Metro.addStation(net, lineA1.x, lineA1.y, { size: 'M', type: 'underground' }, g.city);
-    stB = C.Metro.addStation(net, lineA2.x, lineA2.y, { size: 'M', type: 'underground' }, g.city);
-    C.Metro.addSegment(net, lid0, stA, stB, [], 'underground');
-  });
-  const mockTools = {
-    game: () => g,
-    net: () => g.draft ? g.draft.net : g.net,
-    ui: { toast() {}, renderToolOpts() {} },
-    R: { z: 16, addFx() {} },
-    stationSize: 'M', buildType: 'underground', curveMode: 'smooth',
-    chain: stB, nbChain: null, nbLine: null, lineChoice: lid0, lineLock: false, bends: [],
-    stationOpts: () => ({ size: 'M', type: 'underground' }),
-    endLines: (sid, net) => C.Metro.stationLines(net || g.net, sid),
-    endChain() { this.chain = null; this.nbChain = null; this.bends = []; },
-    siteCheck: w => C.Metro.checkSite(g.city, w.x, w.y, 'underground'),
-  };
-  const h1 = T.lineClick(mockTools, lineB1, null, null, false);
-  const h2 = h1 && T.lineClick(mockTools, lineB2, null, null, false);
-  ok(h1 === true && h2 === true && !!mockTools.nbChain, label + ' 跨市绘线成功放置 xc 接口并连续绘制至邻城');
-  const jchk = T.jointCheck(g);
-  ok(!!jchk && jchk.ok, label + ' 两城联合造价与片区校验通过' + (jchk && !jchk.ok ? '（' + jchk.reason + '）' : ''));
-  const conf = g.confirmDraft();
-  if (conf && !conf.ok) console.log('  冲突明细：', JSON.stringify((g.draftEval().conflicts || []).map(x => x.msg || x.reason || x)).slice(0, 600));
-  ok(conf && conf.ok, label + ' 两城联合确认建设成功' + (conf && !conf.ok ? '（' + conf.reason + '）' : ''));
-  const xcLineId = Object.keys(g.net.lines).find(id => g.net.lines[id].xc);
-  ok(!!xcLineId && Object.values(g.twin.state.net.lines).some(l => l.xc === g.net.lines[xcLineId].xc), label + ' 跨市线路在两城同步通车且 xc 编号一致');
-  const xcr = T.xcSolve(g);
-  ok(!!xcr && xcr.lines.length === 1 && xcr.riders >= 0, label + ' 跨市客流与分账模型正常运行（' + Math.round(xcr?.riders || 0) + ' 人次/日）');
-
-  // 推进 2 个月后切换到搭档城市，验证闲置补算（catchUpGen）与视角保持
-  g.clock.m = 3; g.clock.d = 6;
-  const captured = [];
-  C.loadGame = function (P, opts) { captured.push({ P, opts }); };
-  const ui = { g: () => g, toast() {}, R: { cam: { cx: lineB1.x, cy: lineB1.y, zoom: 17, view: 0, under: 1 } } };
-  ok(T.switchTo(ui) === true && captured.length === 1, label + ' 发起切换到 ' + partnerId);
-  const P = captured[0].P;
-  ok(P.meta.map === partnerId && P.__twinArrive.cam.view === 0 && P.__twinArrive.cam.under === 1, label + ' 切换载荷保留 2D/地下视角状态');
-  C.useMap(partnerId);
-  const g2 = C.Game.restore(P);
-  T.arrived(g2);
-  ok(g2.clock.y === 2000 && g2.clock.m === 3 && g2.clock.d === 6, partnerId + ' 经 catchUpGen 闲置补算后日期精准对齐 2000-3-6');
-  ok(g2.econ.ledger.length >= 2, partnerId + ' 闲置期间独立按月结算账本（' + g2.econ.ledger.length + ' 个月）');
-  ok(T.ready(g2) && g2.twin.map === mainId, partnerId + ' 反向附挂 ' + mainId + ' 邻城成功');
-}
-
-// 从真实领土掩膜自动取样：主城格 / 邻城格，以及两侧距离最近的一对（用于跨界绘线）
-const sample = (id) => {
+for (const id of ['gf', 'mshx', 'msnj']) {
+  console.log('\n--- 验证免刷新双城：' + id + ' ---');
+  const mp = C.MAPS[id];
+  ok(!!mp && !mp.twin && !!G.info(mp), id + ' 声明了免刷新单图双账（无 twin 重载）');
   C.useMap(id);
   const g = C.Game.create({ mode: 'challenge', seed: 20000101 });
-  const W = C.MAPS[id].cfg.W, H = C.MAPS[id].cfg.H, mainC = [], partC = [];
-  for (let y = 4; y < H; y += 4) for (let x = 4; x < W; x += 4) {
-    const cx = x + 0.5, cy = y + 0.5;
-    const inPart = T.at(g, cx, cy), rg = (inPart ? g.twin.nb.city : g.city).regionAt(cx, cy);
-    if (!rg || rg.passOnly || rg.empty) continue;
-        const sc = (inPart ? g.twin.nb.city : g.city); sc.unlockAll = true;
-    if (!C.Metro.checkSite(sc, cx, cy, 'underground').ok) continue;
-    (inPart ? partC : mainC).push({ x: cx, y: cy });
+  const dc = G.info(mp);
+  const [c0, c1] = dc.ids;
+  ok(g.econ.cityAccounts && dc.ids.every(x => g.econ.cityAccounts.cash[x] != null), id + ' 两城各自有独立资金账户');
+  const bounds = G.boundary(g.city);
+  if (id === 'gf') {
+    ok(Array.isArray(bounds) && bounds.length === 0, 'gf 已按用户要求取消市界虚线（bounds=0）');
+  } else {
+    ok(Array.isArray(bounds) && bounds.length > 20, id + ' 自动生成市界虚线（' + (bounds ? bounds.length : 0) + ' 段）');
   }
-  let best = null;
-  for (let i = 0; i < mainC.length; i += 2) for (let j = 0; j < partC.length; j += 2) {
-    const d = Math.hypot(mainC[i].x - partC[j].x, mainC[i].y - partC[j].y);
-    if (d > 3 && (!best || d < best.d)) best = { d, m: mainC[i], p: partC[j] };
-  }
-  const dir = { x: (best.p.x - best.m.x) / best.d, y: (best.p.y - best.m.y) / best.d };
-  const mk = (a, k, list) => { let pick = null, bs = -2; for (const q of list) { const d = Math.hypot(q.x - a.x, q.y - a.y); if (d < 5 || d > 12) continue; const sc = ((q.x - a.x) * dir.x + (q.y - a.y) * dir.y) / d * Math.sign(k); if (sc > bs) { bs = sc; pick = q; } } return pick; };
-  return { mainC, partC, best, a1: mk(best.m, -1, mainC), b2: mk(best.p, 1, partC) };
-};
-for (const [mainId, partnerId, label] of [['mshx', 'mshx_hx', '马鞍山–和县'], ['msnj', 'msnj_ms', '南京–马鞍山']]) {
-  const s = sample(mainId);
-  ok(s.mainC.length > 100 && s.partC.length > 100, label + ' 领土掩膜两侧均有足够格子（主 ' + s.mainC.length + ' / 邻 ' + s.partC.length + '）');
-  ok(!!s.best && !!s.a1 && !!s.b2, label + ' 找到跨界取样点（距离 ' + (s.best && s.best.d.toFixed(1)) + ' 格）');
-  await verifyTwinPair({
-    mainId, partnerId, label,
-    mainPts: [['主城样点1', s.mainC[Math.floor(s.mainC.length / 3)]], ['主城样点2', s.mainC[Math.floor(s.mainC.length * 2 / 3)]]],
-    partnerPts: [['邻城样点1', s.partC[Math.floor(s.partC.length / 3)]], ['邻城样点2', s.partC[Math.floor(s.partC.length * 2 / 3)]]],
-    lineA1: s.a1, lineA2: s.best.m, lineB1: s.best.p, lineB2: s.b2,
-  });
+  const cen0 = G.centerOf(g, c0), cen1 = G.centerOf(g, c1);
+  ok(!!cen0 && !!cen1 && Math.hypot(cen0.x - cen1.x, cen0.y - cen1.y) > 5, id + ' 两城质心分离：' + Math.round(cen0.x) + ',' + Math.round(cen0.y) + ' / ' + Math.round(cen1.x) + ',' + Math.round(cen1.y));
+  ok(G.activeCity(g) === c0, id + ' 开局默认主政第一座城市（' + c0 + '）');
+
+  // 找两城各 1 个有效非 passOnly 格验证 autoSwitch
+  const pickCell = targetId => {
+    const W = g.city.W, H = g.city.H;
+    for (let y = 8; y < H - 8; y += 4) for (let x = 8; x < W - 8; x += 4) {
+      const rg = g.city.regionAt(x + 0.5, y + 0.5);
+      if (!rg || rg.foreign || rg.mapBackground || rg.empty || rg.passOnly) continue;
+      if ((rg.account === c1 ? c1 : c0) === targetId) return { x: x + 0.5, y: y + 0.5 };
+    }
+    return null;
+  };
+  const p0 = pickCell(c0), p1 = pickCell(c1);
+  ok(!!p0 && !!p1 && G.cityAt(g.city, p0.x, p0.y) === c0 && G.cityAt(g.city, p1.x, p1.y) === c1, id + ' cityAt 准确区分两城领土');
+
+  // 模拟拖镜头越界到第二座城市：仅自动切财政，不调 loadGame、不飞镜、弹原版 info 提示
+  let loadCalls = 0, flyCalls = 0, toastCalls = 0, hudCalls = 0, lastToast = null;
+  const oldLoad = C.loadGame, oldR = C.R;
+  C.loadGame = () => { loadCalls++; };
+  const cam = { cx: p1.x, cy: p1.y, zoom: 16, fly: null };
+  C.R = { cam, flyTo: () => { flyCalls++; } };
+  const ui = {
+    g: () => g, R: C.R, tools: { drag: false, pinch: false },
+    screen: { classList: { contains: () => true } },
+    toast: (text, kind) => { toastCalls++; lastToast = { text, kind }; },
+    refreshCityChip: () => {},
+    refreshHud: () => { hudCalls++; },
+    markUnsaved: () => {},
+    rerenderPage: () => {},
+  };
+  G.autoSwitch(ui, 0.30);
+  ok(G.activeCity(g) === c1, id + ' 镜头越界至 ' + c1 + ' 后自动切换财政账户');
+  ok(loadCalls === 0 && flyCalls === 0 && toastCalls === 1 && hudCalls >= 1, id + ' 自动切换过程零重载、不飞镜、弹出 1 次提醒且已刷新顶栏资金');
+  ok(!!lastToast && lastToast.kind === 'info' && lastToast.text === ('切换' + dc.names[c1] + '财政'), id + ' 自动切换提醒文案与样式正确（' + (lastToast && lastToast.text) + '）');
+
+  // 镜头移回第一座城市：同样自动切回并弹窗提醒
+  cam.cx = p0.x; cam.cy = p0.y;
+  G.autoSwitch(ui, 0.30);
+  ok(G.activeCity(g) === c0 && loadCalls === 0 && flyCalls === 0 && toastCalls === 2, id + ' 镜头移回 ' + c0 + ' 后自动切回财政并提醒（零重载）');
+
+  // 手动按 Q / 点按钮：切账户并飞镜 + 提示
+  ok(G.switchTo(g, ui, c1) === true && G.activeCity(g) === c1 && flyCalls === 1 && toastCalls === 3, id + ' 手动切换飞镜并提示');
+  C.loadGame = oldLoad; C.R = oldR;
+
+  // 验证双城建设草案分城花费拆分
+  const mockNet = C.Metro.clone(g.net);
+  const st0 = C.Metro.addStation(mockNet, p0.x, p0.y, { size: 'M', type: 'underground', sys: 'metro' }, g.city);
+  const st1 = C.Metro.addStation(mockNet, p1.x, p1.y, { size: 'M', type: 'underground', sys: 'metro' }, g.city);
+  const mockEv = {
+    changed: true,
+    total: 30000,
+    items: [
+      { kind: 'build', ref: st0, amount: 18000, label: '城市A车站' },
+      { kind: 'build', ref: st1, amount: 12000, label: '城市B车站' },
+    ],
+  };
+  g.econ.cityAccounts.cash[c0] = 50000; g.econ.cityAccounts.capital[c0] = 0;
+  g.econ.cityAccounts.cash[c1] = 5000; g.econ.cityAccounts.capital[c1] = 0;
+  g.econ.funds = 5000; g.econ.capex = 0;
+  const split = G.draftSplit(g, mockEv, mockNet);
+  const s0 = split && split.find(r => r.id === c0);
+  const s1 = split && split.find(r => r.id === c1);
+  ok(!!s0 && !!s1 && Math.abs(s0.cost - 18000) < 0.1 && Math.abs(s1.cost - 12000) < 0.1, id + ' draftSplit 准确拆分两城草案花费（18000 / 12000）');
+  ok(s0.ok === true && s1.ok === false, id + ' draftSplit 正确标注资金充足/不足状态');
+  const splitTxt = G.draftSplitText(g, mockEv, mockNet);
+  ok(splitTxt.includes(dc.names[c0]) && splitTxt.includes(dc.names[c1]), id + ' draftSplitText 包含两城名称与花费：' + splitTxt);
+
+  const save = g.serialize ? g.serialize() : null;
+  ok(save && save.econ && save.econ.cityAccounts && save.econ.cityAccounts.active === c1, id + ' 存档正确记录当前城市（' + c1 + '）');
 }
-// 快捷键动作存在
+
 ok(C.Keys.ACTIONS.some(a => a.id === 'city.switch'), '键位表里有 city.switch');
 ok(C.Keys.hint('city.switch') != null, '快捷键提示可渲染：' + C.Keys.hint('city.switch'));
 
 console.log(fail ? ('\n' + fail + ' 项未通过') : '\n全部通过');
 process.exit(fail ? 1 : 0);
-
-
-
-
-
-

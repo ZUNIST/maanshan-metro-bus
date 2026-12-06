@@ -893,7 +893,7 @@
         const spd = M.lineKmh(line), dlyKm = (gd.crossPerKm * gd.crossSec);
         const fare = M.isBus(line) ? g.econ.fareBus : g.econ.fareTram;
         const kv = this.kv([
-          ['服务等级', gd.name + '（造价约 ' + (gd.track / 10000).toFixed(2) + ' 亿/km · 最长 ' + gd.maxCars + ' 辆 · 每辆 ' + gd.carCap + ' 人）'],
+          ['服务等级', gd.name + '（造价约 ' + U.fmtMoney(gd.track * (M.lightCostScale ? M.lightCostScale() : 1)) + '/km · 最长 ' + gd.maxCars + ' 辆 · 每辆 ' + gd.carCap + ' 人）'],
           ['运营速度', spd + ' km/h（可在「列车运营」里改，与路权无关）'],
           ['平交道口', gd.crossPerKm > 0 ? gd.crossPerKm + ' 口/km × ' + gd.crossSec + ' s ≈ 每公里 ' + Math.round(dlyKm) + ' s' : '无（全独立路权）'],
           ['路权构成', '沿路 ' + U.fmtKm(along) + ' · 穿街区 ' + U.fmtKm(cross) + ' · 独立路基 ' + U.fmtKm(own)],
@@ -1837,7 +1837,7 @@
           ['本月政府拨款', U.fmtMoney(row.grant)], ['本月票款', U.fmtMoney(row.fare)], ['本月运营费', U.fmtMoney(row.ops)],
           ['本月建设支出', U.fmtMoney(row.build)], ['本地任务奖励', U.fmtMoney(row.reward)], ['本月债务支出', U.fmtMoney(row.debt)]])));
     }
-    body.appendChild(h('div', { class: 'note' }, '建设费用按所在城市分摊。跨市列车的票款按乘客公里、运行费用按行驶里程分账。按 ' + (CM.Keys.hint('city.switch') || 'Q') + ' 可在两城之间快速切换（镜头与融资账户一起切）。'));
+    body.appendChild(h('div', { class: 'note' }, '拖动镜头越过市界会自动无缝切换当前主政城市财政（不刷新地图）；建设费用按所在城市分摊，跨市列车票款按乘客公里、运营费按行驶里程分账。按 ' + (CM.Keys.hint('city.switch') || 'Q') + ' 可快速飞镜切换。'));
   };
   // 双城账户（v4.2）：两张地图各自结算，这里把「当前城」与「邻城（上次离开时）」摆在一起对账。
   // 邻城的数字来自存档里的 twin.state，切过去才会继续结算——所以界面上明确标「上次离开时」。

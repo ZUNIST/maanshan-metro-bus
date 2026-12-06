@@ -268,8 +268,8 @@
   // v3.48：本分支的四个剧本固定在教程之后最上面（马鞍山 2000 / 2027、和县 2000 / 2027），
   // 玩家打开选图页先看到它们；其余城市仍按难度排序排在后面。
   // v3.54：马鞍山 2030 排在同城 2027 之后（教程 → 马鞍山 2000 → 马鞍山 2027 → 马鞍山 2030 → 和县 2000 → 和县 2027）。
-  const PINNED = ['tutorial', 'ms', 'ms27', 'ms30', 'hx', 'hx27', 'mshx', 'mshx_hx', 'msnj', 'msnj_ms'];
-  const mapOrder = ['tutorial', 'ms', 'ms27', 'ms30', 'hx', 'hx27', 'mshx', 'mshx_hx', 'msnj', 'msnj_ms', 'gz', 'gf', 'hz', 'hk', 'tp', 'tk'];
+  const PINNED = ['tutorial', 'ms', 'ms27', 'ms30', 'hx', 'hx27', 'mshx', 'msnj'];
+  const mapOrder = ['tutorial', 'ms', 'ms27', 'ms30', 'hx', 'hx27', 'mshx', 'msnj', 'gz', 'gf', 'hz', 'hk', 'tp', 'tk'];
   for (const id of Object.keys(MAPS)) if (mapOrder.indexOf(id) < 0) mapOrder.push(id);
   const mapRank = new Map(mapOrder.map(function (id, i) { return [id, i]; }));
   const pinRank = new Map(PINNED.map(function (id, i) { return [id, i]; }));
@@ -486,8 +486,8 @@
     const k = g.econ.costIndex(g.clock.y) / div, step = nice(R.step * k);
     return { min: 0, max: Math.max(step * 4, Math.round(R.max * k / step) * step), step: step };
   };
-  CM.tramFareRangeNow = function (g) { return lightFareRangeNow(CFG.tram.fareRange, g); };
-  CM.busFareRangeNow = function (g) { return lightFareRangeNow(CFG.bus.fareRange, g); };
+  CM.tramFareRangeNow = function (g) { return lightFareRangeNow((CM.Economy && CM.Economy.lightFareRange) ? CM.Economy.lightFareRange('tram') : CFG.tram.fareRange, g); };
+  CM.busFareRangeNow = function (g) { return lightFareRangeNow((CM.Economy && CM.Economy.lightFareRange) ? CM.Economy.lightFareRange('bus') : CFG.bus.fareRange, g); };
   CM.fareRangeNow = function (g) {
     const R = CFG.fareRange, div = (CFG.money && CFG.money.div) || 1;
     if (!R.scale || !g) return div === 1 ? R : { min: R.min / div, max: R.max / div, step: R.step / div };

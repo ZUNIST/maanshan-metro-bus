@@ -461,31 +461,104 @@ function makeGuangfoGzData(GEO) {
 };
 
   const data = makeGuangfoGzData(G);
+  // 合并佛山全量片区/中心/地标/设施/任务（v4.08 统一为免刷新单图双账）
+  const FS = CM.FS_FOR_GF;
+  const gzGrants = [[1990, 12000], [1995, 22000], [2000, 38000], [2005, 58000], [2010, 82000], [2015, 98000], [2020, 115000], [2050, 165000]];
+  const fsGrants = (FS && FS.economy && FS.economy.grantBase) || [[1990, 8000], [2000, 15000], [2010, 32000], [2020, 52000], [2050, 85000]];
+  const gzPop = [[1990, 4.47e6], [1995, 5.37e6], [2000, 7.31e6], [2005, 9.07e6], [2010, 11.27e6], [2015, 13.36e6], [2020, 15.86e6], [2030, 17.63e6], [2045, 18.77e6], [2070, 19.45e6], [2300, 19.92e6]];
+  const interp = function (curve, y) {
+    if (y <= curve[0][0]) return curve[0][1];
+    for (let i = 1; i < curve.length; i++) if (y <= curve[i][0]) {
+      const a = curve[i - 1], b = curve[i];
+      return a[1] + (b[1] - a[1]) * (y - a[0]) / (b[0] - a[0]);
+    }
+    return curve[curve.length - 1][1];
+  };
+  let mergedPop = gzPop;
+  let mergedGrants = gzGrants;
+  if (FS && FS.data) {
+    const fd = FS.data, ox = FS.ox || -16, oy = FS.oy || 0;
+    const skipReg = new Set(['guangzhou', 'outside', 'outer', 'sanshui']);
+    const gzRegIds = new Set(data.regions.filter(function (r) { return r.id !== 'foshan'; }).map(function (r) { return r.id; }));
+    const fsRegs = [];
+    for (const r of fd.regions || []) {
+      if (!r || skipReg.has(r.id) || gzRegIds.has(r.id)) continue;
+      const nr = Object.assign({}, r, { account: 'fs' });
+      if (Array.isArray(r.poly)) nr.poly = r.poly.map(function (p) { return [p[0] + ox, p[1] + oy]; });
+      fsRegs.push(nr);
+    }
+    data.regions = data.regions.filter(function (r) { return r.id !== 'foshan'; }).concat(fsRegs);
+    for (const c of fd.centers || []) {
+      const nx = c.x + ox, ny = c.y + oy;
+      if (nx >= 0 && nx <= 244 && ny >= 0 && ny <= 304) data.centers.push(Object.assign({}, c, { x: nx, y: ny }));
+    }
+    const lmIds = new Set((data.landmarks || []).map(function (l) { return l.id; }));
+    for (const l of fd.landmarks || []) {
+      const nx = l.x + ox, ny = l.y + oy;
+      if (nx >= 0 && nx <= 244 && ny >= 0 && ny <= 304 && !lmIds.has(l.id)) {
+        lmIds.add(l.id);
+        data.landmarks.push(Object.assign({}, l, { x: nx, y: ny }));
+      }
+    }
+    const facIds = new Set((data.facilities || []).map(function (f) { return f.id; }));
+    for (const f of fd.facilities || []) {
+      if (!f.at || facIds.has(f.id)) continue;
+      const nx = f.at[0] + ox, ny = f.at[1] + oy;
+      if (nx >= 0 && nx <= 244 && ny >= 0 && ny <= 304) {
+        facIds.add(f.id);
+        data.facilities.push(Object.assign({}, f, { at: [nx, ny] }));
+      }
+    }
+    const mapTask = function (t) {
+      const nt = Object.assign({}, t, { id: 'fs_' + t.id, account: 'fs' });
+      if (Array.isArray(t.anchors)) nt.anchors = t.anchors.map(function (a) { return Object.assign({}, a, { x: a.x + ox, y: a.y + oy }); });
+      return nt;
+    };
+    data.histTasks = (data.histTasks || []).concat((fd.histTasks || []).map(mapTask));
+    data.dynTasks = (data.dynTasks || []).concat((fd.dynTasks || []).map(mapTask));
+    if (fd.roadYears) Object.assign(data.roadYears, fd.roadYears);
+    if (fd.railYears) Object.assign(data.railYears, fd.railYears);
+    if (fd.bridgeYears) Object.assign(data.bridgeYears, fd.bridgeYears);
+    if (FS.popCurve) mergedPop = gzPop.map(function (p) { return [p[0], Math.round(p[1] + interp(FS.popCurve, p[0]))]; });
+    mergedGrants = gzGrants.map(function (p) { return [p[0], Math.round(p[1] + interp(fsGrants, p[0]))]; });
+  }
+  data.dualCity = {
+    ids: ['gz', 'fs'],
+    names: { gz: '广州', fs: '佛山' },
+    tab: '广佛双城账户',
+    funds: { gz: 280000, fs: 160000 },
+    grants: { gz: gzGrants, fs: fsGrants },
+    debtLimit: { gz: -180000, fs: -110000 },
+  };
+
   (CM.MAP_LIST = CM.MAP_LIST || []).push({
-    id: 'gf', name: '广州–佛山', title: '广州–佛山 · 1990', sub: '真实地理 · 1990 年起 · 双城互联 · 人民币',
-    desc: '采用原版广佛双城互联架构：广州与佛山各自独立经营、共用存档与日期，拖动镜头越过市界或按 Q 即可切换城市，也可直接跨市修筑线路。',
-    facts: [['范围', '65 km × 76 km'], ['起始', '1990 年'], ['人口', '广佛双城'], ['货币', '人民币（元）'], ['模式', '经营挑战 / 自由建造']],
-    modes: ['challenge', 'free'], kind: 'real', mapVersion: 1, scenario: 'gf-1990',
-    twin: { map: 'gffs', name: '佛山', title: '广佛', ox: -16, oy: 0, region: 'foshan' },
-    region: '中国内地', tagline: '珠江两岸与佛山专业镇，双城经营', difficulty: 2, tags: ['双城', '无地铁开局', '越江', '跨市线路'],
-    intro: '广州和佛山共用日期与存档。移动地图越过市界或按 Q 即可切换城市，两地各自独立财政与任务，也能越过市界连续绘线并按乘车里程分账。',
+    id: 'gf', name: '广州–佛山', title: '广州–佛山 · 1990', sub: '真实地理 · 1990 年起 · 双城分账 · 人民币',
+    desc: '从 1990 年尚无地铁的广州与佛山开始：珠江穿过老城与海珠，西边一河之隔便是禅城、桂城与顺德专业镇。天河新城、广州南站、千灯湖与广佛线将陆续出现，两市各自独立核算，共同织起珠三角核心区的地下脉络。',
+    facts: [['范围', '61 km × 76 km'], ['起始', '1990 年'], ['人口', '广佛双城'], ['货币', '人民币（元）'], ['模式', '经营挑战 / 自由建造']],
+    modes: ['challenge', 'free'], kind: 'real', mapVersion: 2, scenario: 'gf-1990',
+    region: '中国内地', tagline: '珠江水网相连，从零修起广佛同城轨交', difficulty: 2, tags: ['无地铁开局', '双城', '越江'],
+    intro: '1990 年的珠江口，广州老城骑楼林立，天河还是一片待建的新区，西边一水之隔的佛山禅桂与顺德各镇早已工厂林立、商贸往来频密。随着珠江新城兴起、白云机场搬迁与 2010 年亚运会临近，跨城通勤潮日益汹涌。广州与佛山各自保有独立财政，你的任务是从老城与禅桂各自画下第一条线，再跨过珠江与市界，修通中国第一条跨城地铁。',
     features: [
-      ['bridge', '跨市线路', '越过市界连续绘线，两地同时确认建设，跨市客流与票款按乘车里程分账'],
-      ['map', '38 + 25 个片区逐年开放', '珠江新城、番禺、大学城、花都、南沙与禅桂、千灯湖、顺德各专业镇按真实年份开放'],
-      ['building', '真实地标群', '中山纪念堂、广州塔、佛山祖庙、世纪莲等按落成年份出现'],
-      ['flag', '双城独立任务', '广州与佛山各自拥有历史发展任务与财政账本，互不干扰']
+      ['bridge', '珠江与广佛市界', '珠江水网纵横，跨江与跨市线路按区段分别计入广州与佛山财政'],
+      ['map', '广佛全域演进', '珠江新城、番禺、大学城与千灯湖、禅桂、顺德各镇按真实年份开放'],
+      ['train', '枢纽与亚运周期', '旧白云机场迁建、广州南站与佛山西站启用将重塑全城客流格局']
     ],
     highlights: [[1993, '珠江新城开始规划'], [1996, '广州东站建成'], [2004, '新白云机场与大学城启用'], [2010, '广佛线开通与广州亚运会'], [2017, '佛山西站启用']],
     geo: G, data: data,
     cfg: {
       W: 244, H: 304, ZONE: 4, START: { y: 1990, m: 1, d: 1, minute: 360 },
       growth: Object.assign({}, CM.CFG.growth, {
-        popCurve: [[1990, 4.47e6], [1995, 5.37e6], [2000, 7.31e6], [2005, 9.07e6], [2010, 11.27e6], [2015, 13.36e6], [2020, 15.86e6], [2030, 17.63e6], [2045, 18.77e6], [2070, 19.45e6], [2300, 19.92e6]],
+        popCurve: mergedPop,
         jobsRatio: [[1990, 0.5], [2000, 0.55], [2010, 0.59], [2020, 0.62], [2030, 0.63]],
       }),
+      economy: Object.assign({}, CM.CFG.economy, {
+        startFunds: 440000,
+        debtLimit: -290000,
+        grantBase: mergedGrants,
+      }),
       macro: {
-        area: '地图范围（老城区、天河、海珠、白云、芳村、黄埔、番禺、南沙与花都等）', region: '中国内地',
-        gdp0: 2910000, revRatio: [[1990, 0.2], [1994, 0.15], [2003, 0.17], [2010, 0.2], [2020, 0.18], [2040, 0.17]], revElastic: 1.5,
+        area: '广佛双城范围（广州全域与佛山禅城·南海·顺德·三水东）', region: '中国内地',
+        gdp0: 3870000, revRatio: [[1990, 0.19], [1994, 0.14], [2003, 0.16], [2010, 0.19], [2020, 0.17], [2040, 0.16]], revElastic: 1.5,
         prod: [[1990, 0.03], [1991, 0.09], [1993, 0.11], [1997, 0.09], [2000, 0.085], [2005, 0.09], [2008, 0.08], [2011, 0.07], [2015, 0.055], [2019, 0.045], [2025, 0.035], [2035, 0.022], [2050, 0.015], [2080, 0.012]],
         infl: 'cn', longRun: { infl: 0.02 }, histEnd: 2020, ref: 'cn',
         struct: { trade: 0.65, fin: 0.3, ind: 0.55, tour: 0.45, prop: 0.45 },

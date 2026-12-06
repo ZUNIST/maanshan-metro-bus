@@ -46,22 +46,26 @@ const s = C.PPP.ensure(g);
 g.priv.base = g.ym();
 const pick = C.AIRoute.choose(g, org.id, { tryN: 8, style: org.style });
 ok(!!pick && !!pick.route, '找到可修走廊 ' + (pick ? pick.route.km.toFixed(1) + ' km (' + pick.route.type + '/' + pick.route.size + ')' : ''));
+ok(!!pick && pick.route.km >= 4.5, 'AI 地铁线路达到中等长度（' + (pick ? pick.route.km.toFixed(1) : 0) + ' km，' + (pick ? pick.route.stations.length : 0) + ' 站）');
 const capex = pick ? pick.est.cost : 0;
 org.fin.cash = capex * 1.25;
 // 默认开启规划审批（selfApproval: true）
 const rPerm = P.review(g, org, g.ym());
 ok(!!rPerm && rPerm.permit === true && s.props.length === 1 && s.props[0].kind === 'self', '默认提交自建规划许可待批（不跳过玩家审批）');
+const trainsBefore = g.fleet.trains.length;
 const signPerm = C.PPP.sign(g, s.props[0]);
 ok(signPerm.ok && signPerm.self === true, '核发规划许可后正式开工自建');
 const selfCt = s.contracts.find(k => k.funded === 'self');
-ok(!!selfCt && selfCt.state === 'build', '自建合同进入施工');
-ok(Math.abs(org.fin.cash - capex * 0.25) < 1, '造价从私铁自有资金扣除');
-ok(P.selfBuilding(g, org) === 1 && P.selfLines(g, org) === 0, '在建自建计数准确（在建1 / 已通车0）');
-ok(s.cdUntil === 0, '自建开工不占用政府 PPP 冷却期');
+ok(P.buildMonthsFor(g, 'metro', 20) === 0, '统一核准即通车：buildMonthsFor 恒返回 0');
+ok(!!selfCt && selfCt.state === 'run', '自建合同核准后立即通车（state === run）');
+const centralRate = C.Private.centralMatchRate(g);
+const expectedCash = capex * 1.25 - Math.round(capex * (1 - centralRate));
+ok(Math.abs(org.fin.cash - expectedCash) < 2, '造价扣除中央配套后从私铁自有资金扣款');
+ok(P.selfBuilding(g, org) === 0 && P.selfLines(g, org) === 1, '自建计数准确（在建0 / 已通车1）');
+ok(s.cdUntil === 0, '自建开工不占用政府招标冷却期');
 
 // 完工通车 -> 私铁自带初始车队，不花玩家一分钱
 const govFundsBefore = g.econ.funds;
-const trainsBefore = g.fleet.trains.length;
 g.clock.y = 2040; g.clock.m = 1;
 C.PPP.monthly(g);
 const done = s.contracts.find(k => k.id === selfCt.id);
@@ -75,19 +79,29 @@ ok(C.Fleet.isPrivateLine(g, done.lineId) === true, 'Fleet.isPrivateLine 修复�
 const ap = C.Fleet.allocPlan(g);
 ok(!ap.needs.some(n => n.lid === done.lineId), 'Fleet.allocPlan 跳过私铁线路，不挪用玩家列车');
 
-// ---------- 3. VGF 混合融资（自有资金 35%~100% 造价） ----------
+// ---------- 3. 合作招标：默认一次性股权投资 + 单次拨款 + PPP 切换 + 立即通车 ----------
 s.contracts.forEach(k => { if (k.funded !== 'self') k.state = 'ended'; });
 s.props.length = 0;
 s.cdUntil = 0;
 const pickV = C.AIRoute.choose(g, org.id, { tryN: 8, style: org.style });
 if (pickV && pickV.ok) {
-  org.fin.cash = pickV.est.cost * 0.55;
-  const rVgf = P.review(g, org, g.ym() + 6);
-  ok(!!rVgf && rVgf.ok && s.props.length === 1 && s.props[0].kind === 'vgf', '资金在 35%~100% 时自动提出 VGF 联合投资');
-  ok(s.props[0].bid.selfEquity > 0, 'VGF 提案含私铁自筹资本金 ' + Math.round(s.props[0].bid.selfEquity));
-  s.props.length = 0;
+  org.fin.cash = pickV.est.cost * 0.30;
+  const rCoop = P.review(g, org, g.ym() + 6);
+  ok(!!rCoop && rCoop.ok && s.props.length === 1 && s.props[0].kind === 'equity', '自有资金不足时默认提出「一次性股权投资」（0月付）');
+  const eqUp = s.props[0].upfront;
+  ok(eqUp > 0 && s.props[0].apM === 0 && s.props[0].bid.centralGrant > 0, '股权投资含中央配套且 0 月付（一次出资 ' + Math.round(eqUp) + ' 万）');
+  ok(C.PPP.setKind(g, s.props[0], 'grant') && s.props[0].kind === 'grant' && s.props[0].apM === 0 && s.props[0].upfront < eqUp, '可一键切换为更便宜的「单次建设拨款」');
+  C.PPP.setKind(g, s.props[0], 'equity');
+  g.coRule.privBuildSpeed = 'instant';
+  s.props[0].buildMonths = 0;
+  g.econ.funds = Math.max(g.econ.funds, eqUp + 100000);
+  const fBeforeEq = g.econ.funds;
+  const signEq = C.PPP.sign(g, s.props[0]);
+  ok(signEq.ok && signEq.instant === true && signEq.contract.state === 'run', '立即通车模式下核准股权投资当场通车');
+  ok(Math.abs((fBeforeEq - g.econ.funds) - eqUp) < 1, '股权投资仅扣除一次性建设出资，无长期负债');
+  ok(signEq.contract.lineId != null && g.net.lines[signEq.contract.lineId].funded === 'equity', '股权投资线路标记与产权正确');
 } else {
-  console.log('SKIP VGF 分支：无更多走廊');
+  console.log('SKIP 合作招标分支：无更多走廊');
 }
 
 // ---------- 4. 多私企进驻 + 同走廊 PPP 竞标 + 期满移交解锁 owner ----------
@@ -101,7 +115,9 @@ if (rBid && rBid.ok && rBid.prop) {
   ok(Array.isArray(rBid.prop.bids) && rBid.prop.bids.length >= 2, '多私企存在时自动生成 ' + (rBid.prop.bids ? rBid.prop.bids.length : 0) + ' 家同走廊竞标报价');
   const firstOrg = rBid.prop.orgId;
   ok(C.PPP.selectBidder(g, rBid.prop, 1) && rBid.prop.orgId !== firstOrg, '玩家可自由切换中标私企');
-  // 签约 → 完工 → 25 年特许期满移交政府，校验 L.owner 清零
+  // 签约（切回 PPP 模式以测试 25 年特许期满移交）
+  C.PPP.setKind(g, rBid.prop, 'ppp');
+  rBid.prop.buildMonths = 6;
   rBid.prop.apM = Math.min(rBid.prop.apM, C.PPP.headroom(g) * 0.5);
   const sg = C.PPP.sign(g, rBid.prop);
   ok(sg.ok && !!sg.contract, '竞标 PPP 签约成功');
@@ -153,9 +169,307 @@ g4.clock.y = 2005; g4.clock.m = 1;
 C.PPP.monthly(g4);
 ok(C.Private.selfLines(g4, org4) === 1, '空网剧本自建线正常通车');
 
+// ---------- 8. v4.07 新增：10 家私企上限 + 中央财政无条件支援（不动玩家） + 马鞍山公交/电车落地 ----------
+while (C.Private.orgs(g).length < 10) {
+  const added = C.Private.addPrivate(g, undefined, true);
+  if (!added) break;
+}
+const allOrgs = C.Private.orgs(g);
+const uniqNames = new Set(allOrgs.map(x => x.name));
+ok(allOrgs.length === 10 && uniqNames.size === 10, '支持引入至多 10 家私营交通公司且全部不重名（当前 ' + allOrgs.length + ' 家）');
+
+const fBeforeCentral = g.econ.funds;
+const cBeforeCentral = orgB.fin.cash;
+orgB.fin.cash = 1000;
+C.Private.settle(g, orgB);
+ok(Math.abs(g.econ.funds - fBeforeCentral) < 0.01, '中央财政支援不扣除玩家一分钱');
+ok((orgB.fin.centralMonth || 0) > 0 && orgB.fin.cash > 1000, '中央财政按月向私企发放专项补助（+' + Math.round(orgB.fin.centralMonth || 0) + ' 万）');
+
+// 马鞍山中小城：公私合建公交与有轨电车当场落地并自动配属对应制式车辆
+const gms = boot('ms');
+gms.econ.funds = 1000000;
+const busOrg = C.Private.addPrivate(gms, 'bus', true);
+const tramOrg = C.Private.addPrivate(gms, 'tram', true);
+ok(!!busOrg && !!tramOrg, '马鞍山地图成功引入骨干公交与有轨电车私企');
+const busPropR = C.PPP.propose(gms, busOrg.id, null, { sys: 'bus', kind: 'grant' });
+if (busPropR && busPropR.ok && busPropR.prop) {
+  ok(busPropR.prop.buildMonths === 0, '公交招标提案核准工期固定为 0');
+  ok(busPropR.prop.route.km >= 6.0, '马鞍山公交干线较长（' + busPropR.prop.route.km.toFixed(1) + ' km，' + busPropR.prop.route.stations.length + ' 站）');
+  if ((busPropR.prop.bid.onRoad || 0) >= 0.45) {
+    ok(busPropR.prop.bid.roadDiscount > 0 && busPropR.prop.bid.capex < busPropR.prop.bid.rawCost && busPropR.prop.bid.roadSaved > 0,
+      '沿路敷设公交触发建设费用减免（减免 ' + Math.round(busPropR.prop.bid.roadDiscount * 100) + '%，省 ' + Math.round(busPropR.prop.bid.roadSaved) + ' 万）');
+  }
+  const bsSign = C.PPP.sign(gms, busPropR.prop);
+  ok(bsSign.ok && bsSign.instant === true && C.Metro.sysOf(gms.net.lines[bsSign.contract.lineId]) === 'bus', '马鞍山公交单次拨款核准即刻通车');
+  const busSegs = Object.values(gms.net.segments).filter(sg => sg.line === bsSign.contract.lineId);
+  const bentSegs = busSegs.filter(sg => sg.pts && sg.pts.length > 0);
+  ok(bentSegs.every(sg => sg.curve === 'smooth'), '有折点的区间已启用 smooth 平滑曲线');
+  const bTrains = gms.fleet.trains.filter(t => t.line === bsSign.contract.lineId);
+  ok(bTrains.length > 0 && bTrains.every(t => C.Fleet.sysOfModel(C.Fleet.model(t.model)) === 'bus'), '私营公交线自动配属公交车型（' + bTrains.length + ' 辆）');
+}
+gms.ppp.cdUntil = 0;
+const tramPropR = C.PPP.propose(gms, tramOrg.id, null, { sys: 'tram', kind: 'equity' });
+if (tramPropR && tramPropR.ok && tramPropR.prop) {
+  ok(tramPropR.prop.route.km >= 4.2, '马鞍山有轨电车达到中等长度（' + tramPropR.prop.route.km.toFixed(1) + ' km，' + tramPropR.prop.route.stations.length + ' 站）');
+  const trSign = C.PPP.sign(gms, tramPropR.prop);
+  ok(trSign.ok && trSign.instant === true && C.Metro.sysOf(gms.net.lines[trSign.contract.lineId]) === 'tram', '马鞍山有轨电车股权投资核准即刻通车');
+  const tTrains = gms.fleet.trains.filter(t => t.line === trSign.contract.lineId);
+  ok(tTrains.length > 0 && tTrains.every(t => C.Fleet.sysOfModel(C.Fleet.model(t.model)) === 'tram'), '私营有轨电车线自动配属电车车型（' + tTrains.length + ' 列）');
+}
+
 const ser = g.serialize ? g.serialize() : null;
 ok(!!ser && !!ser.priv, '存档包含 priv 字段');
 ok(!!ser && ser.companies.some(x => x.kind === 'private' && x.fin && x.fin.cash != null), '存档保留私营公司与自有资金');
+
+// ---------- 9. 私营交通 3.0：手动私铁规划模式 & 董事会审查 & 双向产权隔离 ----------
+{
+  const gm = boot('ms');
+  const M = C.Metro;
+  const Pm = C.Private;
+  const orgM = Pm.org(gm);
+  const psM = Pm.ensure(gm);
+  ok(psM.autoPropose === false, '私铁 3.0 默认关闭后台自动随机提案（autoPropose === false）');
+  gm.priv.base = gm.ym() - 6;
+  const propsBefore = C.PPP.ensure(gm).props.length;
+  Pm.monthly(gm);
+  ok(C.PPP.ensure(gm).props.length === propsBefore, '关闭自动提案时 monthly 不再随机生成提案');
+
+  // 选取 3 个高密度开放陆地格子用于手动绘线（优先借助 AIRoute 走廊坐标，确保避开水体与未开放区）
+  const pickGuide = C.AIRoute.choose(gm, orgM.id, { tryN: 4, style: orgM.style });
+  let pA, pB, pC;
+  if (pickGuide && pickGuide.route && pickGuide.route.stations && pickGuide.route.stations.length >= 3) {
+    const sts = pickGuide.route.stations;
+    pA = { x: sts[0].x, y: sts[0].y };
+    pB = { x: sts[1].x, y: sts[1].y };
+    pC = { x: sts[2].x, y: sts[2].y };
+  } else {
+    const cands = [];
+    for (let y = 2; y < gm.city.rows - 2; y += 2) {
+      for (let x = 2; x < gm.city.cols - 2; x += 2) {
+        const idx = y * gm.city.cols + x;
+        if (gm.city.landFrac[idx] >= 0.8 && !gm.city.cellLocked(idx)) {
+          const d = ((gm.city.pop && gm.city.pop[idx]) || 0) + ((gm.city.jobs && gm.city.jobs[idx]) || 0);
+          cands.push({ x: x + 0.5, y: y + 0.5, d });
+        }
+      }
+    }
+    cands.sort((a, b) => b.d - a.d);
+    pA = cands[0];
+    pB = cands.find(p => Math.hypot(p.x - pA.x, p.y - pA.y) >= 3 && Math.hypot(p.x - pA.x, p.y - pA.y) <= 7) || { x: pA.x + 4, y: pA.y };
+    pC = cands.find(p => Math.hypot(p.x - pB.x, p.y - pB.y) >= 3 && Math.hypot(p.x - pB.x, p.y - pB.y) <= 7 && Math.hypot(p.x - pA.x, p.y - pA.y) >= 5) || { x: pB.x + 4, y: pB.y };
+  }
+
+  // 先在政府模式下建一条公营线，用于后续测试产权隔离
+  gm.econ.funds = 2000000;
+  gm.edit(n => {
+    const s1 = M.addStation(n, pA.x, pA.y, { type: 'surface', size: 'M' }, gm.city);
+    const s2 = M.addStation(n, pB.x, pB.y, { type: 'surface', size: 'M' }, gm.city);
+    const lid = M.newLine(n, '公营一号线', 'metro');
+    M.addSegment(n, lid, s1, s2, [], 'surface');
+  });
+  const pubRes = gm.confirmDraft();
+  ok(pubRes.ok, '政府自建公营线正常通过确认');
+  const pubLid = Object.keys(gm.net.lines)[0];
+
+  // 进入私企规划模式
+  const ent = Pm.enterPlan(gm, orgM.id);
+  ok(ent.ok && Pm.planOrg(gm).id === orgM.id, '成功进入【' + orgM.name + '】手动规划模式');
+
+  // 产权隔离：私企模式下尝试修改公营线必须被拦截
+  gm.edit(n => {
+    const sNew = M.addStation(n, pC.x, pC.y, { type: 'surface', size: 'M' }, gm.city);
+    const tp = M.lineTopo(n, pubLid);
+    const tail = tp.stations[tp.stations.length - 1];
+    M.addSegment(n, pubLid, tail, sNew, [], 'surface');
+  });
+  const guardPub = gm.canConfirm();
+  ok(!guardPub.ok && guardPub.reason.indexOf('不可修改公营') >= 0, '产权隔离：私企规划模式下修改公营线被拦截（' + guardPub.reason + '）');
+  // 有未提交草案时禁止直接退出
+  const blockExit = Pm.exitPlan(gm, false);
+  ok(!blockExit.ok, '存在未提交草案时禁止直接退出私铁规划模式');
+  gm.cancelDraft();
+  ok(Pm.exitPlan(gm, false).ok, '放弃草案后可正常退出私铁规划模式');
+
+  // 重新进入私企规划模式，手动建一条高密度地面公交线，验证全额自筹
+  Pm.enterPlan(gm, orgM.id);
+  orgM.fin.cash = 500000;
+  const govBeforeSelf = gm.econ.funds;
+  gm.edit(n => {
+    const s1 = M.addStation(n, pA.x + 0.3, pA.y + 0.3, { type: 'surface', size: 'M', sys: 'bus' }, gm.city);
+    const s2 = M.addStation(n, pB.x + 0.3, pB.y + 0.3, { type: 'surface', size: 'M', sys: 'bus' }, gm.city);
+    const s3 = M.addStation(n, pC.x, pC.y, { type: 'surface', size: 'M', sys: 'bus' }, gm.city);
+    const lid = M.newLine(n, '宁马手绘1路', 'bus');
+    n.lines[lid].color = orgM.color;
+    M.addSegment(n, lid, s1, s2, [], 'surface');
+    M.addSegment(n, lid, s2, s3, [], 'surface');
+  });
+  const canSelf = gm.canConfirm();
+  ok(canSelf.ok && canSelf.priv && canSelf.priv.gap === 0 && canSelf.priv.govUpfront === 0,
+    '手动规划高回报走廊通过董事会审查且全额自筹（本市 0 元，中央配套 ' + (canSelf.priv ? Math.round(canSelf.priv.centralGrant) : 0) + '）');
+  const trainsBeforeManual = gm.fleet.trains.length;
+  const cashBeforeManual = orgM.fin.cash;
+  const cfSelf = gm.confirmDraft();
+  ok(cfSelf.ok, '手动私铁规划全额自筹确认建设成功');
+  ok(Math.abs(gm.econ.funds - govBeforeSelf) < 0.01, '全额自筹落地不扣本市财政资金（含车队费用）');
+  ok(orgM.fin.cash < cashBeforeManual, '从私铁自有现金扣除自筹款');
+  const privLid = Object.keys(gm.net.lines).find(id => id !== pubLid);
+  const privL = gm.net.lines[privLid];
+  ok(!!privL && privL.owner === orgM.id && privL.coId === orgM.id && privL.funded === 'self', '手绘新线产权与 funded 标记正确归属私企');
+  ok(gm.fleet.trains.length > trainsBeforeManual, '手绘私铁线自动配属初始车队（+' + (gm.fleet.trains.length - trainsBeforeManual) + ' 辆）');
+
+  // 现金不足走廊：验证 3 种补差方式切换 + 仅扣本市补差
+  orgM.fin.cash = 500;
+  gm.edit(n => {
+    const s4 = M.addStation(n, pA.x + 0.6, pA.y + 0.6, { type: 'underground', size: 'M' }, gm.city);
+    const s5 = M.addStation(n, pC.x + 0.5, pC.y + 0.5, { type: 'underground', size: 'M' }, gm.city);
+    const lid = M.newLine(n, '宁马手绘地铁', 'metro');
+    n.lines[lid].color = orgM.color;
+    M.addSegment(n, lid, s4, s5, [], 'underground');
+  });
+  const evGap = gm.draftEval();
+  const pvEq = Pm.evaluateDraft(gm, evGap, gm.draft.net, orgM);
+  ok(pvEq.ok && pvEq.gap > 0 && pvEq.coPayMode === 'equity' && pvEq.govUpfront > 0, '私企现金不足时默认给出股权投资补差方案');
+  Pm.setPlanCoPay(gm, 'grant');
+  const pvGr = Pm.evaluateDraft(gm, evGap, gm.draft.net, orgM);
+  ok(pvGr.coPayMode === 'grant' && pvGr.govUpfront < pvEq.govUpfront && pvGr.govApM === 0, '切换单次建设拨款后一次性补差更低');
+  Pm.setPlanCoPay(gm, 'ppp');
+  const pvPpp = Pm.evaluateDraft(gm, evGap, gm.draft.net, orgM);
+  ok(pvPpp.coPayMode === 'ppp' && pvPpp.govUpfront === 0 && pvPpp.govApM > 0, '切换轻量化 PPP 后 0 首付按月支付');
+  Pm.setPlanCoPay(gm, 'equity');
+  const govBeforeEq = gm.econ.funds;
+  const cfEq = gm.confirmDraft();
+  ok(cfEq.ok && Math.abs((govBeforeEq - gm.econ.funds) - pvEq.govUpfront) < 2, '手绘补差确认后仅扣除本市股权补差款');
+
+  // 退出回政府模式：修改私企线路被拦截；切回私企模式可继续延伸自己的线路
+  Pm.exitPlan(gm, true);
+  gm.edit(n => {
+    const s6 = M.addStation(n, pC.x + 0.8, pC.y + 0.8, { type: 'surface', size: 'M', sys: 'bus' }, gm.city);
+    const tp = M.lineTopo(n, privLid);
+    M.addSegment(n, privLid, tp.stations[tp.stations.length - 1], s6, [], 'surface');
+  });
+  const guardPriv = gm.canConfirm();
+  ok(!guardPriv.ok && guardPriv.reason.indexOf('私营线路') >= 0, '产权隔离：政府模式下直接修改私企线路被拦截');
+  gm.cancelDraft();
+
+  Pm.enterPlan(gm, orgM.id);
+  orgM.fin.cash = 500000;
+  gm.edit(n => {
+    const s6 = M.addStation(n, pC.x + 0.8, pC.y + 0.8, { type: 'surface', size: 'M', sys: 'bus' }, gm.city);
+    const tp = M.lineTopo(n, privLid);
+    M.addSegment(n, privLid, tp.stations[tp.stations.length - 1], s6, [], 'surface');
+  });
+  const extRes = gm.confirmDraft();
+  ok(extRes.ok, '重新进入私企规划模式可正常延伸自有线路');
+
+  // 政府模式下带着延长私铁 A 的草案直接切入私企 A 不死锁且能成功落地
+  Pm.exitPlan(gm, true);
+  orgM.fin.cash = 500000;
+  const tpPriv = M.lineTopo(gm.net, privLid);
+  const tailSt = gm.net.stations[tpPriv.stations[tpPriv.stations.length - 1]];
+  let pFree = { x: tailSt.x + 3, y: tailSt.y };
+  for (let ang = 0; ang < 16; ang++) {
+    const tx = tailSt.x + Math.cos(ang * Math.PI / 8) * 3.5;
+    const ty = tailSt.y + Math.sin(ang * Math.PI / 8) * 3.5;
+    const ci = Math.floor(ty) * gm.city.cols + Math.floor(tx);
+    if (ci >= 0 && ci < gm.city.cols * gm.city.rows && gm.city.landFrac[ci] >= 0.8 && !gm.city.cellLocked(ci)) {
+      const near = Object.values(gm.net.stations).some(s => Math.hypot(s.x - tx, s.y - ty) < 1.2);
+      if (!near) { pFree = { x: tx, y: ty }; break; }
+    }
+  }
+  gm.edit(n => {
+    const sExt = M.addStation(n, pFree.x, pFree.y, { type: 'surface', size: 'M', sys: 'bus' }, gm.city);
+    const tp = M.lineTopo(n, privLid);
+    M.addSegment(n, privLid, tp.stations[tp.stations.length - 1], sExt, [], 'surface');
+  });
+  ok(!gm.canConfirm().ok, '政府模式下延长私企线草案不可直接按政府提交');
+  const switchWithDraft = Pm.enterPlan(gm, orgM.id);
+  ok(switchWithDraft.ok && gm.confirmDraft().ok, '带私铁草案可直接切换进对应私企模式并顺利落地（无死锁）');
+  if (gm.draft) gm.cancelDraft();
+
+  // 10. 公司简称+数字命名 & 多私企直接延长自动切企 & 单城/双城严格禁止负财政
+  const autoNm1 = Pm.autoLineName(gm, gm.net, orgM, 'metro');
+  const autoNm2 = Pm.autoLineName(gm, gm.net, orgM, 'bus');
+  ok(autoNm1 === '宁马 1 号线' && /^宁马 \d+ 路$/.test(autoNm2), '私铁自动命名采用公司简称+数字格式（' + autoNm1 + ' / ' + autoNm2 + '）');
+
+  // 引入第 2 家私企 orgM2，先建一条 orgM2 的线路
+  const orgM2 = Pm.addPrivate(gm, 'bus', true);
+  orgM2.fin.cash = 500000;
+  Pm.enterPlan(gm, orgM2.id);
+  gm.edit(n => {
+    const sA = M.addStation(n, pA.x + 1.0, pA.y + 1.0, { type: 'surface', size: 'M', sys: 'bus' }, gm.city);
+    const sB = M.addStation(n, pB.x + 1.0, pB.y + 1.0, { type: 'surface', size: 'M', sys: 'bus' }, gm.city);
+    const lid = M.newLine(n, Pm.autoLineName(gm, n, orgM2, 'bus'), 'bus');
+    n.lines[lid].color = orgM2.color;
+    M.addSegment(n, lid, sA, sB, [], 'surface');
+  });
+  ok(gm.confirmDraft().ok, '第 2 家私企「' + orgM2.name + '」手绘建线成功');
+  const orgM2Lid = Object.keys(gm.net.lines).find(id => gm.net.lines[id].owner === orgM2.id);
+
+  // 停留在 orgM 规划模式下直接延长 orgM2 的线路 -> 自动切换为 orgM2 并允许提交
+  Pm.enterPlan(gm, orgM.id);
+  gm.edit(n => {
+    const sExt = M.addStation(n, pC.x + 1.1, pC.y + 1.1, { type: 'surface', size: 'M', sys: 'bus' }, gm.city);
+    const tp = M.lineTopo(n, orgM2Lid);
+    M.addSegment(n, orgM2Lid, tp.stations[tp.stations.length - 1], sExt, [], 'surface');
+  });
+  const canAutoAdopt = gm.canConfirm();
+  ok(canAutoAdopt.ok && canAutoAdopt.priv && canAutoAdopt.priv.org.id === orgM2.id && Pm.planOrg(gm).id === orgM2.id,
+    '多家私企时在 A 模式下直接延长 B 的线路自动切换至 B（' + (canAutoAdopt.priv && canAutoAdopt.priv.org.name) + '）');
+  ok(gm.confirmDraft().ok, '自动切企延长确认成功');
+
+  // 单城负财政严格禁止（equity / grant / ppp 全部拦截）
+  orgM.fin.cash = 100;
+  gm.econ.funds = -5000;
+  gm.econ.capex = 0;
+  Pm.enterPlan(gm, orgM.id);
+  gm.edit(n => {
+    const s1 = M.addStation(n, pA.x + 1.4, pA.y + 1.4, { type: 'underground', size: 'M' }, gm.city);
+    const s2 = M.addStation(n, pC.x + 1.4, pC.y + 1.4, { type: 'underground', size: 'M' }, gm.city);
+    const lid = M.newLine(n, Pm.autoLineName(gm, n, orgM, 'metro'), 'metro');
+    M.addSegment(n, lid, s1, s2, [], 'underground');
+  });
+  for (const md of ['equity', 'grant', 'ppp']) {
+    Pm.setPlanCoPay(gm, md);
+    const cNeg = gm.canConfirm();
+    ok(!cNeg.ok, '单城负财政下严格禁止 ' + md + ' 补差修建私铁（' + cNeg.reason + '）');
+  }
+  gm.cancelDraft();
+
+  // 双城地图（msnj）：南京资金充裕、马鞍山资金为负 -> 在马鞍山境内规划需补差私铁（equity/grant/ppp）全部严格拦截
+  const gDual = boot('msnj');
+  const orgDual = Pm.org(gDual);
+  orgDual.fin.cash = 100;
+  const A = gDual.econ.cityAccounts;
+  A.cash.nj = 5000000; A.capital.nj = 0;
+  A.cash.ms = -2000; A.capital.ms = 0;
+  gDual.econ.funds = A.cash.nj + A.cash.ms;
+  gDual.econ.capex = 0;
+  // 找 2 个马鞍山开放格
+  const msPts = [];
+  for (let y = 10; y < gDual.city.H - 10 && msPts.length < 2; y += 6) {
+    for (let x = 10; x < gDual.city.W - 10 && msPts.length < 2; x += 6) {
+      const rg = gDual.city.regionAt(x + 0.5, y + 0.5);
+      if (rg && rg.account === 'ms' && !rg.foreign && !rg.empty && !rg.passOnly && !gDual.city.cellLocked(y * gDual.city.W + x)) {
+        if (!msPts.length || Math.hypot(x + 0.5 - msPts[0].x, y + 0.5 - msPts[0].y) >= 4) msPts.push({ x: x + 0.5, y: y + 0.5 });
+      }
+    }
+  }
+  if (msPts.length >= 2) {
+    Pm.enterPlan(gDual, orgDual.id);
+    gDual.edit(n => {
+      const s1 = M.addStation(n, msPts[0].x, msPts[0].y, { type: 'underground', size: 'M' }, gDual.city);
+      const s2 = M.addStation(n, msPts[1].x, msPts[1].y, { type: 'underground', size: 'M' }, gDual.city);
+      const lid = M.newLine(n, Pm.autoLineName(gDual, n, orgDual, 'metro'), 'metro');
+      M.addSegment(n, lid, s1, s2, [], 'underground');
+    });
+    for (const md of ['equity', 'grant', 'ppp']) {
+      Pm.setPlanCoPay(gDual, md);
+      const cDualNeg = gDual.canConfirm();
+      ok(!cDualNeg.ok, '双城地图马鞍山负财政下严格禁止 ' + md + ' 修建私铁（' + cDualNeg.reason + '）');
+    }
+    gDual.cancelDraft();
+  }
+}
 
 console.log(fail ? ('FAILED ' + fail) : 'ALL PASS');
 process.exit(fail ? 1 : 0);

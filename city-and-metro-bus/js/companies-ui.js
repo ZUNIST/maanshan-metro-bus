@@ -86,7 +86,7 @@
 
     body.appendChild(h('div', { class: 'pp-head' },
       h('div', null, h('b', null, '多公司运营'), h('div', { class: 'tiny muted' }, '你把线网拆给几家公司分别经营，全部由你决策。跨公司换乘会有壁垒，公司越多、换乘越不便。')),
-      h('span', { class: 'badge b-blue' }, g.companies.length + ' 家')));
+      h('span', { class: 'pv-chip pv-c-central' }, g.companies.length + ' 家')));
 
     // 政府与社会资本合作：财承上限、待批项目与特许经营合同（v3.88）
     if (CM.PPP) CM.PPP.render(self, body);
@@ -100,38 +100,52 @@
       ruleBox.appendChild(h('div', { class: 'tiny muted', style: { marginTop: '6px' } },
         '只有一家公司时不设边界。添加第二家公司后，就能逐对设定它们之间怎么换乘。'));
     } else {
-      // 每家公司一个色点，供协议行引用
-      const dot = function (c) {
-        return h('span', { style: { display: 'inline-block', width: '8px', height: '8px', borderRadius: '50%', background: c.color, marginRight: '5px' } });
-      };
-      const cs = g.companies.slice().sort(function (a, b) { return a.id - b.id; });
-      for (let i = 0; i < cs.length; i++) for (let j = i + 1; j < cs.length; j++) {
-        const A = cs[i], B = cs[j];
-        const cur = R.agreementLv(g, A.id, B.id);
-        const rowEl = h('div', { style: { marginTop: '8px', paddingTop: '6px', borderTop: '1px solid rgba(128,128,128,.18)' } });
-        rowEl.appendChild(h('div', { class: 'tiny', style: { marginBottom: '4px' } },
-          dot(A), h('span', null, A.name), h('span', { class: 'muted' }, ' ↔ '), dot(B), h('span', null, B.name),
-          h('span', { class: 'muted', style: { float: 'right' } }, R.AGREEMENT[cur].min + ' 分钟')));
-        const seg = h('div', { class: 'seg-ctl sm' });
-        R.AGREEMENT.forEach(function (ag, lv) {
-          seg.appendChild(h('button', {
-            class: lv === cur ? 'on' : '', title: ag.desc,
-            onclick: function () { R.setAgreement(g, A.id, B.id, lv); changed(A.name + ' ↔ ' + B.name + '：' + ag.name); },
-          }, ag.short));
-        });
-        rowEl.appendChild(seg);
-        rowEl.appendChild(h('div', { class: 'tiny muted', style: { marginTop: '3px' } }, R.AGREEMENT[cur].desc));
-        ruleBox.appendChild(rowEl);
-      }
       // 全局默认档：新增公司或未逐对设定的公司对沿用此档
-      const defSeg = h('div', { class: 'seg-ctl sm', style: { marginTop: '8px' } });
+      const defSeg = h('div', { class: 'seg-ctl sm', style: { marginTop: '6px' } });
       R.AGREEMENT.forEach(function (ag, lv) {
         defSeg.appendChild(h('button', { class: ((g.coRule.xfer || 0) === lv) ? 'on' : '', onclick: function () {
           g.coRule.xfer = lv; changed('默认协议设为「' + ag.name + '」');
         } }, '默认·' + ag.short));
       });
-      ruleBox.appendChild(h('div', { class: 'tiny muted', style: { marginTop: '8px' } }, '未单独设定的公司对，按此默认档：'));
+      ruleBox.appendChild(h('div', { class: 'tiny muted', style: { marginTop: '6px' } }, '未单独设定的公司对，按此默认档：'));
       ruleBox.appendChild(defSeg);
+
+      const cs = g.companies.slice().sort(function (a, b) { return a.id - b.id; });
+      const totalPairs = cs.length * (cs.length - 1) / 2;
+      const many = cs.length > 3;
+      const showPairs = !many || !!g.coRule._showPairs;
+      const onlyMain = !!g.coRule._onlyMainPairs;
+      if (many) {
+        ruleBox.appendChild(h('div', { class: 'row', style: { marginTop: '8px', gap: '6px', flexWrap: 'wrap' } },
+          h('button', { class: 'btn xs', onclick: function () { g.coRule._showPairs = !g.coRule._showPairs; rerender(); } },
+            showPairs ? '收起逐对协议' : ('展开逐对协议（共 ' + totalPairs + ' 对）')),
+          showPairs ? h('button', { class: 'btn xs' + (onlyMain ? ' primary' : ''), onclick: function () { g.coRule._onlyMainPairs = !g.coRule._onlyMainPairs; rerender(); } },
+            onlyMain ? '显示全部公司对' : '仅看城市地铁相关') : null));
+      }
+      if (showPairs) {
+        const dot = function (c) {
+          return h('span', { style: { display: 'inline-block', width: '8px', height: '8px', borderRadius: '50%', background: c.color, marginRight: '5px' } });
+        };
+        for (let i = 0; i < cs.length; i++) for (let j = i + 1; j < cs.length; j++) {
+          const A = cs[i], B = cs[j];
+          if (many && onlyMain && A.id !== 0 && B.id !== 0) continue;
+          const cur = R.agreementLv(g, A.id, B.id);
+          const rowEl = h('div', { style: { marginTop: '8px', paddingTop: '6px', borderTop: '1px solid rgba(128,128,128,.18)' } });
+          rowEl.appendChild(h('div', { class: 'tiny', style: { marginBottom: '4px' } },
+            dot(A), h('span', null, A.name), h('span', { class: 'muted' }, ' ↔ '), dot(B), h('span', null, B.name),
+            h('span', { class: 'muted', style: { float: 'right' } }, R.AGREEMENT[cur].min + ' 分钟')));
+          const seg = h('div', { class: 'seg-ctl sm' });
+          R.AGREEMENT.forEach(function (ag, lv) {
+            seg.appendChild(h('button', {
+              class: lv === cur ? 'on' : '', title: ag.desc,
+              onclick: function () { R.setAgreement(g, A.id, B.id, lv); changed(A.name + ' ↔ ' + B.name + '：' + ag.name); },
+            }, ag.short));
+          });
+          rowEl.appendChild(seg);
+          rowEl.appendChild(h('div', { class: 'tiny muted', style: { marginTop: '3px' } }, R.AGREEMENT[cur].desc));
+          ruleBox.appendChild(rowEl);
+        }
+      }
     }
     ruleBox.appendChild(h('div', { class: 'tiny muted', style: { marginTop: '6px' } },
       '壁垒越重，跨公司换乘越慢、乘客越倾向留在同一家网内——这是你手里的调控工具：直通让两网像一张网，不互通则逼乘客绕行。'));
@@ -217,40 +231,62 @@
 
     // 公司列表
     const led = UI.ledger(g);
+    const styleCls = function (id) {
+      return ({ trunk: 'pv-c-trunk', suburb: 'pv-c-suburb', tram: 'pv-c-tram', bus: 'pv-c-bus', feeder: 'pv-c-feeder' })[id] || 'pv-c-feeder';
+    };
     g.companies.forEach(function (c) {
-      const card = h('div', { class: 'tk-card', style: { margin: '8px 0', borderLeft: '3px solid ' + c.color } });
-      const head = h('div', { class: 'row between' });
+      const card = h('div', { class: 'pv-org-card', style: { borderLeft: '4px solid ' + c.color } });
+      const head = h('div', { class: 'row between', style: { gap: '6px', flexWrap: 'wrap' } });
       const nameIn = h('input', { type: 'text', value: c.name, maxlength: 16, 'aria-label': '公司名称', style: { width: '150px' } });
       nameIn.onchange = function () { R.rename(g, c.id, nameIn.value); changed(); };
-      const colorIn = h('input', { type: 'color', value: c.color, 'aria-label': '公司颜色', style: { width: '34px', height: '26px', padding: 0, border: 'none', background: 'none' } });
+      const colorIn = h('input', { type: 'color', value: c.color, 'aria-label': '公司颜色', style: { width: '30px', height: '26px', padding: 0, border: 'none', background: 'none' } });
       colorIn.onchange = function () { R.recolor(g, c.id, colorIn.value); changed(); };
-      head.appendChild(h('div', { class: 'row' }, nameIn, colorIn));
-      if (c.kind === 'private') head.appendChild(h('span', { class: 'badge b-violet' }, '私营 · 自负盈亏'));
-      if (c.id !== 0 && g.companies.length > 1 && c.kind !== 'private') head.appendChild(h('button', { class: 'btn xs ghost', onclick: function () {
+      head.appendChild(h('div', { class: 'row', style: { gap: '6px' } }, nameIn, colorIn));
+      const rightHead = h('div', { class: 'row', style: { gap: '6px' } });
+      if (c.kind === 'private') {
+        const st = CM.Private && CM.Private.styleOf ? CM.Private.styleOf(c) : { id: 'trunk', name: '私营' };
+        rightHead.appendChild(h('span', { class: 'pv-chip ' + styleCls(st.id) }, '私营 · ' + st.name));
+        if (!(c.fin && c.fin.distress) && self.enterPrivPlan) {
+          const isPl = CM.Private && CM.Private.planOrg && CM.Private.planOrg(g) && CM.Private.planOrg(g).id === c.id;
+          rightHead.appendChild(h('button', {
+            class: 'btn xs ' + (isPl ? '' : 'primary'),
+            onclick: function () {
+              if (isPl) self.exitPrivPlan && self.exitPrivPlan();
+              else self.enterPrivPlan(c.id);
+              rerender();
+            },
+          }, isPl ? '退出规划' : '规划线路'));
+        }
+      } else {
+        rightHead.appendChild(h('span', { class: 'pv-chip pv-c-central' }, c.id === 0 ? '公营主网' : '公营子公司'));
+      }
+      if (c.id !== 0 && g.companies.length > 1 && c.kind !== 'private') rightHead.appendChild(h('button', { class: 'btn xs ghost', onclick: function () {
         if (R.remove(g, c.id)) changed('公司已撤销，原线路划回第一家公司');
       } }, '撤销'));
+      head.appendChild(rightHead);
       card.appendChild(head);
       const L = led[c.id] || { lines: 0, boards: 0 };
-      if (c.kind === 'private' && c.fin) card.appendChild(h('div', { class: 'tiny', style: { margin: '4px 0', color: '#854f0b' } },
-        '自有资金 ' + U.fmtMoney(c.fin.cash || 0) + ' · 每 ' + (CM.Private ? CM.Private.REVIEW_MONTHS : 6) + ' 个月自主评估线路投资'));
-      card.appendChild(h('div', { class: 'tiny muted', style: { margin: '4px 0' } },
+      card.appendChild(h('div', { class: 'tiny muted', style: { margin: '5px 0 2px' } },
         '线路 ' + L.lines + ' 条 · 里程 ' + (L.len || 0).toFixed(1) + ' km · 日上车 ' + Math.round(L.boards) + ' 人次' +
         (L.cleared ? ' · 周转量 ' + U.fmtNum((L.pkm || 0) / 10000, 1) + ' 万人公里' : '')));
-      card.appendChild(h('div', { class: 'tiny', style: { margin: '4px 0', display: 'flex', gap: '12px', flexWrap: 'wrap' } },
-        h('span', { style: { color: '#0f7f5c' } }, '票款 ' + U.fmtMoney(L.fare || 0) + (L.cleared ? '（' + U.fmtPct(L.share || 0, 0) + '）' : '')),
-        (L.commerce || 0) > 0.5 ? h('span', { style: { color: '#0f7f5c' } }, '商业 ' + U.fmtMoney(L.commerce)) : null,
-        (L.sub || 0) > 0.5 ? h('span', { style: { color: '#185fa5' } }, '补贴 ' + U.fmtMoney(L.sub)) : null,
-        h('span', { style: { color: '#b42318' } }, '成本 ' + U.fmtMoney(L.outcome || 0)),
-        h('span', { style: { color: (L.net || 0) >= 0 ? '#0f7f5c' : '#b42318' } },
-          '净 ' + U.fmtMoney(L.net || 0) + (L.cover != null ? ' · 覆盖 ' + U.fmtPct(L.cover, 0) : ''))));
+      card.appendChild(h('div', { class: 'pv-kpi-grid' },
+        h('div', { class: 'pv-kpi' }, h('small', null, '票款收入' + (L.cleared ? '（' + U.fmtPct(L.share || 0, 0) + '）' : '')), h('b', { style: { color: '#0f7f5c' } }, U.fmtMoney(L.fare || 0))),
+        h('div', { class: 'pv-kpi' }, h('small', null, '商业 / 补贴收入'), h('b', { style: { color: '#185fa5' } }, U.fmtMoney((L.commerce || 0) + (L.sub || 0)))),
+        h('div', { class: 'pv-kpi' }, h('small', null, '运营成本'), h('b', { style: { color: '#b42318' } }, U.fmtMoney(L.outcome || 0))),
+        h('div', { class: 'pv-kpi' }, h('small', null, '月净收益' + (L.cover != null ? ' · 覆盖 ' + U.fmtPct(L.cover, 0) : '')), h('b', { style: { color: (L.net || 0) >= 0 ? '#0f7f5c' : '#b42318' } }, U.fmtMoney(L.net || 0)))));
 
       // 线路归属下拉：可选任意公司，中途划转按当月切账
-      const list = h('div', { class: 'co-lines' });
+      const list = h('div', { class: 'co-lines', style: { marginTop: '6px' } });
       let any = false;
       for (const lid in g.net.lines) {
         const line = g.net.lines[lid]; if (!line || line.rail || R.lineCo(line) !== c.id) continue;
         any = true;
-        const label = h('span', { class: 'tiny grow' }, h('i', { style: { display: 'inline-block', width: '8px', height: '8px', borderRadius: '50%', background: line.color || '#888', marginRight: '6px' } }), line.name);
+        const lSys = CM.Metro && CM.Metro.sysOf ? CM.Metro.sysOf(line) : 'metro';
+        const sysTxt = lSys === 'bus' ? '公交' : (lSys === 'tram' ? '电车' : '地铁');
+        const label = h('span', { class: 'tiny grow' },
+          h('i', { style: { display: 'inline-block', width: '8px', height: '8px', borderRadius: '50%', background: line.color || '#888', marginRight: '6px' } }),
+          h('span', { class: 'pv-sys-tag' }, sysTxt),
+          line.name);
         // 私营公司线路：支持定向补贴增车与溢价/折价收购国有化（v4.04）
         if (line.owner != null && CM.Private && CM.Private.isPrivate(g, line.owner)) {
           const bVal = CM.Private.buyoutValue ? CM.Private.buyoutValue(g, lid) : 0;

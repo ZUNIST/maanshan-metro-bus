@@ -17,3 +17,4 @@ desktop.ini
 
 # 构建产物不进版本库（单文件 HTML 90MB+）
 *单文件*.html
+tools/osm-cache-*/

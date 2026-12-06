@@ -1100,13 +1100,25 @@
     if (!ev.changed && !partnerChg) return { ok: false, reason: '草案没有变化' };
     if (ev.conflicts.length) return { ok: false, reason: '存在 ' + ev.conflicts.length + ' 处冲突，需先解决' };
     const targetNet = phase ? phase.net : this.draft.net;
-    const accounts = this.econ.cityAccounts && CM.Guangfo ? CM.Guangfo.building(this, ev, targetNet) : null;
-    const short = this.econ.shortBuildAccount ? this.econ.shortBuildAccount(ev.total, accounts) : null;
-    if (short) return { ok: false, reason: CM.Guangfo.names[short] + '账户资金不足，无法共同确认这份草案' };
-    if (!this.econ.canAffordBuild(ev.total, accounts)) return { ok: false, reason: '资金不足：需要 ' + U.fmtMoney(ev.total) + '，当前一般资金 ' + U.fmtMoney(this.econ.funds) + (this.econ.capex > 0.5 ? ' + 建设专项资金 ' + U.fmtMoney(this.econ.capex) : '') };
+    let pvRes = null;
+    const pvPlan = CM.Private && CM.Private.planOrg ? CM.Private.planOrg(this) : null;
+    if (pvPlan && CM.Private.evaluateDraft) {
+      pvRes = CM.Private.evaluateDraft(this, ev, targetNet, pvPlan);
+      if (!pvRes || !pvRes.ok) return { ok: false, reason: (pvRes && pvRes.reason) || '私铁规划校验未通过' };
+      if (!pvRes.afford) return { ok: false, reason: pvRes.reason || '资金或财承不足', priv: pvRes };
+    } else {
+      if (CM.Private && CM.Private.checkOwnershipGuard) {
+        const guard = CM.Private.checkOwnershipGuard(this, ev, targetNet, null);
+        if (guard && !guard.ok) return guard;
+      }
+      const accounts = this.econ.cityAccounts && CM.Guangfo ? CM.Guangfo.building(this, ev, targetNet) : null;
+      const short = this.econ.shortBuildAccount ? this.econ.shortBuildAccount(ev.total, accounts) : null;
+      if (short) return { ok: false, reason: CM.Guangfo.names[short] + '账户资金不足，无法共同确认这份草案' };
+      if (!this.econ.canAffordBuild(ev.total, accounts)) return { ok: false, reason: '资金不足：需要 ' + U.fmtMoney(ev.total) + '，当前一般资金 ' + U.fmtMoney(this.econ.funds) + (this.econ.capex > 0.5 ? ' + 建设专项资金 ' + U.fmtMoney(this.econ.capex) : '') };
+    }
     if (this.jumping || this.pending) return { ok: false, reason: '正在结算，请稍候' };
     if (!phase && CM.Twin) { const joint = CM.Twin.jointCheck(this); if (joint && !joint.ok) return joint; }
-    return { ok: true };
+    return pvRes ? { ok: true, priv: pvRes } : { ok: true };
   };
   Game.prototype.confirmDraft = function (phaseIds) {
     const partial = Array.isArray(phaseIds) && phaseIds.length > 0;
@@ -1125,10 +1137,18 @@
       catch (error) { return { ok: false, reason: '邻城草案未能确认：' + error.message }; }
     }
     if (!partial) delete d.net.__twin;
-    // 扣费（按类别记入当月收支）
-    // 建设费用先从建设专项资金（债券募集）支付，不足部分用一般资金
-    const accounts = this.econ.cityAccounts && CM.Guangfo ? CM.Guangfo.building(this, ev, targetNet) : null;
-    this.econ.spendBuild(ev.byKind, '地铁建设（' + ev.changes.add.length + ' 项新建、' + ev.changes.mod.length + ' 项修改）', { y: this.clock.y, m: this.clock.m, d: this.clock.d }, false, accounts);
+    // 扣费（按类别记入当月收支）；私铁规划模式走私企自筹 + 中央配套 + 本市补差
+    const pvPlan = CM.Private && CM.Private.planOrg ? CM.Private.planOrg(this) : null;
+    let pvCommit = null;
+    if (pvPlan && CM.Private.evaluateDraft && CM.Private.commitManualDraft) {
+      const pv = CM.Private.evaluateDraft(this, ev, targetNet, pvPlan);
+      if (!pv || !pv.ok || !pv.afford) return { ok: false, reason: (pv && pv.reason) || '私铁董事会审查未通过' };
+      pvCommit = CM.Private.commitManualDraft(this, pv, targetNet, beforeNet, ev);
+    } else {
+      // 建设费用先从建设专项资金（债券募集）支付，不足部分用一般资金
+      const accounts = this.econ.cityAccounts && CM.Guangfo ? CM.Guangfo.building(this, ev, targetNet) : null;
+      this.econ.spendBuild(ev.byKind, '地铁建设（' + ev.changes.add.length + ' 项新建、' + ev.changes.mod.length + ' 项修改）', { y: this.clock.y, m: this.clock.m, d: this.clock.d }, false, accounts);
+    }
     // 建设凭证随车站与轨道保存（上游 v3.0）：编号标识同一笔费用，共线区段只计一次
     this.buildSeq = (this.buildSeq || 0) + 1;
     M.recordBuildPayments(targetNet, ev.items || [], this.buildSeq);
@@ -1174,7 +1194,12 @@
     this.netVersion++;
     this.rev++;
     this.compiled = CM.RailConcessions.compile(this.net, this);
-    if (CM.Fleet && this.fleet) { CM.Fleet.applyAdd(this, ev.fleetAdd); CM.Fleet.sync(this, merges); this.fleet.ver++; }   // 随线配车落实；拆除线路的列车回到车辆段
+    if (CM.Fleet && this.fleet) {
+      if (!pvCommit) CM.Fleet.applyAdd(this, ev.fleetAdd);
+      CM.Fleet.sync(this, merges);
+      if (pvCommit && CM.Private && CM.Private.afterCommitManualDraft) CM.Private.afterCommitManualDraft(this, pvCommit);
+      this.fleet.ver++;
+    }   // 随线配车落实；私铁规划由私企自配初配车队
     if (CM.OpsAlerts) { try { CM.OpsAlerts.restructure(this, netBefore); } catch (e) { console.error(e); } }   // 贯通、拆开后地铁芯的历史记录跟着调整（只影响显示）
     this.model.cancelPredict();
     // 沿线拆迁减少了人口与就业：立即重算小区人口岗位与出行需求，不等到月度结算
@@ -1200,12 +1225,24 @@
     } else {
       this.draft = null;
     }
-    this.logEvent({ tag: '建设', title: '建设完成并投入运营', desc: summary + (ev.total > 0 ? '，费用 ' + U.fmtMoney(ev.total) : '，无费用') });
-    this.tasks?.quickCheck?.(this).forEach((o) => this.logTask(o));
-    if (CM.Milestones) CM.Milestones.onNetwork(this);
-    this.emit('network');
-    this.emit('draft');
-    this.emit('toast', { kind: 'good', text: '建设完成，已投入运营' + (ev.total > 0 ? '（' + U.fmtMoney(ev.total) + '）' : '') });
+    if (pvCommit) {
+      const pvv = pvCommit.pv, coNm = pvCommit.org.name;
+      const feeDesc = '私企自筹 ' + U.fmtMoney(pvv.privPay) + '，中央配套 ' + U.fmtMoney(pvv.centralGrant) +
+        (pvv.gap > 0 ? ('，本市补差 ' + (pvv.coPayMode === 'ppp' ? (U.fmtMoney(pvv.govApM) + '/月') : U.fmtMoney(pvv.govUpfront))) : '，本市 0 元');
+      this.logEvent({ tag: '建设', title: '私铁规划建成投运（' + coNm + '）', desc: summary + ' · ' + feeDesc });
+      this.tasks?.quickCheck?.(this).forEach((o) => this.logTask(o));
+      if (CM.Milestones) CM.Milestones.onNetwork(this);
+      this.emit('network');
+      this.emit('draft');
+      this.emit('toast', { kind: 'good', text: '【' + coNm + '】建成投运（' + (pvv.gap === 0 ? '本市 0 元' : ('本市补差 ' + (pvv.coPayMode === 'ppp' ? (U.fmtMoney(pvv.govApM) + '/月') : U.fmtMoney(pvv.govUpfront)))) + '）' });
+    } else {
+      this.logEvent({ tag: '建设', title: '建设完成并投入运营', desc: summary + (ev.total > 0 ? '，费用 ' + U.fmtMoney(ev.total) : '，无费用') });
+      this.tasks?.quickCheck?.(this).forEach((o) => this.logTask(o));
+      if (CM.Milestones) CM.Milestones.onNetwork(this);
+      this.emit('network');
+      this.emit('draft');
+      this.emit('toast', { kind: 'good', text: '建设完成，已投入运营' + (ev.total > 0 ? '（' + U.fmtMoney(ev.total) + '）' : '') });
+    }
     if (arch && arch.finds.length) this.emit('archaeo', arch);   // 界面自动打开城市特色页的考古发现
     this.emit('autosave', 'build');
     return { ok: true };

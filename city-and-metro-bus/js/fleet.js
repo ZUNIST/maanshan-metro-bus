@@ -28,7 +28,7 @@
     // 年代决定能买到哪一代车：2000 年只有铰接车（50 km/h、加减速慢），选了 T4 也跑不到 70
     // 电车车型的速度与四档运营速度（30/40/50/70）对齐：选 70 km/h 的线路必须买到当年能跑 70 的车，
     // 2005 年之前只能买到 40–60 km/h 的车（这条约束由 F.speedOpen / tooSlow 执行）。
-    M({ id: 'tram-classic', tram: true, name: '老式有轨电车', short: '老式车', from: 1900, to: 1978, cap: 120, price: 120, ops: 1.18, life: 35, max: 2, kmh: 40, look: 'wood', desc: '两节木质或钢木混合车体，最高 40 km/h，适合街面混行' }),
+    M({ id: 'tram-classic', tram: true, name: '老式有轨电车', short: '老式车', from: 1880, to: 1978, cap: 120, price: 120, ops: 1.18, life: 35, max: 2, kmh: 40, look: 'wood', desc: '两节木质或钢木混合车体，最高 40 km/h，适合街面混行' }),
     M({ id: 'tram-artic', tram: true, name: '铰接式电车', short: '铰接车', from: 1965, to: 2008, cap: 160, price: 200, ops: 1.10, life: 30, max: 3, kmh: 50, look: 'classicLine', desc: '三节铰接、高地板，最高 50 km/h，加减速慢、噪声大' }),
     M({ id: 'tram-lf70', tram: true, name: '70% 低地板电车', short: '低地板 70', from: 1998, to: 2018, cap: 180, price: 240, ops: 1.02, life: 30, max: 3, kmh: 60, look: 'steel', desc: '大部分车厢无台阶，上下车快，最高 60 km/h' }),
     M({ id: 'tram-lf100', tram: true, name: '100% 低地板电车', short: '低地板 100', from: 2005, to: 9999, cap: 200, price: 280, ops: 0.96, life: 30, max: 5, kmh: 70, look: 'whiteNew', desc: '全低地板、五模块，最高 70 km/h，国内新建线的主流车型' }),
@@ -49,7 +49,7 @@
     //         深圳 2016 年首批纯电 2025–2027 退役），远短于地铁车 30 年 / 电车 25–35 年。
     // kmh  —— 最高速度（只作说明并用于速度档解锁）：现实城市公交设计时速 60–80，但受道路限速，
     //         游戏里与四档运营速度 15/20/25/30 对齐；纯电不比柴油慢，后期车型均可跑满 30 档。
-    M({ id: 'bus-early', bus: true, name: '早期公共汽车', short: '老公交', from: 1920, to: 1975, cap: 45, price: 20, ops: 1.32, life: 8, max: 1, kmh: 20, look: 'green', desc: '8–9 米汽油/柴油单机，定员约 45 人；油耗与故障率高、8 年即退役，最高 20 km/h' }),
+    M({ id: 'bus-early', bus: true, name: '早期公共汽车', short: '老公交', from: 1900, to: 1975, cap: 45, price: 20, ops: 1.32, life: 8, max: 1, kmh: 20, look: 'green', desc: '8–9 米汽油/柴油单机，定员约 45 人；油耗与故障率高、8 年即退役，最高 20 km/h' }),
     M({ id: 'bus-standard', bus: true, name: '标准城市公交', short: '标准公交', from: 1960, to: 2005, cap: 70, price: 32, ops: 1.12, life: 10, max: 1, kmh: 20, look: 'classicLine', desc: '10 米级柴油单机大巴，定员约 70 人，购价约 40 万级；混行路权下最高 20 km/h' }),
     M({ id: 'bus-ac', bus: true, name: '空调公交车', short: '空调车', from: 1995, to: 9999, cap: 85, price: 50, ops: 1.18, life: 10, max: 1, kmh: 30, look: 'white', desc: '12 米空调低入口大巴，定员约 85 人；能跑专用道 30 km/h，混行路仍按 20 限速' }),
     // v3.55：原「无人驾驶车」在公交里就是这台 2020 年代的新能源车，改称「新能源快速公交」：
@@ -152,18 +152,18 @@
     M({ id: 'cq-as', maps: ['cq'], name: '重庆地铁 As 型车', short: '重庆 As 型', from: 2016, to: 9999, cap: 290, price: 420, ops: 0.88, max: 8, kmh: 100, look: 'whiteNew', lookX: { band: '#7a4b9c' }, desc: '5、10 号线以后的 As 型车，车宽 3 m、车身比 A 型短，8 节编组，最高 100 km/h，适合坡大弯多的山城线路' }),
     M({ id: 'cq-mono2', maps: ['cq'], sys: 'mono', name: '跨座式单轨车（2 号线，日立技术）', short: '2 号线单轨', from: 2000, to: 2018, cap: 150, price: 300, ops: 0.95, life: 30, max: 6, kmh: 75, look: 'paint', lookX: { body: '#e9eef0', band: '#00a651' }, desc: '2005 年 2 号线通车时的跨座式单轨车，长春客车厂引进日立技术制造，橡胶轮跨在轨道梁上行驶，爬坡和过弯能力强、噪声小；起初 4 节编组，后来加长到 6 节' }),
     M({ id: 'cq-mono3', maps: ['cq'], sys: 'mono', name: '跨座式单轨车（3 号线，国产化）', short: '3 号线单轨', from: 2010, to: 9999, cap: 155, price: 320, ops: 0.9, max: 8, kmh: 75, look: 'whiteNew', lookX: { band: '#0072bc' }, desc: '2011 年 3 号线通车时的国产化单轨车，后来改为 8 节编组；3 号线是世界上运营里程最长的跨座式单轨线路之一' }),
-    M({ id: 'tj-jinbin', maps: ['tj'], name: '津滨轻轨', short: '津滨轻轨', from: 2004, to: 9999, cap: 235, price: 390, ops: 0.95, max: 6, kmh: 80, look: 'steel', lookX: { band: '#2078b5' }, desc: '津滨轻轨接手剧本的初期列车，性能与经费为游戏设定。' }),
-    M({ id: 'tj-dk', maps: ['tj'], name: '天津地铁早期电动车（长春客车厂）', short: '早期车', from: 1980, to: 2001, cap: 220, price: 200, ops: 1.02, life: 30, max: 4, kmh: 80, look: 'classicLine', desc: '1984 年旧地铁全线通车时的国产电动车，4 节编组' }),
-    M({ id: 'tj-b', maps: ['tj'], name: '天津地铁 B 型车（1 号线）', short: '天津 B 型', from: 2005, to: 9999, cap: 250, price: 360, ops: 0.92, max: 6, look: 'whiteNew', desc: '2006 年 1 号线通车时的 B 型车，6 节编组' }),
-    M({ id: 'tj-rapid100', maps: ['tj'], sys: 'rapid', name: '津滨快线 B 型车（长春客车厂）', short: '津滨快车', from: 2000, to: 2018, cap: 230, price: 380, ops: 1, life: 30, max: 6, kmh: 100, look: 'steel', lookX: { band: '#0f6eb6' }, desc: '津滨轻轨（今 9 号线）一类快线用的 B 型车，最高 100 km/h' }),
-    M({ id: 'tj-rapid120', maps: ['tj'], sys: 'rapid', name: '市域快线 B 型车（120 km/h）', short: '市域 120', from: 2010, to: 9999, cap: 230, price: 420, ops: 0.95, max: 8, kmh: 120, look: 'whiteNew', lookX: { band: '#0f6eb6' }, desc: '市域线路用的快速 B 型车，最高 120 km/h' }),
-    M({ id: 'tj-rapid160', maps: ['tj'], sys: 'rapid', name: '市域 D 型车（160 km/h）', short: '市域 D 型', from: 2019, to: 9999, cap: 230, price: 480, ops: 0.9, max: 8, kmh: 160, look: 'future', lookX: { band: '#0f6eb6' }, desc: '为京津冀市域快线研制的 D 型车，最高 160 km/h，站距大的线路才开得出速度' }),
+    M({ id: 'tj-jinbin', maps: ['tj', 'tj2004'], name: '津滨轻轨', short: '津滨轻轨', from: 2004, to: 9999, cap: 235, price: 390, ops: 0.95, max: 6, kmh: 80, look: 'steel', lookX: { band: '#2078b5' }, desc: '津滨轻轨接手剧本的初期列车，性能与经费为游戏设定。' }),
+    M({ id: 'tj-dk', maps: ['tj', 'tj2004'], name: '天津地铁早期电动车（长春客车厂）', short: '早期车', from: 1980, to: 2001, cap: 220, price: 200, ops: 1.02, life: 30, max: 4, kmh: 80, look: 'classicLine', desc: '1984 年旧地铁全线通车时的国产电动车，4 节编组' }),
+    M({ id: 'tj-b', maps: ['tj', 'tj2004'], name: '天津地铁 B 型车（1 号线）', short: '天津 B 型', from: 2005, to: 9999, cap: 250, price: 360, ops: 0.92, max: 6, look: 'whiteNew', desc: '2006 年 1 号线通车时的 B 型车，6 节编组' }),
+    M({ id: 'tj-rapid100', maps: ['tj', 'tj2004'], sys: 'rapid', name: '津滨快线 B 型车（长春客车厂）', short: '津滨快车', from: 2000, to: 2018, cap: 230, price: 380, ops: 1, life: 30, max: 6, kmh: 100, look: 'steel', lookX: { band: '#0f6eb6' }, desc: '津滨轻轨（今 9 号线）一类快线用的 B 型车，最高 100 km/h' }),
+    M({ id: 'tj-rapid120', maps: ['tj', 'tj2004'], sys: 'rapid', name: '市域快线 B 型车（120 km/h）', short: '市域 120', from: 2010, to: 9999, cap: 230, price: 420, ops: 0.95, max: 8, kmh: 120, look: 'whiteNew', lookX: { band: '#0f6eb6' }, desc: '市域线路用的快速 B 型车，最高 120 km/h' }),
+    M({ id: 'tj-rapid160', maps: ['tj', 'tj2004'], sys: 'rapid', name: '市域 D 型车（160 km/h）', short: '市域 D 型', from: 2019, to: 9999, cap: 230, price: 480, ops: 0.9, max: 8, kmh: 160, look: 'future', lookX: { band: '#0f6eb6' }, desc: '为京津冀市域快线研制的 D 型车，最高 160 km/h，站距大的线路才开得出速度' }),
     // 上游 v3.1.1 补齐车型（#18）：迈阿密、南京、广佛/佛山、五城轻轨/有轨电车
     M({ id: 'mi-budd', maps: ['mi'], name: '迈阿密地铁不锈钢列车（巴德）', short: '巴德车', from: 1983, to: 2017, cap: 260, price: 330, ops: 0.98, life: 35, max: 6, look: 'steel', lookX: { band: '#f37021' }, desc: '高架地铁开通时的不锈钢车厢，车身两侧是橙绿色带，两节一组编组' }),
     M({ id: 'mi-hitachi', maps: ['mi'], name: '迈阿密地铁新一代列车（日立）', short: '日立车', from: 2017, to: 9999, cap: 270, price: 420, ops: 0.86, max: 6, look: 'whiteNew', lookX: { band: '#00a651' }, desc: '2017 年起替换旧车的新一代列车，有空调和车厢内的动态线路图' }),
-    M({ id: 'nj-a1', maps: ['nj', 'msnj'], name: '南京地铁 A 型（阿尔斯通·浦镇）', short: '一号线 A 型', from: 2005, to: 2014, cap: 310, price: 540, ops: 0.96, max: 6, look: 'white', lookX: { band: '#3a8dde' }, desc: '1 号线开通时的 A 型车，6 节编组，由阿尔斯通与南京浦镇合作生产' }),
-    M({ id: 'nj-a2', maps: ['nj', 'msnj'], name: '南京地铁 A 型（国产化）', short: '国产 A 型', from: 2010, to: 9999, cap: 310, price: 420, ops: 0.89, look: 'whiteNew', desc: '南京浦镇生产的国产化 A 型车，2 号线、3 号线等主干线都在用' }),
-    M({ id: 'nj-b', maps: ['nj', 'msnj'], name: '南京地铁郊区线 B 型快车', short: '郊区快车', from: 2014, to: 9999, cap: 240, price: 400, ops: 0.88, kmh: 100, max: 6, look: 'paint', desc: '机场线等郊区线路用的 B 型车，最高时速 100 km' }),
+    M({ id: 'nj-a1', maps: ['nj', 'njall', 'msnj'], name: '南京地铁 A 型（阿尔斯通·浦镇）', short: '一号线 A 型', from: 2005, to: 2014, cap: 310, price: 540, ops: 0.96, max: 6, look: 'white', lookX: { band: '#3a8dde' }, desc: '1 号线开通时的 A 型车，6 节编组，由阿尔斯通与南京浦镇合作生产' }),
+    M({ id: 'nj-a2', maps: ['nj', 'njall', 'msnj'], name: '南京地铁 A 型（国产化）', short: '国产 A 型', from: 2010, to: 9999, cap: 310, price: 420, ops: 0.89, look: 'whiteNew', desc: '南京浦镇生产的国产化 A 型车，2 号线、3 号线等主干线都在用' }),
+    M({ id: 'nj-b', maps: ['nj', 'njall', 'msnj'], name: '南京地铁郊区线 B 型快车', short: '郊区快车', from: 2014, to: 9999, cap: 240, price: 400, ops: 0.88, kmh: 100, max: 6, look: 'paint', desc: '机场线等郊区线路用的 B 型车，最高时速 100 km' }),
     M({ id: 'fs-gf-b', maps: ['gf', 'gffs', 'gz'], name: '广佛线 B 型车', short: '广佛 B 型', from: 2010, to: 9999, cap: 250, price: 360, ops: 0.9, max: 6, look: 'whiteNew', lookX: { band: '#b5bd00' }, desc: '广佛线开通时的 4 节 B 型车，车身是黄绿色带，跨城运营' }),
     M({ id: 'fs-a3', maps: ['gf', 'gffs'], name: '佛山地铁 A 型（3 号线）', short: '3 号线 A 型', from: 2021, to: 9999, cap: 310, price: 410, ops: 0.86, look: 'whiteNew', lookX: { band: '#0f7ac6' }, desc: '贯穿禅城、新城与顺德的 3 号线使用的 6 节 A 型车' }),
     M({ id: 'hk-lrv1', maps: ['hk'], sys: 'lrt', name: '香港轻铁一期车（康明）', short: '一期轻铁车', from: 1984, to: 1997, cap: 200, price: 300, ops: 1, life: 30, max: 2, kmh: 70, look: 'white', lookX: { band: '#d3a809' }, desc: '1988 年轻铁通车时的单节铰接车，白色车身配黄色腰带，可以两节连挂' }),
@@ -624,12 +624,13 @@
     if (!g.fleet) return { ok: false, n: 0, cost: 0 };
     const L = g.net.lines[lid], o = opt || {}, y = g.clock.y;
     const sys = CM.Metro && CM.Metro.sysOf ? CM.Metro.sysOf(L) : 'metro';
-    const kmh = L.kmh || 80;
+    const defKmh = sys === 'bus' ? 20 : (sys === 'tram' ? 40 : 80);
+    const kmh = (CM.Metro && CM.Metro.lineKmh ? CM.Metro.lineKmh(L) : 0) || L.kmh || defKmh;
     const compiled = CM.Metro && CM.Metro.compile ? CM.Metro.compile(g.net, g.city) : g.compiled;
     const routes = compiled && compiled.routes ? compiled.routes.filter(function (rt) { return rt.lineId === lid && !rt.svc; }) : [];
     const rt = routes[0];
-    const maxCars = rt ? rt.cars : (L.size === 'S' ? 4 : (L.size === 'L' ? 8 : 6));
-    const need = rt ? Math.max(2, F.floorNeed(rt)) : Math.max(2, Math.round(((o.km || 6) / 3) + 1));
+    const maxCars = rt ? rt.cars : (sys === 'bus' ? 1 : (sys === 'tram' ? 3 : (L.size === 'S' ? 4 : (L.size === 'L' ? 8 : 6))));
+    const need = rt ? Math.max(sys === 'bus' ? 3 : 2, F.floorNeed(rt)) : Math.max(sys === 'bus' ? 3 : 2, Math.round(((o.km || 6) / (sys === 'bus' ? 1.5 : 3)) + 1));
     const mdl = F.recommend(g.mapId, y, kmh, sys);
     if (!mdl) return { ok: false, n: 0, cost: 0 };
     const cars = Math.min(maxCars, mdl.max);
@@ -661,7 +662,8 @@
         const belowFloor = s.avail < s.floor;
         const crowded = (s.short > 0 || maxLf >= 1.05) && !org.fin.distress;
         if (!belowFloor && !crowded) continue;
-        const mdl = F.recommend(g.mapId, y, (s.rt && s.rt.kmh) || L.kmh || 80, sys);
+        const defKmh = sys === 'bus' ? 20 : (sys === 'tram' ? 40 : 80);
+        const mdl = F.recommend(g.mapId, y, (s.rt && s.rt.kmh) || (CM.Metro && CM.Metro.lineKmh ? CM.Metro.lineKmh(L) : 0) || L.kmh || defKmh, sys);
         if (!mdl) continue;
         const cars = Math.min(s.maxCars || 6, mdl.max);
         const unit = F.price(g, mdl, cars, y);
@@ -688,7 +690,8 @@
     const s = infos[0];
     const sys = CM.Metro && CM.Metro.sysOf ? CM.Metro.sysOf(L) : 'metro';
     const y = g.clock.y;
-    const mdl = F.recommend(g.mapId, y, (s && s.rt && s.rt.kmh) || L.kmh || 80, sys);
+    const defKmh = sys === 'bus' ? 20 : (sys === 'tram' ? 40 : 80);
+    const mdl = F.recommend(g.mapId, y, (s && s.rt && s.rt.kmh) || (CM.Metro && CM.Metro.lineKmh ? CM.Metro.lineKmh(L) : 0) || L.kmh || defKmh, sys);
     if (!mdl) return { ok: false, why: '当前年代没有可用车型' };
     const cars = Math.min((s && s.maxCars) || 6, mdl.max);
     const cost = F.price(g, mdl, cars, y);

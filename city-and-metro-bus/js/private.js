@@ -16,29 +16,31 @@
   P.SEED_YEARS = 0.45;     // 初始自有资金 ≈ 本级年度财政额度 × 0.45
   P.SEED_MIN = 20000;      // 万元
   P.SEED_MAX = 4000000;
-  P.MAX_SELF = 6;          // 单家私企自建线路上限
-  P.MAX_PRIVATE = 3;       // 单城最多私营铁路公司数
+  P.MAX_SELF = 12;         // 单家私企自建线路上限
+  P.MAX_PRIVATE = 10;      // 单城最多私营交通公司数
   P.PROP_TTL = 12;         // 提案未批复超过 12 个月自动撤回
-  P.VGF_MIN_SHARE = 0.35;  // 自有资金达到造价 35% 时优先提出 VGF 联合投资而非全额 PPP
+  P.VGF_MIN_SHARE = 0.35;  // 兼容字段
 
-  // 公司定位画像：影响选线距离、高架/地下倾向、期望回报率与涂装色
+  // 5 大公司定位画像：覆盖地铁、市域快线、有轨电车、骨干公交与加密接驳
   P.STYLES = [
-    { id: 'trunk',  name: '干线综合型', color: '#d4537e', irr: 0.080, desc: '主攻高密度干线走廊，资金实力较强' },
-    { id: 'suburb', name: '郊区快线型', color: '#c46b1a', irr: 0.074, desc: '擅长外围高架快线，造价低、竞标积极' },
-    { id: 'feeder', name: '加密接驳型', color: '#7f56d9', irr: 0.086, desc: '偏好中短程加密与既有站无缝换乘' },
+    { id: 'trunk',  name: '干线地铁', short: '地铁', sys: 'metro', color: '#d4537e', irr: 0.052, icon: 'train', desc: '主攻高密度地铁骨干走廊，资本雄厚、长线运营' },
+    { id: 'suburb', name: '市域快线', short: '快线', sys: 'metro', color: '#c46b1a', irr: 0.048, icon: 'route', desc: '擅长外围高架快线与跨区连接，造价低、竞标激进' },
+    { id: 'tram',   name: '有轨电车', short: '电车', sys: 'tram',  color: '#1f8f82', irr: 0.046, icon: 'train', desc: '专营地面与专用道有轨电车，造价低、贴合中小城走廊' },
+    { id: 'bus',    name: '骨干公交', short: '公交', sys: 'bus',   color: '#2e8b57', irr: 0.044, icon: 'bus',   desc: '主营公交专用道与社区接驳，投资极轻、核准即刻开线' },
+    { id: 'feeder', name: '加密接驳', short: '接驳', sys: 'auto',  color: '#7f56d9', irr: 0.054, icon: 'route', desc: '聚焦中短程空白片区加密，按城市规模自动选用合适制式' },
   ];
 
   // 马鞍山、和县及其双城剧本的首家私营主体固定叫「宁马轨道交通」（现实投资主体）
-  const MS_HX = { ms: 1, ms27: 1, ms30: 1, hx: 1, hx27: 1, mshx: 1, mshx_hx: 1, msnj: 1, msnj_ms: 1 };
-  const MS_EXTRA = ['雨山', '当涂', '和州', '花山', '博望', '江宁'];
+  const MS_HX = { ms: 1, ms27: 1, ms30: 1, hx: 1, hx27: 1, mshx: 1, msnj: 1 };
+  const MS_EXTRA = ['雨山', '当涂', '和州', '花山', '博望', '采石', '秀山', '含山', '郑蒲', '慈湖', '江宁', '沈巷'];
   // 主要城市本地字号；其余城市从地图 regions 中提取
   const LOCAL = {
     bj: ['京华', '燕山', '西山', '通惠'], sh: ['申城', '黄浦', '吴淞', '沪西'],
     gz: ['岭南', '珠江', '五羊', '白云'], gf: ['广佛', '岭南', '珠江', '禅城'],
     gffs: ['佛山', '禅城', '南海', '顺德'], sz: ['鹏城', '深南', '南山', '梧桐'],
-    nj: ['金陵', '秦淮', '江宁', '钟山'], hz: ['钱塘', '西湖', '之江', '运河'],
+    nj: ['金陵', '秦淮', '江宁', '钟山'], njall: ['金陵', '秦淮', '江宁', '钟山', '六合', '溧水'], hz: ['钱塘', '西湖', '之江', '运河'],
     wh: ['江城', '汉阳', '楚天', '东湖'], hk: ['香江', '九龙', '维港', '新界'],
-    cq: ['巴渝', '嘉陵', '两江', '山城'], tj: ['津门', '海河', '滨海', '沽上'],
+    cq: ['巴渝', '嘉陵', '两江', '山城'], tj: ['津门', '海河', '滨海', '沽上'], tj2004: ['津门', '海河', '滨海', '沽上'],
     cd: ['锦城', '蓉城', '天府', '岷江'], qd: ['琴岛', '胶州', '崂山', '浮山'],
     xa: ['长安', '关中', '曲江', '渭水'], su: ['姑苏', '吴中', '太湖', '金鸡'],
     nb: ['甬城', '三江', '东钱', '明州'],
@@ -48,7 +50,12 @@
     sg: ['狮城', '海峡', '裕廊'], sg1980: ['狮城', '海峡', '裕廊'],
     tp: ['淡水', '艋舺', '大稻埕'], sy: ['悉尼', '帕拉马塔', '港湾'],
   };
-  const SUFFIX = ['轨道交通', '铁道', '快轨'];
+  const SUFFIX_BY_SYS = {
+    bus: ['公交', '巴士', '客运'],
+    tram: ['有轨电车', '轻轨', '电车'],
+    metro: ['轨道交通', '铁道', '快轨'],
+    auto: ['交通', '轨道交通', '快轨'],
+  };
 
   P.mapId = function (g) {
     return (g && g.mapId) || CM.mapId || '';
@@ -59,8 +66,18 @@
     return P.STYLES.find(function (x) { return x.id === id; }) || P.STYLES[0];
   };
 
-  // 私营主体的名字：宁马系地图首家固定，第 2/3 家及外地按本地地名生成且避免重名
-  P.nameFor = function (g, seq) {
+  P.centralBoost = function (g) {
+    return (CM.AIRoute && CM.AIRoute.isSmallCity && CM.AIRoute.isSmallCity(g)) ? 1.6 : 1.0;
+  };
+  P.centralMatchRate = function (g) {
+    return (CM.AIRoute && CM.AIRoute.isSmallCity && CM.AIRoute.isSmallCity(g)) ? 0.40 : 0.25;
+  };
+  P.buildMonthsFor = function () {
+    return 0;
+  };
+
+  // 私营主体的名字：宁马系地图首家固定，第 2~10 家按本地地名与经营制式生成且避免重名
+  P.nameFor = function (g, seq, sys) {
     const id = P.mapId(g);
     const nSeq = Math.abs(seq | 0);
     if (MS_HX[id] && nSeq === 0) return '宁马轨道交通';
@@ -73,13 +90,14 @@
       if (n.length >= 2 && n.length <= 3 && pool.indexOf(n) < 0) pool.push(n);
     }
     if (!pool.length) { const nm = (m && m.name) || '城市'; pool.push(nm.slice(0, 2)); }
+    const sfx = SUFFIX_BY_SYS[sys || 'metro'] || SUFFIX_BY_SYS.metro;
     const used = new Set((g && g.companies || []).map(function (x) { return x.name; }));
-    for (let k = 0; k < pool.length * SUFFIX.length; k++) {
+    for (let k = 0; k < pool.length * sfx.length; k++) {
       const idx = (nSeq + k) % pool.length;
-      const cand = pool[idx] + SUFFIX[(nSeq + k) % SUFFIX.length];
+      const cand = pool[idx] + sfx[(nSeq + k) % sfx.length];
       if (!used.has(cand)) return cand;
     }
-    return pool[nSeq % pool.length] + SUFFIX[nSeq % SUFFIX.length] + (nSeq + 1);
+    return pool[nSeq % pool.length] + sfx[nSeq % sfx.length] + (nSeq + 1);
   };
 
   P.enabled = function (g) {
@@ -94,6 +112,8 @@
     if (!g.priv || typeof g.priv !== 'object') g.priv = {};
     if (g.priv.base == null) g.priv.base = (typeof g.ym === 'function' ? g.ym() : 0);
     if (g.priv.seq == null) g.priv.seq = 0;
+    if (g.priv.centralTotal == null) g.priv.centralTotal = 0;
+    if (g.priv.autoPropose == null) g.priv.autoPropose = false;
     return g.priv;
   };
 
@@ -135,7 +155,7 @@
     return P.addPrivate(g, 'trunk', true);
   };
 
-  // 新增一家私营铁路公司（最多 MAX_PRIVATE 家，带定位画像与独立资本金）
+  // 新增一家私营交通公司（最多 MAX_PRIVATE 家，带定位画像与独立资本金）
   P.addPrivate = function (g, styleId, quiet) {
     const R = CM.Companies;
     if (!R || !P.enabled(g)) return null;
@@ -143,22 +163,27 @@
     const cur = P.orgs(g);
     if (cur.length >= P.MAX_PRIVATE) return null;
     const s = P.ensure(g);
-    const st = P.STYLES.find(function (x) { return x.id === styleId; }) || P.STYLES[cur.length % P.STYLES.length];
-    const nm = P.nameFor(g, s.seq);
+    const small = CM.AIRoute && CM.AIRoute.isSmallCity && CM.AIRoute.isSmallCity(g);
+    const order = small
+      ? ['bus', 'tram', 'suburb', 'bus', 'tram', 'feeder', 'trunk', 'bus', 'tram', 'suburb']
+      : ['trunk', 'suburb', 'tram', 'feeder', 'bus', 'suburb', 'trunk', 'tram', 'feeder', 'bus'];
+    const pickStyle = styleId || order[cur.length % order.length];
+    const st = P.STYLES.find(function (x) { return x.id === pickStyle; }) || P.STYLES[cur.length % P.STYLES.length];
+    const nm = P.nameFor(g, s.seq, st.sys);
     const id = R.add(g, nm);
     if (id < 0) return null;
     const c = R.get(g, id);
     c.kind = 'private';
     c.style = st.id;
     c.color = st.color;
-    c.fin = { cash: P.seed(g, cur.length), built: 0, lossStreak: 0, distress: false };
+    c.fin = { cash: P.seed(g, cur.length), built: 0, lossStreak: 0, distress: false, centralTotal: 0, centralMonth: 0 };
     s.seq++;
     if (g.logEvent && !quiet) g.logEvent({
-      tag: '经营', title: '新私营铁道公司进驻',
-      desc: c.name + '（' + st.name + '）成立，注册资本 ' + U.fmtMoney(c.fin.cash) + '，可与现有私铁共同参与走廊建设与 PPP 竞标。',
+      tag: '经营', title: '新私营交通公司进驻',
+      desc: c.name + '（' + st.name + '）成立，注册资本 ' + U.fmtMoney(c.fin.cash) + '，可参与全款自建、股权投资及招标竞标。',
     }); else if (g.logEvent && cur.length === 0) g.logEvent({
-      tag: '经营', title: '私营铁路公司成立',
-      desc: c.name + '（' + st.name + '）成立，注册资本 ' + U.fmtMoney(c.fin.cash) + '；它每 ' + P.REVIEW_MONTHS + ' 个月评估一次线路投资，支持全款自建、VGF 联合投资与 PPP 竞标。',
+      tag: '经营', title: '私营交通公司成立',
+      desc: c.name + '（' + st.name + '）成立，注册资本 ' + U.fmtMoney(c.fin.cash) + '；享有中央财政交通专项支援，支持自建、股权投资、单次拨款与 PPP。',
     });
     return c;
   };
@@ -206,6 +231,32 @@
     }
     const net = fare + commerce + sub + ap - ops;
     fin.cash = (fin.cash || 0) + net;
+
+    // 中央财政交通专项支援（无条件外部转移支付，不动玩家财政一分钱，保障中小城私企可持续经营）
+    let lineN = 0;
+    for (const lid in (g && g.net && g.net.lines || {})) {
+      const L = g.net.lines[lid];
+      if (L && !L.rail && (L.owner === c.id || (CM.Companies && CM.Companies.lineCo(L) === c.id))) lineN++;
+    }
+    const deepCrisis = fin.cash < -Math.max(200000, P.seed(g, 0) * 0.35);
+    let centralPay = 0;
+    if (!deepCrisis) {
+      const boost = P.centralBoost(g);
+      const small = boost > 1.2;
+      const baseCentral = Math.max(1200, P.seed(g, 0) * 0.035) * boost * (0.6 + 0.4 * Math.min(4, Math.max(1, lineN)));
+      const lossSupport = net < 0 ? (-net) * (small ? 1.05 : 0.85) : 0;
+      const safeFloor = P.seed(g, 0) * 0.30;
+      const reserveSupport = (fin.cash < safeFloor && fin.cash > -Math.max(250000, P.seed(g, 0) * 0.4))
+        ? (safeFloor - fin.cash) * 0.5 : 0;
+      centralPay = Math.round(baseCentral + lossSupport + reserveSupport);
+      if (centralPay > 0) {
+        fin.cash += centralPay;
+        fin.centralTotal = (fin.centralTotal || 0) + centralPay;
+        const ps = P.ensure(g);
+        ps.centralTotal = (ps.centralTotal || 0) + centralPay;
+      }
+    }
+    fin.centralMonth = centralPay;
     fin.ym = typeof g.ym === 'function' ? g.ym() : null;
     fin.fare = fare; fin.commerce = commerce; fin.sub = sub; fin.ops = ops; fin.ap = ap; fin.net = net;
 
@@ -241,14 +292,17 @@
     const s = P.ensure(g);
     P.org(g);   // 确保至少有 1 家私铁
     const ym = typeof g.ym === 'function' ? g.ym() : 0;
-    // 城市规模扩大且开局满 3 年后，自动引入第 2 家「郊区快线型」私铁形成竞争（玩家也可手动提前引入）
-    const stCount = g.net && g.net.stations ? Object.keys(g.net.stations).length : 0;
-    if (P.orgs(g).length < 2 && ym - s.base >= 36 && stCount >= 14) {
-      P.addPrivate(g, 'suburb');
+    const small = CM.AIRoute && CM.AIRoute.isSmallCity && CM.AIRoute.isSmallCity(g);
+    // 开局半年自动引入第 2 家（中小城优先公交、大城优先市域快线），满一年半引入第 3 家（有轨电车）
+    if (P.orgs(g).length < 2 && ym - s.base >= 6) {
+      P.addPrivate(g, small ? 'bus' : 'suburb');
+    } else if (P.orgs(g).length < 3 && ym - s.base >= 18) {
+      P.addPrivate(g, 'tram');
     }
     const list = P.orgs(g);
     for (const c of list) P.settle(g, c);
     if (CM.PPP && CM.PPP.expire) CM.PPP.expire(g, ym);
+    if (!s.autoPropose) return;
     if (ym <= s.base) return;
     if ((ym - s.base) % P.REVIEW_MONTHS !== 0) return;
     // 轮流由各家非危机私铁评估投资机会（同一月最多产生 1 份新提案，避免弹窗刷屏）
@@ -261,7 +315,7 @@
     }
   };
 
-  // ---------------- 投资决策：全款自建 / VGF 联合投资 / 全额 PPP 竞标 ----------------
+  // ---------------- 投资决策：全款自建 / 股权投资 / 单次拨款 / 轻量化 PPP ----------------
   P.review = function (g, c, ym) {
     const s = CM.PPP && CM.PPP.ensure(g);
     if (!s || !c) return null;
@@ -269,49 +323,37 @@
       P.note(g, c, ym, '处于财务危机中，暂停新线投资。');
       return null;
     }
-    if (s.contracts.some(function (k) { return k.orgId === c.id && k.state === 'build'; })) return null;
     if (s.props.some(function (p) { return p.orgId === c.id; })) return null;
     const A = CM.AIRoute;
     if (!A || !A.choose) return null;
     const st = P.styleOf(c);
-    const pick = A.choose(g, c.id, { tryN: 8, style: st.id });
+    const pick = A.choose(g, c.id, { tryN: 8, style: st.id, sys: st.sys === 'auto' ? undefined : st.sys });
     if (!pick || !pick.ok) {
       P.note(g, c, ym, '本次未发现达标走廊（密度、覆盖或区域开放限制），半年后再看。');
       return null;
     }
     const capex = pick.est.cost || 0;
+    const centralGrant = Math.round(capex * P.centralMatchRate(g));
+    const needCash = Math.max(0, capex - centralGrant);
     const cash = c.fin ? (c.fin.cash || 0) : 0;
     const selfCount = P.selfLines(g, c) + P.selfBuilding(g, c);
 
-    // 1) 自有资金充足且未超自建上限：走自建（受「规划审批」开关控制）
-    if (cash >= capex && selfCount < P.MAX_SELF) {
+    // 1) 自有资金（含中央配套后）充足且未超自建上限：走自建（受「规划审批」开关控制）
+    if (cash >= needCash && selfCount < P.MAX_SELF) {
       const needApproval = !!(g.coRule && g.coRule.selfApproval);
       if (needApproval && CM.PPP && CM.PPP.proposeSelf) {
         const r = CM.PPP.proposeSelf(g, c.id, pick);
         if (r && r.ok) {
-          P.note(g, c, ym, '自有资金充足（' + U.fmtMoney(cash) + '），已提交 ' + pick.route.km.toFixed(1) + ' km 自建规划许可申请，等待政府审批。');
+          P.note(g, c, ym, '资金充足（' + U.fmtMoney(cash) + '，含中央配套 ' + U.fmtMoney(centralGrant) + '），已提交 ' + pick.route.km.toFixed(1) + ' km 规划许可申请。');
           return r;
         }
       }
       return P.startSelf(g, c, pick, ym);
     }
 
-    // 2) 自有资金达到造价 35%+：走 VGF 混合融资（私企先掏一笔资本金，显著降低政府月付）
-    if (cash >= capex * P.VGF_MIN_SHARE && capex > 0) {
-      const selfEq = Math.min(cash * 0.80, capex * 0.70);
-      P.note(g, c, ym, '自有资金 ' + U.fmtMoney(cash) + ' 不足全款，愿自筹 ' + U.fmtMoney(selfEq) + '（' + Math.round(selfEq / capex * 100) + '%）与政府做 VGF 联合投资。');
-      const r = CM.PPP.propose(g, c.id, pick, { kind: 'vgf', selfEquity: selfEq, irr: st.irr });
-      if (!r.ok && r.why) P.note(g, c, ym, (c.fin.lastNote || '') + '（' + r.why + '）');
-      return r;
-    }
-
-    // 3) 资金不足：转为全额 PPP（存在多家私企时自动触发竞标）
-    if (cash >= capex) {
-      P.note(g, c, ym, '自有线路已达 ' + selfCount + '/' + P.MAX_SELF + ' 条上限，这条改为申请 PPP。');
-    } else {
-      P.note(g, c, ym, '自有资金 ' + U.fmtMoney(cash) + ' 不足造价 ' + U.fmtMoney(capex) + '，转为申请 PPP。');
-    }
-    const r = CM.PPP.propose(g, c.id, pick, { irr: st.irr });
+    // 2) 自有资金不足：发起合作招标（默认一次性股权投资，玩家可一键切换单次拨款或 PPP）
+    P.note(g, c, ym, '自有资金 ' + U.fmtMoney(cash) + ' 不足全款，已发起合作意向（支持股权投资 / 单次拨款 / PPP）。');
+    const r = CM.PPP.propose(g, c.id, pick, { irr: st.irr, kind: 'equity' });
     if (!r.ok && r.why) P.note(g, c, ym, (c.fin.lastNote || '') + '（' + r.why + '）');
     return r;
   };
@@ -340,29 +382,42 @@
     return s.contracts.filter(function (k) { return k.orgId === c.id && k.funded === 'self' && k.state === 'build'; }).length;
   };
 
-  // 自建开工（自建不锁政府 PPP 冷却期 s.cdUntil）
+  // 自建开工（自建不锁政府招标冷静期 s.cdUntil；支持核准后立即或半年落地）
   P.startSelf = function (g, c, pick, ym) {
     const s = CM.PPP.ensure(g);
+    const ps = P.ensure(g);
     const route = pick.route, est = pick.est;
     const capex = est.cost || 0;
+    const centralGrant = Math.round(capex * P.centralMatchRate(g));
+    const selfPay = Math.max(0, capex - centralGrant);
     const km = route.km || 0;
-    const months = Math.round(U.clamp(km * 4, 24, 60));
-    c.fin.cash = (c.fin.cash || 0) - capex;
+    const sys = route.sys || 'metro';
+    const months = P.buildMonthsFor(g, sys, km);
+    c.fin.cash = (c.fin.cash || 0) - selfPay;
+    c.fin.centralTotal = (c.fin.centralTotal || 0) + centralGrant;
+    ps.centralTotal = (ps.centralTotal || 0) + centralGrant;
     const key = 's' + (s.nextId++);
-    s.contracts.push({
+    const ct = {
       id: key, title: c.name + ' · ' + km.toFixed(1) + ' km', orgId: c.id,
-      apM: 0, ask: 0, years: 0, funded: 'self',
-      route: { pts: route.pts, stations: route.stations, km: km, type: route.type || 'underground', size: route.size || 'M' },
-      km: km, equity: capex, start: ym, buildMonths: months, state: 'build', lineId: null, paid: 0,
-    });
+      apM: 0, ask: 0, years: 0, funded: 'self', sys: sys,
+      route: { pts: route.pts, stations: route.stations, km: km, sys: sys, grade: route.grade, type: route.type || 'underground', size: route.size || 'M' },
+      km: km, equity: capex, centralGrant: centralGrant, start: ym, buildMonths: months, state: 'build', lineId: null, paid: 0,
+    };
+    s.contracts.push(ct);
     c.fin.built = (c.fin.built || 0) + 1;
-    const tName = (CM.CFG && CM.CFG.metro && CM.CFG.metro.typeName && CM.CFG.metro.typeName[route.type || 'underground']) || '地下';
-    P.note(g, c, ym, '自有资金 ' + U.fmtMoney(capex) + ' 自建 ' + km.toFixed(1) + ' km（' + tName + '·' + (route.size || 'M') + '型站），不申请政府付费。');
+    const sysName = sys === 'bus' ? '公共汽车' : (sys === 'tram' ? '有轨电车' : ((CM.CFG && CM.CFG.metro && CM.CFG.metro.typeName && CM.CFG.metro.typeName[route.type || 'underground']) || '地下地铁'));
+    if (months === 0 && CM.PPP && CM.PPP.finish) {
+      if (CM.PPP.finish(g, ct)) {
+        ct.state = 'run';
+        if (typeof g.refreshOperations === 'function') g.refreshOperations();
+      }
+    }
+    P.note(g, c, ym, '自筹 ' + U.fmtMoney(selfPay) + '（中央配套 ' + U.fmtMoney(centralGrant) + '）建设 ' + km.toFixed(1) + ' km（' + sysName + '），' + (months === 0 ? '已立即通车。' : (months + ' 个月后通车。')));
     if (g.logEvent) g.logEvent({
-      tag: '建设', title: '私营铁路自建开工',
-      desc: c.name + ' 自筹 ' + U.fmtMoney(capex) + ' 建设 ' + km.toFixed(1) + ' km、' + route.stations.length + ' 站（' + tName + '），工期 ' + months + ' 个月。建成后线路与票款均归其所有，政府不付建设费。',
+      tag: '建设', title: months === 0 ? '私营交通自建立即通车' : '私营交通自建开工',
+      desc: c.name + ' 自筹 ' + U.fmtMoney(selfPay) + ' + 中央配套 ' + U.fmtMoney(centralGrant) + ' 建设 ' + km.toFixed(1) + ' km（' + sysName + '，' + route.stations.length + ' 站），' + (months === 0 ? '已立刻建成通车。' : ('工期 ' + months + ' 个月。')),
     });
-    return { ok: true, self: true };
+    return { ok: true, self: true, instant: months === 0, contract: ct };
   };
 
   // ---------------- 危机处置与资产收购（国有化） ----------------
@@ -509,5 +564,520 @@
     if (ym <= s.base) return s.base + P.REVIEW_MONTHS - ym;
     const k = Math.ceil((ym - s.base) / P.REVIEW_MONTHS);
     return s.base + k * P.REVIEW_MONTHS - ym;
+  };
+
+  // ---------------- 私营交通 3.0：手动私铁公司规划模式 & 董事会回报审查 ----------------
+  P.planState = function (g) {
+    if (!g || !g._privPlan) return null;
+    const org = CM.Companies && CM.Companies.get ? CM.Companies.get(g, g._privPlan.orgId) : null;
+    if (!org || org.kind !== 'private') { g._privPlan = null; return null; }
+    return g._privPlan;
+  };
+
+  P.planOrg = function (g) {
+    const st = P.planState(g);
+    if (!st) return null;
+    return CM.Companies.get(g, st.orgId) || null;
+  };
+
+  P.enterPlan = function (g, orgId, coPayMode) {
+    if (!P.enabled(g)) return { ok: false, why: '当前剧本未启用私营交通公司' };
+    const org = (orgId != null && CM.Companies && CM.Companies.get)
+      ? CM.Companies.get(g, orgId)
+      : P.org(g);
+    if (!org || org.kind !== 'private') return { ok: false, why: '未找到有效的私营交通公司' };
+    if (org.fin && org.fin.distress) return { ok: false, why: org.name + ' 处于财务危机中，请先纾困后再规划新线' };
+    const cur = P.planState(g);
+    const ev = g.draft && g.draftEval ? g.draftEval() : null;
+    if (ev && ev.changed && (!cur || cur.orgId !== org.id)) {
+      const guard = P.checkOwnershipGuard(g, ev, g.draft.net, org);
+      if (!guard.ok || (guard.adoptedOrg && guard.adoptedOrg.id !== org.id)) {
+        return { ok: false, why: '请先确认或放弃当前建设草案，再切换规划主体' };
+      }
+    }
+    const mode = (coPayMode === 'grant' || coPayMode === 'ppp' || coPayMode === 'equity') ? coPayMode : 'equity';
+    g._privPlan = { orgId: org.id, coPayMode: mode };
+    if (g.emit) { g.emit('privPlan', org); g.emit('draft'); }
+    return { ok: true, org: org, state: g._privPlan };
+  };
+
+  P.exitPlan = function (g, force) {
+    const cur = P.planState(g);
+    if (!cur) return { ok: true };
+    const ev = g && g.draft && g.draftEval ? g.draftEval() : null;
+    if (!force && ev && ev.changed) {
+      return { ok: false, why: '请先确认或放弃当前私企草案，再退出私铁规划模式' };
+    }
+    g._privPlan = null;
+    if (g && g.emit) { g.emit('privPlan', null); g.emit('draft'); }
+    return { ok: true };
+  };
+
+  P.setPlanCoPay = function (g, mode) {
+    const cur = P.planState(g);
+    if (!cur) return { ok: false, why: '当前不在私铁规划模式' };
+    if (mode !== 'equity' && mode !== 'grant' && mode !== 'ppp') return { ok: false, why: '无效的合作补差方式' };
+    cur.coPayMode = mode;
+    if (g.emit) g.emit('draft');
+    return { ok: true, mode: mode };
+  };
+
+  // 提取私企简称与「公司简称 + 数字」自动线路命名
+  P.shortName = function (org) {
+    const nm = String((org && org.name) || '私铁').trim();
+    const s = nm.replace(/(轨道交通|城市轨道|铁道|快轨|有轨电车|轻轨|电车|公交|巴士|客运|交通)$/, '');
+    return s.length >= 2 ? s : nm;
+  };
+
+  P.autoLineName = function (g, net, org, sys) {
+    const base = P.shortName(org);
+    const used = new Set();
+    for (const src of [g && g.net && g.net.lines, net && net.lines]) {
+      if (!src) continue;
+      for (const lid in src) {
+        const L = src[lid];
+        if (L && L.name) used.add(L.name);
+      }
+    }
+    const fmt = function (n) {
+      if (sys === 'bus') return base + ' ' + n + ' 路';
+      if (sys === 'tram') return base + '有轨 ' + n + ' 号线';
+      return base + ' ' + n + ' 号线';
+    };
+    let seq = 1;
+    while (used.has(fmt(seq))) seq++;
+    return fmt(seq);
+  };
+
+  // 双向产权隔离检查：私企规划不可改公营/多企混改，延长单一其他健康私企线路时自动切企；政府不可直接改私企线
+  P.checkOwnershipGuard = function (g, ev, targetNet, planOrg) {
+    if (!g || !g.net || !targetNet) return { ok: true };
+    const touched = new Set();
+    if (ev && ev.affectedLines) {
+      for (const lid of ev.affectedLines) touched.add(lid);
+    }
+    for (const lid in g.net.lines) {
+      if (!targetNet.lines || !targetNet.lines[lid]) touched.add(lid);
+    }
+    for (const sid in g.net.segments) {
+      const os = g.net.segments[sid];
+      const ns = targetNet.segments && targetNet.segments[sid];
+      if (!ns || ns.a !== os.a || ns.b !== os.b || ns.line !== os.line ||
+          ns.type !== os.type || JSON.stringify(ns.pts || null) !== JSON.stringify(os.pts || null)) {
+        if (os.line) touched.add(os.line);
+      }
+    }
+    for (const sid in (targetNet.segments || {})) {
+      const ns = targetNet.segments[sid];
+      if (!g.net.segments[sid] && ns && ns.line && g.net.lines[ns.line]) {
+        touched.add(ns.line);
+      }
+    }
+    const pubLines = [];
+    const privOwners = new Map();
+    for (const lid of touched) {
+      const oldL = g.net.lines[lid];
+      if (!oldL || oldL.rail) continue;
+      const ow = oldL.owner != null ? oldL.owner : (CM.Companies ? CM.Companies.lineCo(oldL) : 0);
+      if (P.isPrivate(g, ow)) {
+        if (!privOwners.has(ow)) privOwners.set(ow, oldL.name);
+      } else {
+        pubLines.push(oldL.name);
+      }
+    }
+    if (planOrg) {
+      if (pubLines.length > 0) {
+        return {
+          ok: false,
+          reason: '当前为【' + planOrg.name + '】规划模式，不可修改公营线路「' + pubLines[0] + '」',
+        };
+      }
+      if (privOwners.size > 1) {
+        return {
+          ok: false,
+          reason: '同一草案不可同时修改多家私营公司线路，请分次规划提交',
+        };
+      }
+      if (privOwners.size === 1) {
+        const onlyId = privOwners.keys().next().value;
+        if (onlyId !== planOrg.id) {
+          const targetOrg = CM.Companies && CM.Companies.get ? CM.Companies.get(g, onlyId) : null;
+          if (!targetOrg || targetOrg.kind !== 'private') {
+            return { ok: false, reason: '目标私营公司不存在' };
+          }
+          if (targetOrg.fin && targetOrg.fin.distress) {
+            return { ok: false, reason: '【' + targetOrg.name + '】处于财务危机中，请先纾困后再修改其线路' };
+          }
+          return { ok: true, adoptedOrg: targetOrg };
+        }
+      }
+    } else if (privOwners.size > 0) {
+      const onlyId = privOwners.keys().next().value;
+      const coName = (CM.Companies && CM.Companies.name) ? CM.Companies.name(g, onlyId) : '私营公司';
+      return {
+        ok: false,
+        reason: '草案修改了私营线路「' + privOwners.get(onlyId) + '」，请先切换至【' + coName + '】规划模式或收购国有化',
+      };
+    }
+    return { ok: true };
+  };
+
+  // 董事会回报审查：估算造价折扣、中央配套、客流回报率与本市补差
+  P.evaluateDraft = function (g, ev, targetNet, orgOpt) {
+    let org = orgOpt || P.planOrg(g);
+    if (!org) return { ok: false, reason: '未选择私营规划主体' };
+    const guard = P.checkOwnershipGuard(g, ev, targetNet, org);
+    if (!guard.ok) return guard;
+    let switched = false;
+    if (guard.adoptedOrg && guard.adoptedOrg.id !== org.id) {
+      org = guard.adoptedOrg;
+      if (g._privPlan) g._privPlan.orgId = org.id;
+      switched = true;
+    }
+
+    const fleetCost = (ev && ev.byKind && ev.byKind.fleet) ? ev.byKind.fleet : 0;
+    const rawCost = Math.max(0, Math.round(((ev && ev.total) || 0) - fleetCost));
+    const st = P.styleOf(org);
+    const M = CM.Metro;
+    const city = g.city;
+
+    // 1) 统计新增/变更区段的里程、制式与沿路贴合度
+    let km = 0, busKm = 0, tramKm = 0, elevSurfKm = 0, underKm = 0;
+    let onRoadWeight = 0, roadCheckWeight = 0;
+    const touchedLines = new Set();
+    const touchedStations = new Set();
+
+    for (const sid in (targetNet.segments || {})) {
+      const ns = targetNet.segments[sid];
+      if (!ns) continue;
+      const os = g.net.segments && g.net.segments[sid];
+      const changed = !os || os.a !== ns.a || os.b !== ns.b || os.type !== ns.type ||
+        JSON.stringify(os.pts || null) !== JSON.stringify(ns.pts || null);
+      if (!changed) continue;
+      const L = targetNet.lines && targetNet.lines[ns.line];
+      const lSys = (L && M && M.sysOf) ? M.sysOf(L) : 'metro';
+      let segKm = 0;
+      let pts = null;
+      try {
+        if (M && M.segGeom) {
+          const gm = M.segGeom(targetNet, ns, city);
+          if (gm) { segKm = (gm.lenM || 0) / 1000; pts = gm.pts; }
+        }
+      } catch (e) {}
+      if (!segKm) {
+        const sa = targetNet.stations[ns.a], sb = targetNet.stations[ns.b];
+        if (sa && sb) segKm = U.dist(sa.x, sa.y, sb.x, sb.y) * ((CM.CFG && CM.CFG.CELL_M) || 500) / 1000;
+      }
+      km += segKm;
+      if (ns.line) touchedLines.add(ns.line);
+      if (ns.a) touchedStations.add(ns.a);
+      if (ns.b) touchedStations.add(ns.b);
+      if (lSys === 'bus') busKm += segKm;
+      else if (lSys === 'tram') tramKm += segKm;
+      else if (ns.type === 'underground') underKm += segKm;
+      else elevSurfKm += segKm;
+
+      if ((lSys === 'bus' || lSys === 'tram') && pts && pts.length && city && typeof city.roadAt === 'function') {
+        let hit = 0;
+        for (let i = 0; i < pts.length; i++) {
+          try { if (city.roadAt(pts[i][0], pts[i][1]) > 0) hit++; } catch (e) {}
+        }
+        onRoadWeight += segKm * (hit / pts.length);
+        roadCheckWeight += segKm;
+      }
+    }
+    if (ev && ev.affectedLines) {
+      for (const lid of ev.affectedLines) touchedLines.add(lid);
+    }
+
+    const onRoad = roadCheckWeight > 0 ? (onRoadWeight / roadCheckWeight) : 0;
+    const roadDiscount = (km > 0 && (busKm + tramKm) > 0)
+      ? Math.min(0.30, onRoad * 0.30 * ((busKm + tramKm) / km))
+      : 0;
+    let styleDiscount = 0;
+    if (km > 0) {
+      if (st.id === 'suburb') styleDiscount = 0.12 * (elevSurfKm / km);
+      else if (st.id === 'trunk') styleDiscount = 0.08 * (underKm / km);
+      else if (st.id === 'tram') styleDiscount = 0.12 * (tramKm / km);
+      else if (st.id === 'bus') styleDiscount = 0.15 * (busKm / km);
+    }
+    const totalDisc = Math.min(0.42, roadDiscount + styleDiscount);
+    const styleSaved = Math.round(rawCost * totalDisc);
+    const capex = Math.max(0, Math.round(rawCost - styleSaved));
+    const centralGrant = Math.round(capex * P.centralMatchRate(g));
+    const netCapex = Math.max(0, capex - centralGrant);
+
+    // 2) 估算覆盖客流与年化回报率
+    const seenCells = new Set();
+    let catchment = 0, hubBonus = 0, stCount = 0;
+    const stationSet = new Set(touchedStations);
+    for (const lid of touchedLines) {
+      const L = targetNet.lines && targetNet.lines[lid];
+      if (!L) continue;
+      try {
+        const tp = M && M.lineTopo ? M.lineTopo(targetNet, lid) : null;
+        if (tp && tp.stations) for (const sid of tp.stations) stationSet.add(sid);
+      } catch (e) {}
+    }
+    const cols = city && city.cols ? city.cols : 0;
+    const rows = city && city.rows ? city.rows : 0;
+    for (const sid of stationSet) {
+      const s = targetNet.stations && targetNet.stations[sid];
+      if (!s) continue;
+      stCount++;
+      if (M && M.stationLines && M.stationLines(targetNet, sid).length >= 2) hubBonus += 0.12;
+      if (city && city.pop && city.jobs && cols > 0) {
+        const cx = Math.round(s.x), cy = Math.round(s.y);
+        for (let dy = -2; dy <= 2; dy++) {
+          for (let dx = -2; dx <= 2; dx++) {
+            if (dx * dx + dy * dy > 5) continue;
+            const nx = cx + dx, ny = cy + dy;
+            if (nx < 0 || ny < 0 || nx >= cols || ny >= rows) continue;
+            const cidx = ny * cols + nx;
+            if (seenCells.has(cidx)) continue;
+            seenCells.add(cidx);
+            catchment += (city.pop[cidx] || 0) + (city.jobs[cidx] || 0);
+          }
+        }
+      }
+    }
+    const effKm = Math.max(1.5, km || (stCount * 1.1));
+    const hubMul = 1 + Math.min(0.6, hubBonus);
+    // 日客流经验估算（万人次/日 -> 换算年票款万元）
+    const estDaily = Math.max(stCount * 1800, Math.round(catchment * 0.22 * hubMul));
+    const avgFare = (g.fare && typeof g.fare.avg === 'function') ? g.fare.avg() : 3.2;
+    const ci = (g.econ && g.econ.costIndex) ? g.econ.costIndex(g.clock.y) : 1;
+    // 年票款 + 15% 站商（万元/年）
+    const estFareY = Math.round((estDaily * avgFare * 340 * 1.15) / 10000);
+    const opexPerKmY = (busKm > tramKm && busKm > underKm + elevSurfKm)
+      ? 260 : (tramKm > underKm + elevSurfKm ? 480 : 1250);
+    const estOpexY = Math.round(effKm * opexPerKmY * ci);
+    const estNetY = estFareY - estOpexY;
+    const estIrr = netCapex > 0 ? (estNetY / netCapex) : 0.10;
+    const minIrr = (st.irr || 0.045) * 0.85;
+
+    // 3) 董事会出资意愿与本市补差
+    let boardWilling = netCapex;
+    if (netCapex > 0 && estIrr < minIrr) {
+      const ratio = U.clamp(
+        estIrr > 0 ? (estIrr / minIrr) * 0.85 : (estFareY >= estOpexY * 0.65 ? 0.35 : 0.20),
+        0.15,
+        0.85
+      );
+      boardWilling = Math.round(netCapex * ratio);
+    }
+    const cash = Math.max(0, (org.fin && org.fin.cash) || 0);
+    const privPay = Math.min(cash, boardWilling);
+    const gap = Math.max(0, netCapex - privPay);
+    const status = gap === 0 ? 'self' : ((boardWilling >= netCapex && cash < netCapex) ? 'cash_short' : 'low_irr');
+
+    const planSt = P.planState(g);
+    const coPayMode = (planSt && planSt.coPayMode) || 'equity';
+    let govUpfront = 0, govApM = 0, equityShare = 0;
+    if (gap > 0) {
+      if (coPayMode === 'grant') {
+        govUpfront = Math.round(gap * 0.88);
+      } else if (coPayMode === 'ppp') {
+        govApM = Math.max(1, Math.round(gap * 0.0085));
+      } else {
+        govUpfront = gap;
+        equityShare = U.clamp(netCapex > 0 ? (gap / netCapex) * 0.6 : 0.35, 0.20, 0.45);
+      }
+    }
+
+    // 4) 校验本市财政可负担性（兼容双城嵌套账户，严格禁止负财政修建）
+    let afford = true, reason = '';
+    let scaledAccounts = null;
+    const freeMode = !!(g.econ && g.econ.isFree && g.econ.isFree());
+    const rawAccounts = (g.econ && g.econ.cityAccounts && CM.Guangfo) ? CM.Guangfo.building(g, ev, targetNet) : null;
+    if (govUpfront > 0 && g.econ && !freeMode) {
+      if (rawAccounts && CM.Guangfo) {
+        CM.Guangfo.align(g.econ);
+        const A = g.econ.cityAccounts;
+        const citySums = {};
+        let rawSum = 0, topCid = A.active, topVal = -1;
+        for (const cid of CM.Guangfo.ids) {
+          let cs = 0;
+          const obj = rawAccounts[cid] || {};
+          for (const bk in obj) {
+            if (bk === 'fleet') continue;
+            cs += Math.max(0, obj[bk] || 0);
+          }
+          citySums[cid] = cs;
+          rawSum += cs;
+          if (cs > topVal) { topVal = cs; topCid = cid; }
+        }
+        scaledAccounts = {};
+        if (rawSum > 0.01) {
+          const sc = govUpfront / rawSum;
+          let scaledTot = 0;
+          for (const cid of CM.Guangfo.ids) {
+            scaledAccounts[cid] = {};
+            const obj = rawAccounts[cid] || {};
+            for (const bk in obj) {
+              if (bk === 'fleet') continue;
+              const v = Math.round((obj[bk] || 0) * sc);
+              if (v > 0) { scaledAccounts[cid][bk] = v; scaledTot += v; }
+            }
+          }
+          if (scaledTot !== govUpfront) {
+            scaledAccounts[topCid] = scaledAccounts[topCid] || {};
+            scaledAccounts[topCid].construction = Math.max(0, (scaledAccounts[topCid].construction || 0) + (govUpfront - scaledTot));
+          }
+        } else {
+          for (const cid of CM.Guangfo.ids) scaledAccounts[cid] = {};
+          scaledAccounts[A.active] = { construction: govUpfront };
+        }
+        for (const cid of CM.Guangfo.ids) {
+          const obj = scaledAccounts[cid] || {};
+          let cityCost = 0;
+          for (const bk in obj) cityCost += obj[bk] || 0;
+          if (cityCost <= 0.01) continue;
+          const cashC = A.cash[cid] || 0, capC = Math.max(0, A.capital[cid] || 0);
+          const capUse = Math.min(capC, cityCost), genNeed = cityCost - capUse;
+          if (cashC < -0.01 || cashC - genNeed < -0.01) {
+            afford = false;
+            reason = CM.Guangfo.names[cid] + '财政不足（禁止负财政出资，需 ' + U.fmtMoney(cityCost) + '，当前一般资金 ' + U.fmtMoney(cashC) + '）';
+            break;
+          }
+        }
+      } else {
+        const capUse = Math.min(Math.max(0, g.econ.capex || 0), govUpfront);
+        const genNeed = govUpfront - capUse;
+        if ((g.econ.funds || 0) < -0.01 || (g.econ.funds || 0) - genNeed < -0.01) {
+          afford = false;
+          reason = '本市财政不足（禁止负财政出资，需 ' + U.fmtMoney(govUpfront) + '，当前一般资金 ' + U.fmtMoney(g.econ.funds || 0) + '）';
+        }
+      }
+    } else if (gap > 0 && coPayMode === 'ppp' && g.econ && !freeMode) {
+      const hr = (CM.PPP && CM.PPP.headroom) ? CM.PPP.headroom(g) : Infinity;
+      if (govApM > hr + 1e-6) {
+        afford = false;
+        reason = 'PPP 财承余量不足（需 ' + U.fmtMoney(govApM) + '/月，余 ' + U.fmtMoney(hr) + '/月），请切换股权或拨款';
+      } else if (g.econ.cityAccounts && CM.Guangfo) {
+        CM.Guangfo.align(g.econ);
+        const A = g.econ.cityAccounts;
+        const cids = [];
+        if (rawAccounts) {
+          for (const cid of CM.Guangfo.ids) {
+            let cs = 0;
+            for (const bk in (rawAccounts[cid] || {})) if (bk !== 'fleet') cs += rawAccounts[cid][bk] || 0;
+            if (cs > 0.01) cids.push(cid);
+          }
+        }
+        if (!cids.length) cids.push(A.active);
+        for (const cid of cids) {
+          const cashC = A.cash[cid] || 0;
+          if (cashC < -0.01 || cashC < govApM - 0.01) {
+            afford = false;
+            reason = CM.Guangfo.names[cid] + '当前财政紧张/为负（' + U.fmtMoney(cashC) + '），禁止新增 PPP 长期支出';
+            break;
+          }
+        }
+      } else if ((g.econ.funds || 0) < -0.01 || (g.econ.funds || 0) < govApM - 0.01) {
+        afford = false;
+        reason = '本市当前财政紧张/为负（' + U.fmtMoney(g.econ.funds || 0) + '），禁止新增 PPP 长期支出';
+      }
+    }
+
+    return {
+      ok: true, afford: afford, reason: reason, status: status, org: org, switched: switched,
+      rawCost: rawCost, styleSaved: styleSaved, roadDiscount: totalDisc,
+      capex: capex, centralGrant: centralGrant, netCapex: netCapex,
+      boardWilling: boardWilling, privPay: privPay, gap: gap,
+      coPayMode: coPayMode, govUpfront: govUpfront, govApM: govApM, equityShare: equityShare,
+      estDaily: estDaily, estFareY: estFareY, estOpexY: estOpexY, estIrr: estIrr, minIrr: minIrr,
+      accounts: scaledAccounts, km: effKm,
+    };
+  };
+
+  // 提交手动规划：私企扣款、中央配套、本市补差、标注线路产权并登记合作合同
+  P.commitManualDraft = function (g, pv, targetNet, beforeNet, ev) {
+    const org = pv.org;
+    const ps = P.ensure(g);
+    const s = CM.PPP && CM.PPP.ensure ? CM.PPP.ensure(g) : null;
+    if (org.fin) {
+      org.fin.cash = (org.fin.cash || 0) - pv.privPay;
+      org.fin.centralTotal = (org.fin.centralTotal || 0) + pv.centralGrant;
+    }
+    ps.centralTotal = (ps.centralTotal || 0) + pv.centralGrant;
+
+    if (pv.govUpfront > 0 && g.econ && !g.econ.isFree()) {
+      const byKind = {};
+      const baseTot = Math.max(1, ((ev && ev.total) || 0) - ((ev && ev.byKind && ev.byKind.fleet) || 0));
+      const ratio = pv.govUpfront / baseTot;
+      let sum = 0;
+      for (const k in ((ev && ev.byKind) || {})) {
+        if (k === 'fleet') continue;
+        const v = Math.round(ev.byKind[k] * ratio);
+        if (v > 0) { byKind[k] = v; sum += v; }
+      }
+      if (sum !== pv.govUpfront) byKind.construction = (byKind.construction || 0) + (pv.govUpfront - sum);
+      g.econ.spendBuild(byKind, '私铁合作建设补差（' + org.name + '）', { y: g.clock.y, m: g.clock.m, d: g.clock.d }, false, pv.accounts);
+    }
+
+    const fundedTag = pv.gap === 0 ? 'self' : pv.coPayMode;
+    const newLineIds = [];
+    const ym = typeof g.ym === 'function' ? g.ym() : 0;
+    for (const lid in (targetNet.lines || {})) {
+      if (!beforeNet.lines || !beforeNet.lines[lid]) {
+        const L = targetNet.lines[lid];
+        const lSys = (CM.Metro && CM.Metro.sysOf) ? CM.Metro.sysOf(L) : 'metro';
+        if (!L.name || /^\d+\s*号线$|^公交\d+路$|^有轨\d+号线$/.test(L.name)) {
+          L.name = P.autoLineName(g, targetNet, org, lSys);
+        }
+        L.owner = org.id;
+        L.coId = org.id;
+        L.coHist = [[ym, org.id]];
+        L.funded = fundedTag;
+        newLineIds.push(lid);
+      }
+    }
+
+    let refLid = newLineIds[0] || null;
+    if (!refLid && ev && ev.affectedLines) {
+      for (const lid of ev.affectedLines) { refLid = lid; break; }
+    }
+    if (s && (newLineIds.length > 0 || pv.gap > 0)) {
+      const refL = refLid && targetNet.lines ? targetNet.lines[refLid] : null;
+      const lSys = (refL && CM.Metro && CM.Metro.sysOf) ? CM.Metro.sysOf(refL) : 'metro';
+      s.contracts.push({
+        id: 'm' + (s.nextId++),
+        title: org.name + ' · ' + (refL ? refL.name : (pv.km.toFixed(1) + ' km')),
+        orgId: org.id,
+        apM: pv.govApM || 0,
+        ask: (pv.govApM || 0) * 12,
+        years: (fundedTag === 'ppp') ? 15 : 0,
+        funded: fundedTag,
+        sys: lSys,
+        km: pv.km,
+        equity: pv.capex,
+        upfront: pv.govUpfront || 0,
+        equityShare: pv.equityShare || 0,
+        centralGrant: pv.centralGrant || 0,
+        start: ym,
+        buildMonths: 0,
+        state: 'run',
+        lineId: refLid,
+        lineName: refL ? refL.name : '',
+        paid: 0,
+      });
+    }
+
+    if (org.fin) org.fin.built = (org.fin.built || 0) + newLineIds.length;
+    const noteMsg = pv.gap === 0
+      ? ('手动规划自筹 ' + U.fmtMoney(pv.privPay) + '（中央配套 ' + U.fmtMoney(pv.centralGrant) + '），本市 0 元落地。')
+      : ('手动规划自筹 ' + U.fmtMoney(pv.privPay) + ' + 本市补差 ' + U.fmtMoney(pv.govUpfront || pv.govApM) + (pv.coPayMode === 'ppp' ? '/月' : '') + '。');
+    P.note(g, org, ym, noteMsg);
+
+    return { org: org, newLineIds: newLineIds, pv: pv };
+  };
+
+  P.afterCommitManualDraft = function (g, commitRes) {
+    if (!commitRes || !commitRes.newLineIds || !commitRes.newLineIds.length) return;
+    if (!CM.Fleet || !CM.Fleet.provisionPrivate) return;
+    for (const lid of commitRes.newLineIds) {
+      CM.Fleet.provisionPrivate(g, lid, commitRes.org, { km: commitRes.pv.km, charge: false });
+    }
   };
 })(window.CM);

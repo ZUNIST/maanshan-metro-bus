@@ -2004,9 +2004,13 @@
     return isFinite(best) ? best : v;
   };
   // 按制式 + 建设方式 + 规模取车站造价（v3.46）：公交用绝对表，电车/地铁用折扣，供 UI 预览与计费共用
+  // 跨币种/物价折算系数（与 fleet.js 购车折算同源，人民币标准城约 1.0，英镑/港元/新元等自动等比折算）
+  M.lightCostScale = function () {
+    return ((CFG.cost && CFG.cost.station && CFG.cost.station.underground && CFG.cost.station.underground.M) || 25000) / 25000;
+  };
   M.stationCostFor = function (sys, type, size, year) {
     const ci = costIndex(year), cfg = sys && sys !== 'metro' && CFG[sys] ? CFG[sys] : null;
-    if (cfg && cfg.stationCost && cfg.stationCost[size] != null) return cfg.stationCost[size] * ci;
+    if (cfg && cfg.stationCost && cfg.stationCost[size] != null) return cfg.stationCost[size] * M.lightCostScale() * ci;
     const base = (CFG.cost.station[type] || CFG.cost.station.surface)[size] || 0;
     let f = cfg && cfg.stationFactor ? (cfg.stationFactor[type] || 1) : 1;
     // 单轨/快轨/轻轨这类在制式表里写系数的制式（v3.97 / #18）：支持数字（如 0.4）或对象（{ elevated: 0.55, underground: 0.9 }）
@@ -2073,13 +2077,13 @@
       return v;
     }
     const cfg = M.cfgOf(line), gd = M.sysGrade(line) || { track: cfg.grades ? cfg.grades[0].track : 2200 };
-    const ci = costIndex(year), C = CFG.cost, mode = M.segMode(g, city, line);
-    let v = g.lenM / 1000 * gd.track;
+    const ci = costIndex(year), C = CFG.cost, mode = M.segMode(g, city, line), ls = M.lightCostScale();
+    let v = g.lenM / 1000 * gd.track * ls;
     // 跨江（v3.41）：公交走的是既有桥，只算桥面公交道改造费，不按新建桥梁单价计
-    v += g.waterM / 1000 * (M.isBus(line) ? (cfg.bridgeLanePerKm || 80) : C.riverPerKm[type]);
+    v += g.waterM / 1000 * (M.isBus(line) ? (cfg.bridgeLanePerKm || 80) * ls : C.riverPerKm[type]);
     if (mode === 'own') v *= cfg.ownTrackFactor || 1.45;
     // 与地面铁路平交：轻轨类可以平交（地铁不行），每处铺道口、做信号与防护，按 0.15 km 的档位单价计
-    if (type === 'surface' && g.railS > 0) v += g.railS * 0.15 * gd.track;
+    if (type === 'surface' && g.railS > 0) v += g.railS * 0.15 * gd.track * ls;
     v += M.railCrossCost(g, type);
     return v * ci;
   };
@@ -2786,7 +2790,7 @@
           } else if (M.isLight(line) && gb.kmh > ga.kmh) {
             // v3.55：公交 / 有轨电车提速也要改造（信号优先、道口、供电与限速标志），按全线长度 × 速度增量计价；
             // 地铁本来就按轨道等级加价（上面的 gb.track > ga.track 分支），轻轨类没有轨道等级，单列这一档。
-            const lc = M.cfgOf(line), per = lc.speedCostPerKmh || 0;
+            const lc = M.cfgOf(line), per = (lc.speedCostPerKmh || 0) * M.lightCostScale();
             let km = 0;
             for (const s of M.lineSegs(draft, lid)) km += M.segGeom(draft, s, city).lenM / 1000;
             const cost = km * (gb.kmh - ga.kmh) * per * ci;

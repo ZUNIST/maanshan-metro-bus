@@ -5,8 +5,9 @@
 // 真实性：撤县设市与设区、佛山新城与金融高新区建设、广佛线与城际铁路通车、专业镇产业的兴起、地标落成年份为史实参考；
 // 1990 年人口与就业分布、增长曲线、造价、票价与拨款为估算；2020 年之后为模拟。
 (function (CM) {
-  const G = CM.GEOS && CM.GEOS.gffs; if (!G) return;
-  const P = G.proj, ll = function (lat, lon) { return [+((lon - P.lon0) * P.kx).toFixed(2), +((P.lat0 - lat) * P.ky).toFixed(2)]; };
+  const G = CM.GEOS && CM.GEOS.gf;
+  const P = { lon0: 112.936328125, lat0: 23.43170428893901, kx: 409.6, ky: 443 };
+  const ll = function (lat, lon) { return [+((lon - P.lon0) * P.kx).toFixed(2), +((P.lat0 - lat) * P.ky).toFixed(2)]; };
   // 本文件直接写出的格坐标（锚点 A、人口中心、车站地标、设施位置、镜头）以第 1 版格网（北界 23.2421°N）为准；
   // v3.5 地图向北扩大 84 格（第 2 版），载入时统一加上 OY（地理数据未扩大时为 0）。按经纬度写的（ll、L、box）不受影响
   const OY = Math.round((P.lat0 - 23.242088036) * P.ky);
@@ -32,17 +33,7 @@
   const an = function (name, k, r) { return anchor(name, A[k][0], A[k][1] + OY, r || 3); };
 
   // 早期 OSM 数据把站台牌、数字编号和方向指示也标为地铁站。仅保留其原名与位置供旧档修复。
-  const stationNameRepairs = new Map();
-  const redundantNames = new Set(['桂城站', '五羊邨站']);
-  const platformLabel = /^(?:[0-9０-９]+(?:号?站台.*)?|备用站台|尚未开通|佛山西站（建设中）)$|方向$/;
-  const places = (G.places || []).filter(function (p) {
-    if (p[3] !== 0) return true;
-    if (!platformLabel.test(p[0])) return !redundantNames.has(p[0]);
-    if (!stationNameRepairs.has(p[0])) stationNameRepairs.set(p[0], []);
-    stationNameRepairs.get(p[0]).push(p);
-    return false;
-  });
-  G.places = places;
+  const places = ((G && G.places) || []).map(function (p) { return [p[0], p[1] + 16, p[2], p[3]]; });
 
   const data = {
     // 城市特色（traits.js，规则见《地图设计与城市特色机制.md》）。新条目加在末尾，已触发事件按序号记录
@@ -294,7 +285,6 @@
     // 线路配色参考佛山地铁（近似）
     lineColorsNice: ['#b5bd00', '#d7262c', '#0f7ac6', '#f08c00', '#7c4d99', '#00a29a', '#e86e9a', '#6b8e23', '#f2c600', '#2a6b9c', '#8e5b3a'],
     places: places,
-    stationNameRepair: { revision: 1, labels: stationNameRepairs },
   };
   // 位置校正：与 OSM 地铁站同名的设施与任务锚点，改用车站位置（相距 3 km 以内时）
   const ST = {}; for (const p of places) if (p[3] === 0 && !ST[p[0]]) ST[p[0]] = p;
@@ -305,61 +295,13 @@
   for (const rg of data.regions.concat([data.defaultRegion])) if (rg.pop) rg.pop = Math.round(rg.pop * 1.09 / 1e4) * 1e4;
   data.facPopRef = 7.4e6;
 
-  (CM.MAP_LIST = CM.MAP_LIST || []).push({
-    id: 'gffs', name: '佛山', title: '佛山 · 1990', sub: '真实地理 · 1990 年起 · 人民币',
-    desc: '从 1990 年尚无地铁的佛山开始：祖庙老城、南海与顺德的专业镇各有就业中心，东平水道、潭洲水道把城区切开。佛山新城、千灯湖和佛山西站将陆续出现，广佛之间的往来也越来越多。',
-    facts: [['范围', '47 km × 76 km'], ['起始', '1990 年'], ['人口', '约 270 万'], ['货币', '人民币（元）'], ['模式', '经营挑战 / 自由建造']],
-    // 第 2 版（v3.5）：向北扩大 84 格到三水乐平、芦苞、大塘与南海北部，向东扩大 32 格到顺德东缘，与广州图（同时向南、向西扩大）合成整块方形，两图各自完整包含本城的区。旧存档载入时迁移（见 maps.js extentMigration）
-    modes: ['challenge', 'free'], kind: 'real', mapVersion: 2,
-    extent: [{ from: 1, dx: 0, dy: 84, oldW: 156, oldH: 220, newW: 188, newH: 304, note: '地图向北扩大到三水乐平、芦苞、大塘与南海北部，向东扩大到顺德东缘',
-      oldRegionIds: ['xiqiao_s', 'xincheng', 'qiandenghu', 'zumiao', 'shiwan', 'zhangcha', 'guicheng', 'daliang', 'ronggui', 'beijiao', 'dali', 'lecong', 'nanzhuang', 'chencun', 'lunjiao', 'longjiang', 'leliu', 'lishui', 'shishan', 'jiujiang', 'xiqiao', 'xingtan', 'sanshui', 'guangzhou', 'outside', 'outer'],
-      oldLandmarkIds: ['fs_zumiao', 'fs_nfgz', 'fs_liangyuan', 'fs_lotus', 'fs_qinghui', 'fs_tanzhou', 'fs_midea', 'fs_guanyin', 'fs_station', 'fs_west', 'fs_shunde'] }],
-    // 双城互联（v3.2，twin.js）：与广州共用存档与日期；广州格坐标 + (16, 0) = 佛山格坐标（v3.5 起两图南北对齐、广州原点西移 92 格，此前为 (108, −84)）；图内的「广州」片区是广州的领土
-    twin: { map: 'gf', name: '广州', title: '广佛', ox: 16, oy: 0, region: 'guangzhou' },
-    region: '中国内地', tagline: '专业镇遍地开花，把多个中心连成网', difficulty: 2, tags: ['无地铁开局', '多中心', '河网'],
-    intro: '1990 年的佛山，佛山市区挤在祖庙和石湾一带，南海、顺德还是两个县，容桂、北滘的家电，乐从、龙江的家具，石湾、南庄的陶瓷，大沥的铝材各有自己的镇。城市没有单一的中心，东平水道、潭洲水道把城区切开。你的任务是把这些分散的中心连成一张网，并赶在佛山新城和千灯湖成片开发之前把地铁修过去。',
-    features: [['train', '佛山西站与城际铁路', '2011 年广珠城际在顺德设站，2017 年佛山西站在狮山启用'], ['mount', '西樵山', '国家级风景名胜区，山上不能开发']],
-    highlights: [[1992, '顺德、南海撤县设市'], [2002, '设禅城、南海、顺德等五区'], [2006, '世纪莲体育中心落成'], [2010, '广佛线开通'], [2017, '佛山西站启用']],
-    geo: G, data: data,
-    econ: { devOffset: 0, money: 1 },   // 出行选择参数：与广州样本同一发展阶段
-    cfg: {
-      W: 188, H: 304, START: { y: 1990, m: 1, d: 1, minute: 360 },   // v3.5 向北扩大 84 格、向东扩大 32 格（第 2 版地图数据）
-      ZONE: 4,   // 与广州图同一交通小区边长，两图小区逐格对齐（扩图后超过自动放大小区的门槛，这里写明不放大）
-      // 图内人口（估算）：禅城、南海、顺德三区常住人口 1990 年约 260 万、2000 年约 460 万、2010 年约 615 万、2020 年约 820 万（人口普查口径），
-      // 地图不含丹灶、西樵镇区、均安与狮山西部，约占一成。v3.5 向北、向东扩大后加上三水东部、里水与狮山北部和顺德东缘：
-      // 曲线为扩图前曲线 ÷（1 − 新增范围的人口份额），份额按开局生成与增长模型实测（1990 年约 12.4%、2000 年 8.9%、2010 年 8.1%、2020 年 7.8%），
-      // 原有范围的人口与扩图前一致；新增范围约 33 万（1990）到 64 万（2020），与三水东部、里水和狮山北部、顺德东缘的普查人口相近
-      growth: Object.assign({}, CM.CFG.growth, { popCurve: [[1990, 2.68e6], [1995, 3.36e6], [2000, 4.5e6], [2005, 5.25e6], [2010, 6.04e6], [2015, 6.84e6], [2020, 8.03e6], [2030, 8.79e6], [2045, 9.33e6], [2070, 9.65e6], [2300, 9.87e6]], histEnd: 2020,
-        jobsRatio: [[1990, 0.52], [2000, 0.58], [2010, 0.6], [2020, 0.6], [2040, 0.6]] }),
-      money: { code: 'CNY', unit: '元', wan: '万元', yi: '亿元', sym: '¥' },
-      econBase: 1990,
-      // 造价沿用广州 1990 年价格（同属珠三角软土地层）；征地拆迁比广州老城便宜
-      cost: Object.assign({}, CM.CFG.cost, { demolishPerCell: 22000 }),
-      fareDefault: { mode: 'flat', flat: 2 }, fareRange: { min: 0, max: 10, step: 0.1, scale: true },
-      // 拨款（估算）：佛山三区 1990 年 GDP 约为广州图内的三分之一，轨道投资也小得多
-      economy: Object.assign({}, CM.CFG.economy, { startFunds: 160000, grantBase: [[1990, 8000], [2000, 15000], [2010, 32000], [2020, 52000], [2050, 85000]], debtLimit: -110000, rewardScale: 0.55 }),
-      // 城市经济（macro.js）：1990 年地图范围 GDP 约 88 亿元（估算：佛山全市约 114 亿元，三水、高明与图外镇街约占两成）；工业比重高。
-      // v3.5 向北、向东扩大后按全图岗位增加的比例（实测约 8%）上调到约 96 亿元，人均产出不变
-      macro: {
-        area: '地图范围（禅城、南海、顺德与三水东部）', region: '中国内地',
-        gdp0: 960000, revRatio: [[1990, 0.15], [1994, 0.12], [2003, 0.13], [2010, 0.15], [2020, 0.14], [2040, 0.14]], revElastic: 1.5,
-        prod: [[1990, 0.04], [1991, 0.1], [1993, 0.12], [1997, 0.09], [2000, 0.09], [2005, 0.1], [2008, 0.08], [2011, 0.07], [2015, 0.055], [2019, 0.045], [2025, 0.035], [2035, 0.022], [2050, 0.015], [2080, 0.012]],
-        infl: 'cn', longRun: { infl: 0.02 }, histEnd: 2020, ref: 'cn',
-        struct: { trade: 0.65, fin: 0.15, ind: 0.85, tour: 0.2, prop: 0.45 },
-        events: [
-          { id: 'nanxun1992', y: 1992, m: 1, desc: '改革开放全面提速，外资与民间资本大量涌入珠三角，佛山的乡镇企业进入高速增长。' },
-          { id: 'tight1993', y: 1993, m: 6 },
-          { id: 'asia1997', y: 1997, m: 7, scale: 0.6 },
-          { id: 'wto2001', y: 2001, m: 12 },
-          { id: 'sars2003', y: 2003, m: 2, scale: 0.6 },
-          { id: 'gfc2008', y: 2008, m: 9, scale: 0.9, desc: '外需骤降，佛山以出口为主的家电、家具和陶瓷企业订单大减，一批小厂停产。' },
-          { id: 'stim2008', y: 2008, m: 11 },
-          { id: 'cnstock2015', y: 2015, m: 6 },
-          { id: 'trade2018', y: 2018, m: 7, scale: 0.9 },
-          { id: 'covid2020', y: 2020, m: 1, scale: 1 },
-        ],
-      },
-    },
-    cam: { cx: 72, cy: 95 + OY, zoom: 16 },
-  });
+  // 导出佛山数据供广州–佛山单图双账（data_gf.js）合并，不再注册独立的 gffs 地图
+  CM.FS_FOR_GF = {
+    data: data,
+    ox: -16,
+    oy: 0,
+    popCurve: [[1990, 2.68e6], [1995, 3.36e6], [2000, 4.5e6], [2005, 5.25e6], [2010, 6.04e6], [2015, 6.84e6], [2020, 8.03e6], [2030, 8.79e6], [2045, 9.33e6], [2070, 9.65e6], [2300, 9.87e6]],
+    economy: { startFunds: 160000, grantBase: [[1990, 8000], [2000, 15000], [2010, 32000], [2020, 52000], [2050, 85000]], debtLimit: -110000 },
+    gdp0: 960000,
+  };
 })(window.CM);

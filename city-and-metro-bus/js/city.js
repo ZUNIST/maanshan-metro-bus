@@ -940,21 +940,36 @@
         }
       }
     };
-    // 连片：从开局城区里种子格最多的一片出发（没有开局城区时取最大的一片）
+    // 连片：从开局城区里种子格最多的一片出发（双城模式各城市各自保留自身最大的开局连片）
     const vis = new Uint8Array(N), wr = new Uint8Array(N), comp = new Int32Array(N).fill(-1);
+    const dualIds = D.dualCity && Array.isArray(D.dualCity.ids) && D.dualCity.ids.length > 1 ? D.dualCity.ids : null;
+    const bestByAcc = dualIds ? {} : null;
     let best = -1, bestN = 0, id = 0;
     for (const useSeed of [true, false]) {
       for (let s = 0; s < N; s++) {
         if (!el[s] || vis[s] || (useSeed && !seed[s])) continue;
         const q = [s]; vis[s] = 1; wr.fill(0); bfs(q, function (v) { return el[v]; }, vis, wr);
-        let ns = 0; for (const c of q) if (LF[c] >= 0.5) { comp[c] = id; if (!useSeed || seed[c]) ns++; }
+        let ns = 0; const accCnt = bestByAcc ? {} : null;
+        for (const c of q) if (LF[c] >= 0.5) {
+          comp[c] = id;
+          if (!useSeed || seed[c]) {
+            ns++;
+            if (accCnt) { const a = R[reg[c]].account || dualIds[0]; accCnt[a] = (accCnt[a] || 0) + 1; }
+          }
+        }
         if (ns > bestN) { bestN = ns; best = id; }
+        if (bestByAcc) {
+          for (const a in accCnt) {
+            if (!bestByAcc[a] || accCnt[a] > bestByAcc[a].n) bestByAcc[a] = { id: id, n: accCnt[a] };
+          }
+        }
         id++;
       }
       if (best >= 0) break;
     }
     // 旧存档兼容：已有车站所在的连片同样可以建设（见 keepLegacyOpen）
     const keep = new Set([best]);
+    if (bestByAcc) for (const a in bestByAcc) keep.add(bestByAcc[a].id);
     for (const c of this.legacySeeds || []) {
       if (el[c] && comp[c] < 0) {   // 不含开局城区的连片在上面没有编号
         const q = [c]; vis[c] = 1; wr.fill(0); bfs(q, function (v) { return el[v]; }, vis, wr);

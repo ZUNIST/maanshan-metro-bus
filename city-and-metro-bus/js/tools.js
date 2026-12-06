@@ -573,23 +573,71 @@
       return (tp.topo === 'path' || tp.topo === 'branch' || tp.virtualEnd) && tp.adj?.get(sid)?.length === 1;
     });
   };
-  // 端点同时属于多条线路时：优先当前选中（高亮）的线路，其次上次绘制的线路；仍有歧义时由玩家在弹出的选择框中确认
+  // 端点同时属于多条线路时：优先匹配当前模式同产权（私铁/公营）、其次当前高亮与上次绘制的线路
   Tools.prototype.lineForStart = function (sid) {
     const ends = this.endLines(sid);
     if (!ends.length) return 'new';
+    const g = this.game(), net = this.net();
+    const curPv = (g && CM.Private && CM.Private.planOrg) ? CM.Private.planOrg(g) : null;
+    const isPrivLid = function (lid) {
+      const L = net.lines[lid];
+      if (!L || L.rail) return false;
+      const ow = L.owner != null ? L.owner : (CM.Companies ? CM.Companies.lineCo(L) : 0);
+      return !!(g && CM.Private && CM.Private.isPrivate && CM.Private.isPrivate(g, ow));
+    };
+    const sameSide = ends.filter(function (lid) { return curPv ? isPrivLid(lid) : !isPrivLid(lid); });
+    const pool = sameSide.length ? sameSide : ends;
     const hl = this.ui.highlightLine;
-    if (hl && ends.indexOf(hl) >= 0) return hl;
-    return ends.indexOf(this.lineChoice) >= 0 ? this.lineChoice : ends[0];
+    if (hl && pool.indexOf(hl) >= 0) return hl;
+    return pool.indexOf(this.lineChoice) >= 0 ? this.lineChoice : pool[0];
   };
   Tools.prototype.lineName = function (lid) {
-    const net = this.net();
+    const g = this.game(), net = this.net();
     if (lid !== 'new' && net.lines[lid]) return net.lines[lid].name;
+    const pvOrg = (g && CM.Private && CM.Private.planOrg) ? CM.Private.planOrg(g) : null;
+    if (pvOrg && CM.Private.autoLineName) {
+      return CM.Private.autoLineName(g, net, pvOrg, this.newLineSys || 'metro') + '（新）';
+    }
     // 制式独立命名：地铁「N 号线」、电车「有轨N号线」、公交「公交N路」——三套序列互不混排
     const prefix = { tram: '有轨', bus: '公交' }[this.newLineSys];
     if (prefix) return prefix + M.lineNumberFor(net, this.newLineSys) + (this.newLineSys === 'bus' ? '路' : '号线') + '（新）';
     const used = new Set(Object.values(net.lines).map(function (l) { return l.num; }));
     let n = 1; while (used.has(n)) n++;
     return n + ' 号线（新）';
+  };
+  // 前置产权检查：政府模式不可直接延长/修改私铁线，私铁模式不可修改公营线
+  Tools.prototype.checkOwnerBlock = function (lid) {
+    if (!lid || lid === 'new') return false;
+    const g = this.game(), net = this.net(), ui = this.ui;
+    const L = g && net && net.lines ? net.lines[lid] : null;
+    if (!L || L.rail) return false;
+    const ow = L.owner != null ? L.owner : (CM.Companies ? CM.Companies.lineCo(L) : 0);
+    const isPriv = !!(CM.Private && CM.Private.isPrivate && CM.Private.isPrivate(g, ow));
+    const curPv = (CM.Private && CM.Private.planOrg) ? CM.Private.planOrg(g) : null;
+    if (!curPv && isPriv) {
+      const coName = (CM.Companies && CM.Companies.name) ? CM.Companies.name(g, ow) : '私营公司';
+      ui.confirm(
+        '政府模式无法延长私铁',
+        '「' + L.name + '」归属私营公司【' + coName + '】，当前为政府规划模式，不能直接延长或修改私营线路。',
+        '切换至【' + coName + '】规划',
+        function () { ui.enterPrivPlan && ui.enterPrivPlan(ow); },
+        false,
+        'train'
+      );
+      return true;
+    }
+    if (curPv && !isPriv) {
+      ui.confirm(
+        '私铁模式无法修改公营线路',
+        '「' + L.name + '」为公营线路，当前处于【' + curPv.name + '】私铁规划模式，不能直接延长或修改公营线路。',
+        '退出回政府模式',
+        function () { ui.exitPrivPlan && ui.exitPrivPlan(); },
+        false,
+        'route'
+      );
+      return true;
+    }
+    return false;
   };
   Tools.prototype.nextLineColor = function (raw) {
     const net = this.net(), used = new Set(Object.values(net.lines).map(function (l) { return l.num; }));
@@ -916,6 +964,16 @@
         // 起点自动决定线路；在工具条上明确选过、且经过该站的线路（如绘制支线）则保留
         const keep = this.lineLock && (this.lineChoice === 'new' || M.stationLines(this.net(), st).indexOf(this.lineChoice) >= 0);
         if (!keep) this.lineChoice = this.lineForStart(st);
+        if (this.lineChoice && this.lineChoice !== 'new' && this.checkOwnerBlock(this.lineChoice)) return;
+        const curPvOrg = CM.Private && CM.Private.planOrg ? CM.Private.planOrg(g) : null;
+        if (curPvOrg && this.lineChoice && this.lineChoice !== 'new') {
+          const pickL = this.net().lines[this.lineChoice];
+          const ow = pickL && !pickL.rail ? (pickL.owner != null ? pickL.owner : (CM.Companies ? CM.Companies.lineCo(pickL) : 0)) : 0;
+          if (CM.Private.isPrivate(g, ow) && ow !== curPvOrg.id) {
+            const evNow = g.draft && g.draftEval ? g.draftEval() : null;
+            if (!evNow || !evNow.changed) ui.enterPrivPlan && ui.enterPrivPlan(ow, { keepTool: true });
+          }
+        }
         this.chain = st; this.bends = []; sfx('soft');
         ui.renderToolOpts();
         // 两条及以上线路在此站结束：弹出选择框，让玩家确认延长哪一条（默认项已预选，可直接继续点击）
@@ -947,10 +1005,16 @@
       const chk = this.siteCheck(w);
       if (!chk.ok) { ui.toast('不能在此建站：' + chk.msg, 'bad'); return; }
     }
+    if (self.lineChoice && self.lineChoice !== 'new' && self.checkOwnerBlock(self.lineChoice)) return;
     const r = g.edit(function (net) {
       let lid = self.lineChoice;
       const created = lid === 'new' || !net.lines[lid];
-      if (created) { lid = M.newLine(net, null, self.newLineSys); if (self.newLineColor) net.lines[lid].color = self.newLineColor;
+      if (created) {
+        const pvOrg = CM.Private && CM.Private.planOrg ? CM.Private.planOrg(g) : null;
+        const autoNm = (pvOrg && CM.Private.autoLineName) ? CM.Private.autoLineName(g, net, pvOrg, self.newLineSys || 'metro') : null;
+        lid = M.newLine(net, autoNm, self.newLineSys);
+        if (self.newLineColor) net.lines[lid].color = self.newLineColor;
+        else if (pvOrg && pvOrg.color) net.lines[lid].color = pvOrg.color;
         if (M.isLight(net.lines[lid])) {
           if (self.newLineGrade) net.lines[lid].grade = self.newLineGrade;
           if (self.newLineSpeed) net.lines[lid].speed = self.newLineSpeed;

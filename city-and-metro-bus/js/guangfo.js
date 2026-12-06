@@ -99,10 +99,10 @@
     const [a, b] = G.ids;
     return city && Number.isFinite(x) && Number.isFinite(y) && city.regionAt(x, y)?.account === b ? b : a;
   };
-  // ---------------- 双城切换（v4.0） ----------------
-  // 单图双账模式下「切换城市」= 融资账户切到该城 + 镜头飞到该城片区，当前城市随存档保存。
-  // 与美国原版 twin（两张地图、共享存档、闲置期补算）不同：这里两市共用一张连续底图与一套线网，
-  // 所以不需要跨图补算，切换只影响账户与视角，不会中断时间。
+  // ---------------- 免刷新双城切换与市界绘制（v4.08） ----------------
+  // 单图双账模式下，拖动镜头越过市界仅无缝切换当前主政城市的财政账户与顶栏资金显示，
+  // 完全不刷新地图、不中断时间、不弹窗打扰。按 Q 或点顶栏按钮时才平滑飞镜并提示。
+  const watch = { city: null, t: 0 }, BP = {};
   G.cities = function () { const c = cfgOf(); return c ? c.ids.map(function (id) { return { id: id, name: c.names[id] || id }; }) : []; };
   G.activeCity = function (g) {
     const A = g && g.econ && g.econ.cityAccounts, c = cfgOf();
@@ -115,31 +115,330 @@
     const W = city.W, HH = city.H; let sx = 0, sy = 0, n = 0;
     for (let c = 0; c < W * HH; c++) {
       const k = city.region[c]; if (k < 0) continue;
-      const rg = city.regions[k]; if (!rg) continue;
-      // 与 cityAt 同一口径：没有 account 的片区属于第一座城市（广佛图只给佛山片标了 account）
+      const rg = city.regions[k]; if (!rg || rg.foreign || rg.mapBackground || rg.empty) continue;
       const acc = rg.account || G.ids[0];
       if (acc !== id) continue;
       sx += (c % W) + 0.5; sy += ((c / W) | 0) + 0.5; n++;
     }
     return n ? { x: sx / n, y: sy / n, n: n } : null;
   };
-  G.switchTo = function (g, ui, id) {
-    const A = g && g.econ && g.econ.cityAccounts, c = cfgOf();
+  G.setActive = function (g, ui, id, opt) {
+    const A = g && g.econ && g.econ.cityAccounts, c = cfgOf(), o = opt || {};
     if (!A || !c || c.ids.indexOf(id) < 0) return false;
     if (A.active === id) return false;
     A.active = id;
     if (g.touch) g.touch();
-    const cen = G.centerOf(g, id);
-    if (cen && CM.R && CM.R.flyTo) {
-      const z = CM.R.cam && CM.R.cam.zoom ? Math.max(13, CM.R.cam.zoom) : 14;
-      CM.R.flyTo(cen.x, cen.y, z);
+    if (o.fly) {
+      const cen = G.centerOf(g, id);
+      if (cen && CM.R && CM.R.flyTo) {
+        const z = CM.R.cam && CM.R.cam.zoom ? Math.max(13, CM.R.cam.zoom) : 14;
+        CM.R.flyTo(cen.x, cen.y, z);
+      }
     }
     if (ui) {
       if (ui.markUnsaved) ui.markUnsaved();
-      if (ui.toast) ui.toast('已切换到「' + (c.names[id] || id) + '」· 融资账户、拨款与票款按该城结算', 'good');
-      if (ui.rerenderPage) ui.rerenderPage(); else if (ui.renderPage) ui.renderPage(false);
+      if (ui.refreshCityChip) ui.refreshCityChip(g);
+      if (ui.refreshHud) ui.refreshHud(g);
+      if (!o.silent && ui.toast) {
+        ui.toast('切换' + (c.names[id] || id) + '财政', o.auto ? 'info' : 'good');
+      }
+      if (ui.page === 'finance' || !o.silent) {
+        if (ui.rerenderPage) ui.rerenderPage();
+        else if (ui.renderPage) ui.renderPage(false);
+      }
     }
     return true;
+  };
+  G.switchTo = function (g, ui, id, opt) {
+    return G.setActive(g, ui, id, Object.assign({ fly: true, silent: false }, opt));
+  };
+  G.autoSwitch = function (ui, dt) {
+    const g = ui && ui.g && ui.g(), R = ui && ui.R, cam = R && R.cam, tl = ui && ui.tools;
+    if (!g || !G.on() || !g.econ || !g.econ.cityAccounts || !cam || g.jumping || g.tutorial) { watch.t = 0; return; }
+    if ((ui.screen && !ui.screen.classList.contains('hidden')) || cam.fly || (CM.Follow && CM.Follow.active()) || (tl && (tl.drag || tl.pinch))) {
+      watch.t = 0; return;
+    }
+    const rg = g.city && g.city.regionAt(cam.cx, cam.cy);
+    if (!rg || rg.foreign || rg.mapBackground || rg.empty || rg.passOnly) { watch.t = 0; return; }
+    const target = rg.account === G.ids[1] ? G.ids[1] : G.ids[0];
+    if (target === G.activeCity(g)) { watch.city = target; watch.t = 0; return; }
+    if (watch.city !== target) { watch.city = target; watch.t = 0; }
+    watch.t += (dt || 0);
+    if (watch.t >= 0.22) {
+      watch.t = 0;
+      G.setActive(g, ui, target, { fly: false, silent: false, auto: true });
+    }
+  };
+  G.boundary = function (city) {
+    if (!city || !city.regions || !G.on()) return [];
+    // 广佛地图行政区多边形被瓦片切分且片区网格边界较直，直接取消市界虚线绘制
+    if ((typeof CM !== 'undefined' && CM.mapId) === 'gf') return [];
+    const key = G.ids.join(',');
+    if (city._dualBounds && city._dualBoundsKey === key) return city._dualBounds;
+    const W = city.W, H = city.H, bId = G.ids[1], out = [];
+    const side = function (i, j) {
+      if (i < 0 || j < 0 || i >= W || j >= H) return 0;
+      const rg = city.regions[city.region[j * W + i]];
+      if (!rg || rg.foreign || rg.mapBackground || rg.empty) return 0;
+      return rg.account === bId ? 2 : 1;
+    };
+    const ptSegD2 = function (px, py, x1, y1, x2, y2) {
+      const dx = x2 - x1, dy = y2 - y1, l2 = dx * dx + dy * dy;
+      if (l2 < 1e-8) return (px - x1) * (px - x1) + (py - y1) * (py - y1);
+      let t = ((px - x1) * dx + (py - y1) * dy) / l2;
+      if (t < 0) t = 0; else if (t > 1) t = 1;
+      const qx = x1 + t * dx - px, qy = y1 + t * dy - py;
+      return qx * qx + qy * qy;
+    };
+    // 1. 优先从 CM.Geo.admin 的 lv6 行政区多边形提取矢量交界边（按区名合并瓦片碎片 + 网格多数投票 + 法线双侧校验）
+    const admin = typeof CM !== 'undefined' && CM.Geo && Array.isArray(CM.Geo.admin) ? CM.Geo.admin : null;
+    if (admin) {
+      const sideByName = new Map();
+      for (const rg of city.regions) {
+        if (!rg || rg.foreign || rg.mapBackground || rg.empty) continue;
+        const s = rg.account === bId ? 2 : 1;
+        for (const list of [rg.district, rg.admin]) {
+          if (!Array.isArray(list)) continue;
+          for (const nm of list) if (!sideByName.has(nm)) sideByName.set(nm, s);
+        }
+      }
+      const ptInRing = function (px, py, p) {
+        let inside = false;
+        for (let i = 0, j = p.length - 2; i < p.length; j = i, i += 2) {
+          const xi = p[i], yi = p[i + 1], xj = p[j], yj = p[j + 1];
+          if (((yi > py) !== (yj > py)) && (px < (xj - xi) * (py - yi) / ((yj - yi) || 1e-12) + xi)) {
+            inside = !inside;
+          }
+        }
+        return inside;
+      };
+      let rawLv6Count = 0;
+      const byName = new Map();
+      for (const a of admin) {
+        if (!a || a.level !== 6 || !Array.isArray(a.rings) || !a.rings.length || !a.bbox) continue;
+        rawLv6Count++;
+        let rec = byName.get(a.name);
+        if (!rec) {
+          rec = { name: a.name, rings: [], x0: a.bbox[0], y0: a.bbox[1], x1: a.bbox[2], y1: a.bbox[3] };
+          byName.set(a.name, rec);
+        } else {
+          rec.x0 = Math.min(rec.x0, a.bbox[0]); rec.y0 = Math.min(rec.y0, a.bbox[1]);
+          rec.x1 = Math.max(rec.x1, a.bbox[2]); rec.y1 = Math.max(rec.y1, a.bbox[3]);
+        }
+        for (const r of a.rings) if (r && r.p && r.p.length >= 4) rec.rings.push(r);
+      }
+      const isTiledAdmin = rawLv6Count > byName.size;
+      const polysA = [], polysB = [];
+      if (!isTiledAdmin) {
+        for (const rec of byName.values()) {
+          if (rec.x1 < 0 || rec.y1 < 0 || rec.x0 > W || rec.y0 > H || !rec.rings.length) continue;
+          let s = sideByName.get(rec.name) || 0;
+          if (!s) {
+            const bx0 = Math.max(0, Math.floor(rec.x0)), bx1 = Math.min(W - 1, Math.ceil(rec.x1));
+            const by0 = Math.max(0, Math.floor(rec.y0)), by1 = Math.min(H - 1, Math.ceil(rec.y1));
+            const step = Math.max(1, Math.floor(Math.max(bx1 - bx0, by1 - by0) / 14));
+            let v0 = 0, v1 = 0, v2 = 0;
+            for (let gy = by0; gy <= by1; gy += step) {
+              for (let gx = bx0; gx <= bx1; gx += step) {
+                const px = gx + 0.5, py = gy + 0.5;
+                let hitRing = false;
+                for (const r of rec.rings) {
+                  if (r.outer !== false && ptInRing(px, py, r.p)) { hitRing = true; break; }
+                }
+                if (!hitRing) continue;
+                const sv = side(gx, gy);
+                if (sv === 1) v1++; else if (sv === 2) v2++; else v0++;
+              }
+            }
+            if (v1 + v2 > 0 && v0 <= (v1 + v2) * 1.5) s = v2 > v1 ? 2 : 1;
+          }
+          if (!s) continue;
+          (s === 2 ? polysB : polysA).push(rec);
+        }
+      }
+      if (polysA.length && polysB.length) {
+        // 剔除同一行政区因瓦片裁剪产生的内部接缝（在同区另一 ring 上有反向重合边）
+        const buildOuterEdges = function (poly) {
+          const ringEdges = [];
+          for (let ri = 0; ri < poly.rings.length; ri++) {
+            const p = poly.rings[ri] && poly.rings[ri].p;
+            if (!p || p.length < 4) continue;
+            for (let k = 0; k < p.length; k += 2) {
+              const nk = (k + 2) % p.length;
+              const x0 = p[k], y0 = p[k + 1], x1 = p[nk], y1 = p[nk + 1];
+              if (Math.max(x0, x1) < 0 || Math.min(x0, x1) > W || Math.max(y0, y1) < 0 || Math.min(y0, y1) > H) continue;
+              ringEdges.push([x0, y0, x1, y1, ri, Math.min(x0, x1), Math.min(y0, y1), Math.max(x0, x1), Math.max(y0, y1)]);
+            }
+          }
+          if (poly.rings.length <= 1) return ringEdges;
+          const outEdges = [];
+          const seamTol = 0.45, seamTol2 = seamTol * seamTol;
+          for (const e of ringEdges) {
+            const len = Math.hypot(e[2] - e[0], e[3] - e[1]);
+            const steps = len > 1.2 ? Math.ceil(len / 1.0) : 1;
+            for (let st = 0; st < steps; st++) {
+              const sx0 = e[0] + (e[2] - e[0]) * (st / steps), sy0 = e[1] + (e[3] - e[1]) * (st / steps);
+              const sx1 = e[0] + (e[2] - e[0]) * ((st + 1) / steps), sy1 = e[1] + (e[3] - e[1]) * ((st + 1) / steps);
+              const mx = (sx0 + sx1) * 0.5, my = (sy0 + sy1) * 0.5;
+              let internalSeam = false;
+              for (const o of ringEdges) {
+                if (o[4] === e[4]) continue;
+                if (mx + seamTol < o[5] || mx - seamTol > o[7] || my + seamTol < o[6] || my - seamTol > o[8]) continue;
+                if (ptSegD2(mx, my, o[0], o[1], o[2], o[3]) <= seamTol2) { internalSeam = true; break; }
+              }
+              if (!internalSeam) outEdges.push([sx0, sy0, sx1, sy1, e[4], Math.min(sx0, sx1), Math.min(sy0, sy1), Math.max(sx0, sx1), Math.max(sy0, sy1)]);
+            }
+          }
+          return outEdges;
+        };
+        const bEdges = [];
+        for (const pb of polysB) {
+          for (const be of buildOuterEdges(pb)) {
+            bEdges.push([be[0], be[1], be[2], be[3], be[5], be[6], be[7], be[8]]);
+          }
+        }
+        const sideNear = function (px, py) {
+          const sv = side(Math.floor(px), Math.floor(py));
+          if (sv > 0) return sv;
+          return 0;
+        };
+        const tol = 0.65, tol2 = tol * tol;
+        const seen = new Set();
+        for (const pa of polysA) {
+          let touchB = false;
+          for (const pb of polysB) {
+            if (pa.x1 + tol >= pb.x0 && pa.x0 - tol <= pb.x1 && pa.y1 + tol >= pb.y0 && pa.y0 - tol <= pb.y1) { touchB = true; break; }
+          }
+          if (!touchB) continue;
+          for (const ae of buildOuterEdges(pa)) {
+            const sx0 = ae[0], sy0 = ae[1], sx1 = ae[2], sy1 = ae[3];
+            const len = Math.hypot(sx1 - sx0, sy1 - sy0);
+            const steps = len > 1.2 ? Math.ceil(len / 1.0) : 1;
+            for (let st = 0; st < steps; st++) {
+              const p0x = sx0 + (sx1 - sx0) * (st / steps), p0y = sy0 + (sy1 - sy0) * (st / steps);
+              const p1x = sx0 + (sx1 - sx0) * ((st + 1) / steps), p1y = sy0 + (sy1 - sy0) * ((st + 1) / steps);
+              const slen = Math.hypot(p1x - p0x, p1y - p0y);
+              if (slen < 1e-4) continue;
+              const mx = (p0x + p1x) * 0.5, my = (p0y + p1y) * 0.5;
+              let hit = false;
+              for (const be of bEdges) {
+                if (mx + tol < be[4] || mx - tol > be[6] || my + tol < be[5] || my - tol > be[7]) continue;
+                if (ptSegD2(mx, my, be[0], be[1], be[2], be[3]) <= tol2) { hit = true; break; }
+              }
+              if (!hit) continue;
+              const nx = -(p1y - p0y) / slen, ny = (p1x - p0x) / slen;
+              let sPos = 0, sNeg = 0;
+              for (const d of [1.2, 2.2]) {
+                if (!sPos) sPos = sideNear(mx + nx * d, my + ny * d);
+                if (!sNeg) sNeg = sideNear(mx - nx * d, my - ny * d);
+              }
+              if (!(sPos > 0 && sNeg > 0 && sPos !== sNeg)) continue;
+              const keySeg = Math.round(mx * 4) + ',' + Math.round(my * 4);
+              if (!seen.has(keySeg)) { seen.add(keySeg); out.push([p0x, p0y, p1x, p1y]); }
+            }
+          }
+        }
+      }
+    }
+    // 2. 若无足够矢量交界边，回退到网格轮廓并对折线做 Chaikin 平滑
+    if (out.length < 8) {
+      out.length = 0;
+      const gridSegs = [];
+      for (let j = 1; j < H; j++) {
+        for (let i = 0; i < W; i++) {
+          const s1 = side(i, j - 1), s2 = side(i, j);
+          if (s1 > 0 && s2 > 0 && s1 !== s2) gridSegs.push([i, j, i + 1, j]);
+        }
+      }
+      for (let i = 1; i < W; i++) {
+        for (let j = 0; j < H; j++) {
+          const s1 = side(i - 1, j), s2 = side(i, j);
+          if (s1 > 0 && s2 > 0 && s1 !== s2) gridSegs.push([i, j, i, j + 1]);
+        }
+      }
+      const adj = new Map();
+      const addAdj = (k, idx) => { let arr = adj.get(k); if (!arr) { arr = []; adj.set(k, arr); } arr.push(idx); };
+      for (let idx = 0; idx < gridSegs.length; idx++) {
+        const s = gridSegs[idx];
+        addAdj(s[0] + ',' + s[1], idx);
+        addAdj(s[2] + ',' + s[3], idx);
+      }
+      const used = new Uint8Array(gridSegs.length);
+      const chaikin = function (pts, closed) {
+        let cur = pts;
+        for (let pass = 0; pass < 3; pass++) {
+          if (cur.length < 3) break;
+          const nxt = [];
+          if (!closed) nxt.push(cur[0]);
+          const end = closed ? cur.length : cur.length - 1;
+          for (let i = 0; i < end; i++) {
+            const p0 = cur[i], p1 = cur[(i + 1) % cur.length];
+            nxt.push([0.75 * p0[0] + 0.25 * p1[0], 0.75 * p0[1] + 0.25 * p1[1]]);
+            nxt.push([0.25 * p0[0] + 0.75 * p1[0], 0.25 * p0[1] + 0.75 * p1[1]]);
+          }
+          if (!closed) nxt.push(cur[cur.length - 1]);
+          cur = nxt;
+        }
+        return cur;
+      };
+      for (let idx = 0; idx < gridSegs.length; idx++) {
+        if (used[idx]) continue;
+        used[idx] = 1;
+        const s0 = gridSegs[idx];
+        const pts = [[s0[0], s0[1]], [s0[2], s0[3]]];
+        // 向前延伸
+        while (true) {
+          const tail = pts[pts.length - 1];
+          const cands = adj.get(tail[0] + ',' + tail[1]) || [];
+          let nextIdx = -1;
+          for (const ci of cands) { if (!used[ci]) { nextIdx = ci; break; } }
+          if (nextIdx < 0) break;
+          used[nextIdx] = 1;
+          const ns = gridSegs[nextIdx];
+          if (ns[0] === tail[0] && ns[1] === tail[1]) pts.push([ns[2], ns[3]]);
+          else pts.push([ns[0], ns[1]]);
+        }
+        // 向后延伸
+        while (true) {
+          const head = pts[0];
+          const cands = adj.get(head[0] + ',' + head[1]) || [];
+          let nextIdx = -1;
+          for (const ci of cands) { if (!used[ci]) { nextIdx = ci; break; } }
+          if (nextIdx < 0) break;
+          used[nextIdx] = 1;
+          const ns = gridSegs[nextIdx];
+          if (ns[2] === head[0] && ns[3] === head[1]) pts.unshift([ns[0], ns[1]]);
+          else pts.unshift([ns[2], ns[3]]);
+        }
+        if (pts.length < 4) continue;
+        const closed = pts.length > 3 && pts[0][0] === pts[pts.length - 1][0] && pts[0][1] === pts[pts.length - 1][1];
+        const smooth = chaikin(closed ? pts.slice(0, -1) : pts, closed);
+        for (let k = 0; k < smooth.length - 1; k++) out.push([smooth[k][0], smooth[k][1], smooth[k + 1][0], smooth[k + 1][1]]);
+        if (closed && smooth.length > 2) out.push([smooth[smooth.length - 1][0], smooth[smooth.length - 1][1], smooth[0][0], smooth[0][1]]);
+      }
+    }
+    city._dualBounds = out; city._dualBoundsKey = key;
+    return out;
+  };
+  G.draw = function (R, ctx, alpha) {
+    if (!G.on() || !R || !R.game || !R.game.city || alpha <= 0.02) return;
+    const bounds = G.boundary(R.game.city);
+    if (!bounds.length) return;
+    const BV = R.viewAll || R.view, bx0 = BV ? BV.x0 - 2 : -1e9, by0 = BV ? BV.y0 - 2 : -1e9, bx1 = BV ? BV.x1 + 2 : 1e9, by1 = BV ? BV.y1 + 2 : 1e9;
+    ctx.save();
+    ctx.globalAlpha = alpha * 0.75;
+    ctx.strokeStyle = R.th && R.th.night ? 'rgba(200,210,226,.8)' : 'rgba(70,82,104,.8)';
+    ctx.lineWidth = 1.6;
+    ctx.setLineDash([7, 5]);
+    ctx.beginPath();
+    for (const s of bounds) {
+      if (Math.max(s[0], s[2]) < bx0 || Math.min(s[0], s[2]) > bx1 || Math.max(s[1], s[3]) < by0 || Math.min(s[1], s[3]) > by1) continue;
+      const a = R.P(s[0], s[1], 0, BP), ax = a.x, ay = a.y, b = R.P(s[2], s[3], 0, BP);
+      ctx.moveTo(ax, ay); ctx.lineTo(b.x, b.y);
+    }
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.restore();
   };
   G.next = function (g) { const c = cfgOf(); if (!c) return null; const cur = G.activeCity(g); const i = c.ids.indexOf(cur); return c.ids[(i + 1) % c.ids.length]; };
   const owner = (g, p) => G.cityAt(g.city, p?.x, p?.y);
@@ -245,6 +544,82 @@
       out[a][item.kind] = n(out[a][item.kind]) + item.amount - partB;
     }
     return out;
+  };
+
+  // ---------------- 双城建设草案分城花费统计与 UI 构件 ----------------
+  G.draftSplit = function (g, ev, net) {
+    const A = g && g.econ && g.econ.cityAccounts;
+    if (!A || !ev) return null;
+    G.align(g.econ);
+    const targetNet = net || (g.draft && g.draft.net) || g.net;
+    const acc = G.building(g, ev, targetNet);
+    if (!acc) return null;
+    const free = g.econ.isFree && g.econ.isFree();
+    const names = G.names || {};
+    return G.ids.map(function (id) {
+      const byKind = acc[id] || {};
+      let cost = 0;
+      for (const k in byKind) cost += n(byKind[k]);
+      const cash = n(A.cash[id]), capital = n(A.capital[id]);
+      const avail = Math.max(0, cash) + capital;
+      return {
+        id: id,
+        name: names[id] || id,
+        cost: cost,
+        cash: cash,
+        capital: capital,
+        avail: avail,
+        ok: free || cost <= 0.01 || cost <= avail + 0.01,
+        byKind: byKind,
+      };
+    });
+  };
+  G.draftSplitText = function (g, ev, net) {
+    const rows = G.draftSplit(g, ev, net);
+    if (!rows || !rows.length) return '';
+    const tot = rows.reduce(function (s, r) { return s + r.cost; }, 0);
+    if (tot <= 0.5) return '';
+    return rows.map(function (r) { return r.name + ' ' + U.fmtMoney(r.cost); }).join(' · ');
+  };
+  G.draftChip = function (g, ev, net) {
+    const rows = G.draftSplit(g, ev, net);
+    if (!rows || !rows.length) return null;
+    const tot = rows.reduce(function (s, r) { return s + r.cost; }, 0);
+    if (tot <= 0.5) return null;
+    const h = U.h;
+    const tip = rows.map(function (r) {
+      return r.name + '：花费 ' + U.fmtMoney(r.cost) + '（可用 ' + U.fmtMoney(r.avail) + (r.ok ? '' : '，资金不足') + '）';
+    }).join('；');
+    const children = ['（'];
+    rows.forEach(function (r, idx) {
+      if (idx > 0) children.push(' · ');
+      children.push(h('span', { class: r.ok ? '' : 'bad' }, r.name + ' ' + U.fmtMoney(r.cost)));
+    });
+    children.push('）');
+    return h('span', {
+      class: 'muted small',
+      style: { marginLeft: '6px', display: 'inline-flex', gap: '2px', alignItems: 'center' },
+      'data-tip': tip,
+    }, children);
+  };
+  G.draftSection = function (g, ev, net) {
+    if (!ev || !ev.changed) return null;
+    const rows = G.draftSplit(g, ev, net);
+    if (!rows || !rows.length) return null;
+    const h = U.h;
+    const free = g.econ.isFree && g.econ.isFree();
+    const anyShort = rows.some(function (r) { return !r.ok; });
+    const box = h('div', { class: 'callout ' + (anyShort ? 'bad' : 'info'), style: { marginBottom: '10px' } });
+    box.appendChild(h('div', { class: 'row between', style: { fontWeight: 600, marginBottom: '4px' } },
+      h('span', null, '双城建设费用分摊'),
+      h('span', { class: 'num' }, '合计 ' + U.fmtMoney(ev.total))));
+    for (const r of rows) {
+      const rightTxt = '花费 ' + U.fmtMoney(r.cost) + (free ? '' : (' · 可用 ' + U.fmtMoney(r.avail) + (r.ok ? '' : '（差 ' + U.fmtMoney(r.cost - r.avail) + '）')));
+      box.appendChild(h('div', { class: 'chg small' },
+        h('b', null, r.name),
+        h('span', { class: 'num ' + (r.ok ? '' : 'bad') }, rightTxt)));
+    }
+    return box;
   };
 
   const trafficCache = new WeakMap();

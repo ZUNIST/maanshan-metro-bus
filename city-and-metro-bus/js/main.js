@@ -406,7 +406,7 @@
       try { CM.agents.update(dt, g, R); } catch (e) { console.error(e); }
       try { CM.Follow.tick(dt); } catch (e) { console.error(e); }
       try { CM.Tutorial.tick(dt); } catch (e) { console.error(e); }
-      try { tools.tick(dt); if (CM.Twin && CM.Twin.autoSwitch) CM.Twin.autoSwitch(ui, dt); } catch (e) { console.error(e); }
+      try { tools.tick(dt); if (CM.Twin && CM.Twin.autoSwitch) CM.Twin.autoSwitch(ui, dt); if (CM.Guangfo && CM.Guangfo.autoSwitch) CM.Guangfo.autoSwitch(ui, dt); } catch (e) { console.error(e); }
     } else return;
     // 跳月 / 跳年期间画面被推进卡片遮住、列车车辆静止：地图降频重绘，把时间留给结算
     const overlay = !!(g && CM.NetMap && CM.NetMap.isOpen());

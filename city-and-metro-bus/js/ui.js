@@ -196,7 +196,8 @@
       tb('station', 'station', '建站', 'tool.station', function () { self.tools.setTool('station'); }),
       tb('line', 'route', '绘线', 'tool.line', function () { self.tools.setTool('line'); }),
       tb('edit', 'pencil', '修改', 'tool.edit', function () { self.tools.setTool('edit'); }),
-      tb('demolish', 'bulldozer', '拆除', 'tool.demolish', function () { self.tools.setTool('demolish'); }, 'danger'));
+      tb('demolish', 'bulldozer', '拆除', 'tool.demolish', function () { self.tools.setTool('demolish'); }, 'danger'),
+      tb('privPlan', 'train', '私铁规划', 'tool.privPlan', function () { self.togglePrivPlan(); }, 'priv-btn'));
     // 工具条上方：建设草案栏 + 当前工具的选项条（线路、建设方式、车站规模）
     this.draftbar = h('div', { id: 'draftbar', class: 'glass hidden' });
     this.toolopts = h('div', { id: 'toolopts', class: 'glass hidden' });
@@ -204,9 +205,10 @@
     // 顶部中间信息流：暂停提示、状态横幅、消息
     this.pauseChip = h('button', { class: 'pausechip hidden', onclick: function () { self.togglePause(); } }, ic('pause'), h('span', null, '已暂停'), this.pauseKbd = h('kbd', null, CM.Keys.hint('pause') || '▶'), h('span', { class: 'muted' }, '继续'));
     CM.Keys.onChange = function () { if (self.pauseKbd) self.pauseKbd.textContent = CM.Keys.hint('pause') || '▶'; if (CM.Tutorial) CM.Tutorial.refreshKeys(); };
+    this.privPlanBar = h('div', { id: 'privPlanBar', class: 'priv-plan-bar hidden' });
     this.banner = h('div', { id: 'banner' });
     this.toasts = h('div', { id: 'toasts' });
-    this.feed = h('div', { id: 'feed', class: 'hidden' }, this.pauseChip, this.banner, this.toasts);
+    this.feed = h('div', { id: 'feed', class: 'hidden' }, this.pauseChip, this.privPlanBar, this.banner, this.toasts);
     // 城市纪事报（v2.3）：史实与经济事件改为右下角的报纸剪报，不再占地图中央；右侧面板打开时向左让开
     this.newsHost = h('div', { id: 'newsHost', class: 'hidden', role: 'log', 'aria-live': 'polite' });
     // 满意度入口（v2.3）：顶栏的满意度指标移到右下角，点击打开「乘客之声」（满意度与乘客反馈）
@@ -578,7 +580,7 @@
     this._opsYm = null; this._opsDaily = null;
     const self = this;
     this.toggleLayerPanel(false);
-    this._tot = null; this._totCity = null; this._popShown = null; this._funds = null; this._congT = 0;
+    this._tot = null; this._totCity = null; this._popShown = null; this._funds = null; this._moneyCity = null; this._congT = 0;
     for (const pill of [this.pills.pop, this.pills.money]) pill.v._tw = null;
     this.clearCelebrations();
     this.selection = null; this.stack = []; this.closePanel(true);
@@ -600,6 +602,7 @@
       if (self.opsApp) self.opsApp.refresh();
     });
     g.on('draft', function () { self.lastDraftChange = performance.now(); self.tools.syncDraft(); self.syncSelection(); self.renderDraftbar(); self.renderToolOpts(); self.refreshObjectPage(); if (self.opsApp) self.opsApp.refresh(); });
+    g.on('privPlan', function () { self.renderPrivPlanBar(); self.renderToolbar(); self.renderDraftbar(); self.renderToolOpts(); self.rerenderPage(); });
     g.on('draftLive', function () { self.lastDraftChange = performance.now(); });
     g.on('prediction', function () { self.refreshPrediction(); self.renderDraftbar(); });
     g.on('network', function () { self.markUnsaved(); self.rerenderPage(); });
@@ -727,13 +730,37 @@
     rg.arc.setAttribute('stroke-dashoffset', String(rg.C * (1 - frac)));
     const night = g.clock.minute < 360 || g.clock.minute >= 1140;
     if (night !== rg.night) { rg.night = night; rg.ico.innerHTML = night ? I.moon : I.sun; rg.el.classList.toggle('night', night); }
-    if (g.econ.isFree()) setH(c.money.v, '∞ <small>自由建造</small>');
-    else {
+    if (g.econ.isFree()) {
+      setT(c.money.k, '资金'); this._moneyCity = null; setH(c.money.v, '∞ <small>自由建造</small>');
+      c.money.el.setAttribute('data-tip', '自由建造模式（资金无限） · 点击查看详情');
+    }
+    else if (CM.Guangfo && CM.Guangfo.on() && g.econ.cityAccounts) {
+      CM.Guangfo.align(g.econ);
+      const cid = CM.Guangfo.activeCity(g), cnm = (CM.Guangfo.names && CM.Guangfo.names[cid]) || cid;
+      const f = g.econ.cityAccounts.cash[cid];
+      setT(c.money.k, cnm + '资金');
+      const citySwitched = this._moneyCity != null && this._moneyCity !== cid;
+      if (!citySwitched && this._funds != null && Math.abs(f - this._funds) >= 300) this.moneyFloat(f - this._funds);
+      if (citySwitched) {
+        c.money.v._tw = null;
+        setT(c.money.v, U.fmtMoney(f));
+        c.money.el.classList.remove('flash-good'); void c.money.el.offsetWidth; c.money.el.classList.add('flash-good');
+      } else {
+        this.tweenNum(c.money.v, this._funds == null ? f : this._funds, f, function (x) { return U.fmtMoney(x); });
+      }
+      this._funds = f; this._moneyCity = cid;
+      c.money.v.className = 'v' + (f < 0 ? ' bad' : '');
+      c.money.el.setAttribute('data-tip', CM.Guangfo.ids.map(function (id) {
+        return ((CM.Guangfo.names && CM.Guangfo.names[id]) || id) + '：' + U.fmtMoney(g.econ.cityAccounts.cash[id]);
+      }).join(' · ') + ' · 合计：' + U.fmtMoney(g.econ.funds) + '（拖地图越界自动切换，不刷新地图）');
+    } else {
+      setT(c.money.k, '资金'); this._moneyCity = null;
       const f = g.econ.funds;
       if (this._funds != null && Math.abs(f - this._funds) >= 300) this.moneyFloat(f - this._funds);
       this.tweenNum(c.money.v, this._funds == null ? f : this._funds, f, function (x) { return U.fmtMoney(x); });
       this._funds = f;
       c.money.v.className = 'v' + (f < 0 ? ' bad' : '');
+      c.money.el.setAttribute('data-tip', '一般资金：' + U.fmtMoney(f) + (g.econ.capex > 0.5 ? ' · 建设专项：' + U.fmtMoney(g.econ.capex) : '') + ' · 点击查看详情');
     }
     const tot = this._tot && this._totCity === g.city && this._totVer === g.city.version ? this._tot : (this._tot = g.city.totals(), this._totCity = g.city, this._totVer = g.city.version, this._tot);
     this.tweenNum(c.pop.v, this._popShown == null ? tot.pop : this._popShown, tot.pop, U.fmtPeople);
@@ -1151,8 +1178,18 @@
     }
     fold.button.classList.toggle('peak', pk);
     if (this.layerPanelOpen()) this.renderLayerPanel();
-    this.tbtns.under.classList.toggle('on', this.R.cam.tu === 1);
+    if (this.tbtns.under) this.tbtns.under.classList.toggle('on', this.R.cam.tu === 1);
     if (this.tbtns.grid) this.tbtns.grid.classList.toggle('on', !!(CM.Grid && CM.Grid.on()));
+    if (this.tbtns.privPlan) {
+      const pvOn = !!(g && CM.Private && CM.Private.enabled && CM.Private.enabled(g));
+      const pvOrg = pvOn && CM.Private.planOrg ? CM.Private.planOrg(g) : null;
+      this.tbtns.privPlan.classList.toggle('hidden', !pvOn);
+      this.tbtns.privPlan.classList.toggle('on', !!pvOrg);
+      if (pvOrg && pvOrg.color) this.tbtns.privPlan.style.setProperty('--pv-accent', pvOrg.color);
+      else this.tbtns.privPlan.style.removeProperty('--pv-accent');
+      this.tbtns.privPlan.setAttribute('data-tip', pvOrg ? ('正在以【' + pvOrg.name + '】身份规划 · 点击退出回政府自建') : '进入私营公司手动规划模式（由私企出资划线建站）');
+    }
+    this.renderPrivPlanBar();
     this.renderToolOpts();
     if (g) { this.pauseChip.classList.toggle('hidden', !(sp === 0 && !g.jumping && this.screen.classList.contains('hidden'))); this.refreshCityChip(g); }
   };
@@ -1389,7 +1426,7 @@
       const selSysLine = curSys(colorLine), lightLine = M.isLight({ sys: selSysLine }), lcfg = lightLine ? CFG[selSysLine] : null;
       const gradeCtl = lcfg ? grp('服务等级', segc(T.newLineGrade || lcfg.defaultGrade, lcfg.grades.map(function (x) {
         const occupy = x.laneTake && x.laneTake < 1 ? ' · 沿路段占路：道路通行能力×' + x.laneTake.toFixed(2) + '（车流变慢）' : '';
-        return [x.id, x.name, '造价约 ' + (x.track / 10000).toFixed(2) + ' 亿/km · ' + (x.crossPerKm ? '平交 ' + x.crossPerKm + ' 口/km × ' + x.crossSec + ' s/口' : '无平交道口') + ' · 最长 ' + x.maxCars + ' 辆 · 每辆 ' + x.carCap + ' 人 · 运营成本 ×' + x.ops.toFixed(2) + occupy + '。' + (x.desc || '')];
+        return [x.id, x.name, '造价约 ' + U.fmtMoney(x.track * (M.lightCostScale ? M.lightCostScale() : 1)) + '/km · ' + (x.crossPerKm ? '平交 ' + x.crossPerKm + ' 口/km × ' + x.crossSec + ' s/口' : '无平交道口') + ' · 最长 ' + x.maxCars + ' 辆 · 每辆 ' + x.carCap + ' 人 · 运营成本 ×' + x.ops.toFixed(2) + occupy + '。' + (x.desc || '')];
       }), function (v) { T.newLineGrade = v; })) : null;
       // 运行速度：地铁用五档速度；轻轨类用各自的运营速度档（电车 30/40/50/70、公交 15/20/25/30），与路权无关
       const speedCtl = grp(colorLine ? '速度' : '运营速度', colorLine
@@ -1540,20 +1577,155 @@
     this.select(null);
   };
 
+  // ======================== 私铁手动规划模式 ========================
+  UI.prototype.enterPrivPlan = function (orgId, opt) {
+    const g = this.g(); if (!g || !CM.Private || !CM.Private.enterPlan) return false;
+    let targetId = orgId;
+    if (targetId == null && this.tools) {
+      const net = g.draft ? g.draft.net : g.net;
+      const candLid = (this.selection && this.selection.kind === 'line' && this.selection.id) ||
+        (this.tools.lineChoice && this.tools.lineChoice !== 'new' && this.tools.lineChoice);
+      const candL = candLid && net && net.lines ? net.lines[candLid] : null;
+      if (candL && !candL.rail) {
+        const ow = candL.owner != null ? candL.owner : (CM.Companies ? CM.Companies.lineCo(candL) : 0);
+        if (CM.Private.isPrivate(g, ow)) targetId = ow;
+      }
+    }
+    const r = CM.Private.enterPlan(g, targetId);
+    if (!r.ok) { this.toast(r.why, 'bad'); return false; }
+    const org = r.org, st = CM.Private.styleOf ? CM.Private.styleOf(org) : null;
+    if (this.tools) {
+      this.tools.newLineColor = org.color || null;
+      if (!(opt && opt.keepTool)) {
+        if (this.tools.tool === 'select') this.tools.setTool('line');
+        if (st && (st.sys === 'bus' || st.sys === 'tram') && M.systemOpen(st.sys, g.clock.y)) {
+          const cfg = CFG[st.sys] || M.sysCfg(st.sys);
+          this.tools.newLineSys = st.sys;
+          this.tools.newLineSpeed = cfg && (cfg.defaultSpeed || cfg.defaultKmh) ? (cfg.defaultSpeed || cfg.defaultKmh) : null;
+          this.tools.newLineGrade = cfg && cfg.grades ? cfg.defaultGrade : null;
+          if (st.sys === 'bus') this.tools.buildType = 'surface';
+        }
+      }
+    }
+    this.renderPrivPlanBar(); this.renderToolbar(); this.renderDraftbar(); this.renderToolOpts();
+    this.toast((opt && opt.keepTool ? '已自动切换至【' : '已进入【') + org.name + '】规划模式（可用资金 ' + U.fmtMoney((org.fin && org.fin.cash) || 0) + '）', 'good');
+    return true;
+  };
+  UI.prototype.exitPrivPlan = function () {
+    const g = this.g(); if (!g || !CM.Private || !CM.Private.exitPlan) return false;
+    const r = CM.Private.exitPlan(g, false);
+    if (!r.ok) { this.toast(r.why, 'bad'); return false; }
+    if (this.tools) this.tools.newLineColor = null;
+    this.renderPrivPlanBar(); this.renderToolbar(); this.renderDraftbar(); this.renderToolOpts();
+    this.toast('已退出私铁规划，切回政府自建模式', 'info');
+    return true;
+  };
+  UI.prototype.togglePrivPlan = function () {
+    const g = this.g(); if (!g || !CM.Private) return;
+    if (CM.Private.planOrg && CM.Private.planOrg(g)) this.exitPrivPlan();
+    else this.enterPrivPlan();
+  };
+  UI.prototype.renderPrivPlanBar = function () {
+    const g = this.g(), bar = this.privPlanBar;
+    if (!bar) return;
+    const org = (g && CM.Private && CM.Private.planOrg) ? CM.Private.planOrg(g) : null;
+    if (!org) { bar.classList.add('hidden'); bar.innerHTML = ''; return; }
+    const self = this;
+    const st = CM.Private.styleOf ? CM.Private.styleOf(org) : { name: '私营' };
+    const orgs = CM.Private.orgs ? CM.Private.orgs(g) : [org];
+    const sel = h('select', {
+      'aria-label': '切换规划的私营公司',
+      onchange: function (e) {
+        const id = +e.target.value;
+        if (!self.enterPrivPlan(id)) e.target.value = String(org.id);
+      },
+    }, ...orgs.map(function (o) {
+      const dis = !!(o.fin && o.fin.distress);
+      return h('option', {
+        value: String(o.id),
+        selected: o.id === org.id ? 'selected' : null,
+        disabled: dis ? 'disabled' : null,
+      }, o.name + (dis ? '（危机）' : (' · 现金 ' + U.fmtMoney((o.fin && o.fin.cash) || 0))));
+    }));
+    bar.classList.remove('hidden');
+    bar.style.borderLeftColor = org.color || '#d4537e';
+    bar.replaceChildren(
+      h('span', { class: 'pv-plan-dot', style: { background: org.color || '#d4537e' } }),
+      h('span', { class: 'pv-plan-title' }, '私铁规划'),
+      sel,
+      h('span', { class: 'pv-plan-meta' }, st.name),
+      h('button', { class: 'btn xs ghost', onclick: function () { self.exitPrivPlan(); } }, '退出回政府')
+    );
+  };
+
   // ======================== 草案栏 ========================
   UI.prototype.renderDraftbar = function () {
     const g = this.g(); const bar = this.draftbar;
     if (!g || !g.draft) { bar.classList.add('hidden'); this._dbKey = null; this._dbEval = null; return; }
     const ev = g.draftEval(), can = g.canConfirm();
-    const key = g.draft.ver + '|' + (g.fleet && g.fleet.ver) + '|' + g.clock.y + '|' + can.ok + '|' + Math.round(g.econ.funds) + '|' + g.draft.pred.state + '|' + g.draft.undo.length + '|' + g.draft.redo.length;
+    const gfKey = (g.econ.cityAccounts && CM.Guangfo)
+      ? ('|' + CM.Guangfo.activeCity(g) + '|' + CM.Guangfo.ids.map(function (id) { return Math.round((g.econ.cityAccounts.cash[id] || 0) + (g.econ.cityAccounts.capital[id] || 0)); }).join(','))
+      : '';
+    const pvSt = (CM.Private && CM.Private.planState) ? CM.Private.planState(g) : null;
+    const pvOrg = (pvSt && CM.Private.planOrg) ? CM.Private.planOrg(g) : null;
+    const pvKey = pvSt && pvOrg ? ('|pv:' + pvSt.orgId + ':' + pvSt.coPayMode + ':' + Math.round((pvOrg.fin && pvOrg.fin.cash) || 0)) : '';
+    const key = g.draft.ver + '|' + (g.fleet && g.fleet.ver) + '|' + g.clock.y + '|' + can.ok + '|' + Math.round(g.econ.funds) + gfKey + pvKey + '|' + g.draft.pred.state + '|' + g.draft.undo.length + '|' + g.draft.redo.length;
     if (key === this._dbKey && ev === this._dbEval) return;
     this._dbKey = key; this._dbEval = ev;
     bar.classList.remove('hidden');
     bar.innerHTML = '';
     const self = this, n = ev.changes.add.length + ev.changes.mod.length + ev.changes.del.length;
+    const pv = pvOrg && CM.Private.evaluateDraft ? (can.priv || CM.Private.evaluateDraft(g, ev, g.draft.net, pvOrg)) : null;
+    if (pv && pv.switched && pv.org) {
+      this.renderPrivPlanBar();
+      this.renderToolbar();
+    }
+    const activePvOrg = (pv && pv.org) ? pv.org : pvOrg;
+    let pvChip = null, pvModes = null, confirmLabel = '确认建设', confirmTip = can.ok ? '确认后立即建成并投入运营' : can.reason;
+    if (activePvOrg && pv) {
+      if (!pv.ok) {
+        pvChip = h('span', { class: 'pv-db-chip bad', 'data-tip': pv.reason }, pv.reason);
+      } else {
+        const irrPct = (pv.estIrr * 100).toFixed(1) + '%';
+        let dualNote = '';
+        if (pv.accounts && CM.Guangfo) {
+          const parts = CM.Guangfo.ids.map(function (cid) {
+            let cs = 0; for (const bk in (pv.accounts[cid] || {})) cs += pv.accounts[cid][bk] || 0;
+            return cs > 0.5 ? (CM.Guangfo.names[cid] + ' ' + U.fmtMoney(cs)) : '';
+          }).filter(Boolean);
+          if (parts.length) dualNote = '（分城：' + parts.join(' · ') + '）';
+        }
+        const tip = '工程折后造价 ' + U.fmtMoney(pv.capex) + (pv.styleSaved > 0 ? ('（省 ' + U.fmtMoney(pv.styleSaved) + '）') : '') +
+          ' · 中央配套 ' + U.fmtMoney(pv.centralGrant) +
+          ' · 私企自筹 ' + U.fmtMoney(pv.privPay) + dualNote +
+          ' · 预估回报率 ' + irrPct;
+        if (pv.gap === 0) {
+          pvChip = h('span', { class: 'pv-db-chip good', 'data-tip': tip },
+            '✅ ' + activePvOrg.name.slice(0, 6) + '全额自筹（本市 0 元）');
+        } else {
+          const payStr = pv.coPayMode === 'ppp' ? (U.fmtMoney(pv.govApM) + '/月') : U.fmtMoney(pv.govUpfront);
+          pvChip = h('span', { class: 'pv-db-chip ' + (pv.afford ? 'warn' : 'bad'), 'data-tip': tip },
+            '⚖ 自筹 ' + U.fmtMoney(pv.privPay) + ' · 需本市 ' + payStr);
+          pvModes = h('div', { class: 'pv-db-copay' },
+            ...[
+              ['equity', '股权'],
+              ['grant', '拨款'],
+              ['ppp', 'PPP'],
+            ].map(function (it) {
+              return h('button', {
+                class: 'btn xs' + (pv.coPayMode === it[0] ? ' primary' : ' ghost'),
+                onclick: function () { CM.Private.setPlanCoPay(g, it[0]); },
+              }, it[1]);
+            }));
+        }
+        confirmLabel = '交由' + activePvOrg.name.slice(0, 5) + '建';
+        if (can.ok) confirmTip = tip;
+      }
+    }
     bar.append.apply(bar, [
       h('button', { class: 'db-main', 'data-tip': '查看草案详情：变更、费用与效果预测', onclick: function () { self.openPage('build', null, { root: true }); } },
-        h('span', { class: 'pulse' }), h('b', null, '草案'), h('span', { class: 'muted' }, n + ' 项'), h('span', { class: 'cost' }, ic('coin'), U.fmtMoney(ev.total)), CM.Twin && CM.Twin.draftChip ? CM.Twin.draftChip(g) : null),
+        h('span', { class: 'pulse' }), h('b', null, '草案'), h('span', { class: 'muted' }, n + ' 项'), h('span', { class: 'cost' }, ic('coin'), U.fmtMoney(ev.total)), pvChip, (!activePvOrg && CM.Guangfo && CM.Guangfo.draftChip) ? CM.Guangfo.draftChip(g, ev) : null, CM.Twin && CM.Twin.draftChip ? CM.Twin.draftChip(g) : null),
+      pvModes,
       ev.conflicts.length ? h('button', { class: 'cfbadge', 'data-tip': '查看冲突位置与解决办法', onclick: function () { self.showConflicts(); } }, ic('error'), ev.conflicts.length + ' 处冲突') : null,
       ev.warnings.length && !ev.conflicts.length ? h('button', { class: 'cfbadge warn', 'data-tip': '查看提示', onclick: function () { self.open['dr-warn'] = true; self.openPage('build', null, { root: true }); } }, ic('warn'), ev.warnings.length) : null,
       this.archaeoChip(g, ev),
@@ -1561,7 +1733,7 @@
       h('button', { class: 'iconbtn', 'data-tip': '撤销', 'data-act': 'build.undo', onclick: function () { self.undo(); }, disabled: !g.draft.undo.length }, ic('undo')),
       h('button', { class: 'iconbtn', 'data-tip': '重做', 'data-act': 'build.redo', onclick: function () { self.redo(); }, disabled: !g.draft.redo.length }, ic('redo')),
       h('button', { class: 'btn sm ghost danger', 'data-tip': '放弃全部修改（不产生费用）', onclick: function () { self.discardDraft(); } }, '放弃'),
-      h('button', { class: 'btn sm primary', 'data-tip': can.ok ? '确认后立即建成并投入运营' : can.reason, 'data-act': can.ok ? 'build.confirm' : null, disabled: !can.ok, onclick: function () { self.confirmDraft(); } }, ic('hammer'), '确认建设')
+      h('button', { class: 'btn sm primary', 'data-tip': confirmTip, 'data-act': can.ok ? 'build.confirm' : null, disabled: !can.ok, onclick: function () { self.confirmDraft(); } }, ic('hammer'), confirmLabel)
     ].filter(Boolean));
   };
   // 撤销 / 重做：按钮与快捷键共用；之后结束当前绘线，下一次点击重新选择起点
@@ -1654,12 +1826,30 @@
   };
   // 拆除车站或区段（进入草案），并说明实际网络变化
   UI.prototype.demolish = function (t) {
-    const g = this.g(); if (!g) return;
+    const g = this.g(), self = this; if (!g) return;
     const net = g.draft ? g.draft.net : g.net;
     const imp = this.demolishImpact(t);
     let label = '';
     if (t.kind === 'station') { const s = net.stations[t.id]; if (!s) return; label = '车站「' + s.name + '」'; }
-    else { const sg = net.segments[t.id]; if (!sg) return; label = '轨道 ' + (net.lines[sg.line] ? net.lines[sg.line].name + ' ' : '') + net.stations[sg.a].name + '—' + net.stations[sg.b].name; }
+    else {
+      const sg = net.segments[t.id]; if (!sg) return;
+      const ln = net.lines[sg.line];
+      if (ln && !ln.rail && CM.Private) {
+        const ow = ln.owner != null ? ln.owner : (CM.Companies ? CM.Companies.lineCo(ln) : 0);
+        const isPriv = CM.Private.isPrivate && CM.Private.isPrivate(g, ow);
+        const curPv = CM.Private.planOrg ? CM.Private.planOrg(g) : null;
+        if (!curPv && isPriv) {
+          const coName = (CM.Companies && CM.Companies.name) ? CM.Companies.name(g, ow) : '私营公司';
+          this.confirm('政府模式无法拆除私铁', '「' + ln.name + '」归属私营公司【' + coName + '】，当前为政府规划模式，不能直接拆除私营线路。', '切换至【' + coName + '】规划', function () { self.enterPrivPlan && self.enterPrivPlan(ow); }, false, 'train');
+          return;
+        }
+        if (curPv && !isPriv) {
+          this.confirm('私铁模式无法拆除公营线路', '「' + ln.name + '」为公营线路，当前处于【' + curPv.name + '】私铁规划模式，不能直接拆除公营线路。', '退出回政府模式', function () { self.exitPrivPlan && self.exitPrivPlan(); }, false, 'route');
+          return;
+        }
+      }
+      label = '轨道 ' + (ln ? ln.name + ' ' : '') + net.stations[sg.a].name + '—' + net.stations[sg.b].name;
+    }
     const r = g.edit(function (n) { return { notes: t.kind === 'station' ? M.removeStation(n, t.id) : M.removeSegment(n, t.id) }; });
     if (r && r.error) { this.toast(r.error, 'bad'); return; }
     snd('demolish');
@@ -1817,7 +2007,7 @@
     const nm = function (id) { return (G.names && G.names[id]) || id; };
     if (kEl) kEl.textContent = '当前 · ' + nm(cur);
     if (vEl) vEl.textContent = '⇄ ' + nm(nx);
-    chip.setAttribute('data-tip', '双城：当前在「' + nm(cur) + '」，点击切换到「' + nm(nx) + '」（' + (CM.Keys.hint('city.switch') || 'Q') + '）');
+    chip.setAttribute('data-tip', '双城免刷新：拖地图越过市界自动切换「' + nm(cur) + ' / ' + nm(nx) + '」财政（不刷新地图）；点击或按 ' + (CM.Keys.hint('city.switch') || 'Q') + ' 飞镜切换');
   };
   UI.prototype.placeLayerPanel = function () {
     const p = this.layerPanel;
@@ -2459,7 +2649,8 @@
         }
         phase = g.draftPhaseQuote(d.phaseIds);
         const can = g.canConfirm(phase);
-        const text = (phase && phase.ev ? '本期费用 ' + U.fmtMoney(phase.ev.total) : '') + (can.ok ? ' · 资金已到位' : (phase && phase.ev ? ' · ' : '') + can.reason);
+        const splitTxt = phase && phase.ev && CM.Guangfo && CM.Guangfo.draftSplitText ? CM.Guangfo.draftSplitText(g, phase.ev, phase.net) : '';
+        const text = (phase && phase.ev ? '本期费用 ' + U.fmtMoney(phase.ev.total) + (splitTxt ? '（' + splitTxt + '）' : '') : '') + (can.ok ? ' · 资金已到位' : (phase && phase.ev ? ' · ' : '') + can.reason);
         if (status.textContent !== text) status.textContent = text;
         build.disabled = !can.ok;
       };
@@ -2482,6 +2673,8 @@
     else if (ev.changed) el.appendChild(this.callout('good', 'good', '没有冲突，可以确认建设。'));
     const neighbor = CM.Twin && CM.Twin.buildSection ? CM.Twin.buildSection(g) : null;
     if (neighbor) el.appendChild(neighbor);
+    const gfSplit = CM.Guangfo && CM.Guangfo.draftSection ? CM.Guangfo.draftSection(g, ev) : null;
+    if (gfSplit) el.appendChild(gfSplit);
     const phaseBlock = this.draftPhaseBlock(); if (phaseBlock) el.appendChild(phaseBlock);
     const nAdd = ev.changes.add.length, nMod = ev.changes.mod.length, nDel = ev.changes.del.length;
     el.appendChild(this.sec('dr-changes', '变更内容', nAdd + ' 新建 · ' + nMod + ' 修改 · ' + nDel + ' 拆除', function () {
@@ -2497,7 +2690,12 @@
       if (!ev.items.length) box.appendChild(h('div', { class: 'note' }, '本次修改不产生费用（拆除与小范围调整免费）。'));
       const nDem = self.R.demolitionBoxes().boxes.length;
       if (nDem) box.appendChild(h('div', { class: 'callout warn', style: { marginTop: '6px' } }, '将拆除房屋 ' + nDem + ' 栋，地图上以红色标出。'));
-      box.appendChild(h('div', { class: 'note', style: { marginTop: '6px' } }, g.econ.isFree() ? '自由建造：资金不限。' : '当前资金 ' + U.fmtMoney(g.econ.funds) + '。'));
+      const gfCashText = (!g.econ.isFree() && g.econ.cityAccounts && CM.Guangfo)
+        ? ('各城可用资金：' + CM.Guangfo.ids.map(function (id) {
+            return (CM.Guangfo.names[id] || id) + ' ' + U.fmtMoney(Math.max(0, g.econ.cityAccounts.cash[id] || 0) + (g.econ.cityAccounts.capital[id] || 0));
+          }).join(' · ') + '。')
+        : ('当前资金 ' + U.fmtMoney(g.econ.funds) + '。');
+      box.appendChild(h('div', { class: 'note', style: { marginTop: '6px' } }, g.econ.isFree() ? '自由建造：资金不限。' : gfCashText));
       return box;
     }, false, 'coin'));
     if (ev.warnings.length) {

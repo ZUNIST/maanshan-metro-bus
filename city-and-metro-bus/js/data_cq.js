@@ -450,7 +450,7 @@
       fareDefault: { mode: 'flat', flat: 2 }, fareRange: { min: 0, max: 10, step: 0.1, scale: true },
       economy: Object.assign({}, CM.CFG.economy, { startFunds: 200000, grantBase: [[2000, 10000], [2005, 18000], [2010, 45000], [2013, 75000], [2016, 110000], [2020, 140000], [2025, 130000], [2030, 135000], [2050, 165000]], debtLimit: -150000, rewardScale: 1 }),
       // 两种制式（v3.6 通用机制，v3.8 加跨座式单轨）：跨座式单轨只能建高架或地下，坡度上限 6%（metro.js 的 sysGrade），转弯半径约为地铁的一半
-      systems: { list: ['metro', 'mono'], def: 'metro', metro: { name: '地铁', short: '地铁', tip: '全立交、长编组的大运量地铁：过江、穿山多走地下，造价高、运力大' },
+      systems: { list: ['metro', 'mono', 'bus'], def: 'metro', metro: { name: '地铁', short: '地铁', tip: '全立交、长编组的大运量地铁：过江、穿山多走地下，造价高、运力大' },
         mono: { name: '跨座式单轨', short: '单轨', tip: '列车跨在混凝土轨道梁上、靠橡胶轮行驶的中运量单轨：只能建高架或地下，高架轨道造价约为地铁高架的六成、车站约五成五；坡度可到 6%、转弯半径约为地铁的一半，适合沿山崖和江岸爬坡转弯；列车最长 8 节、每节约 150 人，最高 75 km/h', from: 2000, types: ['elevated', 'underground'], carsBySize: { S: 4, M: 6, L: 8, XL: 8 }, carCap: 150, vmaxK: 0.85, dwell: 30, maxKmh: 80, track: { elevated: 0.6, underground: 0.9 }, station: { elevated: 0.55, underground: 0.9 }, stationOps: 0.7, minRK: 0.5, maxGrade: 0.06 } },
       // 城市经济（macro.js）：2000 年地图范围 GDP 约 700 亿元（估算：重庆全市约 1600 亿元，地图覆盖主城九区的大部分）
       macro: {

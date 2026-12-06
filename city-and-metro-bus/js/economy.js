@@ -772,15 +772,34 @@
     if (CM.mapId === 'pa' || CFG.fareDefault.dist === false || !D) return { mode: 'flat', flat: f0 };
     return { mode: 'dist', flat: f0, km0: D.km0, step: D.step, inc: Math.max(R.step, fareQ(f0 * D.inc, 0, R.max)), cap: fareQ(f0 * D.cap, 0, R.max * 5) };
   };
+  // 跨城市货币/物价自适配（仅对非 CNY 或起步价偏离人民币 2 元的地图生效，国内标准城保持零变动）
+  const lightFareRange = function (sys) {
+    const raw = (CFG[sys] && CFG[sys].fareRange) || { min: 0, max: 8, step: 0.1, scale: true };
+    const f0 = (CFG.fareDefault && CFG.fareDefault.flat) || 2;
+    const isNativeCny = (!CFG.money || CFG.money.code === 'CNY') && Math.abs(f0 - 2) < 0.05;
+    return isNativeCny ? raw : (CFG.fareRange || raw);
+  };
+  const lightFareBase = function (sys) {
+    const f0 = (CFG.fareDefault && CFG.fareDefault.flat) || 2;
+    const isNativeCny = (!CFG.money || CFG.money.code === 'CNY') && Math.abs(f0 - 2) < 0.05;
+    if (isNativeCny) return (CFG[sys] && CFG[sys].fareDefault) || { mode: 'flat', flat: 2 };
+    const R = lightFareRange(sys);
+    const step = (R && R.step) || 0.05;
+    const k = sys === 'bus' ? 0.70 : 0.85;
+    const flat = Math.max(step, +(Math.round((f0 * k) / step) * step).toFixed(6));
+    return { mode: 'flat', flat: flat };
+  };
+  Economy.lightFareRange = lightFareRange;
+
   // 有轨电车的默认票价：现实基本是一票制 2 元，所以默认统一票价（与地铁的按里程不同）
   Economy.defaultFareTram = function () {
-    const R = CFG.tram.fareRange, D = CFG.tram.fareDist, T = CFG.tram.fareDefault || { mode: 'flat', flat: 2 };
+    const R = lightFareRange('tram'), D = CFG.tram.fareDist, T = lightFareBase('tram');
     if (T.mode === 'dist' && D) return { mode: 'dist', flat: T.flat, km0: D.km0, step: D.step, inc: Math.max(R.step, fareQ(T.flat * D.inc, 0, R.max)), cap: fareQ(T.flat * D.cap, 0, R.max * 5) };
     return { mode: 'flat', flat: T.flat };
   };
   // 读档规范化：结构同地铁，但滑块范围用电车自己的（0–8 元），旧存档没有这一项时用默认值
   Economy.normFareTram = function (f) {
-    const R = CFG.tram.fareRange, D = CFG.tram.fareDist, base = Economy.defaultFareTram();
+    const R = lightFareRange('tram'), D = CFG.tram.fareDist, base = Economy.defaultFareTram();
     if (!f) return base;
     const max = R.scale ? Infinity : R.max, num = function (x, d) { x = +x; return isFinite(x) ? x : d; };
     const q = function (v, lo, hi) { return U.clamp(+(Math.round(v / R.step) * R.step).toFixed(6), lo, hi); };
@@ -791,12 +810,12 @@
   };
   // 公共汽车票价：现实一票制，结构与电车相同（v-bus）
   Economy.defaultFareBus = function () {
-    const R = CFG.bus.fareRange, D = CFG.bus.fareDist, T = CFG.bus.fareDefault || { mode: 'flat', flat: 2 };
+    const R = lightFareRange('bus'), D = CFG.bus.fareDist, T = lightFareBase('bus');
     if (T.mode === 'dist' && D) return { mode: 'dist', flat: T.flat, km0: D.km0, step: D.step, inc: Math.max(R.step, fareQ(T.flat * D.inc, 0, R.max)), cap: fareQ(T.flat * D.cap, 0, R.max * 5) };
     return { mode: 'flat', flat: T.flat };
   };
   Economy.normFareBus = function (f) {
-    const R = CFG.bus.fareRange, D = CFG.bus.fareDist, base = Economy.defaultFareBus();
+    const R = lightFareRange('bus'), D = CFG.bus.fareDist, base = Economy.defaultFareBus();
     if (!f) return base;
     const max = R.scale ? Infinity : R.max, num = function (x, d) { x = +x; return isFinite(x) ? x : d; };
     const q = function (v, lo, hi) { return U.clamp(+(Math.round(v / R.step) * R.step).toFixed(6), lo, hi); };

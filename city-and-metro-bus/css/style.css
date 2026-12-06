@@ -4570,3 +4570,155 @@ input[type=range][disabled]::-webkit-slider-thumb { transform: none; box-shadow:
   box-shadow: 0 12px 32px rgba(15, 23, 42, .24);
 }
 .twin-load progress { width: 100%; height: 6px; accent-color: var(--accent, #2563eb); }
+
+/* v4.07 私营交通公司与多公司运营卡片美化 */
+.pv-chip {
+  display: inline-flex; align-items: center; gap: 4px;
+  padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600;
+  line-height: 1.4; white-space: nowrap; flex-shrink: 0;
+  background: rgba(100, 116, 139, 0.12); color: var(--muted);
+}
+.pv-c-trunk  { color: #be185d; background: rgba(212, 83, 126, 0.14); }
+.pv-c-suburb { color: #b45309; background: rgba(196, 107, 26, 0.14); }
+.pv-c-tram   { color: #0f766e; background: rgba(31, 143, 130, 0.14); }
+.pv-c-bus    { color: #15803d; background: rgba(46, 139, 87, 0.14); }
+.pv-c-feeder { color: #6d28d9; background: rgba(127, 86, 217, 0.14); }
+.pv-c-central{ color: #1d4ed8; background: rgba(59, 130, 246, 0.13); }
+.pv-c-good   { color: #0f7f5c; background: rgba(15, 127, 92, 0.13); }
+.pv-c-warn   { color: #9a5b13; background: rgba(217, 154, 0, 0.14); }
+.pv-c-bad    { color: #b42318; background: rgba(216, 58, 58, 0.13); }
+:root[data-theme="dark"] .pv-c-trunk  { color: #f472b6; }
+:root[data-theme="dark"] .pv-c-suburb { color: #fbbf24; }
+:root[data-theme="dark"] .pv-c-tram   { color: #5eead4; }
+:root[data-theme="dark"] .pv-c-bus    { color: #6ee7b7; }
+:root[data-theme="dark"] .pv-c-feeder { color: #c4b5fd; }
+:root[data-theme="dark"] .pv-c-central{ color: #93c5fd; }
+:root[data-theme="dark"] .pv-c-good   { color: #5ad392; }
+:root[data-theme="dark"] .pv-c-warn   { color: #facc15; }
+:root[data-theme="dark"] .pv-c-bad    { color: #fca5a5; }
+
+.pv-hero {
+  border-radius: 15px; border: 1px solid var(--line); background: var(--surface-solid);
+  padding: 12px 13px; margin: 8px 0; box-shadow: 0 1px 3px rgba(15, 23, 42, 0.05);
+}
+.pv-stat-grid {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 8px;
+}
+.pv-stat {
+  padding: 8px 10px; border-radius: 10px; background: var(--surface-2, rgba(128, 128, 128, 0.06));
+  border: 1px solid rgba(128, 128, 128, 0.12); min-width: 0;
+}
+.pv-stat small { display: block; font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pv-stat b { display: block; font-size: 14px; margin-top: 2px; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+.pv-ctl-bar {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+  margin-top: 8px; padding-top: 8px; border-top: 1px solid rgba(128, 128, 128, 0.14);
+}
+.pv-bar {
+  height: 5px; background: rgba(128, 128, 128, 0.14); border-radius: 999px; margin-top: 6px; overflow: hidden;
+}
+.pv-bar > div { height: 100%; border-radius: 999px; transition: width .25s ease; }
+
+.pv-org-card {
+  position: relative; padding: 11px 12px; border-radius: 14px; border: 1px solid var(--line);
+  background: var(--surface-solid); margin: 8px 0; overflow: hidden;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+}
+.pv-org-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.pv-org-id { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.pv-avatar {
+  width: 30px; height: 30px; border-radius: 9px; display: grid; place-items: center;
+  flex-shrink: 0; color: #fff; font-weight: 700; font-size: 12px;
+}
+.pv-avatar .ico { width: 16px; height: 16px; }
+.pv-kpi-grid {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; margin-top: 8px;
+}
+.pv-kpi {
+  padding: 6px 8px; border-radius: 8px; background: rgba(128, 128, 128, 0.05);
+  border: 1px solid rgba(128, 128, 128, 0.1); min-width: 0;
+}
+
+/* 私营交通 3.0：手动私铁规划横幅 & 草案栏董事会审查标签 */
+.priv-plan-bar {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  padding: 6px 10px 6px 12px; border-radius: 999px;
+  background: var(--surface-solid); border: 1px solid var(--line);
+  border-left: 4px solid #d4537e;
+  box-shadow: 0 6px 18px rgba(15, 23, 42, 0.14);
+  font-size: 12px; pointer-events: auto;
+}
+.priv-plan-bar.hidden { display: none; }
+.priv-plan-bar select {
+  font-size: 12px; font-weight: 600; padding: 2px 6px; border-radius: 8px;
+  border: 1px solid var(--line); background: var(--surface-2, rgba(128, 128, 128, 0.08));
+  color: inherit; max-width: 240px;
+}
+.pv-plan-dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
+.pv-plan-title { font-weight: 700; white-space: nowrap; }
+.pv-plan-meta { font-size: 11px; color: var(--muted); white-space: nowrap; }
+.pv-db-chip {
+  display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 999px;
+  font-size: 11px; font-weight: 600; white-space: nowrap; max-width: 280px;
+  overflow: hidden; text-overflow: ellipsis;
+}
+.pv-db-chip.good { color: #0f7f5c; background: rgba(15, 127, 92, 0.14); }
+.pv-db-chip.warn { color: #9a5b13; background: rgba(217, 154, 0, 0.16); }
+.pv-db-chip.bad  { color: #b42318; background: rgba(216, 58, 58, 0.14); }
+:root[data-theme="dark"] .pv-db-chip.good { color: #5ad392; }
+:root[data-theme="dark"] .pv-db-chip.warn { color: #facc15; }
+:root[data-theme="dark"] .pv-db-chip.bad  { color: #fca5a5; }
+.pv-db-copay { display: inline-flex; align-items: center; gap: 3px; }
+.tbtn.priv-btn {
+  margin-left: 4px;
+  border: 1px solid rgba(212, 83, 126, 0.25);
+  color: #be185d;
+}
+:root[data-theme="dark"] .tbtn.priv-btn {
+  color: #f472b6;
+  border-color: rgba(244, 114, 182, 0.28);
+}
+.tbtn.priv-btn.on {
+  color: #fff !important;
+  border-color: rgba(255, 255, 255, 0.35);
+  background: linear-gradient(135deg, var(--pv-accent, #d4537e), #9d174d);
+  box-shadow: 0 6px 16px rgba(212, 83, 126, 0.38);
+}
+.pv-kpi small { display: block; font-size: 10.5px; color: var(--muted); }
+.pv-kpi b { display: block; font-size: 12.5px; margin-top: 1px; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+.pv-note {
+  margin-top: 7px; padding: 6px 9px; border-radius: 8px; font-size: 11.5px; line-height: 1.5;
+  background: rgba(217, 154, 0, 0.09); color: #854f0b;
+}
+:root[data-theme="dark"] .pv-note { background: rgba(217, 154, 0, 0.12); color: #fcd34d; }
+
+.pv-prop-card {
+  padding: 12px 13px; border-radius: 15px; border: 1.5px solid var(--accent, #2b7ea8);
+  background: var(--surface-solid); margin: 10px 0; box-shadow: 0 4px 14px rgba(36, 66, 104, 0.08);
+}
+.pv-mode-tabs {
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin-top: 8px;
+}
+.pv-mode-tab {
+  text-align: left; padding: 7px 8px; border-radius: 10px; border: 1px solid var(--line);
+  background: rgba(128, 128, 128, 0.04); cursor: pointer; transition: border-color .15s, background .15s;
+}
+.pv-mode-tab:hover { border-color: var(--accent, #2b7ea8); }
+.pv-mode-tab.on { border-color: var(--accent, #2b7ea8); background: rgba(43, 126, 168, 0.11); }
+.pv-mode-tab b { display: block; font-size: 12px; }
+.pv-mode-tab small { display: block; font-size: 10.5px; color: var(--muted); margin-top: 2px; font-variant-numeric: tabular-nums; }
+
+.pv-bid-grid {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; margin-top: 6px;
+}
+.pv-bid-item {
+  text-align: left; padding: 7px 9px; border-radius: 9px; border: 1px solid var(--line);
+  background: rgba(128, 128, 128, 0.04); cursor: pointer;
+}
+.pv-bid-item.on { border-color: var(--accent, #2b7ea8); background: rgba(43, 126, 168, 0.10); }
+.pv-sys-tag {
+  display: inline-block; padding: 1px 6px; border-radius: 5px; font-size: 10.5px; font-weight: 600;
+  margin-right: 5px; background: rgba(128, 128, 128, 0.13); color: var(--muted);
+}

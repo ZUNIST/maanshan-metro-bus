@@ -374,7 +374,7 @@
     cfg: {
       W: 276, H: 160, ZONE: 4, START: { y: 1990, m: 1, d: 1, minute: 360 },
       // 双制式：地铁与市域快轨。市域快轨站距大、速度高（最高 160 km/h），以高架和地面为主；轨道与车站造价按地铁的口径，2000 年起可建
-      systems: { list: ['metro', 'rapid'], def: 'metro', metro: { name: '地铁', short: '地铁', tip: '全立交、长编组的大运量地铁：站距小，城区覆盖好' },
+      systems: { list: ['metro', 'rapid', 'tram', 'bus'], def: 'metro', metro: { name: '地铁', short: '地铁', tip: '全立交、长编组的大运量地铁：站距小，城区覆盖好' },
         rapid: { name: '市域快轨', short: '快轨', tip: '连接中心城区与滨海新区的市域快线：站距大、最高 160 km/h，弯道要更缓；高架和地面段造价约为地铁的六到八成，车站约八成；列车最长 8 节、每节约 230 人', from: 2000, carsBySize: { S: 4, M: 6, L: 8, XL: 8 }, carCap: 230, vmaxK: 1, dwell: 40, maxKmh: 160, track: { underground: 1.05, surface: 0.6, elevated: 0.85 }, station: { underground: 1, surface: 0.7, elevated: 0.8 }, stationOps: 0.9 } },
       growth: Object.assign({}, CM.CFG.growth, { popCurve: [[1990, 5.3e6], [1995, 5.7e6], [2000, 6.3e6], [2005, 7.0e6], [2010, 8.4e6], [2015, 9.2e6], [2020, 9.3e6], [2030, 9.6e6], [2050, 9.7e6], [2300, 9.7e6]], histEnd: 2020, jobsRatio: [[1990, 0.52], [2000, 0.5], [2010, 0.53], [2020, 0.55], [2040, 0.55]] }),
       money: { code: 'CNY', unit: '元', wan: '万元', yi: '亿元', sym: '¥' },

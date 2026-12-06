@@ -11,6 +11,47 @@
   const U = CM.U, CFG = CM.CFG, LU = CM.LU;
   const A = CM.AIRoute = {};
 
+  A.SMALL_MAPS = { ms: 1, ms27: 1, ms30: 1, hx: 1, hx27: 1, mshx: 1 };
+  A.isSmallCity = function (g) {
+    const id = (g && g.mapId) || CM.mapId || '';
+    if (A.SMALL_MAPS[id]) return true;
+    const city = g && g.city;
+    if (!city || !city.pop) return false;
+    if (city.totalPop != null) return city.totalPop < 3000000;
+    let sum = 0;
+    for (let i = 0; i < city.pop.length; i++) sum += city.pop[i];
+    return sum > 0 && sum < 3000000;
+  };
+  A.preferSys = function (g, style) {
+    if (style === 'bus') return 'bus';
+    if (style === 'tram') return 'tram';
+    if (style === 'feeder') {
+      if (A.isSmallCity(g)) {
+        let busN = 0, tramN = 0;
+        for (const lid in (g && g.net && g.net.lines || {})) {
+          const L = g.net.lines[lid];
+          if (!L || L.rail) continue;
+          const s = CM.Metro && CM.Metro.sysOf ? CM.Metro.sysOf(L) : 'metro';
+          if (s === 'bus') busN++;
+          else if (s === 'tram') tramN++;
+        }
+        return busN <= tramN ? 'bus' : 'tram';
+      }
+      return 'tram';
+    }
+    return 'metro';
+  };
+  function stationSys(net, sid) {
+    if (!net || !net.segments || !CM.Metro || !CM.Metro.sysOf) return null;
+    for (const id in net.segments) {
+      const s = net.segments[id];
+      if (!s || (s.a !== sid && s.b !== sid)) continue;
+      const L = net.lines && net.lines[s.line];
+      if (L) return CM.Metro.sysOf(L);
+    }
+    return null;
+  }
+
   A.DX = [1, 1, 0, -1, -1, -1, 0, 1];
   A.DY = [0, 1, 1, 1, 0, -1, -1, -1];
   A.STEP = [1, Math.SQRT2, 1, Math.SQRT2, 1, Math.SQRT2, 1, Math.SQRT2];
@@ -63,10 +104,16 @@
     if (city._aiorg && city._aiorg[c]) return 0.35;
     let k;
     const f = city._airoad;
+    const sys = city._aisys || 'metro';
     if (f) {
       const r = f[c];
-      k = r >= 3 ? 1 : (r === 2 ? 1.55 : (r === 1 ? 2.4 : 3.8));
-    } else k = city.street[c] ? 1 : 3.2;
+      if (sys === 'bus' || sys === 'tram') {
+        // 公交与有轨电车优先沿既有道路敷设，离路越远惩罚越大
+        k = r >= 3 ? 1 : (r === 2 ? 2.1 : (r === 1 ? 3.8 : 6.5));
+      } else {
+        k = r >= 3 ? 1 : (r === 2 ? 1.55 : (r === 1 ? 2.4 : 3.8));
+      }
+    } else k = city.street[c] ? 1 : (sys === 'bus' || sys === 'tram' ? 5.2 : 3.2);
     const lu = city.lu[c];
     if (lu === LU.WATER) k = Math.max(k, 8);
     else if (lu === LU.HILL) k = Math.max(k, 4);
@@ -156,6 +203,9 @@
       return (Math.max(dx, dy) + (Math.SQRT2 - 1) * Math.min(dx, dy)) * hScale;
     };
     const hp = new Heap();
+    const prevSys = city._aisys;
+    city._aisys = o.sys || prevSys || 'metro';
+    const turnMul = (city._aisys === 'bus' || city._aisys === 'tram') ? 1.35 : 1.0;
     for (let d = 0; d < 8; d++) { const sid = (startCell << 3) | d; g[sid] = 0; hp.push(heur(startCell % bw, (startCell / bw) | 0), sid); }
     let found = -1, guard = 0;
     while (hp.f.length && guard++ < NS * 2) {
@@ -168,7 +218,7 @@
       const ci = cell % bw, cj = (cell / bw) | 0;
       const gx = bx0 + ci, gy = by0 + cj, gc = g[sid];
       for (let k = 0; k < 8; k++) {
-        const turn = A.TURN[(k - d0 + 8) & 7];
+        const turn = A.TURN[(k - d0 + 8) & 7] * turnMul;
         if (!isFinite(turn)) continue;
         const ni = ci + A.DX[k], nj = cj + A.DY[k];
         if (ni < 0 || nj < 0 || ni >= bw || nj >= bh) continue;
@@ -185,6 +235,7 @@
         if (ng < g[nsid]) { g[nsid] = ng; par[nsid] = sid; hp.push(ng + heur(ni, nj), nsid); }
       }
     }
+    city._aisys = prevSys;
     if (found < 0) return null;
     const out = [];
     for (let s = found; s >= 0; s = par[s]) {
@@ -248,12 +299,57 @@
     return out;
   };
 
+  // 2D 线形规整化：消除微小抖动折点、小角度弯折与台阶型锯齿，使线路呈现类似真实 2D 线路图的顺直几何感
+  A.regularize = function (city, pts, rf, sys) {
+    if (!pts || pts.length <= 2) return pts ? pts.slice() : [];
+    let cur = pts.map(function (p) { return [p[0], p[1]]; });
+    for (let pass = 0; pass < 2; pass++) {
+      const next = [cur[0]];
+      for (let i = 1; i < cur.length - 1; i++) {
+        const prev = next[next.length - 1], p = cur[i], nxt = cur[i + 1];
+        const d1 = U.dist(prev[0], prev[1], p[0], p[1]);
+        const d2 = U.dist(p[0], p[1], nxt[0], nxt[1]);
+        const vx1 = p[0] - prev[0], vy1 = p[1] - prev[1];
+        const vx2 = nxt[0] - p[0], vy2 = nxt[1] - p[1];
+        const len12 = d1 * d2;
+        const cosA = len12 > 1e-6 ? (vx1 * vx2 + vy1 * vy2) / len12 : 1;
+        const smallJitter = (d1 < 1.2 || d2 < 1.2) && A.clearLine(city, rf, prev, nxt);
+        const shallowBend = cosA > 0.961 && A.clearLine(city, rf, prev, nxt);
+        if (smallJitter || shallowBend) continue;
+        next.push(p);
+      }
+      next.push(cur[cur.length - 1]);
+      cur = next;
+    }
+    if (cur.length >= 4) {
+      const out = [cur[0]];
+      let i = 0;
+      while (i < cur.length - 1) {
+        if (i + 3 < cur.length) {
+          const dTotal = U.dist(cur[i][0], cur[i][1], cur[i + 3][0], cur[i + 3][1]);
+          const dMid1 = U.distToSeg(cur[i + 1][0], cur[i + 1][1], cur[i][0], cur[i][1], cur[i + 3][0], cur[i + 3][1]);
+          const dMid2 = U.distToSeg(cur[i + 2][0], cur[i + 2][1], cur[i][0], cur[i][1], cur[i + 3][0], cur[i + 3][1]);
+          if (dTotal < (sys === 'bus' || sys === 'tram' ? 8 : 6) && dMid1 < 1.35 && dMid2 < 1.35 && A.clearLine(city, rf, cur[i], cur[i + 3])) {
+            out.push(cur[i + 3]);
+            i += 3;
+            continue;
+          }
+        }
+        out.push(cur[i + 1]);
+        i++;
+      }
+      cur = out;
+    }
+    return cur;
+  };
+
   // 沿折线按目标站数等分，每一站再在附近吸附到人口与岗位最多的、且 checkSite 通过的格。
   // 吸附是这一步的关键：等距撒点会得到「整齐但没有人的车站」，吸附之后站会落在街区中心。
   A.placeStations = function (g, pts, want, opt) {
     const city = g.city, M = CM.Metro, o = opt || {};
     const net = o.net || g.net;
-    const type = o.type || 'underground';
+    const sys = o.sys || 'metro';
+    const type = sys === 'bus' ? 'surface' : (o.type || 'underground');
     const cum = [0];
     for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + U.dist(pts[i - 1][0], pts[i - 1][1], pts[i][0], pts[i][1]));
     const total = cum[cum.length - 1];
@@ -277,25 +373,45 @@
       }
       return { d: bd, s: bs };
     };
-    const snap = function (p) {
+    const snapAt = function (p, R) {
       let best = null, bv = -1, bestType = type;
-      const R = o.snapR == null ? 2.2 : o.snapR;
+      const rf = city._airoad;
       for (let j = Math.floor(p[1] - R); j <= Math.ceil(p[1] + R); j++)
         for (let i = Math.floor(p[0] - R); i <= Math.ceil(p[0] + R); i++) {
           const c = city.cellAt(i + 0.5, j + 0.5);
           if (c < 0 || city.cellLocked(c)) continue;
-          if (U.dist(i + 0.5, j + 0.5, p[0], p[1]) > R) continue;
-          const v = city.pop[c] + city.jobs[c];
-          if (v <= bv) continue;
-          // 优先按走廊制式选址；若老城/景区等不许高架，自动局部落入地下站
-          let stType = type;
-          if (!M.checkSite(city, i + 0.5, j + 0.5, stType, 'metro').ok) {
-            if (stType !== 'underground' && M.checkSite(city, i + 0.5, j + 0.5, 'underground', 'metro').ok) stType = 'underground';
-            else continue;
+          const dist = U.dist(i + 0.5, j + 0.5, p[0], p[1]);
+          if (dist > R) continue;
+          // 优先按走廊制式选址；公交固定地面，电车可尝试地面/高架/地下，地铁不许高架时落入地下
+          let stType = sys === 'bus' ? 'surface' : type;
+          if (!M.checkSite(city, i + 0.5, j + 0.5, stType, sys).ok) {
+            if (sys === 'bus') continue;
+            if (sys === 'tram') {
+              let okType = null;
+              for (const candT of ['surface', 'elevated', 'underground']) {
+                if (candT !== stType && M.checkSite(city, i + 0.5, j + 0.5, candT, 'tram').ok) { okType = candT; break; }
+              }
+              if (!okType) continue;
+              stType = okType;
+            } else if (stType !== 'underground' && M.checkSite(city, i + 0.5, j + 0.5, 'underground', 'metro').ok) {
+              stType = 'underground';
+            } else continue;
           }
+          // 综合客流、沿路贴合度与中线居中度，避免站点左右乱跳形成糖葫芦弯折
+          const pj = city.pop[c] + city.jobs[c];
+          const roadBonus = rf ? (rf[c] >= 3 ? 1.45 : (rf[c] === 2 ? 1.22 : (rf[c] === 1 ? 1.05 : 0.78))) : (city.street[c] ? 1.35 : 0.85);
+          const centerBonus = 1 / (1 + 0.55 * dist);
+          const v = (pj + 40) * (sys === 'bus' || sys === 'tram' ? roadBonus * 1.15 : roadBonus) * centerBonus;
+          if (v <= bv) continue;
           bv = v; best = [i + 0.5, j + 0.5]; bestType = stType;
         }
       return best ? { pt: best, type: bestType } : null;
+    };
+    const snap = function (p) {
+      const baseR = o.snapR != null ? o.snapR : ((sys === 'bus' || sys === 'tram') ? 1.05 : 1.35);
+      const res = snapAt(p, baseR);
+      if (res || o.snapR != null) return res;
+      return snapAt(p, (sys === 'bus' || sys === 'tram') ? 1.65 : 1.9);
     };
 
     const list = [];
@@ -307,6 +423,10 @@
       for (const sid in net.stations) {
         const st = net.stations[sid];
         if (st.portal) continue;
+        const stSys = stationSys(net, sid);
+        if (sys === 'bus') { if (stSys !== 'bus') continue; }
+        else if (sys === 'tram') { if (stSys && stSys !== 'tram') continue; }
+        else if (stSys && stSys !== 'metro') continue;
         const pr = proj(st.x, st.y);
         if (pr.d <= R) list.push({ s: pr.s, x: st.x, y: st.y, fixed: true, type: st.type || type });
       }
@@ -348,11 +468,13 @@
     const t0 = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
     A.roadField(city);
     const rf = city._airoad;
+    const style = o.style || 'trunk';
+    const sys = o.sys || A.preferSys(g, style);
     city._aiorg = o.orgId != null ? A.orgTrackField(g, o.orgId) : null;
-    const raw = A.findPath(city, o.from, o.to, o);
+    const raw = A.findPath(city, o.from, o.to, { pad: o.pad, sys: sys });
     city._aiorg = null;
     if (!raw) return { ok: false, why: '起终点之间没有可行路径' };
-    const pts = A.straighten(city, A.simplify(raw, o.eps == null ? 0.65 : o.eps), rf);
+    const pts = A.regularize(city, A.straighten(city, A.simplify(raw, o.eps == null ? 0.65 : o.eps), rf), rf, sys);
     // 质量指标与沿线密度：按密度与公司定位自动选择地下/高架与站型（S/M/L）
     let onStreet = 0, water = 0, inland = 0, densSum = 0;
     for (let i = 0; i < raw.length; i++) {
@@ -364,28 +486,43 @@
       if (city.lu[c] === LU.WATER) water++;
     }
     const avgDens = inland ? densSum / inland : 0;
-    const style = o.style || 'trunk';
-    let type = o.type;
-    if (!type) {
-      if (style === 'suburb') type = avgDens >= 240 ? 'underground' : 'elevated';
-      else if (style === 'feeder') type = avgDens >= 180 ? 'underground' : 'elevated';
-      else type = avgDens >= 140 ? 'underground' : 'elevated';
+    let type = o.type, grade = o.grade, size, spKm, want;
+    if (sys === 'bus') {
+      type = 'surface';
+      grade = grade || (avgDens >= 120 ? 'B2' : 'B1');
+      size = o.size || (avgDens >= 180 ? 'L' : (avgDens >= 60 ? 'M' : 'S'));
+      spKm = 0.85;
+    } else if (sys === 'tram') {
+      type = type || (avgDens >= 220 ? 'elevated' : 'surface');
+      grade = grade || (avgDens >= 160 ? 'T3' : 'T2');
+      size = o.size || (avgDens >= 180 ? 'L' : (avgDens >= 70 ? 'M' : 'S'));
+      spKm = 0.90;
+    } else {
+      if (!type) {
+        if (style === 'suburb') type = avgDens >= 240 ? 'underground' : 'elevated';
+        else if (style === 'feeder') type = avgDens >= 180 ? 'underground' : 'elevated';
+        else type = avgDens >= 140 ? 'underground' : 'elevated';
+      }
+      size = o.size || (avgDens >= 420 ? 'L' : (avgDens < 65 && style !== 'trunk' ? 'S' : (avgDens < 45 ? 'S' : 'M')));
+      spKm = style === 'suburb' ? 1.55 : (style === 'feeder' ? 1.05 : 1.25);
     }
-    const size = o.size || (avgDens >= 420 ? 'L' : (avgDens < 65 && style !== 'trunk' ? 'S' : (avgDens < 45 ? 'S' : 'M')));
     const turns = Math.max(0, pts.length - 2);
     const km = A.polyLen(pts) * CFG.CELL_M / 1000;
-    const spKm = style === 'suburb' ? 1.55 : (style === 'feeder' ? 0.95 : 1.15);
-    const want = o.stations || U.clamp(Math.round(km / spKm) + 1, 2, 7);
-    const stations = A.placeStations(g, pts, want, Object.assign({}, o, { type: type }));
+    want = o.stations || (sys === 'bus'
+      ? U.clamp(Math.round(km / spKm) + 1, 6, 20)
+      : (sys === 'tram' ? U.clamp(Math.round(km / spKm) + 1, 5, 14) : U.clamp(Math.round(km / spKm) + 1, 5, 13)));
+    const stations = A.placeStations(g, pts, want, Object.assign({}, o, { type: type, sys: sys }));
     if (stations.length < 2) return { ok: false, why: '沿线布站失败' };
-    // 若绝大多数站点因城建/景区限制自动退回地下，则区间同步记为地下
-    const ugCount = stations.filter(function (s) { return s.type === 'underground'; }).length;
-    if (type !== 'underground' && ugCount > stations.length * 0.65) type = 'underground';
+    // 若绝大多数站点因城建/景区限制自动退回地下，则区间同步记为地下（公交不走地下）
+    if (sys !== 'bus') {
+      const ugCount = stations.filter(function (s) { return s.type === 'underground'; }).length;
+      if (type !== 'underground' && ugCount > stations.length * 0.65) type = 'underground';
+    }
     const t1 = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
     return {
-      ok: true, pts: pts, stations: stations, km: km, type: type, size: size, avgDens: avgDens,
+      ok: true, pts: pts, stations: stations, km: km, sys: sys, grade: grade, type: type, size: size, avgDens: avgDens,
       raw: raw.length, ms: Math.round(t1 - t0),
-      onStreet: inland ? onStreet / inland : 0, water: water, turns: turns,
+      onStreet: inland ? onStreet / inland : 0, onRoad: inland ? onStreet / inland : 0, water: water, turns: turns,
     };
   };
 
@@ -395,12 +532,18 @@
   //
   // 站点复用是共线的前提：addStation 不查重，若 AI 在旧站旁边再建一个同坐标的站，
   // 两条线就变成「两套重合的站」而不是「同一个换乘站」。所以先找附近既有站直接复用。
-  A.nearStation = function (net, x, y, r) {
+  A.nearStation = function (net, x, y, r, sys) {
     const R = r == null ? 0.45 : r;
     let best = null, bd = R;
     for (const id in net.stations) {
       const s = net.stations[id];
       if (s.portal) continue;
+      if (sys) {
+        const stSys = stationSys(net, id);
+        if (sys === 'bus') { if (stSys !== 'bus') continue; }
+        else if (sys === 'tram') { if (stSys && stSys !== 'tram') continue; }
+        else if (stSys && stSys !== 'metro') continue;
+      }
       const d = U.dist(s.x, s.y, x, y);
       if (d < bd) { bd = d; best = id; }
     }
@@ -411,25 +554,30 @@
     const M = CM.Metro, city = g.city, net = g.net;
     const opt = o || {};
     if (!route || !route.ok) return { ok: false, why: route && route.why };
-    const lid = M.newLine(net, opt.name, 'metro');
+    const sys = opt.sys || route.sys || 'metro';
+    const lid = M.newLine(net, opt.name, sys);
     const L = net.lines[lid];
     if (opt.color) L.color = opt.color;
     if (opt.owner != null) L.owner = opt.owner;
     if (opt.coId != null) L.coId = opt.coId;
+    if (sys === 'bus' || sys === 'tram') {
+      L.grade = opt.grade || route.grade || (CFG[sys] && CFG[sys].defaultGrade);
+    }
     L.planted = g.ym ? g.ym() : 0;
-    const defType = opt.type || route.type || 'underground';
+    const defType = sys === 'bus' ? 'surface' : (opt.type || route.type || 'underground');
     const defSize = opt.size || route.size || 'M';
     let reused = 0;
     const ids = route.stations.map(function (s) {
-      const ex = A.nearStation(net, s.x, s.y, opt.reuseR);
+      const ex = A.nearStation(net, s.x, s.y, opt.reuseR, sys);
       if (ex) { reused++; return ex; }
-      return M.addStation(net, s.x, s.y, { size: defSize, type: s.type || defType }, city);
+      return M.addStation(net, s.x, s.y, { size: defSize, type: sys === 'bus' ? 'surface' : (s.type || defType), sys: sys }, city);
     });
     const segIds = [];
     let shared = 0;
     for (let i = 1; i < route.stations.length; i++) {
       const a = route.stations[i - 1], b = route.stations[i];
-      const bends = A.slicePoly(route.pts, a.at, b.at);
+      const rawBends = A.slicePoly(route.pts, a.at, b.at);
+      const bends = A.cleanSegBends(city, a, b, rawBends, sys);
       // 与既有线路同一对车站之间已经有轨道：沿用它的线形，形成共线（coTrackSegs 会认出来）
       const host = M.coHost(net, ids[i - 1], ids[i], lid);
       if (host) {
@@ -439,11 +587,32 @@
         if (r && r.id) { segIds.push(r.id); if (host.curve) net.segments[r.id].curve = host.curve; }
         continue;
       }
-      const segType = (a.type === 'underground' && b.type === 'underground') ? 'underground' : defType;
+      const segType = sys === 'bus' ? 'surface' : ((a.type === 'underground' && b.type === 'underground') ? 'underground' : defType);
       const r = M.addSegment(net, lid, ids[i - 1], ids[i], bends, segType);
-      if (r && r.id) segIds.push(r.id);
+      if (r && r.id) {
+        segIds.push(r.id);
+        if (bends.length) net.segments[r.id].curve = 'smooth';
+      }
     }
     return { ok: true, lineId: lid, stations: ids, segments: segIds, reused: reused, shared: shared };
+  };
+
+  // 清洗区间折点：短距直连、去掉微小抖动、每区间最多保留 2 个关键折点
+  A.cleanSegBends = function (city, a, b, rawBends, sys) {
+    if (!rawBends || !rawBends.length) return [];
+    const d = U.dist(a.x, a.y, b.x, b.y);
+    const rf = city && (city._airoad || A.roadField(city));
+    if (d < 4.5 && city && A.clearLine(city, rf, [a.x, a.y], [b.x, b.y])) return [];
+    const kept = [];
+    for (let i = 0; i < rawBends.length; i++) {
+      const p = rawBends[i];
+      const perp = U.distToSeg(p[0], p[1], a.x, a.y, b.x, b.y);
+      if (perp >= 0.28) kept.push({ idx: i, pt: [p[0], p[1]], d: perp });
+    }
+    if (kept.length <= 2) return kept.map(function (x) { return x.pt; });
+    kept.sort(function (x, y) { return y.d - x.d; });
+    const top2 = kept.slice(0, 2).sort(function (x, y) { return x.idx - y.idx; });
+    return top2.map(function (x) { return x.pt; });
   };
 
   // 从折线里截出 [s0, s1] 区间的折点（不含两端，两端由站点表示）
@@ -531,16 +700,52 @@
     const oi = g.econ && g.econ.opsIndex ? g.econ.opsIndex(g.clock.y) : 1;
     const city = g.city, W = city.W, H = city.H;
     const km = route.km, nst = route.stations.length;
-    const type = route.type || 'underground';
+    const sys = route.sys || 'metro';
+    const type = sys === 'bus' ? 'surface' : (route.type || 'underground');
     const size = route.size || 'M';
-    const stCostTab = CFG.cost.station[type] || CFG.cost.station.underground;
-    let stCost = 0;
-    for (const s of route.stations) {
-      if (s.fixed) { stCost += (stCostTab[size] || stCostTab.M) * 0.35; continue; }
-      const tab = CFG.cost.station[s.type || type] || stCostTab;
-      stCost += tab[size] || tab.M;
+    const ls = (CM.Metro && CM.Metro.lightCostScale) ? CM.Metro.lightCostScale() : 1;
+    let cost = 0, trackPerKm = 0, stCost = 0;
+    if (sys === 'bus') {
+      const grId = route.grade || (CFG.bus && CFG.bus.defaultGrade) || 'B1';
+      const grObj = (CFG.bus && CFG.bus.grades || []).find(function (x) { return x.id === grId; }) || { track: 60 };
+      trackPerKm = (grObj.track || 60) * ls;
+      const sc = (CFG.bus && CFG.bus.stationCost) || { S: 40, M: 160, L: 600, XL: 2400 };
+      const unitSt = (sc[size] || sc.M || 160) * ls;
+      for (const s of route.stations) stCost += s.fixed ? unitSt * 0.25 : unitSt;
+      cost = (km * trackPerKm + stCost) * ci;
+    } else if (sys === 'tram') {
+      const grId = route.grade || (CFG.tram && CFG.tram.defaultGrade) || 'T2';
+      const grObj = (CFG.tram && CFG.tram.grades || []).find(function (x) { return x.id === grId; }) || { track: 2900 };
+      trackPerKm = (grObj.track || 2900) * ls;
+      const stCostTab = CFG.cost.station[type] || CFG.cost.station.surface;
+      const tf = (CFG.tram && CFG.tram.stationFactor) || { surface: 0.35, elevated: 0.45, underground: 0.6 };
+      for (const s of route.stations) {
+        const stT = s.type || type;
+        const tab = CFG.cost.station[stT] || stCostTab;
+        const u = (tab[size] || tab.M) * (tf[stT] || 0.35);
+        stCost += s.fixed ? u * 0.30 : u;
+      }
+      cost = (km * trackPerKm + stCost) * ci;
+    } else {
+      const stCostTab = CFG.cost.station[type] || CFG.cost.station.underground;
+      for (const s of route.stations) {
+        if (s.fixed) { stCost += (stCostTab[size] || stCostTab.M) * 0.35; continue; }
+        const tab = CFG.cost.station[s.type || type] || stCostTab;
+        stCost += tab[size] || tab.M;
+      }
+      cost = (km * (CFG.cost.trackPerKm[type] || CFG.cost.trackPerKm.underground) + stCost) * ci;
     }
-    const cost = (km * (CFG.cost.trackPerKm[type] || CFG.cost.trackPerKm.underground) + stCost) * ci;
+    // 沿道路敷设的建设费用减免（拆迁与管线协调更少，公交/有轨电车减免幅度更高）
+    const rawCost = Math.round(cost);
+    const onRoad = route.onRoad != null ? route.onRoad : (route.onStreet != null ? route.onStreet : 0);
+    let roadDiscount = 0;
+    if (onRoad >= 0.45) {
+      const ratio = U.clamp((onRoad - 0.35) / 0.65, 0, 1);
+      const maxDisc = sys === 'bus' ? 0.35 : (sys === 'tram' ? 0.30 : 0.20);
+      roadDiscount = maxDisc * ratio;
+      cost = Math.round(rawCost * (1 - roadDiscount));
+    }
+    const roadSaved = Math.max(0, rawCost - Math.round(cost));
     let cov = 0;
     for (const s of route.stations) {
       for (let j = Math.floor(s.y - 2.4); j <= Math.ceil(s.y + 2.4); j++)
@@ -551,28 +756,41 @@
         }
     }
     const rate = A.rideRate(g);
-    const trips = cov * rate;
-    const d = (g.model && g.model.daily) || {};
-    // 各公司分开计价（v3.89）：新线收的是「乘客在本线坐的那几公里」按本线票制算的钱，
-    // 不再从全网票款里按份额分。客流短、里程短，所以一条 3.7 km 的线几乎总是收起步价。
+    const trips = cov * rate * (sys === 'bus' ? 0.55 : (sys === 'tram' ? 0.75 : 1));
     const onKm = U.clamp(km * 0.55, 0.6, Math.max(0.6, km));
-    const fOne = (CM.Model && CM.Model.fareAt && g.econ && g.econ.fare) ? CM.Model.fareAt(g.econ.fare, onKm) : 2;
+    let fOne = 2;
+    if (sys === 'bus') fOne = (g.econ && g.econ.fareBus && g.econ.fareBus.flat) || (CM.Economy && CM.Economy.defaultFareBus ? CM.Economy.defaultFareBus().flat : 2);
+    else if (sys === 'tram') fOne = (g.econ && g.econ.fareTram && g.econ.fareTram.flat) || (CM.Economy && CM.Economy.defaultFareTram ? CM.Economy.defaultFareTram().flat : 2);
+    else fOne = (CM.Model && CM.Model.fareAt && g.econ && g.econ.fare) ? CM.Model.fareAt(g.econ.fare, onKm) : 2;
     const yearFare = trips * fOne * 365 / 10000;
     const linePkm = trips * onKm;
-    // 车辆：按对应站型编组与服务下限计算车厢公里与车站日常运营成本
-    const mc = CFG.metro, fq = mc.fMin ? mc.fMin[0] : 8;
-    const cars = (mc.carsBySize && mc.carsBySize[size]) || 6;
-    const carKmYear = fq * km * cars * 19 * 365;
-    const trainYear = carKmYear * CFG.ops.carKmCost * oi;
-    const stYear = nst * ((CFG.ops.stationDaily && CFG.ops.stationDaily[size]) || 2.6) * oi * 365;
+    let trainYear = 0, stYear = 0;
+    if (sys === 'bus') {
+      const fq = (CFG.bus && CFG.bus.fMin && CFG.bus.fMin[0]) || 12;
+      const carKmYear = fq * km * 1 * 19 * 365;
+      trainYear = carKmYear * CFG.ops.carKmCost * 0.28 * oi;
+      stYear = nst * (((CFG.ops.stationDaily && CFG.ops.stationDaily[size]) || 2.6) * 0.08) * oi * 365;
+    } else if (sys === 'tram') {
+      const fq = (CFG.tram && CFG.tram.fMin && CFG.tram.fMin[0]) || 6;
+      const cars = (CFG.tram && CFG.tram.carsBySize && CFG.tram.carsBySize[size]) || 2;
+      const carKmYear = fq * km * cars * 19 * 365;
+      trainYear = carKmYear * CFG.ops.carKmCost * 0.55 * oi;
+      stYear = nst * (((CFG.ops.stationDaily && CFG.ops.stationDaily[size]) || 2.6) * 0.30) * oi * 365;
+    } else {
+      const mc = CFG.metro, fq = mc.fMin ? mc.fMin[0] : 8;
+      const cars = (mc.carsBySize && mc.carsBySize[size]) || 6;
+      const carKmYear = fq * km * cars * 19 * 365;
+      trainYear = carKmYear * CFG.ops.carKmCost * oi;
+      stYear = nst * ((CFG.ops.stationDaily && CFG.ops.stationDaily[size]) || 2.6) * oi * 365;
+    }
     const yearOps = trainYear + stYear;
     const cover = yearOps > 0 ? yearFare / yearOps : 0;
-    // 线路自身的需求密度（人/线路公里·日）：这是「这条走廊养不养得起地铁」的真判据
     const density = km > 0 ? trips / km : 0;
     return {
-      cost: cost, cov: cov, trips: trips, yearFare: yearFare, yearOps: yearOps, cover: cover,
+      cost: cost, rawCost: rawCost, roadDiscount: roadDiscount, roadSaved: roadSaved, onRoad: onRoad,
+      cov: cov, trips: trips, yearFare: yearFare, yearOps: yearOps, cover: cover,
       trainYear: trainYear, stYear: stYear, density: density, fareOne: fOne, linePkm: linePkm,
-      type: type, size: size,
+      sys: sys, type: type, size: size,
       years: yearFare > yearOps ? cost / (yearFare - yearOps) : Infinity,
     };
   };
@@ -587,7 +805,7 @@
   // 私人要求的回报（8%）高于政府融资成本（4%），所以 PPP 的净现值必然更贵——
   // 这正是现实：地方做 PPP 是为了绕开当期资本性支出与财承上限，不是为了省钱。
   // 因此这条权衡成立的前提是「玩家财政真的紧」，与既有约束一致。
-  A.PPP = { years: 25, privateIrr: 0.08, govRate: 0.04 };
+  A.PPP = { years: 25, privateIrr: 0.048, govRate: 0.035 };
   A.pvFactor = function (rate, n) { return rate > 0 ? (1 - Math.pow(1 + rate, -n)) / rate : n; };
   A.annuity = function (rate, n) { return rate > 0 ? rate / (1 - Math.pow(1 + rate, -n)) : 1 / n; };
   A.bid = function (g, route, opt) {
@@ -596,18 +814,32 @@
     const gr = o.govRate == null ? P.govRate : o.govRate;
     const est = route.est || A.estimate(g, route);
     const capex = est.cost, gap = Math.max(0, est.yearOps - est.yearFare);
-    // VGF 混合融资：私企自筹 equity（降低政府每年可用性付费负担），政府只为余下部分付资本回报年金
-    const selfEquity = U.clamp(o.selfEquity || 0, 0, capex * 0.85);
-    const vgfGrant = U.clamp(o.vgfGrant || 0, 0, Math.max(0, capex - selfEquity));
-    const financed = Math.max(0, capex - selfEquity - vgfGrant);
-    const ask = financed * A.annuity(irr, n) + gap * (selfEquity > 0 ? 0.85 : 1);
-    const pvSelf = capex + gap * A.pvFactor(gr, n);
+    const small = A.isSmallCity(g);
+    const centralRate = o.centralRate != null ? o.centralRate : (small ? 0.40 : 0.25);
+    const centralGrant = Math.round(capex * centralRate);
+    const netCapex = Math.max(0, capex - centralGrant);
+    // 1) 一次性股权投资：政府出资持股，0 月付，盈利时按股比享月度分红
+    const equityShare = U.clamp(o.govShare || 0.35, 0.20, 0.50);
+    const equityUpfront = Math.round(netCapex * equityShare);
+    // 2) 单次建设拨款：政府一次性给钱支持建设，0 长期月付、不分红
+    const grantUpfront = Math.round(netCapex * 0.28);
+    // 3) 轻量化 PPP：先扣除中央配套，私企自筹及地方补助后仅就余下部分计算年金，运营缺口由中央与地方共担一半
+    const selfEquity = U.clamp(o.selfEquity || 0, 0, netCapex * 0.85);
+    const vgfGrant = U.clamp(o.vgfGrant || 0, 0, Math.max(0, netCapex - selfEquity));
+    const financed = Math.max(0, netCapex - selfEquity - vgfGrant);
+    const ask = financed * A.annuity(irr, n) + gap * 0.50;
+    const pvSelf = netCapex + gap * A.pvFactor(gr, n);
     const pvPpp = vgfGrant + ask * A.pvFactor(gr, n);
     return {
-      capex: capex, selfEquity: selfEquity, vgfGrant: vgfGrant, financed: financed,
+      capex: capex, rawCost: est.rawCost || capex, roadDiscount: est.roadDiscount || 0, roadSaved: est.roadSaved || 0,
+      onRoad: est.onRoad != null ? est.onRoad : (route.onRoad || 0),
+      centralGrant: centralGrant, centralRate: centralRate, netCapex: netCapex,
+      selfEquity: selfEquity, vgfGrant: vgfGrant, financed: financed,
+      equityUpfront: equityUpfront, equityShare: equityShare, grantUpfront: grantUpfront,
       opexY: est.yearOps, fareY: est.yearFare, gap: gap,
       ask: ask, years: n, pvSelf: pvSelf, pvPpp: pvPpp, extra: pvPpp - pvSelf,
       cover: est.cover, density: est.density, km: route.km, nst: route.stations.length,
+      sys: est.sys || route.sys || 'metro',
       type: est.type || route.type || 'underground', size: est.size || route.size || 'M',
       irr: irr,
     };
@@ -658,9 +890,45 @@
     return any > 0 ? { x: ax, y: ay } : null;
   };
 
+  // 为目标点挑选长度适中的起点（避免总是抓到隔壁 1.5km 老站导致全图短尾巴）
+  A.pickOrigin = function (g, target, orgId, minCells, maxCells, preferCells, home, cands, sys) {
+    const own = A.stationOwners(g);
+    let bestSt = null, bestStScore = -Infinity;
+    for (const sid in g.net.stations) {
+      const s = g.net.stations[sid];
+      if (s.portal) continue;
+      const d = U.dist(s.x, s.y, target.x, target.y);
+      if (d < minCells || d > maxCells) continue;
+      const isOwn = (own.get(sid) || 0) === (orgId || 0);
+      const stSys = stationSys(g.net, sid);
+      const sameSys = !stSys || stSys === sys;
+      const fit = 1 / (1 + Math.abs(d - preferCells) / Math.max(4, preferCells * 0.45));
+      const sc = fit * (isOwn ? 1.45 : 1.0) * (sameSys ? 1.15 : 0.95);
+      if (sc > bestStScore) { bestStScore = sc; bestSt = s; }
+    }
+    if (bestSt) return { x: bestSt.x, y: bestSt.y };
+    if (home) {
+      const dh = U.dist(home.x, home.y, target.x, target.y);
+      if (dh >= minCells && dh <= maxCells) return home;
+    }
+    if (cands && cands.length) {
+      let bestCand = null, bestCScore = -Infinity;
+      for (let i = 0; i < Math.min(cands.length, 36); i++) {
+        const c = cands[i];
+        const d = U.dist(c.x, c.y, target.x, target.y);
+        if (d < minCells || d > maxCells) continue;
+        const fit = 1 / (1 + Math.abs(d - preferCells) / Math.max(4, preferCells * 0.45));
+        const sc = (c.pj || 1000) * fit;
+        if (sc > bestCScore) { bestCScore = sc; bestCand = { x: c.x, y: c.y }; }
+      }
+      if (bestCand) return bestCand;
+    }
+    return A.nearestStation(g, target.x, target.y, orgId) || home;
+  };
+
   // ---------------- 选址 ----------------
-  // 对一个候选片区：从自有线网（没有就最近任何站，再没有就用主城中心）出发试算一条线，再按
-  //   覆盖价值 × 共线加分 × 抢走廊扣分 × 收支是否成立
+  // 对一个候选片区：按目标长度挑选合理起点（避免过短尾巴），再按
+  //   覆盖价值 × 共线加分 × 抢走廊扣分 × 沿路加分 × 长度匹配 × 收支是否成立
   // 综合排序。返回排第一的方案，附上全部试算结果便于调试。
   A.choose = function (g, orgId, opt) {
     const m = g.model, o = opt || {};
@@ -668,41 +936,79 @@
     const acc = m.net && m.net.acc;
     const city = g.city;
     const style = o.style || 'trunk';
-    const minCells = o.minCells || (style === 'suburb' ? 11 : (style === 'feeder' ? 6 : 8));
-    const maxCells = o.maxCells || (style === 'suburb' ? 40 : (style === 'feeder' ? 20 : 30));
-    const minDensity = o.minDensity || (style === 'suburb' ? 1100 : 1500);
-    const cands = [];
-    for (let z = 0; z < m.Z; z++) {
-      const pj = m.zPop[z] + m.zJobs[z];
-      if (pj < (o.minPj || (style === 'suburb' ? 6000 : 8000))) continue;
-      const cc = city ? city.cellAt(m.zCx[z], m.zCy[z]) : -1;
-      if (cc < 0 || (city && city.cellLocked(cc))) continue;   // 禁止向未开放区域报建
-      const cov = acc && acc.zCov ? (acc.zCov[z] || 0) : 0;
-      if (cov > (o.maxCov || 0.6)) continue;
-      cands.push({ z: z, x: m.zCx[z], y: m.zCy[z], pj: pj, cov: cov, score: pj * (1 - cov) });
+    const small = A.isSmallCity(g);
+    const wantSys = o.sys || A.preferSys(g, style);
+    const cellKm = (CFG.CELL_M || 250) / 1000;
+
+    const lenTargets = function (sys) {
+      if (sys === 'bus') return small ? [6.5, 10.5, 16.0] : [9.5, 14.0, 21.0];
+      if (sys === 'tram') return small ? [4.5, 7.0, 10.5] : [6.0, 8.5, 12.5];
+      if (style === 'suburb') return small ? [6.5, 9.5, 14.5] : [9.0, 13.0, 19.0];
+      if (style === 'feeder') return small ? [4.5, 6.2, 9.0] : [5.5, 7.5, 10.5];
+      return small ? [5.0, 7.5, 11.5] : [6.5, 9.5, 14.5];
+    };
+
+    const runFor = function (sys) {
+      const tgt = lenTargets(sys);
+      const preferKm = tgt[1];
+      const baseMinCells = o.minCells || Math.max(4, Math.round(tgt[0] / cellKm));
+      const baseMaxCells = o.maxCells || Math.round(tgt[2] / cellKm);
+      const preferCells = Math.round(preferKm / cellKm);
+      const minDensity = o.minDensity || (sys === 'bus' ? 150 : (sys === 'tram' ? 400 : (small ? 800 : (style === 'suburb' ? 1100 : 1400))));
+      const minPj = o.minPj || (sys === 'bus' ? 2500 : (sys === 'tram' ? 4000 : (small ? 4500 : 7000)));
+      const minCover = o.minCover || (sys === 'bus' ? 0.04 : (sys === 'tram' ? 0.05 : 0.06));
+      const cands = [];
+      for (let z = 0; z < m.Z; z++) {
+        const pj = m.zPop[z] + m.zJobs[z];
+        if (pj < minPj) continue;
+        const cc = city ? city.cellAt(m.zCx[z], m.zCy[z]) : -1;
+        if (cc < 0 || (city && city.cellLocked(cc))) continue;   // 禁止向未开放区域报建
+        const cov = acc && acc.zCov ? (acc.zCov[z] || 0) : 0;
+        if (cov > (o.maxCov || 0.65)) continue;
+        cands.push({ z: z, x: m.zCx[z], y: m.zCy[z], pj: pj, cov: cov, score: pj * (1 - cov) });
+      }
+      cands.sort(function (a, b) { return b.score - a.score; });
+      const home = A.homeCell(g);   // 空网时的第一站起点（有既有站时不会被用到）
+      const tryRange = function (minC, maxC) {
+        const tried = [];
+        for (const c of cands) {
+          if (tried.length >= (o.tryN || 8)) break;
+          const from = o.from || A.pickOrigin(g, c, orgId, minC, maxC, preferCells, home, cands, sys);
+          if (!from) continue;
+          const d = U.dist(from.x, from.y, c.x, c.y);
+          if (d < minC || d > maxC) continue;
+          const route = A.plan(g, { from: { x: from.x, y: from.y }, to: { x: c.x, y: c.y }, orgId: orgId, style: style, sys: sys });
+          if (!route.ok) continue;
+          const conf = A.conflict(g, orgId, route.pts);
+          const est = A.estimate(g, route);
+          const ok = est.cover >= minCover && est.density >= minDensity;
+          const roadFactor = 1 + 0.35 * (route.onRoad || 0);
+          const lenFactor = 1 / (1 + 0.35 * Math.abs(route.km - preferKm) / Math.max(2, preferKm));
+          const score = c.score * (1 + 0.5 * conf.own) * (1 - 0.9 * conf.other) * roadFactor * lenFactor * (ok ? 1 : 0.25);
+          tried.push({ z: c.z, from: { x: from.x, y: from.y }, to: { x: c.x, y: c.y }, route: route, conf: conf, est: est, ok: ok, score: score });
+        }
+        return tried;
+      };
+      let tried = tryRange(baseMinCells, baseMaxCells);
+      if (!tried.length && !o.minCells && !o.maxCells) {
+        tried = tryRange(Math.max(4, Math.round(baseMinCells * 0.6)), Math.round(baseMaxCells * 1.25));
+      }
+      tried.sort(function (a, b) { return b.score - a.score; });
+      if (!tried.length) return null;
+      const best = tried[0];
+      best.all = tried;
+      return best;
+    };
+
+    let best = runFor(wantSys);
+    // 中小城市若地铁走廊密度不达标，自动降级尝试有轨电车与骨干公交，避免卡死不出线
+    if ((!best || !best.ok) && !o.sys && small && wantSys === 'metro') {
+      const altTram = runFor('tram');
+      if (altTram && altTram.ok) return altTram;
+      const altBus = runFor('bus');
+      if (altBus && altBus.ok) return altBus;
+      if (!best) best = altTram || altBus;
     }
-    cands.sort(function (a, b) { return b.score - a.score; });
-    const home = A.homeCell(g);   // 空网时的第一站起点（有既有站时不会被用到）
-    const tried = [];
-    // 沿候选列表往下找，直到凑够 tryN 条值得试算的（不能只看前几个：靠前的往往离既有线太近）
-    for (const c of cands) {
-      if (tried.length >= (o.tryN || 8)) break;
-      const from = o.from || A.nearestStation(g, c.x, c.y, orgId) || home;
-      if (!from) continue;
-      const d = U.dist(from.x, from.y, c.x, c.y);
-      if (d < minCells || d > maxCells) continue;
-      const route = A.plan(g, { from: { x: from.x, y: from.y }, to: { x: c.x, y: c.y }, orgId: orgId, style: style });
-      if (!route.ok) continue;
-      const conf = A.conflict(g, orgId, route.pts);
-      const est = A.estimate(g, route);
-      const ok = est.cover >= (o.minCover || 0.08) && est.density >= minDensity;
-      const score = c.score * (1 + 0.5 * conf.own) * (1 - 0.9 * conf.other) * (ok ? 1 : 0.25);
-      tried.push({ z: c.z, from: { x: from.x, y: from.y }, to: { x: c.x, y: c.y }, route: route, conf: conf, est: est, ok: ok, score: score });
-    }
-    tried.sort(function (a, b) { return b.score - a.score; });
-    if (!tried.length) return null;
-    const best = tried[0];
-    best.all = tried;
     return best;
   };
 
