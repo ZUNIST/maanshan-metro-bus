@@ -5494,6 +5494,7 @@
   // 城市发展选区（v3.82）：ui.R.developmentArea 之前只被赋值、没有任何绘制，玩家看不到自己圈的范围。
   // 现在画成半透明地块 + 流动虚线边框；只落了第一个角时画十字标记。
   Renderer.prototype.drawDevelopmentArea = function (ctx, ui) {
+    this.drawZoningAndHubs(ctx, ui);
     const a = ui && ui.R && ui.R.developmentArea;
     if (!a || !a.bounds || !this.game || (a.game && a.game !== this.game)) return;
     const b = a.bounds, p0 = this.P(b[0], b[1], 0, this._dva0 || (this._dva0 = {})), p1 = this.P(b[2] + 1, b[3] + 1, 0, this._dva1 || (this._dva1 = {}));
@@ -5521,6 +5522,123 @@
     ctx.fillStyle = '#ffcf8a'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
     ctx.fillText(label, l + 5, t - 11);
     ctx.restore();
+  };
+  // 城市发展 2.0：控规图层、地价热力、土拍宗地高亮与枢纽能级光环（缓存离屏画布，60fps 零卡顿）
+  Renderer.prototype.drawZoningAndHubs = function (ctx, ui) {
+    const g = this.game;
+    if (!g || g.preview || !g.urbanGrowth || !g.city) return;
+    const s = g.urbanGrowth, city = g.city, W = city.W, H = city.H;
+    const T = ui && ui.tools;
+    const showZoning = !!((T && T.tool === 'zoning') || this.layer === 'dev');
+    const heatOn = !!(T ? T.zoningHeat !== false : true);
+    const panelDev = !!(ui && ui.topIs && ui.topIs(['development']));
+
+    if (showZoning && s.zoning instanceof Uint8Array) {
+      const key = [W, H, s.zoningVer || 0, s.hubVer || 0, heatOn ? 1 : 0].join(':');
+      if (!this._zoningCv || this._zoningCv.width !== W || this._zoningCv.height !== H) {
+        this._zoningCv = document.createElement('canvas');
+        this._zoningCv.width = W; this._zoningCv.height = H;
+        this._zoningKey = '';
+      }
+      if (this._zoningKey !== key) {
+        this._zoningKey = key;
+        const zctx = this._zoningCv.getContext('2d');
+        const img = zctx.createImageData(W, H), d = img.data;
+        const zArr = s.zoning;
+        const walk = (g.model && g.model.net && g.model.net.acc && g.model.net.acc.cellWalk) ? g.model.net.acc.cellWalk : null;
+        const cols = [null, [59, 130, 246, 145], [239, 68, 68, 150], [139, 92, 246, 145], [100, 116, 139, 155]];
+        for (let c = 0; c < city.N; c++) {
+          const m = zArr[c];
+          const p = c * 4;
+          if (m > 0 && cols[m]) {
+            const rgba = cols[m];
+            d[p] = rgba[0]; d[p + 1] = rgba[1]; d[p + 2] = rgba[2]; d[p + 3] = rgba[3];
+          } else if (heatOn && walk && walk[c] < 1000 && city.landFrac[c] >= 0.4) {
+            const lu = city.lu[c];
+            if (lu === 5 || lu === 7 || lu === 8 || lu === 9 || lu === 10) continue;
+            const rk = city.region[c];
+            if (rk < 0 || city.regionOpen[rk]) {
+              const hot = walk[c] <= 500;
+              d[p] = hot ? 245 : 251; d[p + 1] = hot ? 158 : 191; d[p + 2] = hot ? 11 : 36; d[p + 3] = hot ? 72 : 42;
+            }
+          }
+        }
+        zctx.putImageData(img, 0, 0);
+      }
+      ctx.save();
+      ctx.transform(this.M[0] * this.z, this.M[2] * this.z, this.M[1] * this.z, this.M[3] * this.z, this.ox, this.oy);
+      ctx.imageSmoothingEnabled = false;
+      ctx.drawImage(this._zoningCv, 0, 0, W, H);
+      ctx.restore();
+    }
+
+    // 枢纽辐射光环与能级徽章（常态视图仅克制展示 Lv.3 / Lv.4 高能级副中心外环）
+    const hubs = s.hubList;
+    if (Array.isArray(hubs) && hubs.length && (showZoning || this.z >= 10)) {
+      ctx.save();
+      for (let i = 0; i < hubs.length; i++) {
+        const h = hubs[i];
+        if (!h || h.lv < 2 || h.radius <= 0) continue;
+        if (!showZoning && h.lv < 3) continue;
+        const col = h.lv >= 4 ? '#b45309' : (h.lv === 3 ? '#d97706' : '#0ea5e9');
+        const steps = 28;
+        ctx.beginPath();
+        for (let k = 0; k <= steps; k++) {
+          const ang = (k / steps) * Math.PI * 2;
+          const pt = this.P(h.x + Math.cos(ang) * h.radius, h.y + Math.sin(ang) * h.radius, 0, this._hbTmp || (this._hbTmp = {}));
+          if (k === 0) ctx.moveTo(pt.x, pt.y); else ctx.lineTo(pt.x, pt.y);
+        }
+        ctx.strokeStyle = col;
+        ctx.globalAlpha = showZoning ? 0.58 : 0.30;
+        ctx.lineWidth = h.lv >= 3 ? 2.0 : 1.3;
+        ctx.setLineDash([6, 4]);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        if (this.z >= 13) {
+          const pc = this.P(h.x, h.y, 0, this._hbTmp);
+          ctx.globalAlpha = 0.92;
+          ctx.fillStyle = col;
+          ctx.beginPath(); ctx.roundRect(pc.x - 15, pc.y + 11, 30, 14, 7); ctx.fill();
+          ctx.fillStyle = '#fff'; ctx.font = '700 9.5px ' + TYPE.font; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+          ctx.fillText('Lv.' + h.lv, pc.x, pc.y + 18.5);
+        }
+      }
+      ctx.restore();
+    }
+
+    // 当季挂牌宗地高亮框
+    if ((showZoning || panelDev) && Array.isArray(s.auctions) && s.auctions.length) {
+      ctx.save();
+      for (const a of s.auctions) {
+        if (!a.cells || !a.cells.length) continue;
+        let x0 = W, y0 = H, x1 = 0, y1 = 0;
+        for (const c of a.cells) {
+          const gx = c % W, gy = (c / W) | 0;
+          if (gx < x0) x0 = gx; if (gx > x1) x1 = gx;
+          if (gy < y0) y0 = gy; if (gy > y1) y1 = gy;
+        }
+        const p0 = this.P(x0, y0, 0, {});
+        const p1 = this.P(x1 + 1, y0, 0, {});
+        const p2 = this.P(x1 + 1, y1 + 1, 0, {});
+        const p3 = this.P(x0, y1 + 1, 0, {});
+        ctx.beginPath(); ctx.moveTo(p0.x, p0.y); ctx.lineTo(p1.x, p1.y); ctx.lineTo(p2.x, p2.y); ctx.lineTo(p3.x, p3.y); ctx.closePath();
+        ctx.fillStyle = a.bidderType === 'private' ? 'rgba(217,119,6,0.16)' : 'rgba(59,130,246,0.14)';
+        ctx.fill();
+        ctx.strokeStyle = a.bidderType === 'private' ? '#d97706' : '#2563eb';
+        ctx.lineWidth = 2; ctx.setLineDash([5, 3]); ctx.stroke(); ctx.setLineDash([]);
+        if (this.z >= 12) {
+          const pm = this.P(a.cx, a.cy, 0, {});
+          ctx.font = '600 10.5px ' + TYPE.font;
+          const lbl = (a.bidderType === 'private' ? '★私铁竞价 ' : '待拍 ') + U.fmtMoney(a.finalPrice);
+          const tw = ctx.measureText(lbl).width + 12;
+          ctx.fillStyle = 'rgba(15,23,42,0.82)';
+          ctx.beginPath(); ctx.roundRect(pm.x - tw / 2, pm.y - 9, tw, 18, 9); ctx.fill();
+          ctx.fillStyle = '#fde68a'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+          ctx.fillText(lbl, pm.x, pm.y + 0.5);
+        }
+      }
+      ctx.restore();
+    }
   };
   Renderer.prototype.drawScenicZones = function (ctx, under) {
     if (this.game.jumping || this.game.pending || (CM.ui && CM.ui.blocking())) { this._sczA = 0; return; }

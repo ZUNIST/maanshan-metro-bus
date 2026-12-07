@@ -1990,8 +1990,13 @@
       const P = L === LU.RURAL ? this.plan[c] : L;
       const pf = PL ? PL.field[c] : 0;
       const ugCap = ug && ug.regionCapMul ? (ug.regionCapMul[rk] || 1) : 1;
-      const cr = resCap(P) * eraMul * lf * hills.homes[c] * ugCap * (1 + GL.capR * pw * Math.min(1.5, pf));
-      const cj = jobCap(P, this.regions[rk].plan) * eraMul * lf * hills.jobs[c] * ugCap * (1 + GL.capJ * pw * Math.min(2, pf));
+      const zCode = ug && ug.zoning ? (ug.zoning[c] | 0) : 0;
+      if (zCode === 4 && (!this.street[c] || this.pop[c] + this.jobs[c] < 180)) continue;   // 捂地留白：冻结自然低密度蔓延
+      const hubCap = (ug && ug.hubCapMap && ug.hubCapMap.get(c)) || 1;
+      const zCapR = zCode === 1 ? 1.25 : (zCode === 3 ? 1.18 : 1);
+      const zCapJ = zCode === 2 ? 1.35 : (zCode === 3 ? 1.18 : 1);
+      const cr = resCap(P) * eraMul * lf * hills.homes[c] * ugCap * hubCap * zCapR * (1 + GL.capR * pw * Math.min(1.5, pf));
+      const cj = jobCap(P, this.regions[rk].plan) * eraMul * lf * hills.jobs[c] * ugCap * hubCap * zCapJ * (1 + GL.capJ * pw * Math.min(2, pf));
       capR[c] = cr; capJ[c] = cj;
       const i = c % W, j = (c / W) | 0;
       let nb = 0;
@@ -2023,6 +2028,9 @@
         if (ug.regionMulJobs) kJ *= (ug.regionMulJobs[rk] || 1);
         if (ug.feederCells && ug.feederCells.has(c)) kR *= 1.6;
         if (ug.hubCells && ug.hubCells.has(c)) kJ *= 2.0;
+        if (zCode === 1) kR *= 1.85;
+        else if (zCode === 2) kJ *= 2.1;
+        else if (zCode === 3) { kR *= 1.45; kJ *= 1.45; }
       }
       if (gb && (i < gb[0] || j < gb[1] || i >= gb[0] + gb[2] || j >= gb[1] + gb[3])) { kR *= goP; kJ *= goJ; }
       const fg = 1 + (EXP && fringe ? 1.6 * EXP * fringe : 0);
@@ -2122,20 +2130,31 @@
         project.netJobs = project.addedJobs;
       }
     }
-    // 轨交沿线拍地释放 & 私铁沿线造城人口岗位注入（v4.11）
+    // 轨交沿线拍地释放 & 自持 TOD & 私铁沿线造城人口岗位注入（v4.12 控规地块精准注入）
     if (ug && ug.injections && ug.injections.length) {
       for (const inj of ug.injections) {
-        const cx = Math.round(inj.x), cy = Math.round(inj.y);
-        const cells = [];
-        for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) {
-          if (dx * dx + dy * dy > 5) continue;
-          const nx = cx + dx, ny = cy + dy;
-          if (nx < 0 || ny < 0 || nx >= W || ny >= this.H) continue;
-          const c = ny * W + nx;
-          const L = this.lu[c];
-          if (L === LU.WATER || L === LU.HILL || L === LU.PARK || L === LU.AIRPORT || L === LU.LANDMARK) continue;
-          if (!this.regionOpen[this.region[c]] || this.cellLocked(c) || this.landFrac[c] < 0.4) continue;
-          cells.push(c);
+        let cells = [];
+        if (Array.isArray(inj.cells) && inj.cells.length) {
+          for (let idx = 0; idx < inj.cells.length; idx++) {
+            const c = inj.cells[idx];
+            if (c < 0 || c >= N) continue;
+            const L = this.lu[c];
+            if (L === LU.WATER || L === LU.HILL || L === LU.PARK || L === LU.AIRPORT || L === LU.LANDMARK) continue;
+            if (!this.regionOpen[this.region[c]] || this.landFrac[c] < 0.35) continue;
+            cells.push(c);
+          }
+        } else {
+          const cx = Math.round(inj.x), cy = Math.round(inj.y);
+          for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) {
+            if (dx * dx + dy * dy > 5) continue;
+            const nx = cx + dx, ny = cy + dy;
+            if (nx < 0 || ny < 0 || nx >= W || ny >= this.H) continue;
+            const c = ny * W + nx;
+            const L = this.lu[c];
+            if (L === LU.WATER || L === LU.HILL || L === LU.PARK || L === LU.AIRPORT || L === LU.LANDMARK) continue;
+            if (!this.regionOpen[this.region[c]] || this.cellLocked(c) || this.landFrac[c] < 0.4) continue;
+            cells.push(c);
+          }
         }
         if (!cells.length) continue;
         const targetLu = inj.type === 'housing' ? LU.RES : (inj.type === 'jobs' ? LU.COM : LU.MIX);

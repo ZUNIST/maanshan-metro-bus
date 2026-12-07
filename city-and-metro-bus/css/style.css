@@ -4759,3 +4759,16 @@ input[type=range][disabled]::-webkit-slider-thumb { transform: none; box-shadow:
   display: inline-block; padding: 1px 6px; border-radius: 5px; font-size: 10.5px; font-weight: 600;
   margin-right: 5px; background: rgba(128, 128, 128, 0.13); color: var(--muted);
 }
+
+/* 城市发展 2.0：控规画笔色点、土拍卡片、枢纽能级徽章 */
+.ug-dot { display: inline-block; width: 10px; height: 10px; border-radius: 3px; flex-shrink: 0; }
+.ug-lv-badge {
+  display: inline-flex; align-items: center; justify-content: center;
+  padding: 1px 6px; border-radius: 999px; font-size: 10.5px; font-weight: 700;
+  color: #fff; letter-spacing: 0.2px;
+}
+.ug-auction-card { transition: border-color 0.15s ease; }
+.ug-auction-card:hover { border-color: var(--accent, #2b7ea8); }
+#toolopts .seg-ctl .dot {
+  display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 4px; vertical-align: middle;
+}

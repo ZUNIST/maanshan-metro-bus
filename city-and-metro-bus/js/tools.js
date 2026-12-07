@@ -17,6 +17,7 @@
     this.cursor = null; this.hover = null; this.hint = null; this.meas = { pts: [], done: false };
     this.xlink = { a: null, width: 'standard' };   // 换乘通道（并入建站工具）：先点的车站与通道档位
     this.stationMode = 'station';                  // 'station' 建站 / 'xfer' 换乘通道
+    this.zoningBrush = 3; this.zoningRadius = 1; this.zoningHeat = true;
     this.ptr = null; this.drag = null;
     this.touches = new Map(); this.pinch = null; this.multiTouch = false;
     this.keys = new Set();
@@ -150,12 +151,26 @@
     if (e.ctrlKey || e.metaKey) return 'bend';
     return this.pointMode;
   };
+  Tools.prototype.paintZoningAt = function (sx, sy) {
+    const g = this.game();
+    if (!g || !CM.UrbanGrowth || !CM.UrbanGrowth.paintZoning) return;
+    const w = this.world(sx, sy, 0);
+    const gx = Math.floor(w.x), gy = Math.floor(w.y);
+    const r = CM.UrbanGrowth.paintZoning(g, gx, gy, this.zoningRadius, this.zoningBrush);
+    if (r && r.changed > 0) g.touch();
+  };
   Tools.prototype.onDown = function (e) {
     const g = this.game(); if (!g || this.ui.blocking()) return;
     if (this.ptr) return;
     this.capturePointer(e.pointerId);
     this.ptr = { id: e.pointerId, x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, button: e.button, moved: false, shift: e.shiftKey, alt: e.altKey, t: performance.now() };
     if (e.button === 1) { this.ptr.pan = true; e.preventDefault(); return; }
+    if (e.button === 0 && this.tool === 'zoning' && !g.jumping) {
+      this.ptr.paint = true;
+      this.paintZoningAt(e.clientX, e.clientY);
+      this.updateHover(e.clientX, e.clientY, false, false);
+      return;
+    }
     if (e.button === 0 && e.shiftKey && this.tool === 'demolish' && !g.jumping) { this.ptr.box = true; return; }   // 拆除工具：Shift + 拖动框选
     // 延长手柄：进入绘线，拖到目标位置松开即连线（只点击则从该端点开始逐站绘制）
     const point = this.pointInput(e);
@@ -175,6 +190,12 @@
       const dx = e.clientX - this.ptr.x, dy = e.clientY - this.ptr.y;
       if (!this.ptr.moved && Math.hypot(e.clientX - this.ptr.sx, e.clientY - this.ptr.sy) > (e.pointerType === 'touch' ? 10 : 4)) this.ptr.moved = true;
       if (this.drag) { if (this.ptr.moved) this.dragTo(e.clientX, e.clientY, e.shiftKey); }
+      else if (this.ptr.paint) {
+        this.paintZoningAt(e.clientX, e.clientY);
+        this.ptr.x = e.clientX; this.ptr.y = e.clientY;
+        this.updateHover(e.clientX, e.clientY, false, false);
+        return;
+      }
       else if (this.ptr.box) { if (this.ptr.moved) { this.boxSel = this.boxHits(this.ptr.sx, this.ptr.sy, e.clientX, e.clientY); this.hover = null; this.ui.setTooltip(null); this.ptr.x = e.clientX; this.ptr.y = e.clientY; return; } }
       else if (this.ptr.extend && this.ptr.moved && !this.ptr.extending) {
         const p = this.ptr;
@@ -215,6 +236,7 @@
       if (p.moved && p.extending) this.onClick(e.clientX, e.clientY, false);
       return;
     }
+    if (p.paint) { if (this.ui && this.ui.markUnsaved) this.ui.markUnsaved(); return; }
     if (p.box && p.moved) { const b = this.boxSel; this.boxSel = null; if (b && (b.stations.length || b.segs.length)) this.ui.addMulti(b.stations, b.segs); return; }
     if (p.pan && p.moved) { this.R.cv.style.cursor = 'var(--cur-default)'; return; }   // 平移结束：恢复默认光标（下次移动会重新判定悬停）
     if (p.orbit && p.moved) return;   // 拖动旋转结束，不当作点击
@@ -373,6 +395,27 @@
       this.hint = { title: '延长 ' + net0.lines[ext.line].name, lines: ['拖到目标位置松开：新建车站并连线', '点击：从「' + net0.stations[ext.station].name + '」开始逐站绘制'] };
       this.ui.setTooltip(this.hint, sx, sy);
       R.cv.style.cursor = 'var(--cur-grab)';
+      return;
+    }
+    // 控规画笔悬停：实时显示单元格用途与实时估价
+    if (this.tool === 'zoning' && CM.UrbanGrowth && CM.UrbanGrowth.cellLandPrice) {
+      this.hover = null;
+      const gx = Math.floor(w.x), gy = Math.floor(w.y);
+      const lp = CM.UrbanGrowth.cellLandPrice(g, gx, gy);
+      let tip = null;
+      if (!lp.valid) {
+        tip = { title: '不可控规区域', lines: [lp.reason || '此处无法划定建设用地'] };
+      } else {
+        const lines = [
+          '实时估值：' + U.fmtMoney(lp.price) + ' / 格',
+          (lp.walkM != null ? ('距轨交站 ' + lp.walkM + ' m（区位 ×' + lp.railMul.toFixed(2) + '）') : '暂无轨交覆盖（区位 ×' + lp.railMul.toFixed(2) + '）'),
+          lp.hubLv >= 2 ? ('命中 Lv.' + lp.hubLv + ' 枢纽「' + lp.hubName + '」（光环 ×' + lp.hubMul.toFixed(2) + '）') : '左键拖拽涂抹 · 右键/中键平移地图',
+        ];
+        tip = { title: '当前用途：' + lp.modeName, lines: lines };
+      }
+      this.hint = tip;
+      this.ui.setTooltip(tip, sx, sy);
+      R.cv.style.cursor = 'crosshair';
       return;
     }
     // 修改工具：站台方向手柄的说明
@@ -1638,6 +1681,22 @@
           ctx.fillText(String(c.n), q.x, cy + 0.5);
           ctx.fillStyle = 'rgba(224,49,49,' + (0.25 + 0.25 * pulse) + ')'; ctx.beginPath(); ctx.ellipse(q.x, tipY, 6 + pulse * 4, 3 + pulse * 2, 0, 0, Math.PI * 2); ctx.fill();
         }
+      }
+    }
+    // 控规画笔预览框（支持 2D / 2.5D 四角投影）
+    if (this.tool === 'zoning' && this.cursor && !this.cursorOut && g.city) {
+      const gx = Math.floor(this.cursor.x), gy = Math.floor(this.cursor.y);
+      const r = this.zoningRadius | 0;
+      const x0 = Math.max(0, gx - r), y0 = Math.max(0, gy - r);
+      const x1 = Math.min(g.city.W, gx + r + 1), y1 = Math.min(g.city.H, gy + r + 1);
+      if (x1 > x0 && y1 > y0) {
+        const p0 = R.P(x0, y0, 0, {}), p1 = R.P(x1, y0, 0, {}), p2 = R.P(x1, y1, 0, {}), p3 = R.P(x0, y1, 0, {});
+        const modeMeta = (CM.UrbanGrowth && CM.UrbanGrowth.ZONING_MODES && CM.UrbanGrowth.ZONING_MODES[this.zoningBrush]) || { color: '#8b5cf6' };
+        ctx.save();
+        ctx.beginPath(); ctx.moveTo(p0.x, p0.y); ctx.lineTo(p1.x, p1.y); ctx.lineTo(p2.x, p2.y); ctx.lineTo(p3.x, p3.y); ctx.closePath();
+        ctx.fillStyle = modeMeta.color; ctx.globalAlpha = 0.24; ctx.fill();
+        ctx.globalAlpha = 0.92; ctx.strokeStyle = modeMeta.color; ctx.lineWidth = 2; ctx.stroke();
+        ctx.restore();
       }
     }
   };

@@ -1524,29 +1524,28 @@
     return { title: f.name, el: el };
   };
 
-  // ======================== 页面：城市发展（Starry 社区版 + v4.11 扩展） ========================
-  // 五年规划、土地与造城、发展项目（片区圈选开发）、站城开发与人口统计五个分页
+  // ======================== 页面：城市发展 2.0（控规画笔 + 土拍市场 + 枢纽与都市圈） ========================
   UI.prototype.page_development = function (id) {
     const g = this.g();
-    const valid = ['plan', 'land', 'project', 'property', 'population'];
-    const tab = valid.indexOf(id) >= 0 ? id : 'project';
+    const alias = { land: 'auction', project: 'auction', property: 'auction', plan: 'hubs' };
+    const norm = alias[id] || id;
+    const valid = ['auction', 'hubs', 'zones', 'population'];
+    const tab = valid.indexOf(norm) >= 0 ? norm : 'auction';
     const el = h('div');
     el.appendChild(this.pageTabs([
-      ['plan', '五年规划', 'flag'],
-      ['land', '土地与造城', 'coin'],
-      ['project', '发展项目', 'building'],
-      ['property', '站城开发', 'briefcase'],
+      ['auction', '土地拍卖', 'coin'],
+      ['hubs', '枢纽与都市圈', 'flag'],
+      ['zones', '片区控规', 'building'],
       ['population', '人口统计', 'people']
     ], tab, next => {
       this.openPage('development', next, { replaceTop: true });
       this.rBody.scrollTop = 0;
     }));
     if (tab === 'population') el.appendChild(this.page_metric('pop').el);
-    else if (tab === 'plan' && CM.UrbanGrowth) el.appendChild(CM.UrbanGrowth.renderPlanTab(this, g));
-    else if (tab === 'land' && CM.UrbanGrowth) el.appendChild(CM.UrbanGrowth.renderLandTab(this, g));
-    else if (CM.Development && CM.Development.enabled(g)) {
-      el.appendChild(tab === 'property' ? CM.Development.propertyPanel(this, g, () => this.rerenderPage()) : CM.Development.panel(this, g));
-    } else el.appendChild(h('div', { class: 'note' }, '发展项目在正式游玩中开放。'));
+    else if (tab === 'hubs' && CM.UrbanGrowth) el.appendChild(CM.UrbanGrowth.renderHubsTab(this, g));
+    else if (tab === 'zones' && CM.UrbanGrowth) el.appendChild(CM.UrbanGrowth.renderZonesTab(this, g));
+    else if (tab === 'auction' && CM.UrbanGrowth) el.appendChild(CM.UrbanGrowth.renderAuctionTab(this, g));
+    else el.appendChild(h('div', { class: 'note' }, '城市发展功能在正式游玩中开放。'));
     return { title: '城市发展', el };
   };
 

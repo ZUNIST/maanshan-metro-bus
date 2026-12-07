@@ -1,11 +1,8 @@
 'use strict';
-// 城市发展扩展（v4.11）：五年规划 & 轨交提前造城 + 政府土地收储 & 私铁沿线造城
-// ---------------------------------------------------------------------------
-// 核心定位：紧扣「轨道交通驱动城市发展」
-//   1) 五年规划：4 大轨交导向战略（轨交造城 / 产城融合 / 枢纽兴城 / 老城提质）+ 最多 2 个重点片区；
-//   2) 轨交先导提前造城：修通车站（快轨享更大辐射半径）至未开放新区，可提前 3~6 年激活片区开放；
-//   3) 政府土地收储：车站周边低价收储 → 随客流/换乘升值 → 拍地回笼建设资金（12个月释放人口岗位）或转自持 TOD 持续收租；
-//   4) 私铁沿线造城：私企动用自有资金在自有车站周边建住宅新城/枢纽百货/文旅奥莱，改善潮汐客流并赚取物业租金。
+// 城市发展 2.0（方案 C + D 融合）：
+//   C. 地图「控规画笔」 + 季度土地拍卖市场（含私铁举牌竞拍、政府自持 TOD、流拍捂地）
+//   D. 枢纽能级晋升（Lv.1 社区站 -> Lv.2 片区中心 -> Lv.3 城市副中心 -> Lv.4 超级枢纽）与都市圈多中心演进
+// 同时完全兼容旧版五年规划、轨交先导提前造城、旧版 landBank / privDev 存档与私铁月度收租钩子。
 (function (CM) {
   const U = CM.U, CFG = CM.CFG;
   const UG = CM.UrbanGrowth = {};
@@ -13,79 +10,85 @@
   UG.PLAN_MONTHS = 60;
   UG.HOLD_MIN_MONTHS = 6;
   UG.MAX_HELD_PARCELS = 12;
+  UG.AUCTION_PERIOD = 3;
+  UG.DEV_MONTHS = 18;
 
+  // 控规画笔枚举：0=未控规, 1=居住, 2=商业CBD, 3=产城混合, 4=捂地留白
+  UG.ZONING_MODES = {
+    0: { id: 0, name: '未控规', short: '擦除', color: '#94a3b8', useMul: 0.72, type: 'mixed' },
+    1: { id: 1, name: '居住用地', short: '居住', color: '#3b82f6', useMul: 1.00, type: 'housing' },
+    2: { id: 2, name: '商业CBD', short: '商业CBD', color: '#ef4444', useMul: 1.48, type: 'jobs' },
+    3: { id: 3, name: '产城混合', short: '产城混合', color: '#8b5cf6', useMul: 1.24, type: 'mixed' },
+    4: { id: 4, name: '捂地留白', short: '捂地留白', color: '#64748b', useMul: 0.85, type: 'hold' },
+  };
+
+  // 枢纽四级能级定义
+  UG.HUB_TIERS = {
+    1: { lv: 1, name: '社区站', radius: 0, landMul: 1.00, capMul: 1.00, comMul: 1.00, earlyYears: 0, upgradeCost: 0, color: '#64748b' },
+    2: { lv: 2, name: '片区中心', radius: 5, landMul: 1.25, capMul: 1.15, comMul: 1.20, earlyYears: 3, upgradeCost: 0, color: '#0ea5e9' },
+    3: { lv: 3, name: '城市副中心', radius: 8, landMul: 1.60, capMul: 1.35, comMul: 1.50, earlyYears: 5, upgradeCost: 16000, color: '#d97706' },
+    4: { lv: 4, name: '超级枢纽', radius: 11, landMul: 2.10, capMul: 1.60, comMul: 2.00, earlyYears: 6, upgradeCost: 36000, color: '#b45309' },
+  };
+
+  // 都市圈多中心演进阶段
+  UG.METRO_STAGES = [
+    { id: 0, name: '单核老城', desc: '客流与开发集中在传统主城，尚未形成多级枢纽。', growthMul: 1.00, grant: 0 },
+    { id: 1, name: '轴带外拓', desc: '建成 ≥2 座 Lv.2 片区中心，轨道廊道开始带动外围升值。', growthMul: 1.05, grant: 8000 },
+    { id: 2, name: '多中心成型', desc: '建成 ≥1 座 Lv.3 城市副中心，城市由单核转向多中心组团。', growthMul: 1.10, grant: 18000 },
+    { id: 3, name: '现代都市圈', desc: '拥有 ≥2 座 Lv.3 副中心或 ≥1 座 Lv.4 超级枢纽，形成高能级都市圈。', growthMul: 1.16, grant: 35000 },
+  ];
+
+  // 兼容旧版：五年规划战略与私铁直建项目定义
   UG.STRATEGIES = [
-    {
-      id: 'tod_expand',
-      name: '轨交造城 · 新区突破',
-      tag: '提前开放',
-      desc: '重点片区增长 ×1.85、容量 +15%，轨交先导提前开放窗口扩至 5 年（普通为 3 年）。',
-    },
-    {
-      id: 'job_balance',
-      name: '产城融合 · 缓解潮汐',
-      tag: '职住平衡',
-      desc: '自动识别重点片区短板（睡城补岗位 / 纯园区补人口），短板侧增长权重 ×2.2。',
-    },
-    {
-      id: 'hub_upgrade',
-      name: '枢纽兴城 · 副中心演化',
-      tag: '枢纽增值',
-      desc: '全城 2 线及以上换乘枢纽周边就业岗位增长 ×2.0，车站收储地价估值额外 +15%。',
-    },
-    {
-      id: 'renewal',
-      name: '老城提质 · 加密接驳',
-      tag: '接驳提质',
-      desc: '重点成熟片区容量 +12%，公交与有轨电车车站周边居住增长吸引 ×1.6。',
-    },
+    { id: 'tod_expand', name: '轨交造城 · 新区突破', tag: '提前开放', desc: '重点片区增长 ×1.85、容量 +15%，轨交先导提前开放窗口扩至 5 年。' },
+    { id: 'job_balance', name: '产城融合 · 缓解潮汐', tag: '职住平衡', desc: '自动识别重点片区短板（睡城补岗位 / 园区补人口），短板侧增长权重 ×2.2。' },
+    { id: 'hub_upgrade', name: '枢纽兴城 · 副中心演化', tag: '枢纽增值', desc: '全城 2 线及以上换乘枢纽周边就业岗位增长 ×2.0，地价估值额外 +15%。' },
+    { id: 'renewal', name: '老城提质 · 加密接驳', tag: '接驳提质', desc: '重点成熟片区容量 +12%，公交与电车车站周边居住吸引 ×1.6。' },
   ];
 
   UG.PRIV_PROJECTS = {
-    commuter_town: {
-      id: 'commuter_town',
-      name: '沿线住宅新城',
-      tag: '拉升进城客流',
-      costScale: 0.45,
-      popTotal: 9500,
-      jobsTotal: 1400,
-      rentRateM: 0.0085,
-      type: 'housing',
-      desc: '24 个月持续导入沿线居住人口，稳定贡献社区物业租金。',
-    },
-    terminal_mall: {
-      id: 'terminal_mall',
-      name: '枢纽百货综合体',
-      tag: '站商高收益',
-      costScale: 0.72,
-      popTotal: 1500,
-      jobsTotal: 7500,
-      rentRateM: 0.0115,
-      type: 'jobs',
-      desc: '适合换乘站与终点站，注入商业办公岗位并随客流放大站商收益。',
-    },
-    leisure_park: {
-      id: 'leisure_park',
-      name: '郊区文旅 / 奥莱',
-      tag: '拉平潮汐',
-      costScale: 0.55,
-      popTotal: 2200,
-      jobsTotal: 5200,
-      rentRateM: 0.0098,
-      type: 'mixed',
-      desc: '适合外围末端站，创造反向出城吸引并带来稳定文旅物业分红。',
-    },
+    commuter_town: { id: 'commuter_town', name: '沿线住宅新城', tag: '拉升进城客流', costScale: 0.45, popTotal: 9500, jobsTotal: 1400, rentRateM: 0.0085, type: 'housing', desc: '24 个月持续导入沿线居住人口，稳定贡献社区物业租金。' },
+    terminal_mall: { id: 'terminal_mall', name: '枢纽百货综合体', tag: '站商高收益', costScale: 0.72, popTotal: 1500, jobsTotal: 7500, rentRateM: 0.0115, type: 'jobs', desc: '适合换乘站与终点站，注入商业办公岗位并随客流放大站商收益。' },
+    leisure_park: { id: 'leisure_park', name: '郊区文旅 / 奥莱', tag: '拉平潮汐', costScale: 0.55, popTotal: 2200, jobsTotal: 5200, rentRateM: 0.0098, type: 'mixed', desc: '适合外围末端站，创造反向出城吸引并带来稳定文旅物业分红。' },
   };
 
   UG.enabled = function (g) {
     return !!(g && !g.tutorial && !g.preview && g.city && g.econ);
   };
 
+  function ensureZoning(g, s) {
+    const N = g && g.city ? g.city.N : 0;
+    if (!N) return null;
+    if (!(s.zoning instanceof Uint8Array) || s.zoning.length !== N) {
+      s.zoning = new Uint8Array(N);
+      s.zoningVer = (s.zoningVer || 0) + 1;
+    }
+    return s.zoning;
+  }
+
   UG.ensure = function (g) {
     if (!g) return null;
     if (!g.urbanGrowth || typeof g.urbanGrowth !== 'object') g.urbanGrowth = {};
     const s = g.urbanGrowth;
     if (s.nextId == null) s.nextId = 1;
+    if (s.zoningVer == null) s.zoningVer = 1;
+    if (s.hubVer == null) s.hubVer = 1;
+    if (!s.hubs || typeof s.hubs !== 'object') s.hubs = {};
+    if (!Array.isArray(s.hubList)) s.hubList = [];
+    if (!s.hubUpgrades || typeof s.hubUpgrades !== 'object') s.hubUpgrades = {};
+    if (!s.stages || typeof s.stages !== 'object') s.stages = {};
+    if (!s.stageRewards || typeof s.stageRewards !== 'object') s.stageRewards = {};
+    if (!Array.isArray(s.auctions)) s.auctions = [];
+    if (s.lastAuctionYm == null) s.lastAuctionYm = -999;
+    if (!Array.isArray(s.projects)) s.projects = [];
+    if (!Array.isArray(s.todHoldings)) s.todHoldings = [];
+    if (!s.stats || typeof s.stats !== 'object') s.stats = {};
+    if (s.stats.landRevenue == null) s.stats.landRevenue = s.landProfitTotal || 0;
+    if (s.stats.todRentTotal == null) s.stats.todRentTotal = s.todRentTotal || 0;
+    if (s.stats.hubInvestTotal == null) s.stats.hubInvestTotal = 0;
+    if (s.stats.privateBidTotal == null) s.stats.privateBidTotal = 0;
+    if (s.stats.earlyUnlocks == null) s.stats.earlyUnlocks = s.earlyUnlocks || 0;
+    // 兼容旧字段
     if (s.plan === undefined) s.plan = null;
     if (!Array.isArray(s.planHist)) s.planHist = [];
     if (!Array.isArray(s.landBank)) s.landBank = [];
@@ -93,13 +96,48 @@
     if (s.earlyUnlocks == null) s.earlyUnlocks = 0;
     if (s.landProfitTotal == null) s.landProfitTotal = 0;
     if (s.todRentTotal == null) s.todRentTotal = 0;
+    ensureZoning(g, s);
     return s;
   };
+
+  function encodeZoning(arr) {
+    if (!arr || !arr.length) return [];
+    const rle = [];
+    let cur = arr[0], cnt = 1;
+    for (let i = 1; i < arr.length; i++) {
+      if (arr[i] === cur) cnt++;
+      else { rle.push(cur, cnt); cur = arr[i]; cnt = 1; }
+    }
+    rle.push(cur, cnt);
+    return rle;
+  }
+
+  function decodeZoning(rle, N) {
+    const out = new Uint8Array(N);
+    if (!Array.isArray(rle) || !N) return out;
+    let idx = 0;
+    for (let i = 0; i + 1 < rle.length && idx < N; i += 2) {
+      const val = rle[i] | 0;
+      const cnt = Math.max(0, rle[i + 1] | 0);
+      const end = Math.min(N, idx + cnt);
+      if (val) out.fill(val, idx, end);
+      idx = end;
+    }
+    return out;
+  }
 
   UG.serialize = function (g) {
     if (!g || !g.urbanGrowth) return undefined;
     try {
-      return JSON.parse(JSON.stringify(g.urbanGrowth));
+      const s = g.urbanGrowth;
+      const copy = {};
+      for (const k in s) {
+        if (k === 'zoning' || k === 'hubs' || k === 'hubList' || k === '_stCache') continue;
+        copy[k] = s[k];
+      }
+      const out = JSON.parse(JSON.stringify(copy));
+      if (s.zoning instanceof Uint8Array) out.zoningRle = encodeZoning(s.zoning);
+      return out;
     } catch (e) {
       return undefined;
     }
@@ -108,23 +146,27 @@
   UG.restore = function (g, data) {
     if (!g) return;
     if (!data || typeof data !== 'object') { g.urbanGrowth = null; return; }
-    g.urbanGrowth = JSON.parse(JSON.stringify(data));
+    const parsed = JSON.parse(JSON.stringify(data));
+    const rle = parsed.zoningRle;
+    delete parsed.zoningRle;
+    g.urbanGrowth = parsed;
     const s = UG.ensure(g);
+    if (Array.isArray(rle) && g.city && g.city.N) {
+      s.zoning = decodeZoning(rle, g.city.N);
+      s.zoningVer = (s.zoningVer || 0) + 1;
+    }
     const sts = g.net && g.net.stations ? g.net.stations : {};
-    s.landBank = s.landBank.filter(function (p) {
-      return p && (p.status === 'sold' || !!sts[p.stationId]);
-    });
-    s.privDev = s.privDev.filter(function (p) {
-      return p && !!sts[p.stationId];
-    });
+    s.landBank = s.landBank.filter(function (p) { return p && (p.status === 'sold' || !!sts[p.stationId]); });
+    s.privDev = s.privDev.filter(function (p) { return p && !!sts[p.stationId]; });
+    UG.refreshHubs(g);
   };
 
-  // ---------------- 辅助：片区统计、站点客流、双城账户校验 ----------------
+  // ---------------- 辅助：站线映射、客流、双城账户与严格非负财政 ----------------
   const netKm = function (g) {
     return (CM.Milestones && CM.Milestones.netInfo) ? CM.Milestones.netInfo(g).km : 0;
   };
 
-  // O(E) 汇总每个车站连接的非国铁线路列表，优先复用 g.compiled.stationLines
+  // O(E) 汇总每个非国铁车站连接的非国铁线路列表
   const buildStationLineMap = function (g) {
     const map = new Map();
     if (!g || !g.net || !g.net.lines) return map;
@@ -192,15 +234,28 @@
     return CM.Guangfo.cityAt(g.city, x, y);
   };
 
+  const cityNameOf = function (g, cid) {
+    if (!cid) return '本市';
+    if (CM.Guangfo && CM.Guangfo.names && CM.Guangfo.names[cid]) return CM.Guangfo.names[cid];
+    return cid;
+  };
+
+  const cityKeysOf = function (g) {
+    if (g && g.econ && g.econ.cityAccounts && CM.Guangfo && CM.Guangfo.cityKeys) {
+      return CM.Guangfo.cityKeys(g);
+    }
+    return ['main'];
+  };
+
   const checkNegCash = function (g, cost, cid) {
     const E = g && g.econ;
-    if (!E || (E.isFree && E.isFree())) return { ok: true };
+    if (!E || (E.isFree && E.isFree())) return { ok: true, cityId: cid || null };
     if (E.cityAccounts && CM.Guangfo) {
       CM.Guangfo.align(E);
       const A = E.cityAccounts;
       const targetId = cid || A.active;
       const cash = A.cash[targetId] || 0;
-      const nm = (CM.Guangfo.names && CM.Guangfo.names[targetId]) || targetId;
+      const nm = cityNameOf(g, targetId);
       if (cash < -0.01 || cash - cost < -0.01) {
         return { ok: false, why: nm + '一般资金不足（禁止负财政操作，需 ' + U.fmtMoney(cost) + '，当前 ' + U.fmtMoney(cash) + '）' };
       }
@@ -213,23 +268,670 @@
     return { ok: true, cityId: null };
   };
 
-  // 统计每个片区的人口、岗位、职住比与未开放片区触达距离
+  function cellPaintable(city, c) {
+    if (!city || c < 0 || c >= city.N) return { ok: false, reason: '超出城市边界' };
+    const lu = city.lu ? city.lu[c] : 0;
+    if (lu === 7) return { ok: false, reason: '水域不可控规' };
+    if (lu === 5 || lu === 8 || lu === 9 || lu === 10) return { ok: false, reason: '山地/公园/机场/地标不可控规' };
+    if (city.landFrac && city.landFrac[c] < 0.35) return { ok: false, reason: '可用陆地面积不足' };
+    const rk = city.region ? city.region[c] : -1;
+    if (rk >= 0 && city.regionOpen && !city.regionOpen[rk]) return { ok: false, reason: '片区尚未开放' };
+    return { ok: true };
+  }
+
+  // ---------------- C1. 控规画笔 ----------------
+  UG.paintZoning = function (g, cx, cy, radius, mode) {
+    if (!g || !g.city) return { changed: 0, skipped: 0 };
+    const s = UG.ensure(g);
+    const zArr = ensureZoning(g, s);
+    if (!zArr) return { changed: 0, skipped: 0 };
+    const city = g.city, W = city.W, H = city.H;
+    const gx0 = Math.round(cx), gy0 = Math.round(cy);
+    const r = U.clamp(radius | 0, 0, 4);
+    const val = U.clamp(mode | 0, 0, 4);
+    let changed = 0, skipped = 0;
+
+    for (let dy = -r; dy <= r; dy++) {
+      const ny = gy0 + dy;
+      if (ny < 0 || ny >= H) continue;
+      for (let dx = -r; dx <= r; dx++) {
+        const nx = gx0 + dx;
+        if (nx < 0 || nx >= W) continue;
+        const c = ny * W + nx;
+        const chk = cellPaintable(city, c);
+        if (!chk.ok) { skipped++; continue; }
+        if (zArr[c] !== val) {
+          zArr[c] = val;
+          changed++;
+        }
+      }
+    }
+    if (changed > 0) s.zoningVer = (s.zoningVer || 0) + 1;
+    return { changed: changed, skipped: skipped };
+  };
+
+  // 一键在轨道站周边可开发空地涂抹推荐控规，方便快速开局土拍
+  UG.autoZoneAroundRail = function (g) {
+    if (!UG.enabled(g) || !g.net || !g.net.stations) return { changed: 0, auctions: 0 };
+    const s = UG.ensure(g);
+    const zArr = ensureZoning(g, s);
+    const city = g.city, W = city.W, H = city.H;
+    const stLines = buildStationLineMap(g);
+    let changed = 0;
+
+    for (const [sid, lids] of stLines) {
+      const st = g.net.stations[sid];
+      if (!st || (CM.Metro && CM.Metro.isVirt && CM.Metro.isVirt(st))) continue;
+      const cx = Math.round(st.x), cy = Math.round(st.y);
+      const isHub = lids.length >= 2;
+      for (let dy = -4; dy <= 4; dy++) {
+        const ny = cy + dy;
+        if (ny < 0 || ny >= H) continue;
+        for (let dx = -4; dx <= 4; dx++) {
+          const nx = cx + dx;
+          if (nx < 0 || nx >= W) continue;
+          const d2 = dx * dx + dy * dy;
+          if (d2 > 18) continue;
+          const c = ny * W + nx;
+          if (!cellPaintable(city, c).ok) continue;
+          if (zArr[c] !== 0) continue;
+          if ((city.pop[c] || 0) + (city.jobs[c] || 0) > 700) continue;
+          zArr[c] = d2 <= 4 ? (isHub ? 2 : 3) : (d2 <= 10 ? 3 : 1);
+          changed++;
+        }
+      }
+    }
+    if (changed > 0) s.zoningVer = (s.zoningVer || 0) + 1;
+    const res = UG.refreshAuctions(g, true);
+    return { changed: changed, auctions: res.added || 0 };
+  };
+
+  // ---------------- D1. 枢纽能级晋升 & 都市圈演进 ----------------
+  UG.refreshHubs = function (g) {
+    if (!g || !g.city || !g.net) return [];
+    const s = UG.ensure(g);
+    const stLines = buildStationLineMap(g);
+    const isVirt = CM.Metro && CM.Metro.isVirt;
+    const sysOf = CM.Metro && CM.Metro.sysOf;
+    const tot = g.city.totals ? g.city.totals() : { pop: 500000 };
+    const basePop = Math.max(200000, tot.pop || 500000);
+    const lv2Flow = Math.max(4000, Math.round(basePop * 0.006));
+    const lv3Flow = Math.max(12000, Math.round(basePop * 0.018));
+    const lv4Flow = Math.max(25000, Math.round(basePop * 0.036));
+
+    // O(S) 建立站流量索引避免重复 findIndex
+    const flowMap = new Map();
+    const d = g.model && g.model.daily;
+    if (d && d.ready && g.compiled && g.compiled.stations) {
+      const sts = g.compiled.stations;
+      for (let i = 0; i < sts.length; i++) {
+        const fl = ((d.stBoard && d.stBoard[i]) || 0) + ((d.stAlight && d.stAlight[i]) || 0);
+        flowMap.set(sts[i].id, Math.max(0, fl));
+      }
+    }
+
+    const nextHubs = {};
+    const list = [];
+    const stCache = [];
+
+    for (const [sid, lids] of stLines) {
+      const st = g.net.stations[sid];
+      if (!st || (isVirt && isVirt(st))) continue;
+      let hasRail = false;
+      for (let i = 0; i < lids.length; i++) {
+        const L = g.net.lines[lids[i]];
+        if (!L) continue;
+        const sys = sysOf ? sysOf(L) : (L.sys || 'metro');
+        if (sys === 'metro' || sys === 'rapid' || sys === 'monorail' || !L.sys) hasRail = true;
+      }
+      const lineN = lids.length;
+      const flow = flowMap.get(sid) || 0;
+      stCache.push({ id: sid, x: st.x, y: st.y, name: st.name });
+
+      let autoLv = 1;
+      if (lineN >= 2 || flow >= lv2Flow) autoLv = 2;
+
+      const manualLv = s.hubUpgrades[sid] || 1;
+      let lv = Math.max(autoLv, manualLv);
+      if (lv > 4) lv = 4;
+
+      let eligibleNext = 0;
+      let nextNeed = '';
+      if (lv === 2) {
+        if (hasRail && lineN >= 2 && flow >= lv3Flow) eligibleNext = 3;
+        else nextNeed = '需地铁/快轨 ≥2 线且日客流 ≥ ' + U.fmtPeople(lv3Flow);
+      } else if (lv === 3) {
+        if (hasRail && lineN >= 3 && flow >= lv4Flow) eligibleNext = 4;
+        else nextNeed = '需地铁/快轨 ≥3 线且日客流 ≥ ' + U.fmtPeople(lv4Flow);
+      } else if (lv === 1) {
+        nextNeed = '接入 ≥2 条线路或日客流 ≥ ' + U.fmtPeople(lv2Flow) + ' 自动升 Lv.2';
+      }
+
+      const tier = UG.HUB_TIERS[lv] || UG.HUB_TIERS[1];
+      const cityId = cityAccountOf(g, st.x, st.y) || 'main';
+      const info = {
+        id: sid,
+        name: st.name,
+        x: st.x,
+        y: st.y,
+        cityId: cityId,
+        lv: lv,
+        tierName: tier.name,
+        radius: tier.radius,
+        landMul: tier.landMul,
+        capMul: tier.capMul,
+        comMul: tier.comMul,
+        earlyYears: tier.earlyYears,
+        lineN: lineN,
+        hasRail: hasRail,
+        flow: Math.round(flow),
+        eligibleNext: eligibleNext,
+        nextNeed: nextNeed,
+      };
+      nextHubs[sid] = info;
+      list.push(info);
+    }
+
+    // 清理已拆除车站的升级记录
+    for (const sid in s.hubUpgrades) {
+      if (!g.net.stations[sid]) delete s.hubUpgrades[sid];
+    }
+
+    list.sort(function (a, b) {
+      return (b.lv - a.lv) || (b.eligibleNext - a.eligibleNext) || (b.flow - a.flow) || (b.lineN - a.lineN);
+    });
+    s.hubs = nextHubs;
+    s.hubList = list;
+    s._stCache = stCache;
+    s.hubVer = (s.hubVer || 0) + 1;
+
+    // 更新都市圈多中心演进阶段（单城 / 双城分开判定）
+    for (const ck of cityKeysOf(g)) {
+      const sub = list.filter(function (h) { return h.cityId === ck || ck === 'main'; });
+      let c2 = 0, c3 = 0, c4 = 0;
+      for (const h of sub) {
+        if (h.lv >= 2) c2++;
+        if (h.lv >= 3) c3++;
+        if (h.lv >= 4) c4++;
+      }
+      let stg = 0;
+      if (c3 >= 2 || c4 >= 1) stg = 3;
+      else if (c3 >= 1) stg = 2;
+      else if (c2 >= 2) stg = 1;
+
+      const prev = s.stages[ck] || 0;
+      if (stg > prev) {
+        s.stages[ck] = stg;
+        const meta = UG.METRO_STAGES[stg];
+        if (meta && meta.grant > 0 && !s.stageRewards[ck + ':' + stg]) {
+          s.stageRewards[ck + ':' + stg] = 1;
+          if (g.econ && !g.econ.isFree()) {
+            g.econ.income('reward', meta.grant, ck === 'main' ? null : ck);
+            g.econ.log('reward', meta.grant, 'gen', cityNameOf(g, ck) + '都市圈演进奖励：' + meta.name, { y: g.clock.y, m: g.clock.m, d: 1 });
+          }
+          if (g.logEvent) {
+            g.logEvent({
+              tag: '规划',
+              title: cityNameOf(g, ck) + '跃升「' + meta.name + '」阶段',
+              desc: meta.desc + (meta.grant ? (' 获都市圈演进专项补贴 ' + U.fmtMoney(meta.grant) + '。') : ''),
+            });
+          }
+          if (g.emit) g.emit('toast', { kind: 'good', text: cityNameOf(g, ck) + '迈入「' + meta.name + '」' });
+        }
+      }
+    }
+    return list;
+  };
+
+  UG.upgradeHub = function (g, sid) {
+    if (!UG.enabled(g)) return { ok: false, why: '当前模式未启用枢纽晋升' };
+    const s = UG.ensure(g);
+    UG.refreshHubs(g);
+    const info = s.hubs[sid];
+    if (!info) return { ok: false, why: '未找到该车站或暂未接入运营线路' };
+    if (!info.eligibleNext) {
+      return { ok: false, why: info.nextNeed || '当前暂未达到下一级晋升门槛' };
+    }
+    const nextLv = info.eligibleNext;
+    const tier = UG.HUB_TIERS[nextLv];
+    const ci = (g.econ && g.econ.costIndex) ? g.econ.costIndex(g.clock.y) : 1;
+    const cost = Math.round(tier.upgradeCost * ci);
+    const cid = info.cityId === 'main' ? null : info.cityId;
+    const chk = checkNegCash(g, cost, cid);
+    if (!chk.ok) return chk;
+    if (g.econ && !g.econ.isFree()) {
+      g.econ.payFromFunds('todCost', cost, '枢纽能级晋升（' + tier.name + '）：' + info.name, g.clock, false, chk.cityId);
+    }
+    s.hubUpgrades[sid] = nextLv;
+    s.stats.hubInvestTotal = (s.stats.hubInvestTotal || 0) + cost;
+    UG.refreshHubs(g);
+    if (g.logEvent) {
+      g.logEvent({
+        tag: '规划',
+        title: '枢纽晋升 Lv.' + nextLv + ' ' + tier.name + '：' + info.name,
+        desc: '出资 ' + U.fmtMoney(cost) + ' 升级站域空间与立体接驳，辐射半径扩至 ' + Math.round(tier.radius * (CFG.CELL_M || 160)) + ' m，地价系数 ×' + tier.landMul.toFixed(2) + '。',
+      });
+    }
+    return { ok: true, lv: nextLv, cost: cost, info: s.hubs[sid] };
+  };
+
+  UG.stageInfo = function (g, cityKey) {
+    const s = UG.ensure(g);
+    const ck = cityKey || cityKeysOf(g)[0] || 'main';
+    const lv = s.stages[ck] || 0;
+    const meta = UG.METRO_STAGES[lv] || UG.METRO_STAGES[0];
+    return {
+      cityId: ck,
+      cityName: cityNameOf(g, ck),
+      stage: lv,
+      meta: meta,
+      nextMeta: UG.METRO_STAGES[lv + 1] || null,
+    };
+  };
+
+  // 查询坐标 (x, y) 命中的最高枢纽光环
+  UG.hubBonusAt = function (g, x, y) {
+    const s = g && g.urbanGrowth;
+    if (!s || !Array.isArray(s.hubList) || !s.hubList.length) return { lv: 1, landMul: 1, capMul: 1, name: '' };
+    let best = null;
+    for (let i = 0; i < s.hubList.length; i++) {
+      const h = s.hubList[i];
+      if (!h || h.lv < 2 || h.radius <= 0) continue;
+      const dx = x - h.x, dy = y - h.y;
+      if (dx * dx + dy * dy <= h.radius * h.radius) {
+        if (!best || h.lv > best.lv || (h.lv === best.lv && h.landMul > best.landMul)) best = h;
+      }
+    }
+    return best
+      ? { lv: best.lv, landMul: best.landMul, capMul: best.capMul, name: best.name }
+      : { lv: 1, landMul: 1, capMul: 1, name: '' };
+  };
+
+  // ---------------- C2. 实时地价引擎与季度土地拍卖 ----------------
+  UG.cellLandPrice = function (g, gx, gy) {
+    if (!g || !g.city) return { valid: false, price: 0, mode: 0 };
+    const city = g.city, x = gx | 0, y = gy | 0;
+    if (x < 0 || y < 0 || x >= city.W || y >= city.H) return { valid: false, reason: '超出边界', price: 0, mode: 0 };
+    const c = y * city.W + x;
+    const s = UG.ensure(g);
+    const mode = s.zoning ? (s.zoning[c] | 0) : 0;
+    const chk = cellPaintable(city, c);
+    const rk = city.region ? city.region[c] : -1;
+    const locked = rk >= 0 && city.regionOpen && !city.regionOpen[rk];
+
+    // 轨道可达性：优先读取模型 cellWalk，其次用站点缓存距离
+    let walk = (g.model && g.model.net && g.model.net.acc && g.model.net.acc.cellWalk) ? g.model.net.acc.cellWalk[c] : Infinity;
+    if (!isFinite(walk) && s._stCache && s._stCache.length) {
+      let minD = Infinity;
+      const cx = x + 0.5, cy = y + 0.5;
+      for (let i = 0; i < s._stCache.length; i++) {
+        const st = s._stCache[i];
+        const d = Math.hypot(st.x - cx, st.y - cy);
+        if (d < minD) minD = d;
+      }
+      if (isFinite(minD)) walk = minD * (CFG.CELL_M || 160);
+    }
+    const railMul = walk <= 500 ? 1.95 : (walk <= 950 ? 1.38 : (walk <= 1350 ? 1.05 : 0.40));
+    const hub = UG.hubBonusAt(g, x + 0.5, y + 0.5);
+    const useMeta = UG.ZONING_MODES[mode] || UG.ZONING_MODES[0];
+    const useMul = useMeta.useMul;
+    const ci = (g.econ && g.econ.costIndex) ? g.econ.costIndex(g.clock.y) : 1;
+    const macro = (g.macro && CM.Macro && CM.Macro.factors) ? (CM.Macro.factors(g).com || 1) : 1;
+    const densBonus = 1 + Math.min(0.65, ((city.pop[c] || 0) + (city.jobs[c] || 0)) / 2400);
+    const price = chk.ok ? Math.max(120, Math.round(420 * ci * macro * densBonus * railMul * hub.landMul * useMul)) : 0;
+
+    return {
+      valid: chk.ok,
+      locked: locked,
+      reason: chk.reason || '',
+      c: c,
+      mode: mode,
+      modeName: useMeta.name,
+      price: price,
+      railMul: railMul,
+      hubMul: hub.landMul,
+      hubLv: hub.lv,
+      hubName: hub.name,
+      useMul: useMul,
+      walkM: isFinite(walk) ? Math.round(walk) : null,
+    };
+  };
+
+  function collectOccupiedCells(s) {
+    const occ = new Set();
+    for (const a of s.auctions) for (const c of a.cells) occ.add(c);
+    for (const p of s.projects) if (p.monthsLeft > 0) for (const c of p.cells) occ.add(c);
+    for (const t of s.todHoldings) for (const c of t.cells) occ.add(c);
+    return occ;
+  }
+
+  function findPrivateBidder(g, cx, cy, basePrice) {
+    const orgs = (CM.Private && CM.Private.orgs) ? CM.Private.orgs(g) : [];
+    if (!orgs.length || !g.net || !g.net.stations) return null;
+
+    // 找出距离地块质心 6.5 格（约 1km）内运营中且非财务危机的私铁公司
+    const activeOrgMap = new Map();
+    for (const o of orgs) {
+      if (!o.fin || o.fin.distress) continue;
+      if ((o.fin.cash || 0) >= basePrice * 1.15) activeOrgMap.set(o.id, o);
+    }
+    if (!activeOrgMap.size) return null;
+
+    let bestOrg = null, bestDist = Infinity, bestSt = null;
+    for (const lid in g.net.lines) {
+      const L = g.net.lines[lid];
+      if (!L || L.rail) continue;
+      const ow = L.owner != null ? L.owner : (CM.Companies ? CM.Companies.lineCo(L) : 0);
+      const org = activeOrgMap.get(ow);
+      if (!org) continue;
+      // 查该线经过的站点
+      for (const sgId in g.net.segments) {
+        const sg = g.net.segments[sgId];
+        if (!sg || sg.line !== lid) continue;
+        for (const sid of [sg.a, sg.b]) {
+          const st = g.net.stations[sid];
+          if (!st || (CM.Metro && CM.Metro.isVirt && CM.Metro.isVirt(st))) continue;
+          const d = Math.hypot(st.x - cx, st.y - cy);
+          if (d <= 6.5 && (!bestOrg || org.fin.cash > bestOrg.fin.cash || (org.fin.cash === bestOrg.fin.cash && d < bestDist))) {
+            bestOrg = org;
+            bestDist = d;
+            bestSt = st;
+          }
+        }
+      }
+    }
+    if (!bestOrg) return null;
+    const premiumPct = Math.min(25, Math.max(12, Math.round(12 + Math.min(13, (bestOrg.fin.cash - basePrice) / Math.max(1, basePrice) * 6))));
+    const finalPrice = Math.round(basePrice * (1 + premiumPct / 100));
+    if (bestOrg.fin.cash < finalPrice) return null;
+    return {
+      bidderType: 'private',
+      bidderOrgId: bestOrg.id,
+      bidderName: bestOrg.name,
+      bidderColor: bestOrg.color || '#d97706',
+      nearStationName: bestSt ? bestSt.name : '',
+      premiumPct: premiumPct,
+      finalPrice: finalPrice,
+    };
+  }
+
+  // 季度聚合挂牌：每 3 个月（或手动刷新）将已控规的居住/商业/混合用地聚合成 2~4 宗热门地块
+  UG.refreshAuctions = function (g, force) {
+    if (!UG.enabled(g) || !g.city) return { added: 0 };
+    const s = UG.ensure(g);
+    const ym = typeof g.ym === 'function' ? g.ym() : 0;
+    if (!force && ym - (s.lastAuctionYm || -999) < UG.AUCTION_PERIOD) {
+      return { added: 0 };
+    }
+    s.lastAuctionYm = ym;
+    // 过期清理：超过 2 季未处理的自动下架以便腾出新控规地块
+    s.auctions = s.auctions.filter(function (a) { return ym - a.listedYm < 6; });
+    if (s.auctions.length >= 4) return { added: 0 };
+
+    const city = g.city, W = city.W, H = city.H;
+    const zArr = ensureZoning(g, s);
+    const occ = collectOccupiedCells(s);
+    const buckets = new Map();
+
+    for (let y = 0; y < H; y++) {
+      for (let x = 0; x < W; x++) {
+        const c = y * W + x;
+        const m = zArr[c];
+        if (m !== 1 && m !== 2 && m !== 3) continue;
+        if (occ.has(c)) continue;
+        if (!cellPaintable(city, c).ok) continue;
+        // 按 6×6 网格聚合成宗地
+        const bx = (x / 6) | 0, by = (y / 6) | 0;
+        const key = bx + ':' + by;
+        let b = buckets.get(key);
+        if (!b) { b = { cells: [], counts: [0, 0, 0, 0], sumX: 0, sumY: 0, sumPrice: 0, maxHubLv: 1, maxHubName: '', railSum: 0 }; buckets.set(key, b); }
+        const info = UG.cellLandPrice(g, x, y);
+        b.cells.push(c);
+        b.counts[m]++;
+        b.sumX += x + 0.5;
+        b.sumY += y + 0.5;
+        b.sumPrice += info.price;
+        b.railSum += info.railMul;
+        if (info.hubLv > b.maxHubLv) { b.maxHubLv = info.hubLv; b.maxHubName = info.hubName; }
+      }
+    }
+
+    const candidates = [];
+    for (const [, b] of buckets) {
+      if (b.cells.length < 3) continue;
+      // 最多每宗取 30 格
+      const cells = b.cells.slice(0, 30);
+      const n = cells.length;
+      const cx = b.sumX / b.cells.length, cy = b.sumY / b.cells.length;
+      let domMode = 3;
+      if (b.counts[2] >= b.counts[1] && b.counts[2] >= b.counts[3]) domMode = 2;
+      else if (b.counts[1] >= b.counts[2] && b.counts[1] >= b.counts[3]) domMode = 1;
+      const avgPrice = b.sumPrice / b.cells.length;
+      const basePrice = Math.max(800, Math.round(avgPrice * n));
+      const cMid = Math.round(cy) * W + Math.round(cx);
+      const rk = city.region && cMid >= 0 && cMid < city.N ? city.region[cMid] : -1;
+      const regName = (rk >= 0 && city.regions[rk]) ? city.regions[rk].name : '中心城区';
+      const modeName = UG.ZONING_MODES[domMode].name;
+      const cityId = cityAccountOf(g, cx, cy);
+      candidates.push({
+        cells: cells,
+        cx: cx,
+        cy: cy,
+        domMode: domMode,
+        modeName: modeName,
+        regName: regName,
+        cityId: cityId,
+        basePrice: basePrice,
+        avgRailMul: b.railSum / b.cells.length,
+        hubLv: b.maxHubLv,
+        hubName: b.maxHubName,
+      });
+    }
+
+    candidates.sort(function (a, b) { return b.basePrice - a.basePrice; });
+    const need = Math.max(0, 4 - s.auctions.length);
+    let added = 0;
+    for (let i = 0; i < candidates.length && added < need; i++) {
+      const cd = candidates[i];
+      const priv = findPrivateBidder(g, cd.cx, cd.cy, cd.basePrice);
+      const id = 'au' + (s.nextId++);
+      const item = {
+        id: id,
+        name: cd.regName + '·' + cd.modeName + '宗地 #' + id.slice(2),
+        cells: cd.cells,
+        cellCount: cd.cells.length,
+        cx: cd.cx,
+        cy: cd.cy,
+        domMode: cd.domMode,
+        modeName: cd.modeName,
+        regName: cd.regName,
+        cityId: cd.cityId,
+        listedYm: ym,
+        basePrice: cd.basePrice,
+        avgRailMul: Math.round(cd.avgRailMul * 100) / 100,
+        hubLv: cd.hubLv,
+        hubName: cd.hubName,
+        bidderType: priv ? 'private' : 'market',
+        bidderOrgId: priv ? priv.bidderOrgId : 0,
+        bidderName: priv ? priv.bidderName : '社会开发商联合体',
+        bidderColor: priv ? priv.bidderColor : '#3b82f6',
+        premiumPct: priv ? priv.premiumPct : 0,
+        finalPrice: priv ? priv.finalPrice : cd.basePrice,
+      };
+      s.auctions.push(item);
+      added++;
+    }
+    return { added: added };
+  };
+
+  function calcInjectionTotals(domMode, cellCount, hubLv) {
+    const scale = Math.max(1, cellCount) * (1 + Math.max(0, hubLv - 1) * 0.28);
+    if (domMode === 1) return { popTotal: Math.round(scale * 920), jobsTotal: Math.round(scale * 160), type: 'housing' };
+    if (domMode === 2) return { popTotal: Math.round(scale * 180), jobsTotal: Math.round(scale * 980), type: 'jobs' };
+    return { popTotal: Math.round(scale * 560), jobsTotal: Math.round(scale * 560), type: 'mixed' };
+  }
+
+  // 动作 1：落槌出让（私铁竞得则真扣私铁现金并入账城市，同时开启 18 个月注入与私铁物业月租）
+  UG.acceptAuction = function (g, auctionId) {
+    if (!UG.enabled(g)) return { ok: false, why: '当前模式未启用土地拍卖' };
+    const s = UG.ensure(g);
+    const idx = s.auctions.findIndex(function (a) { return a.id === auctionId; });
+    if (idx < 0) return { ok: false, why: '拍卖宗地不存在或已成交' };
+    const a = s.auctions[idx];
+    const ym = typeof g.ym === 'function' ? g.ym() : 0;
+
+    let isPriv = a.bidderType === 'private' && a.bidderOrgId;
+    let org = isPriv && CM.Companies && CM.Companies.get ? CM.Companies.get(g, a.bidderOrgId) : null;
+    if (isPriv && (!org || !org.fin || org.fin.cash < a.finalPrice)) {
+      // 私铁资金不足时自动回落至市场底价成交，不卡死玩家
+      isPriv = false;
+      org = null;
+    }
+    const price = isPriv ? a.finalPrice : a.basePrice;
+    if (isPriv && org) {
+      org.fin.cash -= price;
+      org.fin.devSpent = (org.fin.devSpent || 0) + price;
+      s.stats.privateBidTotal = (s.stats.privateBidTotal || 0) + price;
+      if (CM.Private && CM.Private.note) {
+        CM.Private.note(g, org, ym, '竞得「' + a.name + '」（' + a.cellCount + ' 格），斥资 ' + U.fmtMoney(price) + ' 开展沿线开发。');
+      }
+    }
+    if (g.econ && !g.econ.isFree()) {
+      g.econ.income('commerce', price, a.cityId);
+      g.econ.log('commerce', price, 'gen', (isPriv ? (org.name + '竞拍') : '土拍出让') + '：' + a.name, { y: g.clock.y, m: g.clock.m, d: g.clock.d });
+    }
+    s.stats.landRevenue = (s.stats.landRevenue || 0) + price;
+    s.landProfitTotal = (s.landProfitTotal || 0) + price;
+
+    const inj = calcInjectionTotals(a.domMode, a.cellCount, a.hubLv);
+    const proj = {
+      id: 'pj' + (s.nextId++),
+      name: a.name,
+      cells: a.cells.slice(),
+      cellCount: a.cellCount,
+      cx: a.cx,
+      cy: a.cy,
+      domMode: a.domMode,
+      type: inj.type,
+      cityId: a.cityId,
+      ownerType: isPriv ? 'private' : 'market',
+      orgId: isPriv ? org.id : 0,
+      orgName: isPriv ? org.name : '市场开发商',
+      price: price,
+      startYm: ym,
+      monthsLeft: UG.DEV_MONTHS,
+      popPerM: Math.round(inj.popTotal / UG.DEV_MONTHS),
+      jobsPerM: Math.round(inj.jobsTotal / UG.DEV_MONTHS),
+      baseRentM: isPriv ? Math.max(40, Math.round(price * 0.0085)) : 0,
+      rentTotal: 0,
+      lastRent: 0,
+    };
+    s.projects.push(proj);
+    s.auctions.splice(idx, 1);
+
+    if (g.logEvent) {
+      g.logEvent({
+        tag: '规划',
+        title: (isPriv ? org.name + '竞得地块：' : '土拍出让成交：') + a.name,
+        desc: '成交价 ' + U.fmtMoney(price) + (isPriv ? ('（溢价 +' + a.premiumPct + '%）') : '') + ' 入账财政，未来 ' + UG.DEV_MONTHS + ' 个月将分期导入约 ' + U.fmtPeople(inj.popTotal) + ' 人口与 ' + U.fmtPeople(inj.jobsTotal) + ' 岗位。',
+      });
+    }
+    return { ok: true, price: price, isPrivate: isPriv, project: proj };
+  };
+
+  // 动作 2：转政府自持 TOD（严格非负财政检查）
+  UG.convertAuctionToTod = function (g, auctionId) {
+    if (!UG.enabled(g)) return { ok: false, why: '当前模式未启用 TOD 自持' };
+    const s = UG.ensure(g);
+    const idx = s.auctions.findIndex(function (a) { return a.id === auctionId; });
+    if (idx < 0) return { ok: false, why: '拍卖宗地不存在' };
+    const a = s.auctions[idx];
+    const cost = Math.max(400, Math.round(a.basePrice * 0.35));
+    const chk = checkNegCash(g, cost, a.cityId);
+    if (!chk.ok) return chk;
+    if (g.econ && !g.econ.isFree()) {
+      g.econ.payFromFunds('todCost', cost, '政府自持 TOD 开发：' + a.name, g.clock, false, chk.cityId);
+    }
+    const ym = typeof g.ym === 'function' ? g.ym() : 0;
+    const inj = calcInjectionTotals(3, a.cellCount, Math.max(2, a.hubLv));
+    const tod = {
+      id: 'td' + (s.nextId++),
+      name: a.name + '（自持 TOD）',
+      cells: a.cells.slice(),
+      cellCount: a.cellCount,
+      cx: a.cx,
+      cy: a.cy,
+      cityId: chk.cityId,
+      cost: cost,
+      basePrice: a.basePrice,
+      hubLv: a.hubLv,
+      startYm: ym,
+      monthsLeft: UG.DEV_MONTHS,
+      popPerM: Math.round(inj.popTotal * 0.85 / UG.DEV_MONTHS),
+      jobsPerM: Math.round(inj.jobsTotal * 1.15 / UG.DEV_MONTHS),
+      baseRentM: Math.max(30, Math.round(a.basePrice * 0.011)),
+      rentTotal: 0,
+      lastRent: 0,
+    };
+    s.todHoldings.push(tod);
+    s.auctions.splice(idx, 1);
+    if (g.logEvent) {
+      g.logEvent({
+        tag: '规划',
+        title: '转为政府自持 TOD：' + a.name,
+        desc: '政府投入 ' + U.fmtMoney(cost) + ' 自主开发，分 ' + UG.DEV_MONTHS + ' 个月注入高密度产城人流并持续收获商业租金。',
+      });
+    }
+    return { ok: true, cost: cost, tod: tod };
+  };
+
+  // 动作 3：流拍捂地（把该宗单元格全转为 4 捂地留白）
+  UG.holdAuction = function (g, auctionId) {
+    if (!UG.enabled(g)) return { ok: false, why: '当前模式未启用' };
+    const s = UG.ensure(g);
+    const idx = s.auctions.findIndex(function (a) { return a.id === auctionId; });
+    if (idx < 0) return { ok: false, why: '拍卖宗地不存在' };
+    const a = s.auctions[idx];
+    const zArr = ensureZoning(g, s);
+    if (zArr) {
+      for (const c of a.cells) if (c >= 0 && c < zArr.length) zArr[c] = 4;
+      s.zoningVer = (s.zoningVer || 0) + 1;
+    }
+    s.auctions.splice(idx, 1);
+    return { ok: true };
+  };
+
+  UG.acceptAllAuctions = function (g) {
+    const s = UG.ensure(g);
+    const ids = s.auctions.map(function (a) { return a.id; });
+    let count = 0, total = 0;
+    for (const id of ids) {
+      const r = UG.acceptAuction(g, id);
+      if (r.ok) { count++; total += r.price; }
+    }
+    return { ok: count > 0, count: count, total: total };
+  };
+
+  // ---------------- 兼容旧接口：片区统计、五年规划、旧土地收储 ----------------
   UG.regionStats = function (g) {
     const city = g && g.city;
     if (!city || !city.regions) return [];
     const R = city.regions.length;
-    const pop = new Float64Array(R), jobs = new Float64Array(R), cells = new Int32Array(R);
+    const pop = new Float64Array(R), jobs = new Float64Array(R), cells = new Int32Array(R), zoned = new Int32Array(R);
+    const s = UG.ensure(g);
+    const zArr = s && s.zoning;
     for (let c = 0; c < city.N; c++) {
       const k = city.region[c];
       if (k < 0 || k >= R) continue;
       pop[k] += city.pop[c] || 0;
       jobs[k] += city.jobs[c] || 0;
       if (city.landFrac[c] >= 0.5) cells[k]++;
+      if (zArr && zArr[c] > 0) zoned[k]++;
     }
-    const sts = Object.values((g.net && g.net.stations) || {}).filter(function (s) {
-      if (!s) return false;
-      if (CM.Metro && CM.Metro.isVirt && CM.Metro.isVirt(s)) return false;
-      const lines = CM.Metro && CM.Metro.stationLines ? CM.Metro.stationLines(g.net, s.id) : [];
+    const sts = Object.values((g.net && g.net.stations) || {}).filter(function (st) {
+      if (!st) return false;
+      if (CM.Metro && CM.Metro.isVirt && CM.Metro.isVirt(st)) return false;
+      const lines = CM.Metro && CM.Metro.stationLines ? CM.Metro.stationLines(g.net, st.id) : [];
       return lines.some(function (lid) { return g.net.lines[lid] && !g.net.lines[lid].rail; });
     });
 
@@ -241,8 +943,8 @@
       const ratio = j > 100 ? (p / j) : (p > 500 ? 9.9 : 1.0);
       let balanceTag = '职住均衡';
       if (p + j >= 5000) {
-        if (ratio >= 1.9) balanceTag = '睡城（缺岗位）';
-        else if (ratio <= 0.52) balanceTag = '园区（缺居住）';
+        if (ratio >= 1.9) balanceTag = '纯睡城（缺岗位）';
+        else if (ratio <= 0.52) balanceTag = '就业过密核（缺居住）';
       }
       let nearestSt = null, nearestDist = Infinity, hitFast = false;
       if (!city.regionOpen[k] && typeof rg.open === 'number' && sts.length) {
@@ -268,6 +970,7 @@
         pop: p,
         jobs: j,
         cells: cells[k],
+        zonedCells: zoned[k],
         ratio: ratio,
         balanceTag: balanceTag,
         nearestSt: nearestSt,
@@ -278,14 +981,13 @@
     return out;
   };
 
-  // ---------------- 方向一：五年规划 + 轨交先导提前造城 ----------------
   UG.startPlan = function (g, strategyId, focusIds) {
     if (!UG.enabled(g)) return { ok: false, why: '当前模式未启用五年规划' };
     const s = UG.ensure(g);
     const strat = UG.STRATEGIES.find(function (x) { return x.id === strategyId; }) || UG.STRATEGIES[0];
     const ym = typeof g.ym === 'function' ? g.ym() : 0;
     if (s.plan && ym < s.plan.endYm) {
-      return { ok: false, why: '当前五年规划尚余 ' + (s.plan.endYm - ym) + ' 个月，期满后再开启下一期' };
+      return { ok: false, why: '当前五年规划尚余 ' + (s.plan.endYm - ym) + ' 个月' };
     }
     const fIds = Array.isArray(focusIds) ? focusIds.slice(0, 2) : [];
     const tot = g.city.totals();
@@ -301,21 +1003,10 @@
       baseJobs: Math.round(tot.jobs),
       baseKm: Math.round(netKm(g) * 10) / 10,
     };
-    if (g.logEvent) {
-      const fnm = fIds.map(function (id) {
-        const rg = g.city.regions.find(function (r) { return r && r.id === id; });
-        return rg ? rg.name : id;
-      }).join('、') || '全域统筹';
-      g.logEvent({
-        tag: '规划',
-        title: '启动新一期五年规划：' + strat.name,
-        desc: '重点片区：' + fnm + '（周期 5 年）。' + strat.desc,
-      });
-    }
     return { ok: true, plan: s.plan };
   };
 
-  // 轨交先导提前造城：车站通车触达未开放片区 -> 提前 3~6 年激活开放（O(N) 一次遍历）
+  // O(E + S + N) 轨交先导提前造城（受 Lv.2 / Lv.3 / Lv.4 枢纽能级加成提前 3~6 年）
   UG.checkRailUnlock = function (g) {
     if (!UG.enabled(g) || !g.net || !g.net.stations || !g.city) return false;
     const s = UG.ensure(g);
@@ -325,19 +1016,22 @@
     const y = g.clock.y, m = g.clock.m;
     const yr = y + (m - 1) / 12;
     const baseWin = (plan && plan.strategy === 'tod_expand') ? 5 : 3;
+    const maxHubWin = Math.max(baseWin, 6);
 
-    // 1) 先筛选当前已进入提前开放时间窗的未开放片区；无候选时毫秒级直接返回
     const cand = new Set();
+    const regWin = new Map();
     for (let k = 0; k < city.regions.length; k++) {
       const rg = city.regions[k];
       if (city.regionOpen[k] || !rg || typeof rg.open !== 'number' || rg.foreign || rg.mapBackground || rg.empty || rg.passOnly) continue;
       if (rg.id === 'airport' && CM.DATA && CM.DATA.airport && CM.DATA.airport.closeYear < 9999 && yr < CM.DATA.airport.closeYear + 7 / 12) continue;
-      const win = baseWin + (focusSet.has(rg.id) ? 1 : 0);
-      if (y >= rg.open - win) cand.add(k);
+      const fExtra = focusSet.has(rg.id) ? 1 : 0;
+      if (y >= rg.open - (maxHubWin + fExtra)) {
+        cand.add(k);
+        regWin.set(k, baseWin + fExtra);
+      }
     }
     if (!cand.size) return false;
 
-    // 2) O(N) 一次性收集已接入非国铁线路的实体车站及最高线路速度
     const stLines = buildStationLineMap(g);
     if (!stLines.size) return false;
     const hitBy = new Map();
@@ -355,7 +1049,9 @@
         const spd = (lineKmh ? lineKmh(L) : 0) || L.kmh || (L.sys === 'bus' ? 35 : (L.sys === 'tram' ? 50 : 80));
         if (spd > mx) mx = spd;
       }
-      const reach = (mx || 80) >= 100 ? 5.0 : 4.0;
+      const hubInfo = s.hubs ? s.hubs[sid] : null;
+      const hubEarly = hubInfo ? (hubInfo.earlyYears || 0) : 0;
+      const reach = Math.max((mx || 80) >= 100 ? 5.0 : 4.0, hubInfo ? (hubInfo.radius || 0) : 0);
       const r2 = reach * reach;
       const x0 = Math.max(0, Math.floor(st.x - reach)), x1 = Math.min(city.W - 1, Math.ceil(st.x + reach));
       const y0 = Math.max(0, Math.floor(st.y - reach)), y1 = Math.min(city.H - 1, Math.ceil(st.y + reach));
@@ -364,6 +1060,9 @@
           const c = gy * city.W + gx;
           const rk = city.region[c];
           if (!cand.has(rk) || city.landFrac[c] < 0.5) continue;
+          const rg = city.regions[rk];
+          const win = Math.max(regWin.get(rk) || baseWin, hubEarly + (focusSet.has(rg.id) ? 1 : 0));
+          if (y < rg.open - win) continue;
           const dx = gx + 0.5 - st.x, dy = gy + 0.5 - st.y;
           if (dx * dx + dy * dy <= r2) {
             hitBy.set(rk, st);
@@ -383,11 +1082,12 @@
       if (city.openRegion(k, y, m)) {
         any = true;
         s.earlyUnlocks = (s.earlyUnlocks || 0) + 1;
+        s.stats.earlyUnlocks = (s.stats.earlyUnlocks || 0) + 1;
         const ahead = Math.max(1, rg.open - y);
         if (g.logEvent) g.logEvent({
           tag: '规划',
           title: '轨交先导造城：' + rg.name + ' 提前开放',
-          desc: '依托「' + touchedBy.name + '」站轨道通达，' + rg.name + ' 较原计划（' + rg.open + ' 年）提前 ' + ahead + ' 年激活开发。',
+          desc: '依托「' + touchedBy.name + '」站辐射，' + rg.name + ' 较原定（' + rg.open + ' 年）提前 ' + ahead + ' 年开放。',
         });
         if (g.emit) g.emit('toast', { kind: 'good', text: '轨交先导造城：「' + rg.name + '」提前 ' + ahead + ' 年开放' });
       }
@@ -395,7 +1095,7 @@
     return any;
   };
 
-  // 生成供 city.growMonth 使用的五年规划权重与造城注入上下文
+  // 生成供 city.growMonth 使用的控规网格 + 枢纽容积加成 + 拍卖/TOD 注入上下文
   UG.monthGrowthCtx = function (g) {
     if (!UG.enabled(g)) return null;
     const s = UG.ensure(g);
@@ -403,41 +1103,38 @@
     const mulPop = new Float32Array(R), mulJobs = new Float32Array(R), capMul = new Float32Array(R);
     mulPop.fill(1); mulJobs.fill(1); capMul.fill(1);
 
+    // 都市圈演进阶段整体成长加成
+    const stg = UG.stageInfo(g);
+    const stgMul = stg && stg.meta ? stg.meta.growthMul : 1.0;
+    if (stgMul !== 1) {
+      for (let k = 0; k < R; k++) { mulPop[k] = stgMul; mulJobs[k] = stgMul; }
+    }
+
     const plan = s.plan;
     let hubCells = null, feederCells = null;
-
     if (plan) {
       const focusSet = new Set(plan.focusIds || []);
       if (plan.strategy === 'tod_expand') {
-        for (let k = 0; k < R; k++) {
-          if (focusSet.has(city.regions[k].id)) { mulPop[k] = 1.85; mulJobs[k] = 1.85; capMul[k] = 1.15; }
-        }
+        for (let k = 0; k < R; k++) if (focusSet.has(city.regions[k].id)) { mulPop[k] *= 1.85; mulJobs[k] *= 1.85; capMul[k] *= 1.15; }
       } else if (plan.strategy === 'job_balance') {
-        const stats = UG.regionStats(g);
-        for (const st of stats) {
+        for (const st of UG.regionStats(g)) {
           if (!focusSet.size || focusSet.has(st.id)) {
             const boost = focusSet.has(st.id) ? 2.2 : 1.45;
-            if (st.ratio >= 1.8) mulJobs[st.idx] = boost;
-            else if (st.ratio <= 0.55) mulPop[st.idx] = boost;
+            if (st.ratio >= 1.8) mulJobs[st.idx] *= boost;
+            else if (st.ratio <= 0.55) mulPop[st.idx] *= boost;
           }
         }
       } else if (plan.strategy === 'hub_upgrade') {
         hubCells = new Set();
-        const stLines = buildStationLineMap(g);
-        for (const [sid, lids] of stLines) {
-          if (lids.length < 2) continue;
-          const st = g.net.stations[sid];
-          if (!st) continue;
-          const cx = Math.round(st.x), cy = Math.round(st.y);
+        for (const h of s.hubList || []) {
+          if (h.lv < 2) continue;
+          const cx = Math.round(h.x), cy = Math.round(h.y);
           for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) {
-            if (dx * dx + dy * dy > 5) continue;
             const nx = cx + dx, ny = cy + dy;
             if (nx >= 0 && ny >= 0 && nx < city.W && ny < city.H) hubCells.add(ny * city.W + nx);
           }
         }
-        for (let k = 0; k < R; k++) {
-          if (focusSet.has(city.regions[k].id)) mulJobs[k] = 1.55;
-        }
+        for (let k = 0; k < R; k++) if (focusSet.has(city.regions[k].id)) mulJobs[k] *= 1.55;
       } else if (plan.strategy === 'renewal') {
         feederCells = new Set();
         const stLines = buildStationLineMap(g);
@@ -457,13 +1154,42 @@
             if (nx >= 0 && ny >= 0 && nx < city.W && ny < city.H) feederCells.add(ny * city.W + nx);
           }
         }
-        for (let k = 0; k < R; k++) {
-          if (focusSet.has(city.regions[k].id)) capMul[k] = 1.12;
+        for (let k = 0; k < R; k++) if (focusSet.has(city.regions[k].id)) capMul[k] *= 1.12;
+      }
+    }
+
+    // 枢纽 Lv.3 / Lv.4 容积加成图（仅写入受高能级枢纽覆盖的格）
+    let hubCapMap = null;
+    for (const h of s.hubList || []) {
+      if (h.lv < 3 || h.capMul <= 1) continue;
+      if (!hubCapMap) hubCapMap = new Map();
+      const r = h.radius, r2 = r * r;
+      const x0 = Math.max(0, Math.floor(h.x - r)), x1 = Math.min(city.W - 1, Math.ceil(h.x + r));
+      const y0 = Math.max(0, Math.floor(h.y - r)), y1 = Math.min(city.H - 1, Math.ceil(h.y + r));
+      for (let gy = y0; gy <= y1; gy++) {
+        for (let gx = x0; gx <= x1; gx++) {
+          const dx = gx + 0.5 - h.x, dy = gy + 0.5 - h.y;
+          if (dx * dx + dy * dy <= r2) {
+            const c = gy * city.W + gx;
+            const cur = hubCapMap.get(c) || 1;
+            if (h.capMul > cur) hubCapMap.set(c, h.capMul);
+          }
         }
       }
     }
 
+    // 注入列表：含精确 cells 的新版土拍项目 / 自持 TOD，及兼容旧版的坐标项目
     const injections = [];
+    for (const p of s.projects) {
+      if ((p.monthsLeft || 0) > 0) {
+        injections.push({ cells: p.cells, popInc: p.popPerM || 0, jobsInc: p.jobsPerM || 0, type: p.type || 'mixed' });
+      }
+    }
+    for (const t of s.todHoldings) {
+      if ((t.monthsLeft || 0) > 0) {
+        injections.push({ cells: t.cells, popInc: t.popPerM || 0, jobsInc: t.jobsPerM || 0, type: 'mixed' });
+      }
+    }
     for (const p of s.landBank) {
       if (p.status === 'sold' && (p.releaseMonths || 0) > 0) {
         injections.push({ x: p.x, y: p.y, popInc: p.popPerM || 180, jobsInc: p.jobsPerM || 140, type: 'mixed' });
@@ -478,6 +1204,8 @@
     }
 
     return {
+      zoning: s.zoning,
+      hubCapMap: hubCapMap,
       regionMulPop: mulPop,
       regionMulJobs: mulJobs,
       regionCapMul: capMul,
@@ -487,34 +1215,15 @@
     };
   };
 
-  // ---------------- 方向二 A：政府车站土地收储 / 拍地 / 自持 TOD ----------------
+  // 兼容旧版：政府收储估值 / 拍地 / 自持 / 私铁直建
   UG.landValueAt = function (g, stId) {
     const st = g && g.net && g.net.stations && g.net.stations[stId];
     if (!st) return { value: 0, base: 0, mul: 1 };
-    const city = g.city;
-    const ci = (g.econ && g.econ.costIndex) ? g.econ.costIndex(g.clock.y) : 1;
-    let density = 0;
-    const cx = Math.round(st.x), cy = Math.round(st.y);
-    for (let dy = -3; dy <= 3; dy++) for (let dx = -3; dx <= 3; dx++) {
-      if (dx * dx + dy * dy > 10) continue;
-      const nx = cx + dx, ny = cy + dy;
-      if (nx < 0 || ny < 0 || nx >= city.W || ny >= city.H) continue;
-      const c = ny * city.W + nx;
-      density += (city.pop[c] || 0) + (city.jobs[c] || 0);
-    }
+    const info = UG.cellLandPrice(g, Math.round(st.x), Math.round(st.y));
     const lineN = stationLineCount(g, stId);
-    const hubMul = lineN >= 3 ? 1.85 : (lineN === 2 ? 1.45 : 1.0);
-    const maxSpd = stationMaxSpeed(g, stId);
-    const sysMul = maxSpd >= 100 ? 1.38 : (maxSpd >= 55 ? 1.22 : (maxSpd >= 35 ? 1.10 : 1.0));
     const flow = stationDailyFlow(g, stId);
-    const flowMul = 1 + Math.min(0.85, flow / 38000);
-    const s = UG.ensure(g);
-    const planMul = (s && s.plan && s.plan.strategy === 'hub_upgrade') ? 1.15 : 1.0;
-
-    // 基准地块价格（随年代物价与城级规模，约 4,000 ~ 40,000 万元级）
-    const base = Math.max(3500, Math.round((4500 + Math.min(28000, density * 0.14)) * ci));
-    const value = Math.round(base * hubMul * sysMul * flowMul * planMul);
-    return { value: value, base: base, hubMul: hubMul, sysMul: sysMul, flowMul: flowMul, flow: flow, lineN: lineN };
+    const value = Math.max(3500, Math.round((info.price || 420) * 14));
+    return { value: value, base: info.price, hubMul: info.hubMul, sysMul: info.railMul, flowMul: 1, flow: flow, lineN: lineN };
   };
 
   UG.acquireLand = function (g, stId) {
@@ -524,98 +1233,50 @@
     const c = g.city.cellAt(st.x, st.y);
     if (c < 0 || g.city.cellLocked(c)) return { ok: false, why: '车站所在片区尚未开放，不可收储' };
     const s = UG.ensure(g);
-    const activeParcels = s.landBank.filter(function (p) { return p.status !== 'sold'; });
-    if (activeParcels.length >= UG.MAX_HELD_PARCELS) {
-      return { ok: false, why: '同时持有储备地块已达上限（' + UG.MAX_HELD_PARCELS + ' 宗），请先出让或转 TOD' };
-    }
-    if (activeParcels.some(function (p) { return p.stationId === stId; })) {
-      return { ok: false, why: '「' + st.name + '」周边已收储地块' };
-    }
     const val = UG.landValueAt(g, stId);
     const cost = Math.max(2000, Math.round(val.value * 0.72));
     const cid = cityAccountOf(g, st.x, st.y);
     const chk = checkNegCash(g, cost, cid);
     if (!chk.ok) return chk;
-    if (g.econ && !g.econ.isFree()) {
-      g.econ.payFromFunds('todCost', cost, '轨交沿线土地收储：' + st.name, g.clock, false, chk.cityId);
-    }
+    if (g.econ && !g.econ.isFree()) g.econ.payFromFunds('todCost', cost, '轨交沿线土地收储：' + st.name, g.clock, false, chk.cityId);
     const ym = typeof g.ym === 'function' ? g.ym() : 0;
-    const item = {
-      id: 'lb' + (s.nextId++),
-      stationId: stId,
-      stationName: st.name,
-      x: st.x,
-      y: st.y,
-      cityId: chk.cityId,
-      buyCost: cost,
-      curValue: val.value,
-      buyYm: ym,
-      status: 'held',
-      rentTotal: 0,
-      lastRent: 0,
-    };
+    const item = { id: 'lb' + (s.nextId++), stationId: stId, stationName: st.name, x: st.x, y: st.y, cityId: chk.cityId, buyCost: cost, curValue: val.value, buyYm: ym, status: 'held', rentTotal: 0, lastRent: 0 };
     s.landBank.push(item);
-    if (g.logEvent) g.logEvent({
-      tag: '规划',
-      title: '收储轨交站点用地：' + st.name,
-      desc: '出资 ' + U.fmtMoney(cost) + ' 收储周边储备地块（当前市场估值 ' + U.fmtMoney(val.value) + '）。通车聚客升值后可拍地变现或转自持 TOD。',
-    });
     return { ok: true, parcel: item };
   };
 
   UG.sellLand = function (g, parcelId) {
-    if (!UG.enabled(g)) return { ok: false, why: '未启用土地收储' };
+    if (!UG.enabled(g)) return { ok: false, why: '未启用' };
     const s = UG.ensure(g);
     const item = s.landBank.find(function (p) { return p.id === parcelId; });
     if (!item || item.status !== 'held') return { ok: false, why: '仅持有中的储备地块可以出让' };
     const ym = typeof g.ym === 'function' ? g.ym() : 0;
-    if (ym - item.buyYm < UG.HOLD_MIN_MONTHS) {
-      return { ok: false, why: '需持有满 ' + UG.HOLD_MIN_MONTHS + ' 个月整理土地后再出让（还需 ' + (UG.HOLD_MIN_MONTHS - (ym - item.buyYm)) + ' 月）' };
-    }
+    if (ym - item.buyYm < UG.HOLD_MIN_MONTHS) return { ok: false, why: '需持有满 ' + UG.HOLD_MIN_MONTHS + ' 个月' };
     const cur = UG.landValueAt(g, item.stationId).value || item.curValue || item.buyCost;
     const netProceeds = Math.round(cur * 0.92);
     if (g.econ && !g.econ.isFree()) {
       g.econ.income('commerce', netProceeds, item.cityId);
       g.econ.log('commerce', netProceeds, 'gen', '拍地变现回笼资金：' + item.stationName, { y: g.clock.y, m: g.clock.m, d: g.clock.d });
     }
-    item.status = 'sold';
-    item.soldYm = ym;
-    item.soldPrice = netProceeds;
-    item.releaseMonths = 12;
-    item.popPerM = 220;
-    item.jobsPerM = 160;
+    item.status = 'sold'; item.soldYm = ym; item.soldPrice = netProceeds; item.releaseMonths = 12; item.popPerM = 220; item.jobsPerM = 160;
     s.landProfitTotal = (s.landProfitTotal || 0) + (netProceeds - item.buyCost);
-    if (g.logEvent) g.logEvent({
-      tag: '规划',
-      title: '拍地回笼建设资金：' + item.stationName,
-      desc: '出让储备地块回笼 ' + U.fmtMoney(netProceeds) + '（净增值 ' + U.fmtMoney(netProceeds - item.buyCost) + '），未来 12 个月将逐步释放新增常住人口与商业岗位。',
-    });
+    s.stats.landRevenue = (s.stats.landRevenue || 0) + netProceeds;
     return { ok: true, proceeds: netProceeds, profit: netProceeds - item.buyCost };
   };
 
   UG.convertLandToTod = function (g, parcelId) {
-    if (!UG.enabled(g)) return { ok: false, why: '未启用土地收储' };
+    if (!UG.enabled(g)) return { ok: false, why: '未启用' };
     const s = UG.ensure(g);
     const item = s.landBank.find(function (p) { return p.id === parcelId; });
-    if (!item || item.status !== 'held') return { ok: false, why: '仅持有中的储备地块可转建自持 TOD' };
+    if (!item || item.status !== 'held') return { ok: false, why: '仅持有中的储备地块可转自持 TOD' };
     const devCost = Math.max(1500, Math.round(item.buyCost * 0.45));
     const chk = checkNegCash(g, devCost, item.cityId);
     if (!chk.ok) return chk;
-    if (g.econ && !g.econ.isFree()) {
-      g.econ.payFromFunds('todCost', devCost, '自持 TOD 综合体开发：' + item.stationName, g.clock, false, item.cityId);
-    }
-    item.status = 'tod';
-    item.devCost = devCost;
-    item.todYm = typeof g.ym === 'function' ? g.ym() : 0;
-    if (g.logEvent) g.logEvent({
-      tag: '规划',
-      title: '自持 TOD 综合体落成：' + item.stationName,
-      desc: '追加开发 ' + U.fmtMoney(devCost) + '，以后每月按客流与地价向本市持续贡献商业租金收益。',
-    });
+    if (g.econ && !g.econ.isFree()) g.econ.payFromFunds('todCost', devCost, '自持 TOD 开发：' + item.stationName, g.clock, false, item.cityId);
+    item.status = 'tod'; item.devCost = devCost; item.todYm = typeof g.ym === 'function' ? g.ym() : 0;
     return { ok: true, devCost: devCost };
   };
 
-  // ---------------- 方向二 B：私铁沿线造城（与私铁 3.0 深度联动） ----------------
   UG.privProjectCost = function (g, stId, kind) {
     const def = UG.PRIV_PROJECTS[kind] || UG.PRIV_PROJECTS.commuter_town;
     const val = UG.landValueAt(g, stId).value || 5000;
@@ -625,98 +1286,94 @@
   UG.startPrivProject = function (g, orgId, stId, kind) {
     if (!UG.enabled(g)) return { ok: false, why: '当前模式未启用沿线造城' };
     const org = CM.Companies && CM.Companies.get ? CM.Companies.get(g, orgId) : null;
-    if (!org || org.kind !== 'private') return { ok: false, why: '未找到有效的私营交通公司' };
-    if (org.fin && org.fin.distress) return { ok: false, why: org.name + ' 处于财务危机中，请先纾困' };
+    if (!org || org.kind !== 'private') return { ok: false, why: '未找到有效的私营公司' };
+    if (org.fin && org.fin.distress) return { ok: false, why: org.name + ' 处于财务危机中' };
     const st = g.net && g.net.stations && g.net.stations[stId];
     if (!st) return { ok: false, why: '车站不存在' };
-    const lines = CM.Metro && CM.Metro.stationLines ? CM.Metro.stationLines(g.net, stId) : [];
-    const belongs = lines.some(function (lid) {
-      const L = g.net.lines[lid];
-      if (!L || L.rail) return false;
-      const ow = L.owner != null ? L.owner : (CM.Companies ? CM.Companies.lineCo(L) : 0);
-      return ow === org.id;
-    });
-    if (!belongs) return { ok: false, why: '「' + st.name + '」不在【' + org.name + '】所属线路上' };
-
     const def = UG.PRIV_PROJECTS[kind];
-    if (!def) return { ok: false, why: '无效的沿线造城项目类型' };
-    const s = UG.ensure(g);
-    if (s.privDev.some(function (d) { return d.orgId === org.id && d.stationId === stId && d.kind === kind; })) {
-      return { ok: false, why: '该站点已开发过「' + def.name + '」' };
-    }
+    if (!def) return { ok: false, why: '无效项目类型' };
     const cost = UG.privProjectCost(g, stId, kind);
     const cash = (org.fin && org.fin.cash) || 0;
-    if (cash < cost) {
-      return { ok: false, why: org.name + ' 自有现金不足（需要 ' + U.fmtMoney(cost) + '，当前 ' + U.fmtMoney(cash) + '）' };
-    }
+    if (cash < cost) return { ok: false, why: org.name + ' 自有现金不足' };
     org.fin.cash = cash - cost;
-    const item = {
-      id: 'pd' + (s.nextId++),
-      orgId: org.id,
-      orgName: org.name,
-      stationId: stId,
-      stationName: st.name,
-      x: st.x,
-      y: st.y,
-      kind: def.id,
-      name: def.name,
-      type: def.type,
-      cost: cost,
-      startYm: typeof g.ym === 'function' ? g.ym() : 0,
-      monthsLeft: 24,
-      popPerM: Math.round(def.popTotal / 24),
-      jobsPerM: Math.round(def.jobsTotal / 24),
-      baseRentM: Math.round(cost * def.rentRateM),
-      rentTotal: 0,
-    };
+    const s = UG.ensure(g);
+    const item = { id: 'pd' + (s.nextId++), orgId: org.id, orgName: org.name, stationId: stId, stationName: st.name, x: st.x, y: st.y, kind: def.id, name: def.name, type: def.type, cost: cost, startYm: typeof g.ym === 'function' ? g.ym() : 0, monthsLeft: 24, popPerM: Math.round(def.popTotal / 24), jobsPerM: Math.round(def.jobsTotal / 24), baseRentM: Math.round(cost * def.rentRateM), rentTotal: 0 };
     s.privDev.push(item);
-    if (CM.Private && CM.Private.note) {
-      CM.Private.note(g, org, item.startYm, '在「' + st.name + '」投资 ' + U.fmtMoney(cost) + ' 建设' + def.name + '（拉动双向客流）。');
-    }
-    if (g.logEvent) g.logEvent({
-      tag: '建设',
-      title: org.name + ' · 沿线造城开工（' + def.name + '）',
-      desc: org.name + ' 动用自有资金 ' + U.fmtMoney(cost) + ' 在「' + st.name + '」开发' + def.name + '（不扣本市财政），未来 24 个月持续导入客流并创收。',
-    });
     return { ok: true, project: item };
   };
 
+  // 私铁月度物业/开发租金合并入口（含新版竞拍开发项目 + 旧版 privDev）
   UG.privPropertyIncome = function (g, orgId) {
-    if (!g || !g.urbanGrowth || !Array.isArray(g.urbanGrowth.privDev)) return 0;
+    if (!g || !g.urbanGrowth) return 0;
+    const s = g.urbanGrowth;
     let sum = 0;
     const cyc = (g.macro && CM.Macro && CM.Macro.factors) ? (CM.Macro.factors(g).com || 1) : 1;
-    for (const d of g.urbanGrowth.privDev) {
-      if (d.orgId !== orgId) continue;
-      const mat = 0.45 + 0.55 * (1 - Math.max(0, d.monthsLeft || 0) / 24);
-      const flow = stationDailyFlow(g, d.stationId);
-      const flowMul = 0.75 + Math.min(0.95, flow / 22000);
-      const inc = Math.round((d.baseRentM || 0) * mat * flowMul * cyc);
-      d.lastRent = inc;
-      d.rentTotal = (d.rentTotal || 0) + inc;
-      sum += inc;
+    if (Array.isArray(s.projects)) {
+      for (const p of s.projects) {
+        if (p.ownerType !== 'private' || p.orgId !== orgId || !p.baseRentM) continue;
+        const mat = 0.45 + 0.55 * (1 - Math.max(0, p.monthsLeft || 0) / UG.DEV_MONTHS);
+        const hubMul = UG.hubBonusAt(g, p.cx, p.cy).landMul || 1;
+        const inc = Math.round(p.baseRentM * mat * (0.85 + 0.25 * hubMul) * cyc);
+        p.lastRent = inc;
+        p.rentTotal = (p.rentTotal || 0) + inc;
+        sum += inc;
+      }
+    }
+    if (Array.isArray(s.privDev)) {
+      for (const d of s.privDev) {
+        if (d.orgId !== orgId) continue;
+        const mat = 0.45 + 0.55 * (1 - Math.max(0, d.monthsLeft || 0) / 24);
+        const flow = stationDailyFlow(g, d.stationId);
+        const flowMul = 0.75 + Math.min(0.95, flow / 22000);
+        const inc = Math.round((d.baseRentM || 0) * mat * flowMul * cyc);
+        d.lastRent = inc;
+        d.rentTotal = (d.rentTotal || 0) + inc;
+        sum += inc;
+      }
     }
     return sum;
   };
+  UG.privateMonthlyIncome = UG.privPropertyIncome;
 
-  // ---------------- 月度推进：更新地价、TOD 收租、五年规划到期考核 ----------------
+  // ---------------- 月度总结算（O(N) 轻量刷新，无卡顿） ----------------
   UG.monthly = function (g) {
     if (!UG.enabled(g)) return;
     const s = UG.ensure(g);
     const ym = typeof g.ym === 'function' ? g.ym() : 0;
     const cyc = (g.macro && CM.Macro && CM.Macro.factors) ? (CM.Macro.factors(g).com || 1) : 1;
 
+    // 1) 刷新枢纽能级与都市圈阶段
+    UG.refreshHubs(g);
+
+    // 2) 推进土拍在建项目
+    for (const p of s.projects) {
+      if ((p.monthsLeft || 0) > 0) p.monthsLeft--;
+    }
+
+    // 3) 推进政府自持 TOD 并结算商业租金
+    for (const t of s.todHoldings) {
+      if ((t.monthsLeft || 0) > 0) t.monthsLeft--;
+      const mat = 0.55 + 0.45 * (1 - Math.max(0, t.monthsLeft || 0) / UG.DEV_MONTHS);
+      const hub = UG.hubBonusAt(g, t.cx, t.cy);
+      const rent = Math.max(25, Math.round((t.baseRentM || 40) * mat * hub.landMul * cyc));
+      t.lastRent = rent;
+      t.rentTotal = (t.rentTotal || 0) + rent;
+      s.todRentTotal = (s.todRentTotal || 0) + rent;
+      s.stats.todRentTotal = (s.stats.todRentTotal || 0) + rent;
+      if (g.econ && !g.econ.isFree()) {
+        g.econ.income('commerce', rent, t.cityId);
+        g.econ.log('commerce', rent, 'gen', '自持 TOD 商业租金：' + t.name, { y: g.clock.y, m: g.clock.m, d: 1 });
+      }
+    }
+
+    // 4) 兼容旧版 landBank / privDev
     for (const p of s.landBank) {
-      if (p.status === 'held') {
-        p.curValue = UG.landValueAt(g, p.stationId).value || p.curValue;
-      } else if (p.status === 'tod') {
-        p.curValue = UG.landValueAt(g, p.stationId).value || p.curValue;
+      if (p.status === 'tod') {
         const flow = stationDailyFlow(g, p.stationId);
         const flowMul = 0.75 + Math.min(1.0, flow / 26000);
-        const totalIn = (p.buyCost || 0) + (p.devCost || 0);
-        const rent = Math.max(20, Math.round(totalIn * 0.0085 * flowMul * cyc));
-        p.lastRent = rent;
-        p.rentTotal = (p.rentTotal || 0) + rent;
-        s.todRentTotal = (s.todRentTotal || 0) + rent;
+        const rent = Math.max(20, Math.round(((p.buyCost || 0) + (p.devCost || 0)) * 0.0085 * flowMul * cyc));
+        p.lastRent = rent; p.rentTotal = (p.rentTotal || 0) + rent;
+        s.todRentTotal = (s.todRentTotal || 0) + rent; s.stats.todRentTotal = (s.stats.todRentTotal || 0) + rent;
         if (g.econ && !g.econ.isFree()) {
           g.econ.income('commerce', rent, p.cityId);
           g.econ.log('commerce', rent, 'gen', '自持 TOD 物业租金：' + p.stationName, { y: g.clock.y, m: g.clock.m, d: 1 });
@@ -725,16 +1382,18 @@
         p.releaseMonths--;
       }
     }
+    for (const d of s.privDev) if ((d.monthsLeft || 0) > 0) d.monthsLeft--;
 
-    for (const d of s.privDev) {
-      if ((d.monthsLeft || 0) > 0) d.monthsLeft--;
+    // 5) 季度土拍挂牌
+    const au = UG.refreshAuctions(g, false);
+    if (au.added > 0 && g.emit) {
+      g.emit('toast', { kind: 'info', text: '本季新增 ' + au.added + ' 宗控规地块挂牌拍卖，可在「城市发展 → 土地拍卖」出让' });
     }
 
+    // 6) 兼容旧五年规划期满结项
     if (s.plan && ym >= s.plan.endYm) {
-      const pl = s.plan;
-      const tot = g.city.totals();
-      const dPop = Math.round(tot.pop - pl.basePop);
-      const dJobs = Math.round(tot.jobs - pl.baseJobs);
+      const pl = s.plan, tot = g.city.totals();
+      const dPop = Math.round(tot.pop - pl.basePop), dJobs = Math.round(tot.jobs - pl.baseJobs);
       const dKm = Math.round((netKm(g) - pl.baseKm) * 10) / 10;
       const grantBase = (g.econ && g.econ.grantFor) ? g.econ.grantFor(g.clock.y, g.clock.m) : 5000;
       const reward = (dKm >= 3 || dPop > 50000) ? Math.max(3000, Math.round(grantBase * 1.5)) : 0;
@@ -742,283 +1401,246 @@
         g.econ.income('reward', reward);
         g.econ.log('reward', reward, 'gen', '五年规划达标考核奖励：' + pl.name, { y: g.clock.y, m: g.clock.m, d: 1 });
       }
-      s.planHist.unshift({
-        name: pl.name,
-        startYear: pl.startYear,
-        endYear: g.clock.y,
-        dPop: dPop,
-        dJobs: dJobs,
-        dKm: dKm,
-        reward: reward,
-      });
+      s.planHist.unshift({ name: pl.name, startYear: pl.startYear, endYear: g.clock.y, dPop: dPop, dJobs: dJobs, dKm: dKm, reward: reward });
       if (s.planHist.length > 8) s.planHist.pop();
       s.plan = null;
-      if (g.logEvent) g.logEvent({
-        tag: '规划',
-        title: '五年规划期满结项：' + pl.name,
-        desc: '5 年线网新增 ' + dKm + ' km，人口变化 ' + U.fmtPeople(dPop) + '，岗位变化 ' + U.fmtPeople(dJobs) + (reward > 0 ? ('，获专项绩效奖励 ' + U.fmtMoney(reward)) : '') + '。可立即开启下一期规划。',
-      });
     }
   };
 
-  // ---------------- UI 渲染：五年规划页签 & 土地收储/私铁造城页签 ----------------
-  UG.renderPlanTab = function (ui, g) {
+  // ---------------- UI 渲染：三大全新页签 ----------------
+  UG.renderAuctionTab = function (ui, g) {
     const h = U.h;
     const wrap = h('div', { class: 'ug-wrap' });
     if (!UG.enabled(g)) {
-      wrap.appendChild(h('div', { class: 'note' }, '当前模式未启用五年规划。'));
+      wrap.appendChild(h('div', { class: 'note' }, '当前模式未启用土地拍卖市场。'));
       return wrap;
     }
     const s = UG.ensure(g);
     const ym = typeof g.ym === 'function' ? g.ym() : 0;
-    const stats = UG.regionStats(g);
-    const openRegs = stats.filter(function (r) { return r.open; });
-    const lockedRegs = stats.filter(function (r) { return !r.open && r.openYear != null; })
-      .sort(function (a, b) { return a.openYear - b.openYear; });
+    const nextQ = Math.max(0, UG.AUCTION_PERIOD - (ym - (s.lastAuctionYm || ym)));
 
-    // 1) 当前五年规划仪表盘或发起区
-    const hero = h('div', { class: 'ug-hero' });
-    if (s.plan) {
-      const rem = Math.max(0, s.plan.endYm - ym);
-      const pct = Math.min(100, Math.round(((UG.PLAN_MONTHS - rem) / UG.PLAN_MONTHS) * 100));
-      const fnm = (s.plan.focusIds || []).map(function (id) {
-        const r = g.city.regions.find(function (x) { return x && x.id === id; });
-        return r ? r.name : id;
-      }).join('、') || '全域统筹';
-      hero.appendChild(h('div', { class: 'row between', style: { gap: '6px', flexWrap: 'wrap' } },
-        h('b', null, '当前五年规划：' + s.plan.name),
-        h('span', { class: 'ug-tag good' }, '进行中 · 剩 ' + rem + ' 月')));
-      hero.appendChild(h('div', { class: 'tiny muted', style: { marginTop: '4px' } }, '重点片区：' + fnm + ' · 轨交先导提前开放已激活 ' + (s.earlyUnlocks || 0) + ' 个片区'));
-      const bar = h('div', { class: 'pv-bar' }, h('div', { style: { width: pct + '%', background: '#2563eb' } }));
-      hero.appendChild(bar);
-    } else {
-      const selStrat = s._uiStrat || 'tod_expand';
-      const selFocus = Array.isArray(s._uiFocus) ? s._uiFocus : [];
-      hero.appendChild(h('div', { class: 'row between' },
-        h('b', null, '制定新一期五年规划（60 个月）'),
-        h('span', { class: 'ug-tag' }, '未启动')));
-      hero.appendChild(h('div', { class: 'tiny muted', style: { marginTop: '4px' } },
-        '选择轨交发展主战略，并可点选最多 2 个重点片区倾斜生长权重与提前开放窗口：'));
-
-      const grid = h('div', { class: 'ug-strat-grid' });
-      for (const st of UG.STRATEGIES) {
-        const on = selStrat === st.id;
-        grid.appendChild(h('button', {
-          class: 'ug-strat-btn' + (on ? ' on' : ''),
-          onclick: function () { s._uiStrat = st.id; ui.rerenderPage(); },
-        },
-        h('div', { class: 'row between' }, h('b', null, st.name), h('span', { class: 'ug-tag' }, st.tag)),
-        h('div', { class: 'tiny muted', style: { marginTop: '3px', textAlign: 'left' } }, st.desc)));
-      }
-      hero.appendChild(grid);
-
-      const focusPool = stats.slice().sort(function (a, b) { return (b.pop + b.jobs) - (a.pop + a.jobs); }).slice(0, 14);
-      const chips = h('div', { class: 'row', style: { gap: '5px', flexWrap: 'wrap', marginTop: '8px' } });
-      for (const rg of focusPool) {
-        const picked = selFocus.indexOf(rg.id) >= 0;
-        chips.appendChild(h('button', {
-          class: 'btn xs' + (picked ? ' primary' : ' ghost'),
-          onclick: function () {
-            const arr = (s._uiFocus || []).slice();
-            const idx = arr.indexOf(rg.id);
-            if (idx >= 0) arr.splice(idx, 1);
-            else if (arr.length < 2) arr.push(rg.id);
-            else { arr.shift(); arr.push(rg.id); }
-            s._uiFocus = arr;
-            ui.rerenderPage();
-          },
-        }, rg.name + (rg.open ? '' : '（' + rg.openYear + '）')));
-      }
-      hero.appendChild(chips);
-      hero.appendChild(h('div', { class: 'row between', style: { marginTop: '10px' } },
-        h('span', { class: 'tiny muted' }, '已选重点片区：' + (selFocus.length ? selFocus.length + ' / 2' : '0（可选）')),
-        h('button', { class: 'btn sm primary', onclick: function () {
-          const r = UG.startPlan(g, selStrat, selFocus);
-          if (!r.ok) return ui.toast(r.why, 'bad');
-          g.touch(); ui.markUnsaved(); ui.rerenderPage();
-          ui.toast('已启动五年规划：' + r.plan.name, 'good');
-        } }, '拍板启动五年规划')));
-    }
-    wrap.appendChild(hero);
-
-    // 2) 轨交先导提前造城（待开放新区清单）
-    if (lockedRegs.length) {
-      const card = h('div', { class: 'ug-card' });
-      card.appendChild(h('div', { class: 'row between' },
-        h('b', null, '轨交先导提前造城（待开放片区）'),
-        h('span', { class: 'ug-tag' }, '已提前开放 ' + (s.earlyUnlocks || 0) + ' 个')));
-      card.appendChild(h('div', { class: 'tiny muted', style: { marginTop: '3px' } },
-        '将地铁/快轨站修到片区边缘 4~5 格内即可触发提前开放（比纯等年份早 3~6 年）。'));
-      for (const rg of lockedRegs.slice(0, 8)) {
-        const distTxt = rg.nearestSt ? ('距「' + rg.nearestSt.name + '」' + (rg.nearestDist * 0.25).toFixed(1) + ' km') : '暂无邻近车站';
-        card.appendChild(h('div', { class: 'ug-row' },
-          h('div', null, h('b', { class: 'tiny' }, rg.name), h('div', { class: 'tiny muted' }, '原定 ' + rg.openYear + ' 年开放 · ' + distTxt)),
-          h('span', { class: 'ug-tag ' + (rg.nearestSt && rg.nearestDist <= (rg.hitFast ? 5 : 4) ? 'good' : '') },
-            rg.nearestSt && rg.nearestDist <= (rg.hitFast ? 5 : 4) ? '已触达待窗口' : '待接通轨交')));
-      }
-      wrap.appendChild(card);
-    }
-
-    // 3) 职住失衡诊断榜单
-    const skew = openRegs.filter(function (r) { return r.balanceTag !== '职住均衡'; })
-      .sort(function (a, b) { return (b.pop + b.jobs) - (a.pop + a.jobs); }).slice(0, 6);
-    if (skew.length) {
-      const card = h('div', { class: 'ug-card' });
-      card.appendChild(h('b', null, '职住失衡诊断（适合「产城融合」规划）'));
-      for (const rg of skew) {
-        card.appendChild(h('div', { class: 'ug-row' },
-          h('span', { class: 'tiny' }, rg.name),
-          h('span', { class: 'tiny muted' }, '人 ' + U.fmtPeople(rg.pop) + ' · 岗 ' + U.fmtPeople(rg.jobs)),
-          h('span', { class: 'ug-tag warn' }, rg.balanceTag)));
-      }
-      wrap.appendChild(card);
-    }
-
-    return wrap;
-  };
-
-  UG.renderLandTab = function (ui, g) {
-    const h = U.h;
-    const wrap = h('div', { class: 'ug-wrap' });
-    if (!UG.enabled(g)) {
-      wrap.appendChild(h('div', { class: 'note' }, '当前模式未启用土地收储与造城。'));
-      return wrap;
-    }
-    const s = UG.ensure(g);
-    const ym = typeof g.ym === 'function' ? g.ym() : 0;
-    const sts = Object.values((g.net && g.net.stations) || {}).filter(function (st) {
-      if (!st) return false;
-      if (CM.Metro && CM.Metro.isVirt && CM.Metro.isVirt(st)) return false;
-      const lines = CM.Metro && CM.Metro.stationLines ? CM.Metro.stationLines(g.net, st.id) : [];
-      return lines.some(function (lid) { return g.net.lines[lid] && !g.net.lines[lid].rail; });
-    });
-
-    // 1) 总览
-    const heldN = s.landBank.filter(function (p) { return p.status === 'held'; }).length;
-    const todN = s.landBank.filter(function (p) { return p.status === 'tod'; }).length;
+    // 1) 顶栏总览与快捷工具入口
     const hero = h('div', { class: 'ug-hero' },
-      h('div', { class: 'row between' }, h('b', null, '轨交沿线土地收储 & 私铁造城'), h('span', { class: 'ug-tag' }, '持有 ' + (heldN + todN) + ' / ' + UG.MAX_HELD_PARCELS)),
+      h('div', { class: 'row between', style: { gap: '6px', flexWrap: 'wrap' } },
+        h('b', null, '季度土地拍卖市场'),
+        h('span', { class: 'ug-tag' }, s.auctions.length ? ('本季挂牌 ' + s.auctions.length + ' 宗') : ('距下季挂牌 ' + nextQ + ' 月'))),
       h('div', { class: 'pv-stat-grid' },
-        h('div', { class: 'pv-stat' }, h('small', null, '累计拍地净收益'), h('b', { style: { color: '#0f7f5c' } }, U.fmtMoney(s.landProfitTotal || 0))),
-        h('div', { class: 'pv-stat' }, h('small', null, '自持 TOD 累计收租'), h('b', { style: { color: '#1d4ed8' } }, U.fmtMoney(s.todRentTotal || 0)))));
+        h('div', { class: 'pv-stat' }, h('small', null, '累计出让收入'), h('b', { style: { color: '#0f7f5c' } }, U.fmtMoney(s.stats.landRevenue || 0))),
+        h('div', { class: 'pv-stat' }, h('small', null, '自持 TOD 月租累计'), h('b', { style: { color: '#1d4ed8' } }, U.fmtMoney(s.stats.todRentTotal || 0)))),
+      h('div', { class: 'row', style: { gap: '6px', flexWrap: 'wrap', marginTop: '8px' } },
+        h('button', { class: 'btn sm primary', onclick: function () { if (ui.tools) ui.tools.setTool('zoning'); } }, CM.icon('map', 14), '打开控规画笔'),
+        h('button', { class: 'btn sm', onclick: function () {
+          const r = UG.autoZoneAroundRail(g);
+          g.touch(); ui.markUnsaved(); ui.rerenderPage();
+          ui.toast(r.changed ? ('已在轨交周边自动控规 ' + r.changed + ' 格，新增挂牌 ' + r.auctions + ' 宗') : '轨交周边已控规完成，已刷新挂牌扫描', 'info');
+        } }, '轨道周边自动控规'),
+        s.auctions.length > 1 ? h('button', { class: 'btn sm good', onclick: function () {
+          const r = UG.acceptAllAuctions(g);
+          if (r.ok) { g.touch(); ui.markUnsaved(); ui.rerenderPage(); ui.toast('已全部落槌成交 ' + r.count + ' 宗，入账 ' + U.fmtMoney(r.total), 'good'); }
+        } }, '全部成交') : null));
     wrap.appendChild(hero);
 
-    // 2) 政府收储选站与已有地块管理
-    const gCard = h('div', { class: 'ug-card' });
-    gCard.appendChild(h('b', null, '政府车站土地收储（严禁负财政）'));
-    const openPubSts = sts.filter(function (st) {
-      const c = g.city.cellAt(st.x, st.y);
-      return c >= 0 && !g.city.cellLocked(c);
-    }).slice(0, 40);
-    if (openPubSts.length) {
-      const selStId = s._uiLandSt && g.net.stations[s._uiLandSt] ? s._uiLandSt : openPubSts[0].id;
-      const selEl = h('select', {
-        style: { flex: 1, minWidth: '140px' },
-        onchange: function (e) { s._uiLandSt = e.target.value; ui.rerenderPage(); },
-      }, ...openPubSts.map(function (st) {
-        return h('option', { value: st.id, selected: st.id === selStId ? 'selected' : null }, st.name);
-      }));
-      const val = UG.landValueAt(g, selStId);
-      const buyCost = Math.max(2000, Math.round(val.value * 0.72));
-      gCard.appendChild(h('div', { class: 'row', style: { gap: '6px', marginTop: '6px' } },
-        selEl,
-        h('button', { class: 'btn sm primary', onclick: function () {
-          const r = UG.acquireLand(g, selEl.value);
-          if (!r.ok) return ui.toast(r.why, 'bad');
-          g.touch(); ui.markUnsaved(); ui.rerenderPage();
-          ui.toast('已收储「' + r.parcel.stationName + '」周边用地', 'good');
-        } }, '收储 · ' + U.fmtMoney(buyCost))));
-      gCard.appendChild(h('div', { class: 'tiny muted', style: { marginTop: '4px' } },
-        '当前估值 ' + U.fmtMoney(val.value) + '（' + val.lineN + '线 · 日客流 ' + Math.round(val.flow) + '）'));
-    } else {
-      gCard.appendChild(h('div', { class: 'tiny muted', style: { marginTop: '4px' } }, '请先开通至少一座位于已开放片区的车站。'));
-    }
-
-    for (const p of s.landBank.filter(function (x) { return x.status !== 'sold'; })) {
-      const curV = UG.landValueAt(g, p.stationId).value || p.curValue || p.buyCost;
-      const sellNet = Math.round(curV * 0.92);
-      const devCost = Math.max(1500, Math.round(p.buyCost * 0.45));
-      const canSell = p.status === 'held' && ym - p.buyYm >= UG.HOLD_MIN_MONTHS;
-      const row = h('div', { class: 'ug-row', style: { flexDirection: 'column', alignItems: 'stretch', gap: '4px' } },
-        h('div', { class: 'row between' },
-          h('b', { class: 'tiny' }, p.stationName),
-          h('span', { class: 'ug-tag ' + (p.status === 'tod' ? 'good' : '') }, p.status === 'tod' ? ('自持 TOD · ' + U.fmtMoney(p.lastRent || 0) + '/月') : ('估值 ' + U.fmtMoney(curV)))),
-        h('div', { class: 'tiny muted' }, '拿地成本 ' + U.fmtMoney(p.buyCost) + (p.status === 'tod' ? (' · 累计收租 ' + U.fmtMoney(p.rentTotal || 0)) : (' · 拟拍净收 ' + U.fmtMoney(sellNet)))),
-        p.status === 'held' ? h('div', { class: 'row', style: { gap: '6px' } },
-          h('button', { class: 'btn xs' + (canSell ? ' primary' : ''), disabled: canSell ? null : 'disabled', onclick: function () {
-            const r = UG.sellLand(g, p.id);
-            if (!r.ok) return ui.toast(r.why, 'bad');
-            g.touch(); ui.markUnsaved(); ui.rerenderPage();
-            ui.toast('拍地回笼 ' + U.fmtMoney(r.proceeds), 'good');
-          } }, canSell ? ('拍地变现 +' + U.fmtMoney(sellNet)) : ('整理中(' + (UG.HOLD_MIN_MONTHS - (ym - p.buyYm)) + '月)')),
-          h('button', { class: 'btn xs', onclick: function () {
-            const r = UG.convertLandToTod(g, p.id);
-            if (!r.ok) return ui.toast(r.why, 'bad');
-            g.touch(); ui.markUnsaved(); ui.rerenderPage();
-            ui.toast('已转自持 TOD 综合体', 'good');
-          } }, '转自持 TOD · ' + U.fmtMoney(devCost))) : null);
-      gCard.appendChild(row);
-    }
-    wrap.appendChild(gCard);
-
-    // 3) 私铁沿线造城（与私铁 3.0 联动）
-    const orgs = (CM.Private && CM.Private.orgs) ? CM.Private.orgs(g) : [];
-    if (orgs.length) {
-      const pCard = h('div', { class: 'ug-card' });
-      pCard.appendChild(h('b', null, '私铁沿线造城（日本私铁模式 · 不扣本市资金）'));
-      const selOrgId = s._uiPrivOrg != null && orgs.some(function (o) { return o.id === s._uiPrivOrg; }) ? s._uiPrivOrg : orgs[0].id;
-      const orgObj = orgs.find(function (o) { return o.id === selOrgId; }) || orgs[0];
-      const orgSts = sts.filter(function (st) {
-        const lines = CM.Metro && CM.Metro.stationLines ? CM.Metro.stationLines(g.net, st.id) : [];
-        return lines.some(function (lid) {
-          const L = g.net.lines[lid];
-          const ow = L && !L.rail ? (L.owner != null ? L.owner : (CM.Companies ? CM.Companies.lineCo(L) : 0)) : 0;
-          return ow === orgObj.id;
-        });
-      });
-      pCard.appendChild(h('div', { class: 'row', style: { gap: '6px', marginTop: '6px' } },
-        h('select', {
-          onchange: function (e) { s._uiPrivOrg = +e.target.value; ui.rerenderPage(); },
-        }, ...orgs.map(function (o) {
-          return h('option', { value: String(o.id), selected: o.id === orgObj.id ? 'selected' : null }, o.name + '（' + U.fmtMoney((o.fin && o.fin.cash) || 0) + '）');
-        })),
-        orgSts.length ? h('select', {
-          style: { flex: 1 },
-          onchange: function (e) { s._uiPrivSt = e.target.value; ui.rerenderPage(); },
-        }, ...orgSts.map(function (st) {
-          const curSt = (s._uiPrivSt && orgSts.some(function (x) { return x.id === s._uiPrivSt; })) ? s._uiPrivSt : orgSts[0].id;
-          return h('option', { value: st.id, selected: st.id === curSt ? 'selected' : null }, st.name);
-        })) : h('span', { class: 'tiny muted' }, '该公司暂无运营车站')));
-
-      if (orgSts.length) {
-        const stPick = (s._uiPrivSt && orgSts.some(function (x) { return x.id === s._uiPrivSt; })) ? s._uiPrivSt : orgSts[0].id;
-        const btns = h('div', { class: 'row', style: { gap: '6px', flexWrap: 'wrap', marginTop: '6px' } });
-        for (const k of ['commuter_town', 'terminal_mall', 'leisure_park']) {
-          const def = UG.PRIV_PROJECTS[k];
-          const cost = UG.privProjectCost(g, stPick, k);
-          btns.appendChild(h('button', {
-            class: 'btn xs',
-            title: def.desc,
-            onclick: function () {
-              const r = UG.startPrivProject(g, orgObj.id, stPick, k);
+    // 2) 当季待拍地块卡片
+    if (s.auctions.length) {
+      for (const a of s.auctions) {
+        const isPriv = a.bidderType === 'private';
+        const todCost = Math.max(400, Math.round(a.basePrice * 0.35));
+        const modeCol = (UG.ZONING_MODES[a.domMode] || UG.ZONING_MODES[3]).color;
+        const card = h('div', { class: 'ug-card ug-auction-card' },
+          h('div', { class: 'row between', style: { gap: '6px' } },
+            h('div', { class: 'row', style: { gap: '6px' } },
+              h('span', { class: 'ug-dot', style: { background: modeCol } }),
+              h('b', null, a.name)),
+            h('button', { class: 'btn xs ghost', title: '在地图定位该宗地', onclick: function () {
+              if (ui.R && ui.R.focus) ui.R.focus(a.cx, a.cy, Math.max(ui.R.cam.zoom || 18, 20));
+            } }, '定位')),
+          h('div', { class: 'tiny muted', style: { marginTop: '4px' } },
+            '面积 ' + a.cellCount + ' 格 · 轨道溢价 ×' + a.avgRailMul.toFixed(2) + (a.hubLv >= 2 ? (' · 依托 Lv.' + a.hubLv + ' 枢纽「' + a.hubName + '」') : ' · 无高能级枢纽加成')),
+          h('div', { class: 'row between', style: { marginTop: '6px', padding: '6px 8px', borderRadius: '6px', background: isPriv ? 'rgba(217,119,6,0.10)' : 'rgba(59,130,246,0.08)' } },
+            h('div', null,
+              h('div', { class: 'tiny', style: { fontWeight: 600, color: isPriv ? '#b45309' : 'var(--text)' } },
+                isPriv ? ('私铁举牌：' + a.bidderName + '（溢价 +' + a.premiumPct + '%）') : ('市场竞价：' + a.bidderName)),
+              h('div', { class: 'tiny muted' }, '底价 ' + U.fmtMoney(a.basePrice))),
+            h('b', { style: { fontSize: '15px', color: '#0f7f5c' } }, U.fmtMoney(a.finalPrice))),
+          h('div', { class: 'row', style: { gap: '6px', flexWrap: 'wrap', marginTop: '8px' } },
+            h('button', { class: 'btn xs primary', onclick: function () {
+              const r = UG.acceptAuction(g, a.id);
               if (!r.ok) return ui.toast(r.why, 'bad');
               g.touch(); ui.markUnsaved(); ui.rerenderPage();
-              ui.toast(orgObj.name + ' 已开工「' + def.name + '」', 'good');
-            },
-          }, def.name + ' · ' + U.fmtMoney(cost)));
-        }
-        pCard.appendChild(btns);
+              ui.toast('成交入账 ' + U.fmtMoney(r.price), 'good');
+            } }, '落槌出让 +' + U.fmtMoney(a.finalPrice)),
+            h('button', { class: 'btn xs', onclick: function () {
+              const r = UG.convertAuctionToTod(g, a.id);
+              if (!r.ok) return ui.toast(r.why, 'bad');
+              g.touch(); ui.markUnsaved(); ui.rerenderPage();
+              ui.toast('已转政府自持 TOD', 'good');
+            } }, '自持 TOD · ' + U.fmtMoney(todCost)),
+            h('button', { class: 'btn xs ghost', onclick: function () {
+              UG.holdAuction(g, a.id);
+              g.touch(); ui.markUnsaved(); ui.rerenderPage();
+              ui.toast('已转入「捂地留白」，等待轨交落地再拍', 'info');
+            } }, '流拍捂地')));
+        wrap.appendChild(card);
       }
+    } else {
+      wrap.appendChild(h('div', { class: 'ug-card' },
+        h('b', null, '当前暂无挂牌地块'),
+        h('div', { class: 'tiny muted', style: { marginTop: '4px' } },
+          '使用底部工具栏的「控规」画笔在车站或空地上涂抹居住（蓝）、商业（红）或产城混合（紫）用地，每季度会自动聚合热门地块挂牌拍卖；也可以直接点击上方「轨道周边自动控规」快速生成。')));
+    }
 
-      for (const d of s.privDev) {
-        pCard.appendChild(h('div', { class: 'ug-row' },
-          h('div', null, h('b', { class: 'tiny' }, d.orgName + ' · ' + d.stationName + '（' + d.name + '）'),
-            h('div', { class: 'tiny muted' }, (d.monthsLeft > 0 ? ('导入中剩 ' + d.monthsLeft + ' 月') : '已成熟运营') + ' · 累计物业 ' + U.fmtMoney(d.rentTotal || 0))),
-          h('span', { class: 'ug-tag good' }, '+' + U.fmtMoney(d.lastRent || d.baseRentM || 0) + '/月')));
+    // 3) 开发中项目 & 自持 TOD 台账
+    const activeProj = s.projects.filter(function (p) { return p.monthsLeft > 0 || p.ownerType === 'private'; });
+    if (activeProj.length || s.todHoldings.length) {
+      const ledger = h('div', { class: 'ug-card' });
+      ledger.appendChild(h('b', null, '开发进度与自持 TOD 收益'));
+      for (const p of activeProj.slice(-8).reverse()) {
+        const pct = Math.min(100, Math.round((1 - Math.max(0, p.monthsLeft) / UG.DEV_MONTHS) * 100));
+        ledger.appendChild(h('div', { class: 'ug-row' },
+          h('div', null,
+            h('b', { class: 'tiny' }, p.name + ' · ' + p.orgName),
+            h('div', { class: 'tiny muted' }, p.monthsLeft > 0 ? ('开发导入中 ' + pct + '%（剩 ' + p.monthsLeft + ' 月）') : ('已建成 · 累计物业 ' + U.fmtMoney(p.rentTotal || 0)))),
+          h('span', { class: 'ug-tag good' }, p.ownerType === 'private' ? ('+' + U.fmtMoney(p.lastRent || p.baseRentM) + '/月') : (pct + '%'))));
       }
-      wrap.appendChild(pCard);
+      for (const t of s.todHoldings.slice(-8).reverse()) {
+        ledger.appendChild(h('div', { class: 'ug-row' },
+          h('div', null,
+            h('b', { class: 'tiny' }, t.name),
+            h('div', { class: 'tiny muted' }, '累计收租 ' + U.fmtMoney(t.rentTotal || 0) + (t.monthsLeft > 0 ? (' · 导入剩 ' + t.monthsLeft + ' 月') : ' · 成熟收租'))),
+          h('span', { class: 'ug-tag good' }, '+' + U.fmtMoney(t.lastRent || t.baseRentM) + '/月')));
+      }
+      wrap.appendChild(ledger);
+    }
+
+    // 4) 兼容旧存档提示（若有未结清的旧版发展/物业合同）
+    const hasLegacyDev = !!(g.development && g.development.active);
+    const legacyProps = Array.isArray(g.propertyContracts) ? g.propertyContracts.length : 0;
+    if (hasLegacyDev || legacyProps > 0) {
+      wrap.appendChild(h('div', { class: 'note tiny' },
+        '旧存档兼容：另有 ' + (hasLegacyDev ? '1 个旧版片区发展项目' : '') + (hasLegacyDev && legacyProps ? '与 ' : '') + (legacyProps ? (legacyProps + ' 份旧版站城物业合同') : '') + ' 仍在后台按月正常结算中。'));
     }
 
     return wrap;
   };
+
+  UG.renderHubsTab = function (ui, g) {
+    const h = U.h;
+    const wrap = h('div', { class: 'ug-wrap' });
+    if (!UG.enabled(g)) {
+      wrap.appendChild(h('div', { class: 'note' }, '当前模式未启用枢纽与都市圈演进。'));
+      return wrap;
+    }
+    const s = UG.ensure(g);
+    UG.refreshHubs(g);
+    const ci = (g.econ && g.econ.costIndex) ? g.econ.costIndex(g.clock.y) : 1;
+
+    // 1) 都市圈演进进度卡片（支持双城独立显示）
+    for (const ck of cityKeysOf(g)) {
+      const stg = UG.stageInfo(g, ck);
+      const pct = Math.round((stg.stage / 3) * 100);
+      const hero = h('div', { class: 'ug-hero' },
+        h('div', { class: 'row between' },
+          h('b', null, (ck === 'main' ? '都市圈演进阶段' : (stg.cityName + ' · 都市圈演进')) + '：' + stg.meta.name),
+          h('span', { class: 'ug-tag good' }, '增长 ×' + stg.meta.growthMul.toFixed(2))),
+        h('div', { class: 'tiny muted', style: { marginTop: '4px' } }, stg.meta.desc),
+        h('div', { class: 'pv-bar' }, h('div', { style: { width: Math.max(8, pct) + '%', background: '#d97706' } })),
+        stg.nextMeta ? h('div', { class: 'tiny muted', style: { marginTop: '4px' } }, '下一阶段「' + stg.nextMeta.name + '」：' + stg.nextMeta.desc) : h('div', { class: 'tiny', style: { marginTop: '4px', color: '#0f7f5c' } }, '已达最高都市圈能级'));
+      wrap.appendChild(hero);
+    }
+
+    // 2) 枢纽能级榜单
+    const card = h('div', { class: 'ug-card' });
+    card.appendChild(h('div', { class: 'row between' },
+      h('b', null, '轨交枢纽能级榜单'),
+      h('span', { class: 'ug-tag' }, 'Lv.2 自动晋升 · Lv.3/4 手动投建')));
+    const hubs = s.hubList || [];
+    if (!hubs.length) {
+      card.appendChild(h('div', { class: 'tiny muted', style: { marginTop: '6px' } }, '尚无运营车站，开通线路并聚客后即可形成分级枢纽。'));
+    } else {
+      for (const hb of hubs.slice(0, 24)) {
+        const tier = UG.HUB_TIERS[hb.lv] || UG.HUB_TIERS[1];
+        const nextTier = hb.eligibleNext ? UG.HUB_TIERS[hb.eligibleNext] : null;
+        const upCost = nextTier ? Math.round(nextTier.upgradeCost * ci) : 0;
+        card.appendChild(h('div', { class: 'ug-row', style: { flexDirection: 'column', alignItems: 'stretch', gap: '4px' } },
+          h('div', { class: 'row between' },
+            h('div', { class: 'row', style: { gap: '6px' } },
+              h('span', { class: 'ug-lv-badge', style: { background: tier.color } }, 'Lv.' + hb.lv),
+              h('b', { class: 'tiny' }, hb.name),
+              h('span', { class: 'tiny muted' }, tier.name)),
+            h('button', { class: 'btn xs ghost', onclick: function () {
+              if (ui.R && ui.R.focus) ui.R.focus(hb.x, hb.y, Math.max(ui.R.cam.zoom || 18, 22));
+            } }, '定位')),
+          h('div', { class: 'tiny muted' },
+            hb.lineN + ' 线接驳 · 日客流 ' + U.fmtPeople(hb.flow) + (hb.lv >= 2 ? (' · 地价 ×' + hb.landMul.toFixed(2) + ' · 提前开放 ' + hb.earlyYears + ' 年') : '')),
+          nextTier ? h('div', { class: 'row between' },
+            h('span', { class: 'tiny', style: { color: '#b45309' } }, '已具备晋升 Lv.' + nextTier.lv + ' ' + nextTier.name + ' 资格'),
+            h('button', { class: 'btn xs primary', onclick: function () {
+              const r = UG.upgradeHub(g, hb.id);
+              if (!r.ok) return ui.toast(r.why, 'bad');
+              g.touch(); ui.markUnsaved(); ui.rerenderPage();
+              ui.toast(hb.name + ' 已晋升 Lv.' + r.lv + ' ' + UG.HUB_TIERS[r.lv].name, 'good');
+            } }, '升级 · ' + U.fmtMoney(upCost)))
+            : (hb.lv < 4 ? h('div', { class: 'tiny muted' }, hb.nextNeed) : null)));
+      }
+    }
+    wrap.appendChild(card);
+    return wrap;
+  };
+
+  UG.renderZonesTab = function (ui, g) {
+    const h = U.h;
+    const wrap = h('div', { class: 'ug-wrap' });
+    if (!UG.enabled(g)) {
+      wrap.appendChild(h('div', { class: 'note' }, '当前模式未启用片区控规。'));
+      return wrap;
+    }
+    const s = UG.ensure(g);
+    const stats = UG.regionStats(g);
+    const openRegs = stats.filter(function (r) { return r.open; }).sort(function (a, b) { return (b.pop + b.jobs) - (a.pop + a.jobs); });
+    const lockedRegs = stats.filter(function (r) { return !r.open && r.openYear != null; }).sort(function (a, b) { return a.openYear - b.openYear; });
+
+    // 1) 控规覆盖与画笔引导
+    let totalZoned = 0;
+    for (const r of stats) totalZoned += r.zonedCells || 0;
+    wrap.appendChild(h('div', { class: 'ug-hero' },
+      h('div', { class: 'row between' },
+        h('b', null, '全域控规覆盖：' + totalZoned + ' 格'),
+        h('button', { class: 'btn xs primary', onclick: function () { if (ui.tools) ui.tools.setTool('zoning'); } }, '打开控规画笔')),
+      h('div', { class: 'tiny muted', style: { marginTop: '4px' } },
+        '用「捂地留白（灰）」可冻结非轨交区低密度蔓延，待通车后再改涂居住/商业/混合高价出让。')));
+
+    // 2) 片区职住平衡诊断
+    const diagCard = h('div', { class: 'ug-card' });
+    diagCard.appendChild(h('b', null, '已开放片区职住比诊断'));
+    for (const rg of openRegs.slice(0, 14)) {
+      const warn = rg.balanceTag !== '职住均衡';
+      diagCard.appendChild(h('div', { class: 'ug-row' },
+        h('div', null,
+          h('b', { class: 'tiny' }, rg.name),
+          h('div', { class: 'tiny muted' }, '人口 ' + U.fmtPeople(rg.pop) + ' · 岗位 ' + U.fmtPeople(rg.jobs) + ' · 已控规 ' + (rg.zonedCells || 0) + ' 格')),
+        h('span', { class: 'ug-tag ' + (warn ? 'warn' : 'good') }, rg.balanceTag)));
+    }
+    wrap.appendChild(diagCard);
+
+    // 3) 待开放片区与轨交提前激活状态
+    if (lockedRegs.length) {
+      const lockCard = h('div', { class: 'ug-card' });
+      lockCard.appendChild(h('div', { class: 'row between' },
+        h('b', null, '未开放新区（轨交先导提前解锁）'),
+        h('span', { class: 'ug-tag' }, '已提前开放 ' + (s.stats.earlyUnlocks || s.earlyUnlocks || 0) + ' 个')));
+      for (const rg of lockedRegs.slice(0, 8)) {
+        const distTxt = rg.nearestSt ? ('距「' + rg.nearestSt.name + '」' + (rg.nearestDist * (CFG.CELL_M || 160) / 1000).toFixed(1) + ' km') : '未接通轨交';
+        lockCard.appendChild(h('div', { class: 'ug-row' },
+          h('div', null, h('b', { class: 'tiny' }, rg.name), h('div', { class: 'tiny muted' }, '原定 ' + rg.openYear + ' 年开放 · ' + distTxt)),
+          h('span', { class: 'ug-tag' }, rg.nearestSt ? '已触达待窗口' : '待通车')));
+      }
+      wrap.appendChild(lockCard);
+    }
+
+    return wrap;
+  };
+
+  // 兼容旧页面调用（重定向到新版渲染器）
+  UG.renderPlanTab = UG.renderHubsTab;
+  UG.renderLandTab = UG.renderAuctionTab;
 })(window.CM);

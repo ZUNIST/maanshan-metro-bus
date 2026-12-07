@@ -197,6 +197,7 @@
       tb('line', 'route', '绘线', 'tool.line', function () { self.tools.setTool('line'); }),
       tb('edit', 'pencil', '修改', 'tool.edit', function () { self.tools.setTool('edit'); }),
       tb('demolish', 'bulldozer', '拆除', 'tool.demolish', function () { self.tools.setTool('demolish'); }, 'danger'),
+      tb('zoning', 'map', '控规', 'tool.zoning', function () { self.tools.setTool('zoning'); }),
       tb('privPlan', 'train', '私铁规划', 'tool.privPlan', function () { self.togglePrivPlan(); }, 'priv-btn'));
     // 工具条上方：建设草案栏 + 当前工具的选项条（线路、建设方式、车站规模）
     this.draftbar = h('div', { id: 'draftbar', class: 'glass hidden' });
@@ -1144,7 +1145,7 @@
 
   UI.prototype.renderToolbar = function () {
     const g = this.g(), t = this.tools ? this.tools.tool : 'select';
-    for (const k of ['select', 'station', 'line', 'edit', 'demolish']) this.tbtns[k].classList.toggle('on', t === k);
+    for (const k of ['select', 'station', 'line', 'edit', 'demolish', 'zoning']) this.tbtns[k].classList.toggle('on', t === k);
     // 当前工具的滑动高亮
     const ab = this.tbtns[t];
     if (ab && ab.offsetWidth) {
@@ -1290,7 +1291,7 @@
     const colorLine = T.chain && net.lines[T.lineChoice];
     const lineColor = colorLine ? colorLine.color : T.nextLineColor(true);
     const nMulti = this.multi ? this.multi.stations.size + this.multi.segs.size : 0;
-    const key = [T.tool, T.stationMode || 'station', T.chain, T.lineChoice, T.buildType, T.stationSize, T.curveMode, T.pointMode, T.bends.length, T.newLineSpeed, T.newLineSys, T.newLineGrade, T.stationSys, g.draft ? g.draft.ver : 0, g.clock.y, gridOn, snapOn, lineColor, nMulti, T.meas.pts.length, T.xlink ? T.xlink.a : '', T.xlink ? T.xlink.width : ''].join('|');
+    const key = [T.tool, T.stationMode || 'station', T.chain, T.lineChoice, T.buildType, T.stationSize, T.curveMode, T.pointMode, T.bends.length, T.newLineSpeed, T.newLineSys, T.newLineGrade, T.stationSys, T.zoningBrush, T.zoningRadius, T.zoningHeat, g.draft ? g.draft.ver : 0, g.clock.y, gridOn, snapOn, lineColor, nMulti, T.meas.pts.length, T.xlink ? T.xlink.a : '', T.xlink ? T.xlink.width : ''].join('|');
     if (key === this._toKey && !el.classList.contains('hidden')) return;
     const scrollTop = el.dataset.tool === T.tool && !el.classList.contains('hidden') ? el.scrollTop : 0;
     el.dataset.tool = T.tool;
@@ -1521,8 +1522,32 @@
         h('button', { class: 'btn sm danger', 'data-tip': '拆除所选（进入草案，可一次撤销）', onclick: function () { self.demolishMulti(); } }, ic('bulldozer'), '拆除所选'),
         h('button', { class: 'btn sm ghost', 'data-key': 'Esc', onclick: function () { self.clearMulti(); } }, '取消选择'));
       else el.appendChild(hint('bulldozer', '悬停查看变化 · 点击拆除 · Ctrl+点击多选 · Shift+拖动框选'));
+    } else if (T.tool === 'zoning') {
+      const brushCtl = segc(T.zoningBrush, [
+        [1, '居住', '划定居住用地（蓝），提升住宅人口吸引', '#3b82f6'],
+        [2, '商业CBD', '划定高密度商业办公区（红），高地价与大量岗位', '#ef4444'],
+        [3, '产城混合', '划定职住混合 TOD 用地（紫）', '#8b5cf6'],
+        [4, '捂地留白', '冻结自然低密度蔓延（灰），等通车后再开发', '#64748b'],
+        [0, '擦除', '清除已画控规标记']
+      ], function (v) { T.zoningBrush = v; });
+      const sizeCtlZ = segc(T.zoningRadius, [
+        [1, '3×3', '小笔刷（3×3 格）'],
+        [2, '5×5', '中笔刷（5×5 格）'],
+        [3, '7×7', '大笔刷（7×7 格）']
+      ], function (v) { T.zoningRadius = v; });
+      const heatBtn = h('button', {
+        class: 'btn sm' + (T.zoningHeat ? ' primary' : ' ghost'),
+        'data-tip': '显示轨交可达区地价热力底色',
+        onclick: function () { T.zoningHeat = !T.zoningHeat; snd('soft'); self.renderToolOpts(); }
+      }, '地价热力');
+      const aucBtn = h('button', {
+        class: 'btn sm',
+        'data-tip': '打开季度土地拍卖市场与枢纽能级面板',
+        onclick: function () { self.openPage('development', 'auction'); }
+      }, ic('coin', 14), '土拍市场');
+      el.append(grp('控规', brushCtl), grp('笔刷', sizeCtlZ), heatBtn, aucBtn);
     }
-    el.classList.toggle('has-snap', gridOn && T.tool !== 'demolish' && T.tool !== 'measure' && T.tool !== 'xfer');   // 窄窗口中把说明文字收成图标，给吸附开关留出位置
+    el.classList.toggle('has-snap', gridOn && T.tool !== 'demolish' && T.tool !== 'measure' && T.tool !== 'xfer' && T.tool !== 'zoning');   // 窄窗口中把说明文字收成图标，给吸附开关留出位置
     el.classList.toggle('has-color', T.tool === 'line');
     el.classList.remove('hidden');
     if (scrollTop) el.scrollTop = scrollTop;

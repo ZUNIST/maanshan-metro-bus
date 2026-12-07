@@ -201,5 +201,130 @@ ok(g.urbanGrowth.plan === null && g.urbanGrowth.planHist.length === 1, '五年�
 const ser = gp.serialize();
 ok(!!ser.urbanGrowth && ser.urbanGrowth.privDev.length === 1, '存档完整保留 urbanGrowth 状态');
 
+// ---------------- Urban Development 2.0（方案 C + D）专项测试 ----------------
+// 7) 控规画笔涂抹 + 跳过水域/未开放区 + RLE 存档往返
+const g2 = boot('ms');
+g2.econ.funds = 2000000;
+let paintCell = -1;
+for (let y = 10; y < g2.city.H - 10 && paintCell < 0; y++) {
+  for (let x = 10; x < g2.city.W - 10 && paintCell < 0; x++) {
+    const cidx = y * g2.city.W + x;
+    if (g2.city.lu[cidx] === 0 && g2.city.landFrac[cidx] >= 0.8 && g2.city.regionOpen[g2.city.region[cidx]]) {
+      paintCell = cidx;
+    }
+  }
+}
+ok(paintCell >= 0, '找到可涂抹控规的开放空地格');
+const px = paintCell % g2.city.W, py = (paintCell / g2.city.W) | 0;
+const pRes = UG.paintZoning(g2, px, py, 1, 2); // 3x3 商业CBD
+ok(pRes.changed > 0 && g2.urbanGrowth.zoning[paintCell] === 2, '控规画笔成功涂抹商业CBD（' + pRes.changed + ' 格）');
+
+// 水域涂抹应当跳过
+let waterCell = -1;
+for (let cidx = 0; cidx < g2.city.N; cidx++) if (g2.city.lu[cidx] === 7) { waterCell = cidx; break; }
+if (waterCell >= 0) {
+  UG.paintZoning(g2, waterCell % g2.city.W, (waterCell / g2.city.W) | 0, 0, 1);
+  ok(g2.urbanGrowth.zoning[waterCell] === 0, '控规画笔自动跳过水域网格');
+}
+
+// RLE 序列化与反序列化无损往返
+const ser2 = g2.serialize();
+ok(Array.isArray(ser2.urbanGrowth.zoningRle) && ser2.urbanGrowth.zoningRle.length >= 2, '控规网格序列化为紧凑 RLE 数组');
+const g2Restored = C.Game.restore(ser2);
+ok(g2Restored.urbanGrowth.zoning[paintCell] === 2, 'RLE 存档反序列化后控规网格无损恢复');
+
+// 8) 捂地留白（4）冻结自然低密度蔓延
+UG.paintZoning(g2, px, py, 1, 4);
+const popBeforeHold = g2.city.pop[paintCell], jobsBeforeHold = g2.city.jobs[paintCell];
+g2.city.growMonth({
+  year: g2.clock.y, monthIndex: g2.ym(), zoneAccess: null, cellWalk: null,
+  coverage: 0.2, econ: null, pull: g2.metroPull(), development: null, urbanGrowth: UG.monthGrowthCtx(g2),
+});
+ok(g2.city.pop[paintCell] === popBeforeHold && g2.city.jobs[paintCell] === jobsBeforeHold, '控规「捂地留白」成功冻结低密度自然蔓延');
+
+// 9) 枢纽能级晋升（Lv.1 -> 自动 Lv.2 -> 手动 Lv.3 -> Lv.4）& 非负财政 & 性能
+g2.edit(n => {
+  const s1 = M.addStation(n, px + 0.5, py + 0.5, { type: 'underground', size: 'L', sys: 'metro' }, g2.city);
+  const s2 = M.addStation(n, px + 4.5, py + 0.5, { type: 'underground', size: 'M', sys: 'metro' }, g2.city);
+  const s3 = M.addStation(n, px + 0.5, py + 4.5, { type: 'underground', size: 'M', sys: 'metro' }, g2.city);
+  const l1 = M.newLine(n, '1号线', 'metro');
+  const l2 = M.newLine(n, '2号线', 'metro');
+  M.addSegment(n, l1, s1, s2, [], 'underground');
+  M.addSegment(n, l2, s1, s3, [], 'underground');
+});
+ok(g2.confirmDraft().ok, '建设双线换乘地铁枢纽成功');
+const hubSt = Object.values(g2.net.stations).find(st => Math.abs(st.x - (px + 0.5)) < 0.6 && Math.abs(st.y - (py + 0.5)) < 0.6);
+const tPerf0 = performance.now();
+UG.refreshHubs(g2);
+const tPerf1 = performance.now();
+ok((tPerf1 - tPerf0) < 10, 'refreshHubs 全网枢纽扫描耗时 < 10ms（实测 ' + (tPerf1 - tPerf0).toFixed(2) + 'ms）');
+ok(g2.urbanGrowth.hubs[hubSt.id].lv === 2, '2 线换乘枢纽自动晋升为 Lv.2 片区中心');
+
+// 模拟客流达标后测试 Lv.3 升级（先测负财政拦截，再测正常升级）
+g2.model.daily = { ready: true, stBoard: new Float64Array(g2.compiled.stations.length).fill(20000), stAlight: new Float64Array(g2.compiled.stations.length).fill(20000) };
+UG.refreshHubs(g2);
+ok(g2.urbanGrowth.hubs[hubSt.id].eligibleNext === 3, '客流达标后 Lv.2 枢纽具备晋升 Lv.3 城市副中心资格');
+g2.econ.funds = 100;
+const negHubUp = UG.upgradeHub(g2, hubSt.id);
+ok(!negHubUp.ok, '资金不足时严格禁止枢纽升级（防止负财政）');
+g2.econ.funds = 500000;
+const okHubUp = UG.upgradeHub(g2, hubSt.id);
+ok(okHubUp.ok && okHubUp.lv === 3 && UG.stageInfo(g2).stage >= 2, '成功升级 Lv.3 城市副中心并推动都市圈迈入「多中心成型」');
+
+// 10) 季度土地拍卖：控规画地 -> 挂牌 -> 私铁举牌真扣真收 -> 落槌注入 / 自持TOD / 流拍捂地
+UG.paintZoning(g2, px + 1, py + 1, 2, 3); // 5x5 产城混合
+const auRes = UG.refreshAuctions(g2, true);
+ok(auRes.added > 0 && g2.urbanGrowth.auctions.length > 0, '控规用地成功聚类挂牌拍卖（' + g2.urbanGrowth.auctions.length + ' 宗）');
+
+// 添加一家有充足现金的私铁公司在附近，测试私铁举牌竞拍
+const P2 = C.Private;
+const pOrg = P2.org(g2);
+pOrg.fin.cash = 800000;
+P2.enterPlan(g2, pOrg.id);
+g2.edit(n => {
+  const sa = M.addStation(n, px + 1.5, py + 1.5, { type: 'surface', size: 'M', sys: 'bus' }, g2.city);
+  const sb = M.addStation(n, px + 4.5, py + 1.5, { type: 'surface', size: 'M', sys: 'bus' }, g2.city);
+  const lid = M.newLine(n, P2.autoLineName(g2, n, pOrg, 'bus'), 'bus');
+  M.addSegment(n, lid, sa, sb, [], 'surface');
+});
+ok(g2.confirmDraft().ok, '私铁在控规片区旁通车成功');
+g2.urbanGrowth.auctions = [];
+UG.refreshAuctions(g2, true);
+const privAuc = g2.urbanGrowth.auctions.find(a => a.bidderType === 'private');
+ok(!!privAuc && privAuc.finalPrice > privAuc.basePrice, '私铁公司识别沿线挂牌地块并溢价举牌（+' + (privAuc && privAuc.premiumPct) + '%）');
+
+if (privAuc) {
+  const govBefore = g2.econ.funds, orgBefore = pOrg.fin.cash;
+  const acc = UG.acceptAuction(g2, privAuc.id);
+  ok(acc.ok && acc.isPrivate && g2.econ.funds === govBefore + acc.price && pOrg.fin.cash === orgBefore - acc.price,
+    '私铁中标落槌：真实扣除私铁现金并等额入账政府财政（' + acc.price + ' 万）');
+  const pRent = UG.privateMonthlyIncome(g2, pOrg.id);
+  ok(pRent > 0, '私铁竞得地块按月产生沿线物业租金收益 +' + pRent + ' 万');
+}
+
+// 测流拍捂地 & 自持 TOD & 人口注入
+UG.paintZoning(g2, px + 8, py + 2, 2, 1);
+UG.refreshAuctions(g2, true);
+if (g2.urbanGrowth.auctions.length > 0) {
+  const aHold = g2.urbanGrowth.auctions[0];
+  const holdFirstCell = aHold.cells[0];
+  UG.holdAuction(g2, aHold.id);
+  ok(g2.urbanGrowth.zoning[holdFirstCell] === 4, '流拍捂地将宗地单元格自动转为「4 捂地留白」');
+}
+UG.paintZoning(g2, px + 8, py + 8, 2, 2);
+UG.refreshAuctions(g2, true);
+if (g2.urbanGrowth.auctions.length > 0) {
+  const aTod = g2.urbanGrowth.auctions[0];
+  const todRes2 = UG.convertAuctionToTod(g2, aTod.id);
+  ok(todRes2.ok && g2.urbanGrowth.todHoldings.length >= 1, '拍卖宗地成功转为政府自持 TOD 综合体');
+}
+const totPreInj = g2.city.totals();
+g2.city.growMonth({
+  year: g2.clock.y, monthIndex: g2.ym(), zoneAccess: null, cellWalk: null,
+  coverage: 0.2, econ: null, pull: g2.metroPull(), development: null, urbanGrowth: UG.monthGrowthCtx(g2),
+});
+const totPostInj = g2.city.totals();
+ok(totPostInj.pop > totPreInj.pop && totPostInj.jobs > totPreInj.jobs, '土拍成交与自持 TOD 在月度生长中真实注入人口与岗位');
+
 console.log(fail ? ('FAILED ' + fail) : 'ALL PASS');
 process.exit(fail ? 1 : 0);
