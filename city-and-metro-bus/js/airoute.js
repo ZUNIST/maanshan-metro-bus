@@ -562,6 +562,8 @@
     if (opt.coId != null) L.coId = opt.coId;
     if (sys === 'bus' || sys === 'tram') {
       L.grade = opt.grade || route.grade || (CFG[sys] && CFG[sys].defaultGrade);
+      const gd = M.sysGrade(L);
+      if (gd && gd.defaultSpeed) L.speed = gd.defaultSpeed;
     }
     L.planted = g.ym ? g.ym() : 0;
     const defType = sys === 'bus' ? 'surface' : (opt.type || route.type || 'underground');

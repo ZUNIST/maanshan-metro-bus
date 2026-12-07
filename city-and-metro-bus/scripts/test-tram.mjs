@@ -29,20 +29,23 @@ assert.equal(M.isTram({}), false, '缺省是地铁');
 assert.equal(M.lineKmh({ sys: 'tram' }), T.defaultSpeed, '电车默认运营速度');
 assert.equal(M.tramGrade({ sys: 'tram' }).id, T.defaultGrade, '电车缺省服务等级');
 
+assert.equal(T.grades.map(g => g.name).join('/'), '混行/专用道/封闭道', '电车三档命名');
+assert.equal(M.sysGrade({ sys: 'tram', grade: 'T4' }).id, 'T3', '旧存档 T4 自动兼容映射到 T3 封闭道');
+assert.equal(M.carsOf({ sys: 'tram', grade: 'T3' }, 'L'), 5, 'T3 封闭道大型站支持 5 节编组');
 for (const g of T.grades) {
   for (const v of T.speeds) {
     const L = { sys: 'tram', grade: g.id, speed: v };
     assert.equal(M.tramGrade(L).id, g.id, g.id + ' 档位可查');
-    assert.equal(M.lineKmh(L), v, g.id + '@' + v + ' 速度独立');
+    assert.equal(M.lineKmh(L), Math.min(v, T.speedCap[g.id]), g.id + '@' + v + ' 速度受路权上限约束');
     assert.equal(M.minRadius(L), T.minRadiusM, g.id + ' 半径与档位/速度无关');
     assert.equal(M.spacingOf(L), 0, g.id + ' 电车不设最小站距');
     assert.equal(M.dwellOf(L), T.dwell, g.id + ' 停站统一');
     assert.equal(M.carCapOf(L), g.carCap, g.id + ' 每节定员随档位');
   }
 }
-// 道口延误：每公里口数 × 每口秒数，混行最重、独立路基为零
+// 道口延误：每公里口数 × 每口秒数，混行最重、封闭道为零
 const dly = x => x.crossPerKm * x.crossSec;
-assert.ok(dly(T.grades[0]) > dly(T.grades[1]) && dly(T.grades[1]) > dly(T.grades[2]) && dly(T.grades[3]) === 0, '道口延误按档位递减');
+assert.ok(dly(T.grades[0]) > dly(T.grades[1]) && dly(T.grades[2]) === 0, '道口延误按档位递减');
 // 地铁不受影响
 assert.equal(M.minRadius({ speed: 80 }), 250, '地铁 80 km/h 半径仍是 250 m');
 assert.equal(M.spacingOf({}), C.CFG.metro.minSpacingM, '地铁站距仍是 100 m');
@@ -73,7 +76,7 @@ assert.ok(pts.length >= 9, '走廊上能建站：' + pts.length);
 const net = M.clone(g.net);
 const lid = M.newLine(net, '电车 1 号线', 'tram');
 net.lines[lid].grade = 'T2';
-net.lines[lid].speed = 40;
+net.lines[lid].speed = 50;
 let prev = null, added = 0;
 for (const [x, y] of pts) {
   const sid = M.addStation(net, x, y, { size: 'S', type: 'surface' }, city);
@@ -87,26 +90,28 @@ const comp = M.compile(net, city);
 const route = comp.routes.find(r => r.lineId === lid);
 assert.ok(route, '编译出交路');
 assert.equal(route.tram, true, '交路标为电车');
-assert.equal(route.kmh, 40, '标称速度 40');
+assert.equal(route.kmh, 50, '标称速度 50');
 assert.equal(route.cars, Math.min(T.carsBySize.S, M.tramGrade(net.lines[lid]).maxCars), 'S 站编组取站台与档位的较小值');
 assert.equal(route.cap, route.cars * M.tramGrade(net.lines[lid]).carCap, '容量 = 编组 × 每节定员（按档位）');
 
 const travel = route.lenM / (route.runSec + M.dwellOf(net.lines[lid]) * route.stIds.length) * 3.6;
 console.log('  电车线 ' + (route.lenM / 1000).toFixed(1) + ' km / ' + route.stIds.length + ' 站 · 站距 ' +
   Math.round(route.lenM / Math.max(1, route.stIds.length - 1)) + ' m · 标称 ' + route.kmh + ' · 旅速 ' + travel.toFixed(1) + ' km/h');
-assert.ok(travel > 18 && travel < 30, '旅速落在合理区间：' + travel.toFixed(1));
+assert.ok(travel > 18 && travel < 38, '旅速落在合理区间：' + travel.toFixed(1));
 
-// 速度与路权独立：同一条线改成 70 km/h，旅速上升，建造成本不变
+// 同一条线升级封闭道 80 km/h，旅速上升
 const fast = M.clone(net);
-fast.lines[lid].speed = 70;
+fast.lines[lid].grade = 'T3';
+fast.lines[lid].speed = 80;
 const fRoute = M.compile(fast, city).routes.find(r => r.lineId === lid);
 const fTravel = fRoute.lenM / (fRoute.runSec + M.dwellOf(fast.lines[lid]) * fRoute.stIds.length) * 3.6;
-console.log('  同一条线改 70 km/h 旅速 ' + fTravel.toFixed(1) + ' km/h（造价不变）');
-assert.ok(fTravel > travel + 2, '提高运营速度应提高旅速（站距固定时提速空间有限）');
+console.log('  同一条线改封闭道 80 km/h 旅速 ' + fTravel.toFixed(1) + ' km/h');
+assert.ok(fTravel > travel + 2, '提高路权与速度应提高旅速');
 
-// 路权档位改变旅速（T1 混行道口多），速度相同
+// 路权档位改变旅速（T1 混行道口多）
 const slow = M.clone(net);
 slow.lines[lid].grade = 'T1';
+slow.lines[lid].speed = 40;
 const sRoute = M.compile(slow, city).routes.find(r => r.lineId === lid);
 const sTravel = sRoute.lenM / (sRoute.runSec + M.dwellOf(slow.lines[lid]) * sRoute.stIds.length) * 3.6;
 console.log('  同速度改混行（T1）旅速 ' + sTravel.toFixed(1) + ' km/h');

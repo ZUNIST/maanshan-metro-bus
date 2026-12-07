@@ -29,10 +29,10 @@
     // 电车车型的速度与四档运营速度（30/40/50/70）对齐：选 70 km/h 的线路必须买到当年能跑 70 的车，
     // 2005 年之前只能买到 40–60 km/h 的车（这条约束由 F.speedOpen / tooSlow 执行）。
     M({ id: 'tram-classic', tram: true, name: '老式有轨电车', short: '老式车', from: 1880, to: 1978, cap: 120, price: 120, ops: 1.18, life: 35, max: 2, kmh: 40, look: 'wood', desc: '两节木质或钢木混合车体，最高 40 km/h，适合街面混行' }),
-    M({ id: 'tram-artic', tram: true, name: '铰接式电车', short: '铰接车', from: 1965, to: 2008, cap: 160, price: 200, ops: 1.10, life: 30, max: 3, kmh: 50, look: 'classicLine', desc: '三节铰接、高地板，最高 50 km/h，加减速慢、噪声大' }),
-    M({ id: 'tram-lf70', tram: true, name: '70% 低地板电车', short: '低地板 70', from: 1998, to: 2018, cap: 180, price: 240, ops: 1.02, life: 30, max: 3, kmh: 60, look: 'steel', desc: '大部分车厢无台阶，上下车快，最高 60 km/h' }),
-    M({ id: 'tram-lf100', tram: true, name: '100% 低地板电车', short: '低地板 100', from: 2005, to: 9999, cap: 200, price: 280, ops: 0.96, life: 30, max: 5, kmh: 70, look: 'whiteNew', desc: '全低地板、五模块，最高 70 km/h，国内新建线的主流车型' }),
-    M({ id: 'tram-storage', tram: true, name: '储能式电车（无接触网）', short: '储能车', from: 2013, to: 9999, cap: 195, price: 320, ops: 0.92, life: 25, max: 5, kmh: 70, look: 'future', desc: '站台 30 秒快充，区间没有架空线，最高 70 km/h，运营成本最低' }),
+    M({ id: 'tram-artic', tram: true, name: '铰接式电车', short: '铰接车', from: 1965, to: 2008, cap: 160, price: 200, ops: 1.10, life: 30, max: 3, kmh: 50, look: 'classicLine', desc: '三节铰接、高地板，最高 50 km/h，适配专用道常规运营' }),
+    M({ id: 'tram-lf70', tram: true, name: '70% 低地板电车', short: '低地板 70', from: 1998, to: 2018, cap: 180, price: 240, ops: 1.02, life: 30, max: 4, kmh: 60, look: 'steel', desc: '大部分车厢无台阶，上下车快，最高 60 km/h，适配专用道提速' }),
+    M({ id: 'tram-lf100', tram: true, name: '100% 低地板电车', short: '低地板 100', from: 2005, to: 9999, cap: 200, price: 280, ops: 0.96, life: 30, max: 5, kmh: 80, look: 'whiteNew', desc: '全低地板、可 5 模块重联，最高 80 km/h，适配全封闭快速电车走廊' }),
+    M({ id: 'tram-storage', tram: true, name: '储能式电车（无接触网）', short: '储能车', from: 2013, to: 9999, cap: 195, price: 320, ops: 0.92, life: 25, max: 5, kmh: 80, look: 'future', desc: '站台 30 秒快充，区间无架空线，最高 80 km/h，运营成本最低' }),
     M({ id: 'tram-tour', tram: true, name: '观光短编组', short: '观光车', from: 1990, to: 9999, cap: 70, price: 150, ops: 1.20, life: 25, max: 2, kmh: 40, look: 'wood', desc: '两节敞亮车窗的小车：运力很小、跑不快，靠票价与观感取胜' }),
     // 公共汽车（v3.29 现实数据重做）：bus: true 标记，外观沿用 LOOK 的涂装，不另画美术。
     // cap  —— 单车定员（现实）：8–9 米早期车约 45 人、10 米单机 70 人、12 米低入口 85 人、
@@ -49,14 +49,13 @@
     //         深圳 2016 年首批纯电 2025–2027 退役），远短于地铁车 30 年 / 电车 25–35 年。
     // kmh  —— 最高速度（只作说明并用于速度档解锁）：现实城市公交设计时速 60–80，但受道路限速，
     //         游戏里与四档运营速度 15/20/25/30 对齐；纯电不比柴油慢，后期车型均可跑满 30 档。
-    M({ id: 'bus-early', bus: true, name: '早期公共汽车', short: '老公交', from: 1900, to: 1975, cap: 45, price: 20, ops: 1.32, life: 8, max: 1, kmh: 20, look: 'green', desc: '8–9 米汽油/柴油单机，定员约 45 人；油耗与故障率高、8 年即退役，最高 20 km/h' }),
-    M({ id: 'bus-standard', bus: true, name: '标准城市公交', short: '标准公交', from: 1960, to: 2005, cap: 70, price: 32, ops: 1.12, life: 10, max: 1, kmh: 20, look: 'classicLine', desc: '10 米级柴油单机大巴，定员约 70 人，购价约 40 万级；混行路权下最高 20 km/h' }),
-    M({ id: 'bus-ac', bus: true, name: '空调公交车', short: '空调车', from: 1995, to: 9999, cap: 85, price: 50, ops: 1.18, life: 10, max: 1, kmh: 30, look: 'white', desc: '12 米空调低入口大巴，定员约 85 人；能跑专用道 30 km/h，混行路仍按 20 限速' }),
-    // v3.55：原「无人驾驶车」在公交里就是这台 2020 年代的新能源车，改称「新能源快速公交」：
-      // 纯电 + 可无人驾驶的快速公交版（BRT/专用道走廊用），最高 40 km/h，能耗与人力成本都最低。
-      M({ id: 'bus-electric', bus: true, name: '新能源快速公交', short: '新能源快巴', from: 2020, to: 9999, cap: 80, price: 78, ops: 0.78, life: 8, max: 1, kmh: 40, look: 'future', desc: '纯电驱动、可无人驾驶的快速公交车型：12 米级、定员约 80 人，BRT/专用道走廊可跑 40 km/h；购价与能耗均低于同级柴油车，电池约 8 年一换' }),
-    M({ id: 'bus-artic', bus: true, name: '铰接式公交车', short: '铰接公交', from: 1980, to: 9999, cap: 125, price: 88, ops: 1.10, life: 10, max: 1, kmh: 30, look: 'paint', desc: '18 米铰接车，定员约 125 人，购价约 180 万级（约为单机的 3 倍）；专用道 30 km/h，适合高客流走廊' }),
-    M({ id: 'bus-brt', bus: true, name: 'BRT 快速公交专用车', short: 'BRT 车', from: 2004, to: 9999, cap: 155, price: 110, ops: 1.02, life: 8, max: 1, kmh: 40, look: 'whiteNew', desc: '18 米 BRT 铰接车，定员约 155 人，购价 200–250 万级（游戏折算）；封闭专用道可跑 40 km/h，水平登乘、多门、信号优先' }),
+    M({ id: 'bus-early', bus: true, name: '早期公共汽车', short: '老公交', from: 1900, to: 1975, cap: 45, price: 20, ops: 1.32, life: 8, max: 1, kmh: 35, look: 'green', desc: '8–9 米汽油/柴油单机，定员约 45 人；油耗与故障率高、8 年即退役，最高 35 km/h' }),
+    M({ id: 'bus-standard', bus: true, name: '标准城市公交', short: '标准公交', from: 1960, to: 2005, cap: 70, price: 32, ops: 1.12, life: 10, max: 1, kmh: 40, look: 'classicLine', desc: '10 米级柴油单机大巴，定员约 70 人，购价约 40 万级；适合普通混行线路（35–40 km/h）' }),
+    M({ id: 'bus-ac', bus: true, name: '空调公交车', short: '空调车', from: 1995, to: 9999, cap: 85, price: 50, ops: 1.18, life: 10, max: 1, kmh: 50, look: 'white', desc: '12 米空调低入口大巴，定员约 85 人；能跑快线公交 45–50 km/h，混行路受拥堵限速' }),
+    M({ id: 'bus-electric', bus: true, name: '新能源快速公交', short: '新能源快巴', from: 2020, to: 9999, cap: 85, price: 78, ops: 0.78, life: 8, max: 1, kmh: 60, look: 'future', desc: '纯电驱动、可无人驾驶的快速公交车型：12 米级、定员约 85 人，BRT 走廊可跑 60 km/h；能耗与人力成本最低' }),
+    M({ id: 'bus-artic', bus: true, name: '铰接式公交车', short: '铰接公交', from: 1980, to: 9999, cap: 125, price: 88, ops: 1.10, life: 10, max: 1, kmh: 50, look: 'paint', desc: '18 米铰接车，定员约 125 人，购价约 180 万级；适合高客流快线公交（45–50 km/h）' }),
+    M({ id: 'bus-brt', bus: true, name: 'BRT 快速公交专用车', short: 'BRT 车', from: 2004, to: 9999, cap: 160, price: 110, ops: 1.02, life: 8, max: 1, kmh: 60, look: 'whiteNew', desc: '18 米 BRT 铰接车，定员约 160 人；全封闭专用道可跑 55–60 km/h，水平登乘、多门、信号优先' }),
+    M({ id: 'bus-intercity', bus: true, name: '城际快速客车', short: '城际大巴', from: 1975, to: 9999, cap: 95, price: 68, ops: 1.06, life: 10, max: 1, kmh: 80, look: 'whiteNew', desc: '12 米高地板公路客车，定员约 95 人；走快速路、跨江桥与城际高速，最高 80 km/h' }),
     // 悉尼：城铁双层列车与全自动地铁
     M({ id: 'sy-millennium', maps: ['sy'], name: '千禧双层列车', short: '千禧列车', from: 2002, to: 2011, cap: 280, price: 430, ops: 1.02, life: 35, max: 8, kmh: 100, look: 'steel', lookX: { band: '#e8b400' }, desc: '城铁在 2000 年代初订造的双层车，座位多，但上下车慢' }),
     M({ id: 'sy-waratah', maps: ['sy'], name: '沃拉塔双层列车', short: '沃拉塔', from: 2011, to: 9999, cap: 290, price: 460, ops: 0.95, life: 35, max: 8, kmh: 115, look: 'whiteNew', lookX: { band: '#f2a900' }, desc: '有空调的新一代双层车，城铁的主力车型' }),
@@ -175,8 +174,8 @@
     M({ id: 'sg-cx100', maps: ['sg'], sys: 'lrt', name: '轻轨 C801（庞巴迪 CX-100）', short: 'C801', from: 1995, to: 9999, cap: 105, price: 250, ops: 0.95, life: 30, max: 2, kmh: 60, look: 'white', lookX: { band: '#748477' }, desc: '武吉班让轻轨的全自动胶轮车，车身小、转弯半径小' }),
     M({ id: 'sg-crystal', maps: ['sg'], sys: 'lrt', name: '轻轨 C810（三菱 Crystal Mover）', short: 'C810', from: 2003, to: 9999, cap: 105, price: 260, ops: 0.9, max: 2, kmh: 70, look: 'whiteNew', lookX: { band: '#748477' }, desc: '盛港、榜鹅轻轨的全自动胶轮车，2016 年起两节连挂' }),
     M({ id: 'pa-tfs', maps: ['pa'], tram: true, sys: 'tram', name: 'TFS 标准有轨电车（阿尔斯通）', short: 'TFS', from: 1990, to: 2012, cap: 180, price: 280, ops: 1, life: 30, max: 2, kmh: 70, look: 'white', lookX: { band: '#5bb5e0' }, desc: '法国标准有轨电车，T1 通车时的车，中间段为低地板' }),
-    M({ id: 'pa-citadis302', maps: ['pa'], tram: true, sys: 'tram', name: 'Citadis 302 有轨电车（阿尔斯通）', short: 'Citadis 302', from: 2003, to: 9999, cap: 200, price: 300, ops: 0.92, max: 2, kmh: 70, look: 'steel', lookX: { band: '#5bb5e0' }, desc: '全低地板的五模块电车，用在 T2 等郊区线' }),
-    M({ id: 'pa-citadis402', maps: ['pa'], tram: true, sys: 'tram', name: 'Citadis 402 有轨电车（阿尔斯通）', short: 'Citadis 402', from: 2006, to: 9999, cap: 300, price: 380, ops: 0.88, max: 2, kmh: 70, look: 'whiteNew', lookX: { band: '#5bb5e0' }, desc: '元帅大道 T3 的长编组电车，约 43 m、300 人' }),
+    M({ id: 'pa-citadis302', maps: ['pa'], tram: true, sys: 'tram', name: 'Citadis 302 有轨电车（阿尔斯通）', short: 'Citadis 302', from: 2003, to: 9999, cap: 200, price: 300, ops: 0.92, max: 4, kmh: 80, look: 'steel', lookX: { band: '#5bb5e0' }, desc: '全低地板的五模块电车，用在 T2 等郊区线' }),
+    M({ id: 'pa-citadis402', maps: ['pa'], tram: true, sys: 'tram', name: 'Citadis 402 有轨电车（阿尔斯通）', short: 'Citadis 402', from: 2006, to: 9999, cap: 300, price: 380, ops: 0.88, max: 5, kmh: 80, look: 'whiteNew', lookX: { band: '#5bb5e0' }, desc: '元帅大道 T3 的长编组电车，约 43 m、300 人' }),
     M({ id: 'ld-dlr-p86', maps: ['ld'], sys: 'lrt', name: '码头区轻轨 P86 型（约克）', short: 'P86', from: 1984, to: 1995, cap: 170, price: 240, ops: 1, life: 25, max: 3, kmh: 80, look: 'paint', lookX: { body: '#e21836', band: '#1d1d1b' }, desc: '1987 年通车时的第一批无人驾驶轻轨车，红色车身，单节运行' }),
     M({ id: 'ld-dlr-b90', maps: ['ld'], sys: 'lrt', name: '码头区轻轨 B90 型（BN）', short: 'B90', from: 1991, to: 9999, cap: 180, price: 260, ops: 0.9, max: 3, kmh: 80, look: 'paint', lookX: { body: '#e21836', band: '#1d1d1b' }, desc: '延伸到银行与贝克顿时增购的车，2011 年起三节连挂' }),
     M({ id: 'ld-dlr-b07', maps: ['ld'], sys: 'lrt', name: '码头区轻轨 B2007 型（庞巴迪）', short: 'B2007', from: 2007, to: 9999, cap: 190, price: 280, ops: 0.85, max: 3, kmh: 80, look: 'whiteNew', lookX: { band: '#00a4a7' }, desc: '为奥运与三节编组增购的新车' }),
@@ -207,6 +206,15 @@
   // need：线路运行速度超过 80 km/h 时，车型的最高速度不能低于它（v2.5）
   F.recommend = function (mapId, y, need, sys) {
     const a = F.available(mapId, y, sys);
+    if (sys === 'tram' || sys === 'bus') {
+      const cand = a.filter(function (m) { return (!need || m.kmh >= need); });
+      const pool = (cand.length ? cand : a).filter(function (m) { return m.id !== 'tram-tour'; });
+      const list = pool.length ? pool : (cand.length ? cand : a);
+      if (list.length) {
+        list.sort(function (x, y2) { return (x.kmh - y2.kmh) || (y2.from - x.from); });
+        return list[0];
+      }
+    }
     if (need > 80) { const fast = a.filter(function (m) { return m.kmh >= need; }); if (fast.length) return fast[0]; }
     const pick = a.find(function (m) { return !m.fastStock; });
     if (pick) return pick;
@@ -1116,15 +1124,21 @@
     const lightSys = MM.isLight(L) ? MM.sysOf(L) : null, lcfg = lightSys ? CFG[lightSys] : null;
     const bus = lightSys === 'bus';
     let tight = Infinity; for (const s of MM.lineSegs(net, lid)) { const v = MM.segGeom(net, s, g.city).minRadiusM; if (isFinite(v)) tight = Math.min(tight, v); }
-    // 轻轨类：运行速度与路权分开调——速度是运营参数，路权是建设性质；公交另无转弯半径限制
+    // 轻轨类：只展示当前路权档位合法的 2 档运营速度（常规 / 提速），切换服务等级时自动对齐合法默认速度
+    const curGd = lightSys ? MM.sysGrade(L) : null;
+    const legalSpeeds = lightSys
+      ? ((lcfg.gradeSpeeds && curGd && lcfg.gradeSpeeds[curGd.id]) || lcfg.speeds).slice()
+      : null;
+    if (legalSpeeds && legalSpeeds.indexOf(cur) < 0) legalSpeeds.unshift(cur);
     const speedBtns = lightSys
-      ? lcfg.speeds.map(function (v) {
+      ? legalSpeeds.map(function (v) {
         const on = cur === v, open = F.speedOpen(g.mapId, y, v, lightSys);
-        // v3.55：公交运营速度按路权封顶——混行 20 / 专用道 30 / BRT 40，超过本档上限的按钮不可选
-        const cap = bus ? ((CFG.bus.speedCap || {})[MM.sysGrade(L).id] || 20) : 999;
+        const cap = (lcfg.speedCap && curGd && lcfg.speedCap[curGd.id]) || 999;
         const overCap = v > cap;
+        const tierLbl = (!overCap && lcfg.gradeSpeeds && curGd && lcfg.gradeSpeeds[curGd.id])
+          ? (v === lcfg.gradeSpeeds[curGd.id][0] ? '常规' : '提速') : '旧档';
         return h('button', { class: on ? 'on' : '', disabled: on || overCap ? true : null, 'data-silent': '1',
-          'data-tip': v + ' km/h：标称运营速度。实际旅速由站距、停站与' + (bus ? '道路条件' : '平交道口') + '决定，与路权档位无关' + (bus ? '；公交沿城市道路转弯，不设最小曲线半径' : '') + (overCap ? '。当前服务等级最高 ' + cap + ' km/h（混行 20 / 专用道 30 / BRT 40），要更快请先升级服务等级' : '') + (open.ok ? '' : '。当年没有能跑 ' + v + ' km/h 的' + (bus ? '公交' : '电车') + '车型' + (open.year ? '（' + open.year + ' 年开放）' : '')),
+          'data-tip': v + ' km/h（' + tierLbl + '）：标称巡航速度。实际旅速还受站距、停站与' + (bus ? '道路拥堵、路口' : '道路拥堵、平交道口') + '影响' + (bus ? '；公交沿城市道路转弯，不设最小曲线半径' : '') + (overCap ? '。当前「' + curGd.name + '」上限 ' + cap + ' km/h，要更快请升级服务等级' : '') + (open.ok ? '' : '。当年没有能跑 ' + v + ' km/h 的' + (bus ? '公交' : '电车') + '车型' + (open.year ? '（' + open.year + ' 年开放）' : '')),
           onclick: function () {
             if (on) return;
             const r = g.edit(function (n) { const l = n.lines[lid]; if (!l) return { error: '线路不存在' }; l.speed = v; });
@@ -1147,33 +1161,60 @@
         });
       })();
     const ctl = h('div', { class: 'seg-ctl sm' }, speedBtns);
-    // 轻轨类的服务等级：改的是建设性质（路权、道口、造价、最长编组），按新档位重算建设费
+    // 轻轨类的服务等级：改的是建设性质（路权、道口、拥堵敏感度、造价、最长编组），并自动对齐合法速度区间
     const gradeRow = lightSys ? h('div', { class: 'fo-speed', style: { marginTop: '8px' } },
       h('div', { class: 'fo-speed-h' }, h('b', { class: 'grow' }, '服务等级'),
         h('div', { class: 'seg-ctl sm' }, lcfg.grades.map(function (x) {
-          const on = MM.sysGrade(L).id === x.id;
+          const on = curGd.id === x.id;
+          const rng = (lcfg.gradeSpeeds && lcfg.gradeSpeeds[x.id]) ? lcfg.gradeSpeeds[x.id].join('–') + ' km/h' : '';
+          const congTip = x.congSens >= 0.7 ? '高峰强受堵车拖慢' : (x.congSens > 0 ? '仅轻微受堵车影响' : '免疫社会车流拥堵');
           return h('button', { class: on ? 'on' : '', disabled: on ? true : null, 'data-silent': '1',
-            'data-tip': x.name + '：造价约 ' + (x.track / 10000).toFixed(2) + ' 亿/km · ' + (x.crossPerKm ? '平交 ' + x.crossPerKm + ' 口/km × ' + x.crossSec + ' s/口' : '无平交道口') + ' · 最长 ' + x.maxCars + (bus ? ' 辆' : ' 节') + ' · 每' + (bus ? '辆 ' : '节 ') + x.carCap + ' 人。改动会按新档位重算建设费，确认后生效',
+            'data-tip': x.name + (rng ? '（' + rng + '）' : '') + '：造价约 ' + (x.track / 10000).toFixed(2) + ' 亿/km · ' + (x.crossPerKm ? '平交 ' + x.crossPerKm + ' 口/km × ' + x.crossSec + ' s/口' : '无平交道口') + ' · ' + congTip + ' · 最长 ' + x.maxCars + (bus ? ' 辆' : ' 节') + ' · 每' + (bus ? '辆 ' : '节 ') + x.carCap + ' 人。改动会按新档位重算建设费，确认后生效',
             onclick: function () {
               if (on) return;
               const r = g.edit(function (n) {
                 const l = n.lines[lid]; if (!l) return { error: '线路不存在' };
                 l.grade = x.id;
-                // 降级时速度压回新路权上限（BRT 40 → 专用道 30 → 混行 20），避免出现「混行却按 40 跑」
-                const cap2 = bus ? ((CFG.bus.speedCap || {})[x.id] || 20) : 999;
-                if ((l.speed || MM.cfgOf(l).defaultSpeed) > cap2) l.speed = cap2;
+                const allowed = lcfg.gradeSpeeds && lcfg.gradeSpeeds[x.id];
+                if (allowed && allowed.indexOf(l.speed) < 0) l.speed = x.defaultSpeed || allowed[0];
               });
               if (r.error) self.toast(r.error, 'bad');
-              else { self.toast((L.name || '') + ' 的服务等级改为「' + x.name + '」，确认建设后按新档位结算', 'info'); self.rerenderPage(); }
+              else { self.toast((L.name || '') + ' 的服务等级改为「' + x.name + '」，速度同步调整并按新档位结算', 'info'); self.rerenderPage(); }
             } }, x.name);
         }))),
-      h('div', { class: 'tiny muted' }, '服务等级决定路权、平交道口与造价，与运行速度无关')) : null;
+      h('div', { class: 'tiny muted' }, '服务等级决定路权、平交道口、抗拥堵能力与可选速度区间')) : null;
     const G = MM.speedGrade(L);
     // 公交不铺轨道、沿街转弯：不显示「最小转弯半径」，只说明无限制（v3.29）
     const radiusTxt = bus ? '公交沿城市道路转弯，不设最小曲线半径'
       : '最小转弯半径 ' + G.minR + ' m' + (isFinite(tight) ? ' · 本线最急处约 ' + Math.round(tight) + ' m' : '');
+    let travelTxt = '';
+    if (lightSys && g.compiled && g.compiled.routes) {
+      const rt = g.compiled.routes.find(function (r) { return r.lineId === lid && !r.svc; });
+      if (rt && rt.lenM > 0 && rt.runSec > 0) {
+        let sensSum = 0;
+        if (rt.legCongSens && rt.legLenM) {
+          for (let i = 0; i < rt.legLenM.length; i++) sensSum += rt.legLenM[i] * (rt.legCongSens[i] || 0);
+        }
+        const avgSens = sensSum / rt.lenM;
+        const dwTot = (rt.dw ? rt.dw.reduce(function (a, b) { return a + b; }, 0) : (lcfg.dwell * rt.stIds.length));
+        const mod = g.model, ps = mod && mod.periods;
+        const congAt = function (pi, def) {
+          const P = ps && ps[pi];
+          return (P && P.stats && P.stats.congDen > 0) ? U.clamp(P.stats.congNum / P.stats.congDen, 1, 3.5) : def;
+        };
+        const offC = congAt(1, 1.08), peakC = Math.max(congAt(0, 1.55), congAt(2, 1.55));
+        const kmhOf = function (rc) {
+          const sec = rt.runSec * (1 + Math.max(0, rc - 1) * avgSens) + dwTot;
+          return sec > 0 ? rt.lenM / sec * 3.6 : 0;
+        };
+        const offKmh = kmhOf(offC), peakKmh = kmhOf(peakC);
+        const effTag = avgSens >= 0.5 ? '高' : (avgSens > 0 ? '轻' : '免疫');
+        travelTxt = '预估旅速：平峰约 ' + offKmh.toFixed(1) + ' km/h · 高峰约 ' + peakKmh.toFixed(1) + ' km/h（拥堵影响：' + effTag + '）';
+      }
+    }
     return h('div', { class: 'fo-speed' }, h('div', { class: 'fo-speed-h' }, h('b', { class: 'grow' }, lightSys ? '运营速度' : '运行速度'), ctl, h('span', { class: 'tiny muted' }, 'km/h')),
       h('div', { class: 'tiny muted' }, radiusTxt + ' · 运营成本 ×' + G.ops.toFixed(2)),
+      travelTxt ? h('div', { class: 'tiny muted' }, travelTxt) : null,
       gradeRow);
   };
   // 新增或编辑运行交路：选类型、区间与停靠站，预览用时后保存

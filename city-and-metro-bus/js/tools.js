@@ -706,7 +706,7 @@
     const busNow = curLine ? M.isBus(curLine) : (this.newLineSys === 'bus');
     // 造价按制式计（v3.41）：公交/电车的线路单价远低于地铁，以前这里一律用 M.trackCost 会高估很多
     const pvSys = curLine ? (curLine.sys || 'metro') : (this.newLineSys || 'metro');
-    const pvLine = curLine || { sys: pvSys, speed: this.newLineSpeed || (pvSys === 'metro' ? 80 : CFG[pvSys].defaultSpeed) };
+    const pvLine = curLine || { sys: pvSys, grade: this.newLineGrade || (CFG[pvSys] && CFG[pvSys].defaultGrade), speed: this.newLineSpeed || (pvSys === 'metro' ? 80 : CFG[pvSys].defaultSpeed) };
     let cost = pv.host ? 0 : M.trackCostFor(geo, this.buildType, g.clock.y, pvLine, g.city);
     if (newSt && !mod && !seg) cost += M.stationCost(this.buildType, this.stationSize, g.clock.y);
     // 风景区环境保护费（v2.2）：与施工方案同一算法计入预览造价，并单独列出

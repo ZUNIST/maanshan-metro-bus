@@ -955,26 +955,27 @@
   };
   // 电车的「服务等级」= 四档路权（T1 混行 / T2 专用道 / T3 快速 / T4 独立路基），
   // 与运行速度无关（v3.24）：速度是运营参数，档位只管路权、道口、造价与最长编组
-  // 制式等级表：电车 T1–T4 路权、公交 B1–B3 路权；地铁没有等级表，返回 null
+  // 制式等级表：电车 T1–T3 路权、公交 B1–B4 路权；地铁没有等级表，返回 null
   M.sysGrade = function (L) {
     const cfg = M.cfgOf(L);
     if (!cfg.grades) return null;
-    const G = cfg.grades, id = (L && L.grade) || cfg.defaultGrade;
+    const G = cfg.grades;
+    let id = (L && L.grade) || cfg.defaultGrade;
+    if (M.isTram(L) && id === 'T4') id = 'T3';   // 兼容旧存档 T4 独立路基 → T3 封闭道
     for (const x of G) if (x.id === id) return x;
     return G[1] || G[0];
   };
   M.tramGrade = function (L) { return M.sysGrade(L); };   // 兼容旧调用
   M.lineKmh = function (L) {
-    // v3.55：公交运营速度不能超过路权上限（混行 20 / 专用道 30 / BRT 40）。
-    // 旧存档里可能存着「混行 30」这类超过新规则的值，这里统一夹到上限，不必等玩家重设。
+    // 轻轨类（电车/公交）运营速度按各自路权档位 speedCap 封顶；兼容旧存档超限值
+    const cfg = M.cfgOf(L);
+    const gd = M.isLight(L) ? M.sysGrade(L) : null;
     let v;
     if (L && L.speed) {
-      if (M.isBus(L)) {
-        const cap = (CFG.bus.speedCap || {})[(M.sysGrade(L) || {}).id] || 20;
-        v = Math.min(L.speed, cap);
+      if (M.isLight(L) && cfg && cfg.speedCap && gd && cfg.speedCap[gd.id]) {
+        v = Math.min(L.speed, cfg.speedCap[gd.id]);
       } else v = L.speed;
-    } else v = M.isLight(L) ? M.cfgOf(L).defaultSpeed : 80;
-    // v3.93：再按制式表的 maxKmh 夹一次（电车上 70、公交上 40），与 F.speedOpen 同一口径
+    } else v = M.isLight(L) ? ((gd && gd.defaultSpeed) || cfg.defaultSpeed) : 80;
     const sys = M.system(L);
     return (sys && sys.maxKmh) ? Math.min(v, sys.maxKmh) : v;
   };
@@ -1633,14 +1634,22 @@
   M.patternRoute = function (C, line, B, sv, plan) {
     const mc = CFG.metro, stops = plan.stops, n = stops.length, loop = !!B.loop, last = B.legSec.length;
     const seq = loop ? stops.concat([last]) : stops, i0 = seq[0], i1 = seq[seq.length - 1];
-    const legLenM = [], legSec = [], legSeg = [], legSegs = [], stopDist = [], stopPt = [];
+    const legLenM = [], legSec = [], legSeg = [], legSegs = [], legDly = [], legCongSens = [], stopDist = [], stopPt = [];
     for (const i of seq) { stopDist.push(B.stopDist[i] - B.stopDist[i0]); stopPt.push(B.stopPt[i] - B.stopPt[i0]); }
     for (let k = 0; k + 1 < seq.length; k++) {
       const p = seq[k], q = seq[k + 1], refs = [];
-      let L = 0, T = 0, vm = 0;
-      for (let i = p; i < q; i++) { L += B.legLenM[i]; T += B.legLenM[i] / B.legV[i]; vm = Math.max(vm, B.legV[i]); for (const r of (B.legSegs ? B.legSegs[i] : [B.segRefs[i]])) refs.push(r); }
+      let L = 0, T = 0, vm = 0, dlySum = 0, csWeighted = 0;
+      for (let i = p; i < q; i++) {
+        const leni = B.legLenM[i];
+        L += leni; T += leni / B.legV[i]; vm = Math.max(vm, B.legV[i]);
+        dlySum += B.legDly ? (B.legDly[i] || 0) : 0;
+        csWeighted += leni * (B.legCongSens ? (B.legCongSens[i] || 0) : 0);
+        for (const r of (B.legSegs ? B.legSegs[i] : [B.segRefs[i]])) refs.push(r);
+      }
       legLenM.push(L); legSeg.push(refs[0]); legSegs.push(refs);
-      legSec.push(q === p + 1 ? B.legSec[p] : Math.max(T + (B.legV[p] + B.legV[q - 1]) / (2 * mc.accel), legTime(L, vm, mc.accel)));
+      legDly.push(dlySum);
+      legCongSens.push(L > 0 ? csWeighted / L : 0);
+      legSec.push(q === p + 1 ? B.legSec[p] : Math.max(T + (B.legV[p] + B.legV[q - 1]) / (2 * mc.accel), legTime(L, vm, mc.accel)) + dlySum);
     }
     const pts = B.pts.slice(B.stopPt[i0], B.stopPt[i1] + 1), hs = B.hs.slice(B.stopPt[i0], B.stopPt[i1] + 1), cum = U.cumLen(pts);
     const stIds = stops.map(function (i) { return B.stIds[i]; }), stIdx = stops.map(function (i) { return B.stIdx[i]; });
@@ -1652,8 +1661,9 @@
     let dwAll = 0; for (const v of dw) dwAll += v;
     return {
       id: 0, lineId: B.lineId, line: line, color: line.color, railFreq: sv.railFreq, label: M.svcLabel(line, sv), loop: loop, branch: false, main: false, svc: sv.id, baseId: B.id, skipped: (loop ? B.stIds.length : plan.ib - plan.ia + 1) - n, baseStops: stops.slice(),
-      lvPen: stops.map(function (i) { return B.lvPen[i]; }), stIds: stIds, stIdx: stIdx, segRefs: legSeg, legSegs: legSegs, pts: pts, hs: hs, cum: cum, stopDist: stopDist, stopPt: stopPt, legLenM: legLenM, legSec: legSec, legV: B.legV, dw: dw,
+      lvPen: stops.map(function (i) { return B.lvPen[i]; }), stIds: stIds, stIdx: stIdx, segRefs: legSeg, legSegs: legSegs, pts: pts, hs: hs, cum: cum, stopDist: stopDist, stopPt: stopPt, legLenM: legLenM, legSec: legSec, legV: B.legV, legDly: legDly, legCongSens: legCongSens, dw: dw,
       cars: minCars, cap: minCars * M.carCapOf(line), runSec: runSec, cycleSec: loop ? runSec + dwAll : 2 * runSec + 2 * dwIn + 2 * turn, lenM: cum[cum.length - 1] * CFG.CELL_M, kmh: B.kmh, opsK: B.opsK,
+      sys: B.sys, tram: B.tram, bus: B.bus, sysName: B.sysName,
     };
   };
   // ---------------- 站内越行线（v3.95，参照 Starry 1.5.1） ----------------
@@ -1749,7 +1759,7 @@
       const grade = M.speedGrade(line), vk = light ? 1 : M.lineKmh(line) / 80, bases = [];   // 运行速度按建设方式的基准速度等比调整（地铁）；轻轨类由档位直接给出
       tp.routes.forEach(function (rt, ri) {
         const pts = [], hs = [];
-        let stopDist = [0], stopPt = [0], legLenM = [], legSec = [], legSeg = [], legV = [];
+        let stopDist = [0], stopPt = [0], legLenM = [], legSec = [], legSeg = [], legV = [], legDly = [], legCongSens = [];
         let minCars = 8, length = 0;
         for (let k = 0; k < rt.segs.length; k++) {
           const ref = rt.segs[k], cs = C.segs.get(ref.id);
@@ -1771,10 +1781,11 @@
             vmax = Math.min(vmax, Math.max(vMin, Math.sqrt(latA * cs.g.minRadiusM)));
           }
           legLenM.push(Lm);
-          // 平交道口延误（v3.24）：按**里程**算，不按站间算——站距可以任意密，
-          // 而道口数量只取决于线位走过多少路、以及服务等级给的道口密度与每口延误。
-          // 轻轨类才有道口（公交 grades 的 crossPerKm=0，天然无延误）；隧道段没有平交道口。
-          const gd = grade.grade, dly = light && gd && cs.seg.type !== 'underground' ? (Lm / 1000) * gd.crossPerKm * gd.crossSec : 0;
+          // 平交道口延误与道路拥堵敏感度：仅地面段生效；高架/隧道免疫平交延误与社会车流拥堵
+          const gd = grade.grade, isSurf = cs.seg.type === 'surface';
+          const dly = light && gd && isSurf ? (Lm / 1000) * (gd.crossPerKm || 0) * (gd.crossSec || 0) : 0;
+          const csens = light && gd && isSurf ? (gd.congSens || 0) : 0;
+          legDly.push(dly); legCongSens.push(csens);
           legSec.push(legTime(Lm, vmax, light ? lcfg.accel : mc.accel) + dly);
           legSeg.push(ref); legV.push(vmax);
         }
@@ -1783,15 +1794,16 @@
         if (rt.nodes && rt.nodes.length !== rt.st.length) {
           const raw = rt.loop ? rt.nodes.concat([rt.nodes[0]]) : rt.nodes, keep = [];
           raw.forEach(function (sid, i) { if (!M.isVirt(net.stations[sid])) keep.push(i); });
-          const sd = [], sp = [], L2 = [], S2 = [], G1 = [], GS = [], V2 = [];
+          const sd = [], sp = [], L2 = [], S2 = [], G1 = [], GS = [], V2 = [], D2 = [], CS2 = [];
           for (const i of keep) { sd.push(stopDist[i]); sp.push(stopPt[i]); }
           for (let k = 0; k + 1 < keep.length; k++) {
-            const p = keep[k], q = keep[k + 1], refs = []; let L = 0, T = 0, vm = 0;
-            for (let i = p; i < q; i++) { L += legLenM[i]; T += legLenM[i] / legV[i]; vm = Math.max(vm, legV[i]); refs.push(legSeg[i]); }
+            const p = keep[k], q = keep[k + 1], refs = []; let L = 0, T = 0, vm = 0, dlySum = 0, csWeighted = 0;
+            for (let i = p; i < q; i++) { L += legLenM[i]; T += legLenM[i] / legV[i]; vm = Math.max(vm, legV[i]); dlySum += legDly[i]; csWeighted += legLenM[i] * legCongSens[i]; refs.push(legSeg[i]); }
             L2.push(L); G1.push(refs[0]); GS.push(refs); V2.push(T > 0 ? L / T : vm);
-            S2.push(q === p + 1 ? legSec[p] : Math.max(T + (legV[p] + legV[q - 1]) / (2 * mc.accel), legTime(L, vm, mc.accel)));
+            D2.push(dlySum); CS2.push(L > 0 ? csWeighted / L : 0);
+            S2.push(q === p + 1 ? legSec[p] : Math.max(T + (legV[p] + legV[q - 1]) / (2 * mc.accel), legTime(L, vm, mc.accel)) + dlySum);
           }
-          stopDist = sd; stopPt = sp; legLenM = L2; legSec = S2; legSeg = G1; legSegs = GS; legV = V2;
+          stopDist = sd; stopPt = sp; legLenM = L2; legSec = S2; legSeg = G1; legSegs = GS; legV = V2; legDly = D2; legCongSens = CS2;
         }
         const stIdx = rt.st.map(function (s) { return C.sIndex.get(s); });
         for (const s of rt.st) minCars = Math.min(minCars, M.carsOf(line, light ? net.stations[s].size : M.platLen(net.stations[s])));
@@ -1817,7 +1829,7 @@
         const lvPen = rt.st.map(function (sid) { const st = net.stations[sid]; return M.platType(st, lid) !== st.type ? 1 : 0; });
         const route = {
           id: C.routes.length, lineId: lid, line: line, color: line.color, railFreq: line.railSplit ? line.railFreq / tp.routes.length : line.railFreq, label: label, loop: rt.loop, branch: tp.topo === 'branch', main: tp.main != null && rt.st[rt.st.length - 1] === tp.main, lvPen: lvPen,
-          stIds: rt.st, stIdx: stIdx, segRefs: legSeg, legSegs: legSegs, pts: pts, hs: hs, cum: cum, stopDist: stopDist, stopPt: stopPt, legLenM: legLenM, legSec: legSec, legV: legV, dw: dw,
+          stIds: rt.st, stIdx: stIdx, segRefs: legSeg, legSegs: legSegs, pts: pts, hs: hs, cum: cum, stopDist: stopDist, stopPt: stopPt, legLenM: legLenM, legSec: legSec, legV: legV, legDly: legDly, legCongSens: legCongSens, dw: dw,
           cars: minCars, cap: minCars * M.carCapOf(line), runSec: runSec, cycleSec: cycleSec, lenM: cum[cum.length - 1] * CFG.CELL_M, kmh: grade.kmh, opsK: grade.ops,
           sys: M.sysOf(line), tram: tram, bus: bus, sysName: M.sysName(line),        };
         C.routes.push(route); bases.push(route);

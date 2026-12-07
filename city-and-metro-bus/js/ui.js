@@ -1422,21 +1422,45 @@
         T.undoBend();
         if (focused) (el.querySelector('[data-bend-undo]') || el.querySelector('[data-point="bend"]'))?.focus({ preventScroll: true });
       } }, ic('undo', 14)) : null;
-      // 服务等级（v3.24 轻轨类）：只决定路权、平交道口、造价与最长编组，与速度无关
+      // 服务等级与合法速度联动：不同路权有各自合法速度区间（常规 / 提速）与抗拥堵能力
       const selSysLine = curSys(colorLine), lightLine = M.isLight({ sys: selSysLine }), lcfg = lightLine ? CFG[selSysLine] : null;
-      const gradeCtl = lcfg ? grp('服务等级', segc(T.newLineGrade || lcfg.defaultGrade, lcfg.grades.map(function (x) {
-        const occupy = x.laneTake && x.laneTake < 1 ? ' · 沿路段占路：道路通行能力×' + x.laneTake.toFixed(2) + '（车流变慢）' : '';
-        return [x.id, x.name, '造价约 ' + U.fmtMoney(x.track * (M.lightCostScale ? M.lightCostScale() : 1)) + '/km · ' + (x.crossPerKm ? '平交 ' + x.crossPerKm + ' 口/km × ' + x.crossSec + ' s/口' : '无平交道口') + ' · 最长 ' + x.maxCars + ' 辆 · 每辆 ' + x.carCap + ' 人 · 运营成本 ×' + x.ops.toFixed(2) + occupy + '。' + (x.desc || '')];
-      }), function (v) { T.newLineGrade = v; })) : null;
-      // 运行速度：地铁用五档速度；轻轨类用各自的运营速度档（电车 30/40/50/70、公交 15/20/25/30），与路权无关
+      let curGrade = lcfg ? (T.newLineGrade || lcfg.defaultGrade) : null;
+      if (lcfg && CM.Fleet) {
+        const gradeOk = function (gid) {
+          const sp = (lcfg.gradeSpeeds && lcfg.gradeSpeeds[gid]) || lcfg.speeds;
+          return sp.some(function (v) { return CM.Fleet.speedOpen(g.mapId, y, v, selSysLine).ok; });
+        };
+        if (!gradeOk(curGrade)) {
+          const fb = lcfg.grades.find(function (x) { return gradeOk(x.id); });
+          if (fb) curGrade = fb.id;
+        }
+      }
+      const curGdObj = lcfg ? (lcfg.grades.find(function (x) { return x.id === curGrade; }) || lcfg.grades[0]) : null;
+      const gradeCtl = lcfg ? grp('服务等级', segc(curGrade, lcfg.grades.map(function (x) {
+        const occupy = x.laneTake && x.laneTake < 1 ? ' · 沿路段占路：道路通行能力×' + x.laneTake.toFixed(2) : '';
+        const rng = (lcfg.gradeSpeeds && lcfg.gradeSpeeds[x.id]) ? lcfg.gradeSpeeds[x.id].join('–') + ' km/h' : '';
+        const congTip = x.congSens >= 0.7 ? '高峰强受堵车影响' : (x.congSens > 0 ? '仅轻微受堵车影响' : '免疫道路拥堵');
+        return [x.id, x.name, (rng ? rng + ' · ' : '') + '造价约 ' + U.fmtMoney(x.track * (M.lightCostScale ? M.lightCostScale() : 1)) + '/km · ' + (x.crossPerKm ? '平交 ' + x.crossPerKm + ' 口/km × ' + x.crossSec + ' s/口' : '无平交道口') + ' · ' + congTip + ' · 最长 ' + x.maxCars + ' 辆 · 每辆 ' + x.carCap + ' 人 · 运营成本 ×' + x.ops.toFixed(2) + occupy + '。' + (x.desc || '')];
+      }), function (v) {
+        T.newLineGrade = v;
+        const gx = lcfg.grades.find(function (x) { return x.id === v; });
+        if (gx && gx.defaultSpeed) T.newLineSpeed = gx.defaultSpeed;
+        self.renderToolOpts();
+      })) : null;
+      // 运行速度：地铁用速度等级；轻轨类只展示当前服务等级对应的 2 档合法速度（常规 / 提速）
+      const legalToolSpeeds = lcfg ? ((lcfg.gradeSpeeds && curGdObj && lcfg.gradeSpeeds[curGdObj.id]) || lcfg.speeds) : null;
+      const curToolSpeed = lcfg
+        ? (legalToolSpeeds.indexOf(T.newLineSpeed) >= 0 ? T.newLineSpeed : ((curGdObj && curGdObj.defaultSpeed) || legalToolSpeeds[0]))
+        : (T.newLineSpeed || Math.min(80, ((M.system({ sys: selSysLine }) || {}).maxKmh) || 120));
       const speedCtl = grp(colorLine ? '速度' : '运营速度', colorLine
         ? h('span', { class: 'tag', 'data-tip': (M.isBus(colorLine) ? '公交沿道路转弯，不设最小曲线半径' : '本线最小转弯半径 ' + M.minRadius(colorLine) + ' m') + '；可在线路详情「列车运营」中调整' }, M.lineKmh(colorLine) + ' km/h')
         : (lightLine
-          ? segc(T.newLineSpeed || lcfg.defaultSpeed, lcfg.speeds.map(function (v) {
+          ? segc(curToolSpeed, legalToolSpeeds.map(function (v, idx) {
               // 车型速度要与运营速度匹配：当年买不到跑得动的车时，在这里说清楚
               const open = CM.Fleet ? CM.Fleet.speedOpen(g.mapId, y, v, selSysLine) : { ok: true };
               const vName = SYS_META[selSysLine].name;
-              return [v, String(v), v + ' km/h 标称运营速度' + (open.ok ? '' : '（当年没有能跑 ' + v + ' km/h 的' + vName + '车型' + (open.year ? '，' + open.year + ' 年开放' : '') + '）') + '；实际旅速由站距与平交道口决定，可在「列车运营」里改'];
+              const tier = idx === 0 ? '常规' : '提速';
+              return [v, String(v), v + ' km/h（' + tier + '）：标称巡航速度' + (open.ok ? '' : '（当年没有能跑 ' + v + ' km/h 的' + vName + '车型' + (open.year ? '，' + open.year + ' 年开放' : '') + '）') + '；实际旅速还受站距、路口与道路拥堵影响，可在「列车运营」里改'];
             }), function (v) { T.newLineSpeed = v; })
           : (function () {
             // v3.97：速度档以地铁表为底；本图制式上限更高时（市域快轨 160）补上 140 / 160，半径按 M.gradeFor 外推

@@ -145,17 +145,17 @@
     // 这样同一条「专用道」线可以跑 30 也可以跑 70，代价由车辆与弯道决定，而不是被档位绑死。
     tram: {
       speedCostPerKmh: 6.5,       // v3.55：电车提速改造（供电、道口、轨道条件）万元 / km / (km/h)
-      speeds: [30, 40, 50, 70],   // 运营速度档（可在线路运营页修改）
-      defaultSpeed: 40,
+      speeds: [35, 40, 50, 60, 70, 80],   // 运营速度档（与三档路权各自合法区间对应）
+      speedCap: { T1: 40, T2: 60, T3: 80 },
+      gradeSpeeds: { T1: [35, 40], T2: [50, 60], T3: [70, 80] },
+      defaultSpeed: 50,
       grades: [
         // crossPerKm：每公里平交道口数；crossSec：每个道口平均延误秒数（含减速、等待、再加速）
-        // ops：车公里运营成本系数（相对专用道 = 1.00）。现实里的成本差来自两头：
-        //   混行 —— 旅速低、车周转差、事故与保险高，单位成本最贵；
-        //   独立路基 —— 全封闭，人力省，但路基、桥隧与供电维护最贵；专用道处在中间、最便宜。
-        { id: 'T1', name: '混行', track: 2200, crossPerKm: 4, crossSec: 12, maxCars: 2, carCap: 160, ops: 1.12, desc: '与社会车辆混行：每个街区一个平交口，最便宜也最慢，事故与保险成本高' },
-        { id: 'T2', name: '专用道', track: 2900, crossPerKm: 3, crossSec: 8, maxCars: 3, carCap: 180, ops: 1.0, desc: '独占一条车道：只在主要路口平交，有条件信号优先，单位成本最低' },
-        { id: 'T3', name: '快速', track: 3800, crossPerKm: 1.5, crossSec: 5, maxCars: 4, carCap: 200, ops: 1.02, desc: '专用道为主、部分立交：信号优先设备与隔离设施要维护' },
-        { id: 'T4', name: '独立路基', track: 4600, crossPerKm: 0, crossSec: 0, maxCars: 5, carCap: 200, ops: 1.08, desc: '全封闭或高架：没有平交道口，但路基、桥隧与供电维护最贵' },
+        // congSens：道路拥堵敏感度（0 = 免疫，1 = 与地面社会车流同步受阻）
+        // ops：车公里运营成本系数（相对专用道 = 1.00）
+        { id: 'T1', name: '混行', track: 2200, crossPerKm: 4, crossSec: 12, congSens: 0.85, maxCars: 2, carCap: 160, ops: 1.12, defaultSpeed: 35, desc: '街面与社会车辆混行：平交口密、强受早晚高峰路网拥堵拖慢，最便宜但车速与运力最低' },
+        { id: 'T2', name: '专用道', track: 3100, crossPerKm: 2.2, crossSec: 6, congSens: 0.22, maxCars: 4, carCap: 190, ops: 1.0, defaultSpeed: 50, desc: '路中专用道与路口信号优先：仅轻微受道路拥堵影响，单位运营成本最低，主力走廊首选' },
+        { id: 'T3', name: '封闭道', track: 4500, crossPerKm: 0, crossSec: 0, congSens: 0, maxCars: 5, carCap: 200, ops: 1.06, defaultSpeed: 70, desc: '全封闭独立路基、高架或浅埋：零平交道口、免疫社会车流拥堵，可跑 5 节大编组快车' },
       ],
       defaultGrade: 'T2',
       dwell: 20,                  // 低地板、多车门：停站比地铁短（地铁 30 s）
@@ -195,7 +195,7 @@
       // 车站造价折扣（相对地铁同类站台）：电车没有站厅与闸机，就是一条低站台加雨棚与售票机，
       // 现实里一座地面电车站约 800–1500 万元，是同规模地铁地面站的 1/3 左右
       stationFactor: { surface: 0.35, elevated: 0.45, underground: 0.6 },
-      carsBySize: { S: 2, M: 3, L: 4 },     // 站台可停的最长编组（大型站可停 4 节低地板车）
+      carsBySize: { S: 2, M: 3, L: 5 },     // 站台可停的最长编组（封闭道大型站可停 5 节编组）
       fMin: [6, 5, 6, 4],
       fMax: 15,                   // 现实最密 5–6 分钟一班，不能当地铁开
       allowLevels: ['surface', 'elevated', 'underground'],   // 地下站允许（市内浅埋段），S/M/L 三档都可用
@@ -214,28 +214,21 @@
     // 公交最大的现实特征：不铺钢轨、直接用城市道路——所以线路土建单价远低于电车/地铁，
     // 造价几乎全在站台与车辆上；B3 BRT 才有全封闭专用道与水平登乘站台，单价才接近轻轨。
     bus: {
-      // v3.55：运营速度按路权封顶——混行最高 20、专用道最高 30、BRT 最高 40 km/h。
-      // 现实的公交站间运营速度：混行 12–18、专用道 20–25、BRT 30–40（广州中山大道 BRT 约 35）。
-      speeds: [15, 20, 30, 40],
-      speedCap: { B1: 20, B2: 30, B3: 40 },
+      // 运营速度按路权分档（普通 35–40 / 快线公交 45–50 / BRT 55–60 / 城际公交 70–80 km/h）
+      speeds: [35, 40, 45, 50, 55, 60, 70, 80],
+      speedCap: { B1: 40, B2: 50, B3: 60, B4: 80 },
+      gradeSpeeds: { B1: [35, 40], B2: [45, 50], B3: [55, 60], B4: [70, 80] },
       // 提速改造成本（万元 / km / (km/h)）：公交只需改信号优先、站台与限速标志，单价低；
       // 电车要改供电、道口与轨道条件，单价约为公交的 3 倍。
       speedCostPerKmh: 2.4,
-      defaultSpeed: 20,
+      defaultSpeed: 35,
       grades: [
-        // track：万元/km 的线路土建（公交极便宜，只有站台与标线摊到线上；BRT 才有真专用道）
-        // carCap：该等级典型配车的「单车定员」，与 fleet.js 公交车型对齐（现实载客量）：
-        //   B1 → 10 米单机约 70 人；B2 → 12 米低入口约 95 人；B3 → 18 米 BRT 铰接约 150 人。
-        //   注意：这里决定的是**线路名义运力** rt.cap（metro.js compile），实际配车后用车型 cap；两者必须同量级。
-        // ops：线路车公里运营成本基准；laneTake：沿路借道时对该道路走廊通行能力的折减系数（占路影响车流）。
-        //   1 = 不折减；越小社会车流越受影响。B1 混行仅公交车本身占道，折减很小；
-        //   B2 专用道独占一条车道（≈3 车道主干道取 0.75）；B3 BRT 全封闭双车道，折减最大。
-        { id: 'B1', name: '普通', track: 60, crossPerKm: 0, crossSec: 0, maxCars: 1, carCap: 70, ops: 0.95, laneTake: 0.97, desc: '与社会车辆混行，只有站牌与候车亭，几乎无土建；最慢但最便宜' },
-        { id: 'B2', name: '专用道', track: 800, crossPerKm: 0, crossSec: 0, maxCars: 1, carCap: 95, ops: 1.0, laneTake: 0.75, desc: '划设公交专用道、彩色路面与站台，路口信号优先，单位成本最低' },
-        // v3.39 B3 单价下调：2200 → 1600 万元/km。现实 BRT 专用道综合造价约 1500–3000 万元/km
-        // （含路面改造、站台与信号优先；封闭式岛式站台再单独计价），原先 2200 偏上限、玩家反映偏贵。
-        // 与 B2 的 800 形成「专用道 2 倍」的合理梯度，仍只有地面轻轨（6500）的四分之一。
-        { id: 'B3', name: 'BRT', track: 1600, crossPerKm: 0, crossSec: 0, maxCars: 2, carCap: 150, ops: 1.05, laneTake: 0.65, desc: '全封闭专用道 + 水平登乘站台 + 信号优先，铰接车，单价约为地面轻轨的 1/4' },
+        // track：万元/km 的线路土建；crossPerKm / crossSec：地面平交路口延误；congSens：道路拥堵敏感度
+        // carCap：该等级典型配车的「单车定员」；laneTake：沿路借道时对该道路走廊通行能力的折减系数
+        { id: 'B1', name: '普通', track: 60, crossPerKm: 3.5, crossSec: 9, congSens: 0.85, maxCars: 1, carCap: 70, ops: 0.95, laneTake: 0.97, defaultSpeed: 35, desc: '与社会车辆混行，仅站牌与候车亭，造价极低；早晚高峰强受道路拥堵影响' },
+        { id: 'B2', name: '快线公交', track: 750, crossPerKm: 2.2, crossSec: 5, congSens: 0.25, maxCars: 1, carCap: 95, ops: 1.0, laneTake: 0.78, defaultSpeed: 45, desc: '公交专用道与路口信号优先：大站快车定位，仅轻微受道路拥堵影响' },
+        { id: 'B3', name: 'BRT', track: 1600, crossPerKm: 0, crossSec: 0, congSens: 0, maxCars: 1, carCap: 160, ops: 1.04, laneTake: 0.65, defaultSpeed: 55, desc: '全封闭专用道 + 水平登乘站台 + 信号优先，免疫社会车流拥堵，18 米铰接大运量' },
+        { id: 'B4', name: '城际公交', track: 180, crossPerKm: 0.5, crossSec: 4, congSens: 0.20, maxCars: 1, carCap: 95, ops: 1.08, laneTake: 0.96, defaultSpeed: 70, desc: '走城市快速路、跨江大桥与郊区高速，大站停靠、造价低且几乎不占城区车道' },
       ],
       defaultGrade: 'B1',
       dwell: 12,                  // 公交停站比电车更短（电车 20s、地铁 30s）
@@ -454,7 +447,7 @@
         tip: '地面/高架/地下都可以；不设最小站距，一票制，可贴街转弯',
         from: 1880,
         types: ['surface', 'elevated', 'underground'],   // 与 CFG.tram.allowLevels 一致
-        maxKmh: 70, minRK: 0.1, stationOps: 1,
+        maxKmh: 80, minRK: 0.1, stationOps: 1,
         vmaxK: 0.88, dwell: 20,
       },
       bus: {
@@ -462,7 +455,7 @@
         tip: '只在地面走、沿路借道；不设最小站距，一票制；造价最低、站密车小；占路会让车流变慢',
         from: 1900,
         types: ['surface'],                             // 与 CFG.bus.surfaceOnly 一致
-        maxKmh: 40, minRK: 0.012, stationOps: 1,
+        maxKmh: 80, minRK: 0.012, stationOps: 1,
         vmaxK: 0.5, dwell: 12,
       },
     },
