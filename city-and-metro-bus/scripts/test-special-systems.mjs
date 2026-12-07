@@ -74,5 +74,43 @@ for (const [id, spec] of Object.entries(EXPECTED)) {
 ok(F.available('ld', 1880, 'tram').length > 0, '伦敦 1880 年解锁有轨电车立即可购车');
 ok(F.available('ld', 1900, 'bus').length > 0, '伦敦 1900 年解锁公共汽车立即可购车');
 
+// 验证新制式分档命名、旧存档兼容与道路拥堵联动（使用已载入的 sy 地图）
+ok(C.CFG.bus.grades.map(x => x.name).join('/') === '普通/快线公交/BRT/城际公交', '公交四档命名正确');
+ok(C.CFG.tram.grades.map(x => x.name).join('/') === '混行/专用道/封闭道', '电车三档命名正确');
+ok(M.sysGrade({ sys: 'tram', grade: 'T4' }).id === 'T3', '电车旧档 T4 兼容映射到 T3');
+ok(F.recommend('sy', 2020, 80, 'bus').id === 'bus-intercity', '80 km/h 公交推荐城际客车');
+ok(F.recommend('sy', 2020, 80, 'tram').kmh >= 80, '80 km/h 电车推荐高速低地板车');
+
+// 道路拥堵联动验证：地面 B1 普通公交受拥堵比影响明显变慢，B3 BRT 免疫拥堵
+const gm = C.Game.create({ mode: 'free', seed: 20270505 });
+const netC = M.clone(gm.net);
+const lb1 = M.newLine(netC, '拥堵测试B1', 'bus'), lb3 = M.newLine(netC, '拥堵测试B3', 'bus');
+netC.lines[lb1].grade = 'B1'; netC.lines[lb1].speed = 40;
+netC.lines[lb3].grade = 'B3'; netC.lines[lb3].speed = 60;
+const cx = Math.floor(gm.city.W * 0.5), cy = Math.floor(gm.city.H * 0.5);
+const s1 = M.addStation(netC, cx - 3, cy, { size: 'S', type: 'surface' }, gm.city);
+const s2 = M.addStation(netC, cx + 3, cy, { size: 'S', type: 'surface' }, gm.city);
+M.addSegment(netC, lb1, s1, s2, [], 'surface');
+M.addSegment(netC, lb3, s1, s2, [], 'surface');
+M.normalizeLines(netC);
+const compC = M.compile(netC, gm.city);
+gm.model.setNetwork(compC);
+const snet = gm.model.net;
+const rB1 = compC.routes.findIndex(r => r.lineId === lb1);
+const rB3 = compC.routes.findIndex(r => r.lineId === lb3);
+const freqArr = new Float32Array(snet.R);
+freqArr[rB1] = 6; freqArr[rB3] = 6;
+const P0 = { freq: freqArr, crowd: new Float32Array(snet.nE).fill(1), stDelay: new Float32Array(snet.N), arcTime: Float32Array.from(gm.model.road.arcT0), stats: { congNum: 100, congDen: 100 } };
+const prm0 = gm.model.params(), st0 = gm.model.allocSkimStore(snet, {});
+for (const _ of gm.model.metroSkim(snet, P0, 0, prm0, st0)) {}
+const eB1 = snet.rideEdge[rB1][0];
+const eB3 = snet.rideEdge[rB3][0];
+const tB1Free = st0.work.tAct[eB1], tB3Free = st0.work.tAct[eB3];
+const P1 = { freq: freqArr, crowd: P0.crowd, stDelay: P0.stDelay, arcTime: Float32Array.from(gm.model.road.arcT0, v => v * 2), stats: { congNum: 200, congDen: 100 } };
+for (const _ of gm.model.metroSkim(snet, P1, 0, prm0, st0)) {}
+const tB1Cong = st0.work.tAct[eB1], tB3Cong = st0.work.tAct[eB3];
+ok(tB1Free > 0 && tB1Cong > tB1Free * 1.4, '道路拥堵时地面 B1 普通公交运行时间显著上升（' + tB1Free.toFixed(2) + ' -> ' + tB1Cong.toFixed(2) + ' min）');
+ok(tB3Free > 0 && Math.abs(tB3Cong - tB3Free) < 1e-5, '道路拥堵时 B3 BRT 运行时间保持不变（' + tB3Free.toFixed(2) + ' min）');
+
 console.log(fail ? ('\n' + fail + ' 项未通过') : '\n全部通过');
 process.exit(fail ? 1 : 0);

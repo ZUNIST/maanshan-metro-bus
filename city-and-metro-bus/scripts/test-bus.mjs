@@ -48,8 +48,7 @@ for (const g of B.grades) {
   for (const v of B.speeds) {
     const L = { sys: 'bus', grade: g.id, speed: v };
     assert.equal(M.sysGrade(L).id, g.id, g.id + ' 档位可查');
-    // v3.55：运营速度受路权上限约束（B1 混行 20 / B2 专用道 30 / B3 BRT 40）。
-    // 档位与速度仍是两个独立字段，但 lineKmh 会把超上限的值夹回上限（兼容旧存档里「混行 30」这类值）。
+    // 运营速度受路权上限约束（B1 40 / B2 50 / B3 60 / B4 80）
     const cap = B.speedCap[g.id];
     assert.ok(cap != null, g.id + ' 有路权速度上限');
     assert.equal(M.lineKmh(L), Math.min(v, cap), g.id + '@' + v + ' 速度夹到路权上限 ' + cap);
@@ -57,6 +56,11 @@ for (const g of B.grades) {
     assert.equal(M.carCapOf(L), g.carCap, g.id + ' 每辆定员随档位');
   }
 }
+assert.equal(B.grades.map(g => g.name).join('/'), '普通/快线公交/BRT/城际公交', '公交四档命名');
+assert.ok(B.grades[0].crossPerKm > 0 && B.grades[0].congSens > 0.7, '普通公交受平交与道路拥堵影响');
+assert.equal(B.grades[2].crossPerKm, 0, 'BRT 无平交延误');
+assert.equal(B.grades[2].congSens, 0, 'BRT 免疫道路拥堵');
+assert.equal(B.speedCap.B4, 80, '城际公交上限 80 km/h');
 // 地铁不受影响
 assert.equal(M.minRadius({ speed: 80 }), 250, '地铁 80 km/h 半径仍是 250 m');
 assert.equal(M.spacingOf({}), C.CFG.metro.minSpacingM, '地铁站距仍是 100 m');
@@ -82,8 +86,8 @@ const net = M.clone(g.net);
 const lid = M.newLine(net, null, 'bus');
 assert.equal(net.lines[lid].sys, 'bus', '新线带 sys=bus');
 assert.equal(net.lines[lid].grade, B.defaultGrade, '公交默认等级 B1');
-assert.equal(net.lines[lid].speed, B.defaultSpeed, '公交默认速度 20');
-net.lines[lid].grade = 'B2'; net.lines[lid].speed = 30;
+assert.equal(net.lines[lid].speed, B.defaultSpeed, '公交默认速度 35');
+net.lines[lid].grade = 'B2'; net.lines[lid].speed = 50;
 let prev = null, added = 0;
 for (const [x, y] of pts) {
   const sid = M.addStation(net, x, y, { size: 'M', type: 'surface' }, city);
@@ -98,7 +102,7 @@ assert.ok(route, '编译出交路');
 assert.equal(route.sys, 'bus', '交路 sys=bus');
 assert.equal(route.bus, true, '交路标为公交');
 assert.equal(route.tram, false, '公交不是电车');
-assert.equal(route.kmh, 30, '标称速度 30');
+assert.equal(route.kmh, 50, '标称速度 50');
 assert.equal(route.cars, 1, '公交不编组，1 辆');
 assert.equal(route.cap, 1 * M.carCapOf(net.lines[lid]), '容量 = 1 × 每辆定员');
 ok('建线/编译/交路标记');
@@ -135,9 +139,11 @@ assert.ok(av.length > 0, '2000 年有公交车型可买');
 assert.ok(av.every(m => m.bus), '公交车型列表全是 bus 标记');
 assert.ok(C.Fleet.available(mapId, 2000, 'metro').every(m => !m.bus), '地铁车型列表不含公交');
 assert.equal(C.Fleet.sysOfModel(C.Fleet.model('bus-brt')), 'bus', 'sysOfModel 识别公交');
-assert.ok(C.Fleet.recommend(mapId, 2000, 30, 'bus').bus, '公交推荐车型是公交');
-const so = C.Fleet.speedOpen(mapId, 2000, 30, 'bus');
-assert.equal(so.ok, true, '30 km/h 公交有车型可跑');
+assert.ok(C.Fleet.recommend(mapId, 2000, 50, 'bus').bus, '公交推荐车型是公交');
+assert.equal(C.Fleet.recommend(mapId, 2000, 80, 'bus').id, 'bus-intercity', '80 km/h 城际公交推荐城际大巴');
+const so = C.Fleet.speedOpen(mapId, 2000, 50, 'bus');
+assert.equal(so.ok, true, '50 km/h 快线公交有车型可跑');
+assert.equal(C.Fleet.speedOpen(mapId, 2000, 80, 'bus').ok, true, '80 km/h 城际公交有车型可跑');
 ok('公交车型组与筛选');
 
 // ---- 7. 票价：独立票制 + 三段计费缓存签名 ----

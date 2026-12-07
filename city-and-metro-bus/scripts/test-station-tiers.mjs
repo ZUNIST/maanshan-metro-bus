@@ -70,7 +70,7 @@ assert.equal(M.sizeOkFor({ sys: 'tram' }, 'XL'), false, '电车不允许 XL');
 ok('显示名与档位校验');
 
 // ---- 5. 编组上限 / BRT 单价 ----
-assert.equal(TRAM.carsBySize.L, 4, '电车大型站可停 4 节');
+assert.equal(TRAM.carsBySize.L, 5, '电车大型站可停 5 节（封闭道大编组）');
 assert.equal(BUS.carsBySize.XL, 1, '公交站台（含 BRT）仍停 1 辆');
 const B3 = BUS.grades.find((x) => x.id === 'B3');
 assert.equal(B3.track, 1600, 'BRT 单价 1600 万元/km');

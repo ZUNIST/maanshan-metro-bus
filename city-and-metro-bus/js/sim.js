@@ -1946,9 +1946,52 @@
     const transfers = C.stationLines.map(function (lines) { return lines.size > 1 ? [] : null; });
     const exits = Int32Array.from(transfers, function (list, s) { return list ? nNodes++ : s; });
     // bus 与 tram 平行：各自标记 ride 边，skim 分别累计电车/公交里程，拆段计费按三制式各算一段
-    const E = { from: [], to: [], type: [], route: [], leg: [], dir: [], st: [], km: [], t0: [], wm: [], tram: [], bus: [] };
-    const push = function (f, t, ty, r, leg, dir, st, km, t0, wm, tram, bus) {
-      E.from.push(f); E.to.push(t); E.type.push(ty); E.route.push(r); E.leg.push(leg); E.dir.push(dir); E.st.push(st); E.km.push(km); E.t0.push(t0); E.wm.push(wm); E.tram.push(tram ? 1 : 0); E.bus.push(bus ? 1 : 0);      return E.from.length - 1;
+    const E = { from: [], to: [], type: [], route: [], leg: [], dir: [], st: [], km: [], t0: [], wm: [], tram: [], bus: [], congSens: [], dwellMin: [] };
+    const push = function (f, t, ty, r, leg, dir, st, km, t0, wm, tram, bus, csens, dwMin) {
+      E.from.push(f); E.to.push(t); E.type.push(ty); E.route.push(r); E.leg.push(leg); E.dir.push(dir); E.st.push(st); E.km.push(km); E.t0.push(t0); E.wm.push(wm); E.tram.push(tram ? 1 : 0); E.bus.push(bus ? 1 : 0); E.congSens.push(csens || 0); E.dwellMin.push(dwMin || 0); return E.from.length - 1;
+    };
+    // 为地面敏感边建立与附近城市道路弧段的映射，使早晚高峰局部堵车直接拖慢地面混行公交/电车
+    const road = this.road, Geo = CM.Geo, city = this.city;
+    let laneBk = null;
+    if (road && road.links && road.links.length && Geo && city) {
+      if (!this._laneBk || this._laneBkVer !== this.roadVer || this._laneBkRef !== road) {
+        this._laneBk = Geo.buckets(road.links, 8, city.W, city.H);
+        this._laneBkVer = this.roadVer; this._laneBkRef = road;
+      }
+      laneBk = this._laneBk;
+    }
+    const eRoadArcs = new Map();
+    const matchStep = 90 / CFG.CELL_M, matchRad = CFG.CELL_M * 1.05 / CFG.CELL_M;
+    const findLegArcs = function (segRefs, dir) {
+      if (!laneBk || !C.segs || !segRefs) return null;
+      const list = Array.isArray(segRefs) ? segRefs : [segRefs];
+      const out = [], seenArc = new Set(), seenLk = new Set();
+      for (const ref of list) {
+        const cs = ref && C.segs.get(ref.id);
+        if (!cs || !cs.seg || cs.seg.type !== 'surface' || !cs.g || !cs.g.pts || cs.g.pts.length < 2) continue;
+        const pts = cs.g.pts;
+        for (let i = 1; i < pts.length; i++) {
+          const a = pts[i - 1], b = pts[i], L = U.dist(a[0], a[1], b[0], b[1]);
+          const nStep = Math.max(1, Math.ceil(L / matchStep));
+          for (let k = 0; k < nStep; k++) {
+            const t = (k + 0.5) / nStep, x = a[0] + (b[0] - a[0]) * t, y = a[1] + (b[1] - a[1]) * t;
+            seenLk.clear();
+            const ids = Geo.query(laneBk, x - matchRad, y - matchRad, x + matchRad, y + matchRad, seenLk);
+            let best = matchRad, bi = -1;
+            for (const li of ids) {
+              const Lk = road.links[li];
+              if (!Lk || !Lk.pts || Lk.cls < 2) continue;
+              const d = U.distToPoly(x, y, Lk.pts);
+              if (d < best) { best = d; bi = li; }
+            }
+            if (bi >= 0) {
+              const arc = 2 * bi + (dir ? 1 : 0);
+              if (!seenArc.has(arc)) { seenArc.add(arc); out.push(arc); }
+            }
+          }
+        }
+      }
+      return out.length ? Int32Array.from(out) : null;
     };
     const rideEdge = [], boardEdge = [];
     for (let r = 0; r < R; r++) {
@@ -1967,11 +2010,20 @@
       }
       const nLegs = rt.legSec.length;
       const re = new Int32Array(nLegs * 2);
+      const dwSec = rt.tram ? CFG.tram.dwell : (rt.bus ? CFG.bus.dwell : mc.dwell);
+      const dwMin = dwSec / 60;
       for (let k = 0; k < nLegs; k++) {
         const a = platBase[r] + k, b = platBase[r] + ((k + 1) % n);
-        const t0 = rt.legSec[k] / 60 + mc.dwell / 60, km = rt.legLenM[k] / 1000;
-        re[2 * k] = push(a, b, 2, r, k, 0, -1, km, t0, 0, rt.tram, rt.bus);
-        re[2 * k + 1] = push(b, a, 2, r, k, 1, -1, km, t0, 0, rt.tram, rt.bus);
+        const t0 = rt.legSec[k] / 60 + dwMin, km = rt.legLenM[k] / 1000;
+        const sens = rt.legCongSens ? (rt.legCongSens[k] || 0) : 0;
+        const e0 = push(a, b, 2, r, k, 0, -1, km, t0, 0, rt.tram, rt.bus, sens, dwMin);
+        const e1 = push(b, a, 2, r, k, 1, -1, km, t0, 0, rt.tram, rt.bus, sens, dwMin);
+        re[2 * k] = e0; re[2 * k + 1] = e1;
+        if (sens > 0 && rt.legSegs) {
+          const a0 = findLegArcs(rt.legSegs[k], 0), a1 = findLegArcs(rt.legSegs[k], 1);
+          if (a0) eRoadArcs.set(e0, a0);
+          if (a1) eRoadArcs.set(e1, a1);
+        }
       }
       rideEdge.push(re); boardEdge.push(be);
     }
@@ -2052,6 +2104,7 @@
       eFrom: Int32Array.from(E.from), eTo: Int32Array.from(E.to), eType: Uint8Array.from(E.type), eRoute: Int32Array.from(E.route),
       eLeg: Int32Array.from(E.leg), eDir: Uint8Array.from(E.dir), eSt: Int32Array.from(E.st), eKm: Float32Array.from(E.km), eT0: Float32Array.from(E.t0), eWm: Float32Array.from(E.wm), eTram: Uint8Array.from(E.tram), eBus: Uint8Array.from(E.bus),
       eCo: eCo, coN: coOf.length, coOf: coOf,
+      eCongSens: Float32Array.from(E.congSens), eDwellMin: Float32Array.from(E.dwellMin), eRoadArcs: eRoadArcs,
       routeKey: C.routes.map(function (r) { return r.lineId + ':' + (r.svc || '') + ':' + r.stIds.join(','); }), isSvc: Uint8Array.from(C.routes, function (r) { return r.svc ? 1 : 0; }),
       boardShare: null,
     };
@@ -2271,6 +2324,9 @@
     const follow = net.C.routes.some(function (rt) { return rt.skipped; })
       ? net.C.routes.map(function (rt) { return CM.Metro.following(net.C, rt, P.freq[rt.baseId] || 0); }) : null;
     let same=store.valid&&store.skimKey===key&&store.transferPen===prm.xpen;store.valid=false;
+    const cityCong = (P.stats && P.stats.congDen > 0) ? U.clamp(P.stats.congNum / P.stats.congDen, 1, 3.5) : 1;
+    const arcT0 = this.road && this.road.arcT0;
+    const hasArcT = !!(P.arcTime && arcT0 && P.arcTime.length === arcT0.length);
     for (let e = 0; e < nE; e++) {
       const before=cost[e],beforeT=tAct[e];cost[e]=0;tAct[e]=0;
       const ty = net.eType[e], r = net.eRoute[e];
@@ -2290,7 +2346,26 @@
         else if (net.eT0[e] > 0) { cost[e] = prm.walkW * net.eT0[e]; tAct[e] = net.eT0[e]; }
       } else if (ty === 2) {
         const fd = follow && follow[r], dl = fd ? (fd[net.eLeg[e]] || 0) / 60 : 0;
-        if (Model.dirFreq(P, net, r, net.eDir[e]) > 0) { cost[e] = (net.eT0[e] + dl) * P.crowd[e]; tAct[e] = net.eT0[e] + dl; }
+        if (Model.dirFreq(P, net, r, net.eDir[e]) > 0) {
+          let runT = net.eT0[e];
+          const sens = net.eCongSens ? net.eCongSens[e] : 0;
+          if (sens > 0) {
+            let rc = cityCong;
+            const arcs = net.eRoadArcs && net.eRoadArcs.get(e);
+            if (arcs && arcs.length && hasArcT) {
+              let s = 0, cnt = 0;
+              for (let i = 0; i < arcs.length; i++) {
+                const a = arcs[i], t0a = arcT0[a];
+                if (t0a > 0) { s += U.clamp(P.arcTime[a] / t0a, 1, 3.5); cnt++; }
+              }
+              if (cnt > 0) rc = s / cnt;
+            }
+            const dw = net.eDwellMin ? net.eDwellMin[e] : 0;
+            const moveT = Math.max(0, net.eT0[e] - dw);
+            runT = dw + moveT * (1 + Math.max(0, rc - 1) * sens);
+          }
+          cost[e] = (runT + dl) * P.crowd[e]; tAct[e] = runT + dl;
+        }
         else cost[e] = INF;
       } else if (ty === 3) {
         const from = net.eFrom[e];
