@@ -404,5 +404,40 @@ if (fac0) {
 const quickSrc = await fs.readFile(new URL('js/quick.js', root), 'utf8');
 ok(quickSrc.includes('actsFor(cur, { bar: true })') && quickSrc.includes('stationNameButtons'), 'quick.js 已去除悬浮栏重复改名按钮并接入自动候选名称');
 
+// 13) 玩家自动控规默认跳过私铁线路 + 私铁自主沿线开发额外加成（产城+30% / 租金+25%）
+{
+  const gAuto = boot('ms');
+  const P3 = C.Private;
+  const org3 = P3.org(gAuto);
+  org3.fin.cash = 1000000;
+  P3.enterPlan(gAuto, org3.id);
+  const pick3 = C.AIRoute.choose(gAuto, org3.id, { tryN: 8, style: org3.style });
+  const st0 = pick3.route.stations[0], st1 = pick3.route.stations[1];
+  gAuto.edit(n => {
+    const sA = M.addStation(n, st0.x, st0.y, { type: 'surface', size: 'M', sys: 'bus' }, gAuto.city);
+    const sB = M.addStation(n, st1.x, st1.y, { type: 'surface', size: 'M', sys: 'bus' }, gAuto.city);
+    const lid = M.newLine(n, P3.autoLineName(gAuto, n, org3, 'bus'), 'bus');
+    M.addSegment(n, lid, sA, sB, [], 'surface');
+  });
+  ok(gAuto.confirmDraft().ok, '建好纯私铁测试线路');
+
+  // 玩家点击「轨道周边自动控规」默认跳过私铁车站
+  const azSkip = UG.autoZoneAroundRail(gAuto);
+  ok(azSkip.changed === 0 && azSkip.skippedPrivate >= 2, '玩家自动控规默认跳过纯私铁车站（skippedPrivate=' + azSkip.skippedPrivate + '）');
+
+  // 私铁自主沿线开发：扣私企现金、不扣玩家财政、产城/租金额外加成
+  const govBeforeAuto = gAuto.econ.funds;
+  const cashBeforeAuto = org3.fin.cash;
+  const devRes = UG.autoDevelopPrivate(gAuto, { force: true, orgId: org3.id });
+  ok(devRes.started === 1, '私铁自动沿线开发成功启动 1 处项目');
+  const selfProj = devRes.projects[0];
+  ok(!!selfProj && selfProj.selfDev === true && selfProj.bonusPct === 30 && selfProj.rentBonusPct === 25,
+    '私铁自建项目带额外加成标记（产城+30% / 租金+25%，工期 ' + (selfProj && selfProj.devMonths) + ' 月）');
+  ok(Math.abs(gAuto.econ.funds - govBeforeAuto) < 0.01 && org3.fin.cash < cashBeforeAuto,
+    '私铁自主开发仅扣私企资金，不扣玩家政府财政');
+  const incSelf = UG.privPropertyIncome(gAuto, org3.id);
+  ok(incSelf > 0 && selfProj.rentTotal > 0, '私铁自主开发项目按月正常结算额外加成物业收益 +' + incSelf + ' 万');
+}
+
 console.log(fail ? ('FAILED ' + fail) : 'ALL PASS');
 process.exit(fail ? 1 : 0);

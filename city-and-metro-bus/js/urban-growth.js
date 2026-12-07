@@ -12,6 +12,9 @@
   UG.MAX_HELD_PARCELS = 12;
   UG.AUCTION_PERIOD = 3;
   UG.DEV_MONTHS = 18;
+  UG.PRIV_DEV_MONTHS = 15;
+  UG.PRIV_AUTO_COOLDOWN = 4;
+  UG.PRIV_SELF_DEV_BONUS = { growthMul: 1.30, rentMul: 1.25, label: '私铁自主开发 +30% 产城 / +25% 租金' };
 
   // 控规画笔枚举：0=未控规, 1=居住, 2=商业CBD, 3=产城混合, 4=捂地留白, 5=工业园区
   UG.ZONING_MODES = {
@@ -97,6 +100,7 @@
     if (s.earlyUnlocks == null) s.earlyUnlocks = 0;
     if (s.landProfitTotal == null) s.landProfitTotal = 0;
     if (s.todRentTotal == null) s.todRentTotal = 0;
+    if (!s.privAutoLastYm || typeof s.privAutoLastYm !== 'object') s.privAutoLastYm = {};
     ensureZoning(g, s);
     return s;
   };
@@ -323,18 +327,29 @@
     return { changed: changed, skipped: skipped };
   };
 
-  // 一键在轨道站周边可开发空地涂抹推荐控规，方便快速开局土拍
-  UG.autoZoneAroundRail = function (g) {
-    if (!UG.enabled(g) || !g.net || !g.net.stations) return { changed: 0, auctions: 0 };
+  // 一键在轨道站周边可开发空地涂抹推荐控规，方便快速开局土拍（默认跳过纯私铁车站，由私铁自主开发）
+  UG.autoZoneAroundRail = function (g, opt) {
+    if (!UG.enabled(g) || !g.net || !g.net.stations) return { changed: 0, auctions: 0, skippedPrivate: 0 };
     const s = UG.ensure(g);
     const zArr = ensureZoning(g, s);
     const city = g.city, W = city.W, H = city.H;
     const stLines = buildStationLineMap(g);
-    let changed = 0;
+    const includePrivate = !!(opt && opt.includePrivate);
+    let changed = 0, skippedPrivate = 0;
 
     for (const [sid, lids] of stLines) {
       const st = g.net.stations[sid];
       if (!st || (CM.Metro && CM.Metro.isVirt && CM.Metro.isVirt(st))) continue;
+      if (!includePrivate && CM.Private && CM.Private.isPrivate) {
+        let hasPublic = false;
+        for (let i = 0; i < lids.length; i++) {
+          const L = g.net.lines[lids[i]];
+          if (!L) continue;
+          const ow = L.owner != null ? L.owner : (CM.Companies ? CM.Companies.lineCo(L) : 0);
+          if (!CM.Private.isPrivate(g, ow)) { hasPublic = true; break; }
+        }
+        if (!hasPublic) { skippedPrivate++; continue; }
+      }
       const cx = Math.round(st.x), cy = Math.round(st.y);
       const isHub = lids.length >= 2;
       for (let dy = -4; dy <= 4; dy++) {
@@ -356,7 +371,7 @@
     }
     if (changed > 0) s.zoningVer = (s.zoningVer || 0) + 1;
     const res = UG.refreshAuctions(g, true);
-    return { changed: changed, auctions: res.added || 0 };
+    return { changed: changed, auctions: res.added || 0, skippedPrivate: skippedPrivate };
   };
 
   // ---------------- D1. 枢纽能级晋升 & 都市圈演进 ----------------
@@ -1448,7 +1463,8 @@
     if (Array.isArray(s.projects)) {
       for (const p of s.projects) {
         if (p.ownerType !== 'private' || p.orgId !== orgId || !p.baseRentM) continue;
-        const mat = 0.45 + 0.55 * (1 - Math.max(0, p.monthsLeft || 0) / UG.DEV_MONTHS);
+        const totalM = p.devMonths || UG.DEV_MONTHS;
+        const mat = 0.45 + 0.55 * (1 - Math.max(0, p.monthsLeft || 0) / totalM);
         const hubMul = UG.hubBonusAt(g, p.cx, p.cy).landMul || 1;
         const inc = Math.round(p.baseRentM * mat * (0.85 + 0.25 * hubMul) * cyc);
         p.lastRent = inc;
@@ -1471,6 +1487,170 @@
     return sum;
   };
   UG.privateMonthlyIncome = UG.privPropertyIncome;
+
+  // ---------------- 私铁自动沿线开发（带自主开发产城与租金额外加成） ----------------
+  UG.autoDevelopPrivate = function (g, opt) {
+    if (!UG.enabled(g) || !g.city || !g.net || !g.net.stations) return { started: 0, projects: [] };
+    if (!CM.Private || !CM.Private.orgs) return { started: 0, projects: [] };
+    const orgs = CM.Private.orgs(g);
+    if (!orgs.length) return { started: 0, projects: [] };
+    const s = UG.ensure(g);
+    const zArr = ensureZoning(g, s);
+    const city = g.city, W = city.W, H = city.H;
+    const ym = typeof g.ym === 'function' ? g.ym() : 0;
+    const force = !!(opt && opt.force);
+    const targetOrgId = opt && opt.orgId != null ? opt.orgId : null;
+    const occ = collectOccupiedCells(s);
+
+    // 统计每家私铁旗下运营线路与沿线车站
+    const orgLines = new Map();
+    const orgStations = new Map();
+    for (const sgId in (g.net.segments || {})) {
+      const sg = g.net.segments[sgId];
+      if (!sg || !sg.line) continue;
+      const L = g.net.lines && g.net.lines[sg.line];
+      if (!L || L.rail) continue;
+      const ow = L.owner != null ? L.owner : (CM.Companies ? CM.Companies.lineCo(L) : 0);
+      if (!CM.Private.isPrivate(g, ow)) continue;
+      let ls = orgLines.get(ow);
+      if (!ls) { ls = new Set(); orgLines.set(ow, ls); }
+      ls.add(sg.line);
+      let ss = orgStations.get(ow);
+      if (!ss) { ss = new Set(); orgStations.set(ow, ss); }
+      if (sg.a) ss.add(sg.a);
+      if (sg.b) ss.add(sg.b);
+    }
+
+    const startedProjects = [];
+    for (const org of orgs) {
+      if (targetOrgId != null && org.id !== targetOrgId) continue;
+      if (!org.fin || org.fin.distress) continue;
+      const stSet = orgStations.get(org.id);
+      if (!stSet || !stSet.size) continue;
+      const lastYm = s.privAutoLastYm[org.id] != null ? s.privAutoLastYm[org.id] : -999;
+      if (!force && ym - lastYm < UG.PRIV_AUTO_COOLDOWN) continue;
+
+      let activeSelf = 0, totalSelf = 0;
+      for (const p of s.projects) {
+        if (p.ownerType === 'private' && p.orgId === org.id && p.selfDev) {
+          totalSelf++;
+          if ((p.monthsLeft || 0) > 0) activeSelf++;
+        }
+      }
+      const lineCnt = orgLines.get(org.id) ? orgLines.get(org.id).size : 1;
+      const maxTotal = Math.min(8, Math.max(2, lineCnt * 2));
+      if (activeSelf >= 2 || totalSelf >= maxTotal) continue;
+
+      let best = null;
+      for (const sid of stSet) {
+        const st = g.net.stations[sid];
+        if (!st || (CM.Metro && CM.Metro.isVirt && CM.Metro.isVirt(st))) continue;
+        // 避免同一车站重复扎堆自建
+        const already = s.projects.some(function (p) { return p.selfDev && p.stationId === sid; });
+        if (already) continue;
+        const cx = Math.round(st.x), cy = Math.round(st.y);
+        const cells = [];
+        let sumPrice = 0, popSum = 0, jobSum = 0;
+        for (let dy = -3; dy <= 3; dy++) {
+          const ny = cy + dy;
+          if (ny < 0 || ny >= H) continue;
+          for (let dx = -3; dx <= 3; dx++) {
+            const nx = cx + dx;
+            if (nx < 0 || nx >= W) continue;
+            if (dx * dx + dy * dy > 10) continue;
+            const c = ny * W + nx;
+            if (!cellPaintable(city, c).ok) continue;
+            if (zArr[c] !== 0 || occ.has(c)) continue;
+            const pj = (city.pop[c] || 0) + (city.jobs[c] || 0);
+            if (pj > 900) continue;
+            const lp = UG.cellLandPrice(g, nx, ny).price || 300;
+            cells.push({ c: c, lp: lp, d2: dx * dx + dy * dy });
+          }
+        }
+        if (cells.length < 4) continue;
+        cells.sort(function (a, b) { return a.d2 - b.d2 || b.lp - a.lp; });
+        const picked = cells.slice(0, 12);
+        const cellIds = [];
+        for (const it of picked) {
+          cellIds.push(it.c);
+          sumPrice += it.lp;
+          popSum += city.pop[it.c] || 0;
+          jobSum += city.jobs[it.c] || 0;
+        }
+        const hub = UG.hubBonusAt(g, st.x, st.y);
+        const devCost = Math.max(1200, Math.round(sumPrice * 0.55));
+        if ((org.fin.cash || 0) < devCost * 1.35) continue;
+        const score = (picked.length * 100 + sumPrice * 0.1) * (hub.lv >= 2 ? 1.25 : 1.0);
+        if (!best || score > best.score) {
+          best = { st: st, cells: cellIds, sumPrice: sumPrice, devCost: devCost, popSum: popSum, jobSum: jobSum, hubLv: hub.lv, score: score };
+        }
+      }
+      if (!best) continue;
+
+      let domMode = 3;
+      if (best.hubLv >= 2 || best.popSum > best.jobSum * 1.6) domMode = 2;
+      else if (best.popSum + best.jobSum < 900) domMode = 1;
+
+      for (const c of best.cells) {
+        zArr[c] = domMode;
+        occ.add(c);
+      }
+      s.zoningVer = (s.zoningVer || 0) + 1;
+      UG.updateLandPrices(g);
+
+      org.fin.cash -= best.devCost;
+      org.fin.devSpent = (org.fin.devSpent || 0) + best.devCost;
+      const inj = calcInjectionTotals(domMode, best.cells.length, best.hubLv);
+      const months = UG.PRIV_DEV_MONTHS;
+      const popTotal = Math.round(inj.popTotal * UG.PRIV_SELF_DEV_BONUS.growthMul);
+      const jobsTotal = Math.round(inj.jobsTotal * UG.PRIV_SELF_DEV_BONUS.growthMul);
+      const baseRentM = Math.max(45, Math.round(best.devCost * 0.0115 * UG.PRIV_SELF_DEV_BONUS.rentMul));
+      const modeName = (UG.ZONING_MODES[domMode] || UG.ZONING_MODES[3]).name;
+      const proj = {
+        id: 'pj' + (s.nextId++),
+        name: best.st.name + '·私铁自建' + modeName,
+        cells: best.cells.slice(),
+        cellCount: best.cells.length,
+        cx: best.st.x,
+        cy: best.st.y,
+        domMode: domMode,
+        type: inj.type,
+        cityId: cityAccountOf(g, best.st.x, best.st.y),
+        ownerType: 'private',
+        selfDev: true,
+        bonusPct: Math.round((UG.PRIV_SELF_DEV_BONUS.growthMul - 1) * 100),
+        rentBonusPct: Math.round((UG.PRIV_SELF_DEV_BONUS.rentMul - 1) * 100),
+        devMonths: months,
+        stationId: best.st.id,
+        stationName: best.st.name,
+        orgId: org.id,
+        orgName: org.name,
+        price: best.devCost,
+        startYm: ym,
+        monthsLeft: months,
+        popPerM: Math.round(popTotal / months),
+        jobsPerM: Math.round(jobsTotal / months),
+        baseRentM: baseRentM,
+        rentTotal: 0,
+        lastRent: 0,
+      };
+      s.projects.push(proj);
+      s.privAutoLastYm[org.id] = ym;
+      startedProjects.push(proj);
+
+      if (CM.Private.note) {
+        CM.Private.note(g, org, ym, '自主沿线开发「' + best.st.name + '」周边 ' + best.cells.length + ' 格（额外加成 +30% 产城 / +25% 租金）。');
+      }
+      if (g.logEvent) {
+        g.logEvent({
+          tag: '规划',
+          title: org.name + '自主沿线开发：' + best.st.name,
+          desc: '私铁自主出资 ' + U.fmtMoney(best.devCost) + ' 开发站周 ' + best.cells.length + ' 格（享自主加成 +30% 人口岗位与 +25% 物业租金，预计导入 ' + U.fmtPeople(popTotal) + ' 人口 / ' + U.fmtPeople(jobsTotal) + ' 岗位）。',
+        });
+      }
+    }
+    return { started: startedProjects.length, projects: startedProjects };
+  };
 
   // ---------------- 月度总结算（O(N) 轻量刷新，无卡顿） ----------------
   UG.monthly = function (g) {
@@ -1522,6 +1702,9 @@
     }
     for (const d of s.privDev) if ((d.monthsLeft || 0) > 0) d.monthsLeft--;
 
+    // 4.5) 私铁自主沿线开发（享产城与租金额外加成）
+    UG.autoDevelopPrivate(g);
+
     // 5) 季度土拍挂牌
     const au = UG.refreshAuctions(g, false);
     if (au.added > 0 && g.emit) {
@@ -1567,10 +1750,11 @@
         h('div', { class: 'pv-stat' }, h('small', null, '自持 TOD 月租累计'), h('b', { style: { color: '#1d4ed8' } }, U.fmtMoney(s.stats.todRentTotal || 0)))),
       h('div', { class: 'row', style: { gap: '6px', flexWrap: 'wrap', marginTop: '8px' } },
         h('button', { class: 'btn sm primary', onclick: function () { if (ui.tools) ui.tools.setTool('zoning'); } }, CM.icon('map', 14), '打开控规画笔'),
-        h('button', { class: 'btn sm', onclick: function () {
+        h('button', { class: 'btn sm', title: '仅对公营线路车站周边自动控规，默认跳过私铁线路（由私铁自主开发）', onclick: function () {
           const r = UG.autoZoneAroundRail(g);
           g.touch(); ui.markUnsaved(); ui.rerenderPage();
-          ui.toast(r.changed ? ('已在轨交周边自动控规 ' + r.changed + ' 格，新增挂牌 ' + r.auctions + ' 宗') : '轨交周边已控规完成，已刷新挂牌扫描', 'info');
+          const skipTxt = r.skippedPrivate ? ('，已默认跳过 ' + r.skippedPrivate + ' 座私铁车站') : '';
+          ui.toast(r.changed ? ('已在公营轨交周边自动控规 ' + r.changed + ' 格，新增挂牌 ' + r.auctions + ' 宗' + skipTxt) : ('公营轨交周边已控规完成' + skipTxt), 'info');
         } }, '轨道周边自动控规'),
         s.auctions.length > 1 ? h('button', { class: 'btn sm good', onclick: function () {
           const r = UG.acceptAllAuctions(g);
@@ -1633,11 +1817,13 @@
       const ledger = h('div', { class: 'ug-card' });
       ledger.appendChild(h('b', null, '开发进度与自持 TOD 收益'));
       for (const p of activeProj.slice(-8).reverse()) {
-        const pct = Math.min(100, Math.round((1 - Math.max(0, p.monthsLeft) / UG.DEV_MONTHS) * 100));
+        const totalM = p.devMonths || UG.DEV_MONTHS;
+        const pct = Math.min(100, Math.round((1 - Math.max(0, p.monthsLeft) / totalM) * 100));
+        const tagTxt = p.selfDev ? (' · 私铁自建 +' + (p.bonusPct || 30) + '%产城/+' + (p.rentBonusPct || 25) + '%租') : '';
         ledger.appendChild(h('div', { class: 'ug-row' },
           h('div', null,
             h('b', { class: 'tiny' }, p.name + ' · ' + p.orgName),
-            h('div', { class: 'tiny muted' }, p.monthsLeft > 0 ? ('开发导入中 ' + pct + '%（剩 ' + p.monthsLeft + ' 月）') : ('已建成 · 累计物业 ' + U.fmtMoney(p.rentTotal || 0)))),
+            h('div', { class: 'tiny muted' }, (p.monthsLeft > 0 ? ('开发导入中 ' + pct + '%（剩 ' + p.monthsLeft + ' 月）') : ('已建成 · 累计物业 ' + U.fmtMoney(p.rentTotal || 0))) + tagTxt)),
           h('span', { class: 'ug-tag good' }, p.ownerType === 'private' ? ('+' + U.fmtMoney(p.lastRent || p.baseRentM) + '/月') : (pct + '%'))));
       }
       for (const t of s.todHoldings.slice(-8).reverse()) {

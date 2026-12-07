@@ -579,5 +579,71 @@ ok(!!ser && ser.companies.some(x => x.kind === 'private' && x.fin && x.fin.cash 
   ok(prevAcc && gXfer.model.net.acc === prevAcc, '车站未变时 setNetwork 复用既有步行接驳表 acc');
 }
 
+// ---------- 10. v4.12 新增：同公司近似色 / 走廊防扎堆 / 公交电车权重 / 全 36 图本地自动命名 ----------
+{
+  const M = C.Metro, Pm = C.Private, A = C.AIRoute;
+  const gSim = boot('ms');
+  const orgS = Pm.org(gSim);
+  const simColors = [];
+  gSim.edit(n => {
+    const l1 = M.newLine(n, '私铁1线', 'metro');
+    n.lines[l1].owner = orgS.id; n.lines[l1].coId = orgS.id;
+    n.lines[l1].color = orgS.color;
+    simColors.push(String(n.lines[l1].color).toLowerCase());
+    for (let k = 2; k <= 5; k++) {
+      const col = M.pickSimilarColor(n, orgS.color);
+      const lk = M.newLine(n, '私铁' + k + '线', 'metro');
+      n.lines[lk].owner = orgS.id; n.lines[lk].coId = orgS.id;
+      n.lines[lk].color = col;
+      simColors.push(String(col).toLowerCase());
+    }
+  });
+  ok(new Set(simColors).size === 5, '同一私铁公司连续新建 5 条线路颜色完全不重复（' + simColors.join(', ') + '）');
+
+  // 走廊防扎堆：第 1 家提案或通车后，第 2 家选用不同终点走廊且重叠率较低
+  const gAnti = boot('ms');
+  const oA = Pm.org(gAnti);
+  const oB = Pm.addPrivate(gAnti, 'bus', true);
+  const pickA = A.choose(gAnti, oA.id, { tryN: 12, style: oA.style });
+  ok(!!pickA && pickA.ok, '走廊防扎堆测试：第 1 家公司成功选出走廊');
+  if (pickA && pickA.ok) {
+    C.PPP.ensure(gAnti).props.push({ id: 'mock-p1', orgId: oA.id, route: pickA.route });
+    const pickB = A.choose(gAnti, oB.id, { tryN: 12, style: oB.style });
+    ok(!!pickB && pickB.ok, '走廊防扎堆测试：第 2 家公司成功选出错峰走廊');
+    if (pickB && pickB.ok) {
+      const distEnd = Math.hypot(pickA.to.x - pickB.to.x, pickA.to.y - pickB.to.y);
+      ok(pickB.conf.other < 0.70 || distEnd >= 3, '第 2 家公司避开第 1 家待批走廊（other=' + (pickB.conf.other * 100).toFixed(0) + '%, 终点距=' + distEnd.toFixed(1) + '）');
+    }
+  }
+
+  // 公交与有轨电车比重提升：大城前 6 家私铁中轻量制式(bus/tram/feeder)占多数
+  const gMix = boot('nj');
+  while (Pm.orgs(gMix).length < 6) Pm.addPrivate(gMix, undefined, true);
+  const lightN = Pm.orgs(gMix).filter(o => o.style === 'bus' || o.style === 'tram' || o.style === 'feeder').length;
+  ok(lightN >= 4, '大城前 6 家私铁中公交/有轨/接驳轻量制式占多数（' + lightN + '/6）');
+
+  // 全图 36 张地图本地自动命名检查：均能生成 10 个不重名本地名称
+  const allMapIds = Object.keys(C.MAPS || {});
+  let badMap = null;
+  for (const mid of allMapIds) {
+    C.useMap(mid);
+    const gm = C.Game.create({ mode: 'challenge', seed: 20300101 });
+    if (mid === 'tutorial') gm.tutorial = false; // 仅检测 P.nameFor 本地池
+    const names = [];
+    for (let i = 0; i < 10; i++) {
+      const sys = ['metro', 'bus', 'tram', 'metro', 'bus', 'tram', 'metro', 'bus', 'tram', 'metro'][i];
+      const nm = Pm.nameFor(gm, i, sys);
+      names.push(nm);
+      gm.companies = gm.companies || [];
+      gm.companies.push({ id: i + 10, name: nm, kind: 'private' });
+    }
+    if (new Set(names).size !== 10 || names.some(x => !x || x.startsWith('城市'))) {
+      badMap = { mid, names };
+      break;
+    }
+  }
+  ok(!badMap && allMapIds.length >= 35, '全图 ' + allMapIds.length + ' 张地图均可生成 10 个不重名本地私铁名称' + (badMap ? ('（异常 ' + badMap.mid + '）') : ''));
+}
+
 console.log(fail ? ('FAILED ' + fail) : 'ALL PASS');
 process.exit(fail ? 1 : 0);

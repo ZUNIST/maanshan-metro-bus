@@ -698,9 +698,13 @@
     return false;
   };
   Tools.prototype.nextLineColor = function (raw) {
-    const net = this.net(), used = new Set(Object.values(net.lines).map(function (l) { return l.num; }));
+    const g = this.game(), net = this.net(), used = new Set(Object.values(net.lines).map(function (l) { return l.num; }));
     let n = 1; while (used.has(n)) n++;
-    const color = this.newLineColor || (M.pickNewLineColor ? M.pickNewLineColor(net, n) : CM.DATA.lineColorsNice[(n - 1) % CM.DATA.lineColorsNice.length]);
+    const pvOrg = g && CM.Private && CM.Private.planOrg ? CM.Private.planOrg(g) : null;
+    const autoCol = (pvOrg && pvOrg.color && M.pickSimilarColor)
+      ? M.pickSimilarColor(net, pvOrg.color)
+      : (M.pickNewLineColor ? M.pickNewLineColor(net, n) : CM.DATA.lineColorsNice[(n - 1) % CM.DATA.lineColorsNice.length]);
+    const color = this.newLineColor || autoCol;
     return raw ? color : AX.line({ num: n, color: color });
   };
   // 当前绘制线路允许的最小转弯半径（米）：延长既有线路按该线的运行速度，新线路按选定的运行速度
@@ -1077,9 +1081,7 @@
         }
         if (self.newLineColor) net.lines[lid].color = self.newLineColor;
         else if (pvOrg && pvOrg.color) {
-          const pvCol = String(pvOrg.color).toLowerCase();
-          const clash = Object.values(net.lines).some(function (l) { return l && l.id !== lid && l.color && String(l.color).toLowerCase() === pvCol; });
-          if (!clash) net.lines[lid].color = pvOrg.color;
+          net.lines[lid].color = M.pickSimilarColor ? M.pickSimilarColor(net, pvOrg.color, lid) : pvOrg.color;
         }
         if (M.isLight(net.lines[lid])) {
           if (self.newLineGrade) net.lines[lid].grade = self.newLineGrade;

@@ -32,29 +32,58 @@
 
   // 马鞍山、和县及其双城剧本的首家私营主体固定叫「宁马轨道交通」（现实投资主体）
   const MS_HX = { ms: 1, ms27: 1, ms30: 1, hx: 1, hx27: 1, mshx: 1, msnj: 1 };
-  const MS_EXTRA = ['雨山', '当涂', '和州', '花山', '博望', '采石', '秀山', '含山', '郑蒲', '慈湖', '江宁', '沈巷'];
-  // 主要城市本地字号；其余城市从地图 regions 中提取
+  const MS_EXTRA = ['雨山', '采石', '当涂', '花山', '博望', '秀山', '慈湖', '诗城', '太白', '佳山', '向山', '姑孰'];
+  const HX_EXTRA = ['历阳', '和州', '乌江', '陋室', '香泉', '郑蒲', '西梁', '鸡笼', '功桥', '善厚', '石杨', '霸王'];
+  // 全图 36 张地图本地字号（每张均配置 10~12 个地道地名/文化字号）
   const LOCAL = {
-    bj: ['京华', '燕山', '西山', '通惠'], sh: ['申城', '黄浦', '吴淞', '沪西'],
-    gz: ['岭南', '珠江', '五羊', '白云'], gf: ['广佛', '岭南', '珠江', '禅城'],
-    gffs: ['佛山', '禅城', '南海', '顺德'], sz: ['鹏城', '深南', '南山', '梧桐'],
-    nj: ['金陵', '秦淮', '江宁', '钟山'], njall: ['金陵', '秦淮', '江宁', '钟山', '六合', '溧水'], hz: ['钱塘', '西湖', '之江', '运河'],
-    wh: ['江城', '汉阳', '楚天', '东湖'], hk: ['香江', '九龙', '维港', '新界'],
-    cq: ['巴渝', '嘉陵', '两江', '山城'], tj: ['津门', '海河', '滨海', '沽上'], tj2004: ['津门', '海河', '滨海', '沽上'],
-    cd: ['锦城', '蓉城', '天府', '岷江'], qd: ['琴岛', '胶州', '崂山', '浮山'],
-    xa: ['长安', '关中', '曲江', '渭水'], su: ['姑苏', '吴中', '太湖', '金鸡'],
-    nb: ['甬城', '三江', '东钱', '明州'],
-    tk: ['武藏野', '多摩川', '城西', '京滨'], ny: ['曼哈顿', '布鲁克林', '哈德逊', '皇后'],
-    ny1900: ['曼哈顿', '布鲁克林', '哈德逊', '皇后'], pa: ['塞纳', '蒙马特', '左岸'],
-    ld: ['泰晤士', '格林尼治', '伦敦城'], mi: ['比斯坎', '珊瑚', '迈阿密'],
-    sg: ['狮城', '海峡', '裕廊'], sg1980: ['狮城', '海峡', '裕廊'],
-    tp: ['淡水', '艋舺', '大稻埕'], sy: ['悉尼', '帕拉马塔', '港湾'],
+    bj: ['京华', '燕山', '西山', '通惠', '紫禁', '永定', '中轴', '皇城', '芦沟', '玉泉', '亦庄', '望京'],
+    sh: ['申城', '黄浦', '吴淞', '沪西', '浦江', '张江', '虹桥', '徐汇', '静安', '杨浦', '陆家嘴', '外滩'],
+    gz: ['岭南', '珠江', '五羊', '白云', '越秀', '天河', '荔湾', '海珠', '番禺', '黄埔', '花城', '南沙'],
+    gf: ['广佛', '岭南', '珠江', '禅城', '南海', '顺德', '荔湾', '三山', '千灯', '陈村', '祖庙', '番禺'],
+    gffs: ['佛山', '禅城', '南海', '顺德', '三水', '高明', '祖庙', '西樵', '大良', '桂城', '千灯', '北滘'],
+    sz: ['鹏城', '深南', '南山', '梧桐', '福田', '罗湖', '前海', '宝安', '龙华', '蛇口', '大鹏', '莲花'],
+    nj: ['金陵', '秦淮', '江宁', '钟山', '玄武', '建邺', '雨花', '鼓楼', '栖霞', '浦口', '新街口', '夫子庙'],
+    njall: ['金陵', '秦淮', '江宁', '钟山', '六合', '溧水', '高淳', '玄武', '浦口', '建邺', '栖霞', '雨花'],
+    ms: MS_EXTRA,
+    ms27: MS_EXTRA,
+    ms30: MS_EXTRA,
+    hx: HX_EXTRA,
+    hx27: HX_EXTRA,
+    mshx: ['雨山', '和州', '当涂', '郑蒲', '花山', '历阳', '博望', '乌江', '采石', '香泉', '秀山', '慈湖'],
+    msnj: ['金陵', '秦淮', '江宁', '当涂', '雨山', '采石', '慈湖', '花山', '博望', '秀山', '牛首', '板桥'],
+    hz: ['钱塘', '西湖', '之江', '运河', '武林', '钱江', '西溪', '良渚', '湘湖', '滨江', '余杭', '灵隐'],
+    wh: ['江城', '汉阳', '楚天', '东湖', '武昌', '汉口', '黄鹤', '光谷', '晴川', '青山', '洪山', '琴台'],
+    hk: ['香江', '九龙', '维港', '新界', '港岛', '尖沙咀', '铜锣湾', '旺角', '荃湾', '沙田', '观塘', '赤柱'],
+    tp: ['淡水', '艋舺', '大稻埕', '信义', '西门', '北投', '士林', '松烟', '公馆', '内湖', '板桥', '新店'],
+    cq: ['巴渝', '嘉陵', '两江', '山城', '渝中', '朝天门', '观音桥', '沙坪坝', '南岸', '解放碑', '洪崖', '歌乐'],
+    tj: ['津门', '海河', '滨海', '沽上', '五大道', '南开', '河西', '北辰', '塘沽', '杨柳青', '小白楼', '意风'],
+    tj2004: ['津门', '海河', '滨海', '沽上', '和平', '南开', '河东', '河北', '塘沽', '大港', '西青', '东丽'],
+    cd: ['锦城', '蓉城', '天府', '岷江', '锦官', '青羊', '武侯', '成华', '高新', '宽窄', '望江', '浣花'],
+    qd: ['琴岛', '胶州', '崂山', '浮山', '栈桥', '八大关', '市南', '市北', '黄岛', '李沧', '红岛', '奥帆'],
+    xa: ['长安', '关中', '曲江', '渭水', '大唐', '雁塔', '未央', '碑林', '沣东', '终南', '高新', '灞桥'],
+    su: ['姑苏', '吴中', '太湖', '金鸡', '平江', '山塘', '园区', '相城', '虎丘', '阳澄', '沧浪', '寒山'],
+    nb: ['甬城', '三江', '东钱', '明州', '天一', '海曙', '鄞州', '镇海', '北仑', '江北', '月湖', '奉化'],
+    tk: ['武藏野', '京滨', '东急', '小田急', '西武', '多摩川', '相模', '京王', '东武', '京成', '浅草', '新宿'],
+    ny: ['曼哈顿', '布鲁克林', '哈德逊', '皇后', '布朗克斯', '苏荷', '翠贝卡', '长岛', '中央公园', '百老汇', '华尔街', '中城'],
+    ny1900: ['曼哈顿', '布鲁克林', '哈德逊', '皇后', '百老汇', '五大道', '巴特里', '联合广场', '哈莱姆', '阿斯托利亚', '东河', '高架'],
+    pa: ['塞纳', '蒙马特', '左岸', '圣日耳曼', '拉德芳斯', '巴士底', '玛黑', '奥赛', '香榭', '香槟', '里昂', '卢浮'],
+    ld: ['泰晤士', '格林尼治', '伦敦城', '肯辛顿', '西敏', '金丝雀', '汉默史密斯', '萨瑟克', '威斯敏斯特', '皮卡迪利', '牛津街', '维多利亚'],
+    mi: ['比斯坎', '珊瑚', '迈阿密', '椰林', '南海滩', '布里克尔', '温伍德', '小哈瓦那', '棕榈湾', '基比斯坎', '艾文图拉', '海湾'],
+    sg: ['狮城', '海峡', '裕廊', '滨海湾', '乌节', '淡滨尼', '牛车水', '武吉士', '实龙岗', '榜鹅', '勿洛', '圣淘沙'],
+    sg1980: ['狮城', '海峡', '裕廊', '牛车水', '乌节', '大巴窑', '宏茂桥', '红山', '芽笼', '女皇镇', '金文泰', '加冷'],
+    sy: ['悉尼', '帕拉马塔', '港湾', '邦迪', '达令港', '岩石区', '萨里山', '曼利', '查茨伍德', '北岸', '蓝山', '环形'],
+    tutorial: ['青湾', '凤凰山', '西关', '北站', '东区', '南岸', '科教', '江湾', '钟楼', '云栖', '碧海', '松林'],
   };
   const SUFFIX_BY_SYS = {
     bus: ['公交', '巴士', '客运'],
     tram: ['有轨电车', '轻轨', '电车'],
     metro: ['轨道交通', '铁道', '快轨'],
     auto: ['交通', '轨道交通', '快轨'],
+  };
+  const LOCAL_SFX = {
+    tk: { bus: ['都营巴士', '巴士', '观光巴士'], tram: ['都电', '电铁', '路面电车'], metro: ['电铁', '铁道', '高速铁道'], auto: ['电铁', '交通', '铁道'] },
+    tp: { bus: ['客运', '公车', '巴士'], tram: ['轻轨', '电车', '环状电车'], metro: ['捷运', '铁道', '快线'], auto: ['捷运', '交通', '客运'] },
+    hk: { bus: ['巴士', '城巴', '专线'], tram: ['轻铁', '电车', '有轨电车'], metro: ['铁路', '港铁', '快线'], auto: ['铁路', '巴士', '交通'] },
   };
 
   P.mapId = function (g) {
@@ -81,21 +110,24 @@
     const id = P.mapId(g);
     const nSeq = Math.abs(seq | 0);
     if (MS_HX[id] && nSeq === 0) return '宁马轨道交通';
-    const pool = (MS_HX[id] ? MS_EXTRA : (LOCAL[id] || [])).slice();
+    const pool = (LOCAL[id] || []).slice();
     const m = CM.MAPS && CM.MAPS[id];
     const regs = m && m.data && m.data.regions;
     if (regs) for (const r of regs) {
-      if (!r || r.passOnly) continue;
+      if (!r || r.passOnly || r.foreign || r.mapBackground) continue;
       const n = String(r.name || '').replace(/(新区|区|县|市|镇|街道|乡)$/, '');
-      if (n.length >= 2 && n.length <= 3 && pool.indexOf(n) < 0) pool.push(n);
+      if (n.length >= 2 && n.length <= 4 && pool.indexOf(n) < 0) pool.push(n);
     }
     if (!pool.length) { const nm = (m && m.name) || '城市'; pool.push(nm.slice(0, 2)); }
-    const sfx = SUFFIX_BY_SYS[sys || 'metro'] || SUFFIX_BY_SYS.metro;
+    const sysKey = sys || 'metro';
+    const sfx = (LOCAL_SFX[id] && LOCAL_SFX[id][sysKey]) || SUFFIX_BY_SYS[sysKey] || SUFFIX_BY_SYS.metro;
     const used = new Set((g && g.companies || []).map(function (x) { return x.name; }));
-    for (let k = 0; k < pool.length * sfx.length; k++) {
-      const idx = (nSeq + k) % pool.length;
-      const cand = pool[idx] + sfx[(nSeq + k) % sfx.length];
-      if (!used.has(cand)) return cand;
+    for (let sOff = 0; sOff < sfx.length; sOff++) {
+      for (let pOff = 0; pOff < pool.length; pOff++) {
+        const idx = (nSeq + pOff) % pool.length;
+        const cand = pool[idx] + sfx[(nSeq + sOff + pOff) % sfx.length];
+        if (!used.has(cand)) return cand;
+      }
     }
     return pool[nSeq % pool.length] + sfx[nSeq % sfx.length] + (nSeq + 1);
   };
@@ -164,8 +196,8 @@
     const s = P.ensure(g);
     const small = CM.AIRoute && CM.AIRoute.isSmallCity && CM.AIRoute.isSmallCity(g);
     const order = small
-      ? ['bus', 'tram', 'suburb', 'bus', 'tram', 'feeder', 'trunk', 'bus', 'tram', 'suburb']
-      : ['trunk', 'suburb', 'tram', 'feeder', 'bus', 'suburb', 'trunk', 'tram', 'feeder', 'bus'];
+      ? ['bus', 'tram', 'bus', 'tram', 'feeder', 'bus', 'tram', 'suburb', 'bus', 'tram']
+      : ['trunk', 'bus', 'tram', 'suburb', 'bus', 'tram', 'feeder', 'bus', 'tram', 'suburb'];
     const pickStyle = styleId || order[cur.length % order.length];
     const st = P.STYLES.find(function (x) { return x.id === pickStyle; }) || P.STYLES[cur.length % P.STYLES.length];
     const nm = P.nameFor(g, s.seq, st.sys);
@@ -293,11 +325,11 @@
     P.org(g);   // 确保至少有 1 家私铁
     const ym = typeof g.ym === 'function' ? g.ym() : 0;
     const small = CM.AIRoute && CM.AIRoute.isSmallCity && CM.AIRoute.isSmallCity(g);
-    // 开局半年自动引入第 2 家（中小城优先公交、大城优先市域快线），满一年半引入第 3 家（有轨电车）
+    // 开局半年自动引入第 2 家（中小城优先公交、大城优先有轨电车），满一年半引入第 3 家互补（电车/公交），提升轻量制式盈利比重
     if (P.orgs(g).length < 2 && ym - s.base >= 6) {
-      P.addPrivate(g, small ? 'bus' : 'suburb');
+      P.addPrivate(g, small ? 'bus' : 'tram');
     } else if (P.orgs(g).length < 3 && ym - s.base >= 18) {
-      P.addPrivate(g, 'tram');
+      P.addPrivate(g, small ? 'tram' : 'bus');
     }
     const list = P.orgs(g);
     for (const c of list) P.settle(g, c);
@@ -327,7 +359,17 @@
     const A = CM.AIRoute;
     if (!A || !A.choose) return null;
     const st = P.styleOf(c);
-    const pick = A.choose(g, c.id, { tryN: 8, style: st.id, sys: st.sys === 'auto' ? undefined : st.sys });
+    const lossStreak = (c.fin && c.fin.lossStreak) || 0;
+    let pick = A.choose(g, c.id, { tryN: 8, style: st.id, sys: st.sys === 'auto' ? undefined : st.sys });
+    // 若主营地铁连续亏损，或主制式未能找到达标走廊，则尝试低投入高回收率的有轨电车/公交线改善盈利
+    if ((lossStreak >= 2 && st.sys === 'metro') || !pick || !pick.ok) {
+      const altTram = (st.sys !== 'tram') ? A.choose(g, c.id, { tryN: 8, style: 'tram', sys: 'tram' }) : null;
+      const altBus = (st.sys !== 'bus') ? A.choose(g, c.id, { tryN: 8, style: 'bus', sys: 'bus' }) : null;
+      const alt = (altTram && altTram.ok && altBus && altBus.ok)
+        ? ((altTram.est.cover >= altBus.est.cover) ? altTram : altBus)
+        : ((altTram && altTram.ok) ? altTram : ((altBus && altBus.ok) ? altBus : (altTram || altBus)));
+      if (alt && (alt.ok || !pick || !pick.ok)) pick = alt;
+    }
     if (!pick || !pick.ok) {
       P.note(g, c, ym, '本次未发现达标走廊（密度、覆盖或区域开放限制），半年后再看。');
       return null;

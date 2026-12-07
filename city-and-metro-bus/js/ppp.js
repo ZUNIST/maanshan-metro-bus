@@ -463,7 +463,8 @@
     const A = CM.AIRoute;
     if (!A || !A.apply || !c.route) return false;
     const sys = c.route.sys || c.sys || 'metro';
-    const color = R.color(g, c.orgId);
+    const baseCol = R.color(g, c.orgId);
+    const color = (CM.Metro && CM.Metro.pickSimilarColor) ? CM.Metro.pickSimilarColor(g.net, baseCol) : baseCol;
     const orgObj = R.get(g, c.orgId);
     const nm = (CM.Private && CM.Private.autoLineName)
       ? CM.Private.autoLineName(g, g.net, orgObj || { name: R.name(g, c.orgId) }, sys)
@@ -759,7 +760,10 @@
 
         if (fin.lastNote) sb.appendChild(h('div', { class: 'pv-note' }, '上次决策：' + fin.lastNote));
         const ug = CM.UrbanGrowth && CM.UrbanGrowth.enabled(g) ? CM.UrbanGrowth.ensure(g) : null;
-        const ugCount = ug ? ug.privDev.filter(function (d) { return d.orgId === org.id; }).length : 0;
+        const ugCount = ug
+          ? (ug.privDev.filter(function (d) { return d.orgId === org.id; }).length +
+             ug.projects.filter(function (p) { return p.ownerType === 'private' && p.orgId === org.id; }).length)
+          : 0;
         if (ugCount > 0 || (fin.devIncome || 0) > 0) {
           sb.appendChild(h('div', { class: 'tiny muted', style: { marginTop: '4px' } },
             '沿线造城项目 ' + ugCount + ' 处 · 月物业收益 +' + U.fmtMoney(fin.devIncome || 0)));

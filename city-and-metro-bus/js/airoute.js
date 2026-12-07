@@ -26,18 +26,15 @@
     if (style === 'bus') return 'bus';
     if (style === 'tram') return 'tram';
     if (style === 'feeder') {
-      if (A.isSmallCity(g)) {
-        let busN = 0, tramN = 0;
-        for (const lid in (g && g.net && g.net.lines || {})) {
-          const L = g.net.lines[lid];
-          if (!L || L.rail) continue;
-          const s = CM.Metro && CM.Metro.sysOf ? CM.Metro.sysOf(L) : 'metro';
-          if (s === 'bus') busN++;
-          else if (s === 'tram') tramN++;
-        }
-        return busN <= tramN ? 'bus' : 'tram';
+      let busN = 0, tramN = 0;
+      for (const lid in (g && g.net && g.net.lines || {})) {
+        const L = g.net.lines[lid];
+        if (!L || L.rail) continue;
+        const s = CM.Metro && CM.Metro.sysOf ? CM.Metro.sysOf(L) : 'metro';
+        if (s === 'bus') busN++;
+        else if (s === 'tram') tramN++;
       }
-      return 'tram';
+      return busN <= tramN ? 'bus' : 'tram';
     }
     return 'metro';
   };
@@ -95,6 +92,74 @@
     return f;
   };
 
+  // ---------------- 其他走廊占用场 ----------------
+  // 涵盖公营、其他私铁既有线路，以及待批提案/在建合同（带半径 2 格缓冲区），用于防止扎堆修建同一走廊。
+  A.otherTrackField = function (g, orgId) {
+    const city = g && g.city;
+    if (!city) return null;
+    const W = city.W, H = city.H, f = new Uint8Array(city.N);
+    const stamp = function (x, y) {
+      const gx = Math.floor(x), gy = Math.floor(y);
+      for (let dy = -2; dy <= 2; dy++) {
+        const ny = gy + dy;
+        if (ny < 0 || ny >= H) continue;
+        for (let dx = -2; dx <= 2; dx++) {
+          const nx = gx + dx;
+          if (nx < 0 || nx >= W) continue;
+          const d2 = dx * dx + dy * dy;
+          if (d2 > 5) continue;
+          const v = d2 <= 1 ? 2 : 1;
+          const c = ny * W + nx;
+          if (v > f[c]) f[c] = v;
+        }
+      }
+    };
+    const stampPts = function (pts) {
+      if (!pts || pts.length < 2) {
+        if (pts && pts.length === 1) stamp(pts[0][0], pts[0][1]);
+        return;
+      }
+      for (let i = 1; i < pts.length; i++) {
+        const a = pts[i - 1], b = pts[i];
+        const n = Math.max(2, Math.ceil(U.dist(a[0], a[1], b[0], b[1]) * 2));
+        for (let k = 0; k <= n; k++) stamp(a[0] + (b[0] - a[0]) * k / n, a[1] + (b[1] - a[1]) * k / n);
+      }
+    };
+    if (g.net && g.net.segments) {
+      for (const id in g.net.segments) {
+        const s = g.net.segments[id], L = g.net.lines[s.line];
+        if (!L || L.rail || (L.owner || 0) === (orgId || 0)) continue;
+        if (s.pts && s.pts.length) {
+          const a = g.net.stations[s.a], b = g.net.stations[s.b];
+          const all = [];
+          if (a) all.push([a.x, a.y]);
+          for (const p of s.pts) all.push(p);
+          if (b) all.push([b.x, b.y]);
+          stampPts(all);
+        } else {
+          const a = g.net.stations[s.a], b = g.net.stations[s.b];
+          if (a && b) stampPts([[a.x, a.y], [b.x, b.y]]);
+        }
+      }
+    }
+    const ppp = g.ppp;
+    if (ppp) {
+      if (Array.isArray(ppp.props)) {
+        for (const p of ppp.props) {
+          if (!p || (p.orgId || 0) === (orgId || 0) || !p.route || !p.route.pts) continue;
+          stampPts(p.route.pts);
+        }
+      }
+      if (Array.isArray(ppp.contracts)) {
+        for (const k of ppp.contracts) {
+          if (!k || k.state !== 'build' || (k.orgId || 0) === (orgId || 0) || !k.route || !k.route.pts) continue;
+          stampPts(k.route.pts);
+        }
+      }
+    }
+    return f;
+  };
+
   // ---------------- 通行代价 ----------------
   // 最小值恒为 1（贴路 + 无密度），因此启发式可以直接用 octile 距离，保证 A* 最优。
   // 离路越远越贵：地铁沿路修只要挖，穿街坊要拆楼；而且沿路走出来的线是一条条长直线，观感接近真实线路图。
@@ -120,6 +185,7 @@
     else if (lu === LU.PARK) k = Math.max(k, 2.2);
     else if (lu === LU.LANDMARK) k = Math.max(k, 2.6);
     if (city.cellLocked(c)) k *= 45;
+    if (city._aiother && city._aiother[c]) k *= (city._aiother[c] >= 2 ? 2.35 : 1.55);
     const dens = (city.pop[c] + city.jobs[c]) / 320;
     return k * (1 + Math.min(0.8, dens));
   };
@@ -471,8 +537,10 @@
     const style = o.style || 'trunk';
     const sys = o.sys || A.preferSys(g, style);
     city._aiorg = o.orgId != null ? A.orgTrackField(g, o.orgId) : null;
+    city._aiother = A.otherTrackField(g, o.orgId);
     const raw = A.findPath(city, o.from, o.to, { pad: o.pad, sys: sys });
     city._aiorg = null;
+    city._aiother = null;
     if (!raw) return { ok: false, why: '起终点之间没有可行路径' };
     const pts = A.regularize(city, A.straighten(city, A.simplify(raw, o.eps == null ? 0.65 : o.eps), rf), rf, sys);
     // 质量指标与沿线密度：按密度与公司定位自动选择地下/高架与站型（S/M/L）
@@ -629,26 +697,65 @@
   };
 
   // ---------------- 走廊冲突 ----------------
-  // 沿新线采样，看它压在谁的轨道上：自家 = 共线（省钱，加分）；别家 = 抢走廊（扣分）。
-  // 这就是「允许同一个 AI 共线，但不鼓励贴别人的线」的落地方式。
+  // 沿新线采样，看它压在谁的轨道上：自家 = 共线（省钱，加分）；自家整线重复/别家 = 抢走廊（扣分）。
+  // 包含公营与别家私铁既有线路，以及待批提案/在建合同的半径 2 格缓冲区。
   A.conflict = function (g, orgId, pts) {
-    const city = g.city, W = city.W;
+    const city = g.city, W = city.W, H = city.H;
     const key = function (x, y) { return Math.floor(y) * W + Math.floor(x); };
-    const own = new Set(), other = new Set();
+    const own = new Set(), ownBuf = new Set(), other = new Set();
+    const markBuf = function (set, x, y) {
+      const gx = Math.floor(x), gy = Math.floor(y);
+      for (let dy = -2; dy <= 2; dy++) {
+        const ny = gy + dy;
+        if (ny < 0 || ny >= H) continue;
+        for (let dx = -2; dx <= 2; dx++) {
+          const nx = gx + dx;
+          if (nx < 0 || nx >= W || dx * dx + dy * dy > 5) continue;
+          set.add(ny * W + nx);
+        }
+      }
+    };
+    const stampSeg = function (exactSet, bufSet, ptsArr) {
+      if (!ptsArr || !ptsArr.length) return;
+      for (let i = 1; i < ptsArr.length; i++) {
+        const a = ptsArr[i - 1], b = ptsArr[i];
+        const n = Math.max(2, Math.ceil(U.dist(a[0], a[1], b[0], b[1]) * 2));
+        for (let k = 0; k <= n; k++) {
+          const px = a[0] + (b[0] - a[0]) * k / n, py = a[1] + (b[1] - a[1]) * k / n;
+          if (exactSet) exactSet.add(key(px, py));
+          if (bufSet) markBuf(bufSet, px, py);
+        }
+      }
+    };
     for (const id in g.net.segments) {
       const s = g.net.segments[id], L = g.net.lines[s.line];
-      if (!L) continue;
-      const tgt = ((L.owner || 0) === (orgId || 0)) ? own : other;
-      if (s.pts && s.pts.length) { for (const p of s.pts) tgt.add(key(p[0], p[1])); }
-      else {
-        const a = g.net.stations[s.a], b = g.net.stations[s.b];
-        if (a && b) {
-          const n = Math.max(2, Math.ceil(U.dist(a.x, a.y, b.x, b.y) * 2));
-          for (let k = 0; k <= n; k++) tgt.add(key(a.x + (b.x - a.x) * k / n, a.y + (b.y - a.y) * k / n));
+      if (!L || L.rail) continue;
+      const isOwn = (L.owner || 0) === (orgId || 0);
+      const a = g.net.stations[s.a], b = g.net.stations[s.b];
+      const arr = [];
+      if (a) arr.push([a.x, a.y]);
+      if (s.pts && s.pts.length) for (const p of s.pts) arr.push(p);
+      if (b) arr.push([b.x, b.y]);
+      if (arr.length >= 2) stampSeg(isOwn ? own : null, isOwn ? ownBuf : other, arr);
+    }
+    const ppp = g.ppp;
+    if (ppp) {
+      if (Array.isArray(ppp.props)) {
+        for (const p of ppp.props) {
+          if (!p || !p.route || !p.route.pts) continue;
+          const isOwn = (p.orgId || 0) === (orgId || 0);
+          stampSeg(null, isOwn ? ownBuf : other, p.route.pts);
+        }
+      }
+      if (Array.isArray(ppp.contracts)) {
+        for (const k of ppp.contracts) {
+          if (!k || k.state !== 'build' || !k.route || !k.route.pts) continue;
+          const isOwn = (k.orgId || 0) === (orgId || 0);
+          stampSeg(null, isOwn ? ownBuf : other, k.route.pts);
         }
       }
     }
-    let n = 0, o1 = 0, o2 = 0;
+    let n = 0, o1 = 0, oDup = 0, o2 = 0;
     for (let i = 1; i < pts.length; i++) {
       const a = pts[i - 1], b = pts[i], d = U.dist(a[0], a[1], b[0], b[1]);
       const m = Math.max(2, Math.ceil(d * 2));
@@ -656,10 +763,11 @@
         const kk = key(a[0] + (b[0] - a[0]) * k / m, a[1] + (b[1] - a[1]) * k / m);
         n++;
         if (own.has(kk)) o1++;
-        else if (other.has(kk)) o2++;
+        if (ownBuf.has(kk)) oDup++;
+        if (other.has(kk)) o2++;
       }
     }
-    return { n: n, own: n ? o1 / n : 0, other: n ? o2 / n : 0 };
+    return { n: n, own: n ? o1 / n : 0, ownDup: n ? oDup / n : 0, other: n ? o2 / n : 0 };
   };
 
   // ---------------- 客流基准 ----------------
@@ -941,6 +1049,8 @@
     const small = A.isSmallCity(g);
     const wantSys = o.sys || A.preferSys(g, style);
     const cellKm = (CFG.CELL_M || 250) / 1000;
+    const otherField = A.otherTrackField(g, orgId);
+    const orgSeed = Math.abs(orgId | 0);
 
     const lenTargets = function (sys) {
       if (sys === 'bus') return small ? [6.5, 10.5, 16.0] : [9.5, 14.0, 21.0];
@@ -959,7 +1069,7 @@
       const minDensity = o.minDensity || (sys === 'bus' ? 150 : (sys === 'tram' ? 400 : (small ? 800 : (style === 'suburb' ? 1100 : 1400))));
       const minPj = o.minPj || (sys === 'bus' ? 2500 : (sys === 'tram' ? 4000 : (small ? 4500 : 7000)));
       const minCover = o.minCover || (sys === 'bus' ? 0.04 : (sys === 'tram' ? 0.05 : 0.06));
-      const cands = [];
+      const rawCands = [];
       for (let z = 0; z < m.Z; z++) {
         const pj = m.zPop[z] + m.zJobs[z];
         if (pj < minPj) continue;
@@ -967,14 +1077,27 @@
         if (cc < 0 || (city && city.cellLocked(cc))) continue;   // 禁止向未开放区域报建
         const cov = acc && acc.zCov ? (acc.zCov[z] || 0) : 0;
         if (cov > (o.maxCov || 0.65)) continue;
-        cands.push({ z: z, x: m.zCx[z], y: m.zCy[z], pj: pj, cov: cov, score: pj * (1 - cov) });
+        const occVal = (otherField && cc >= 0) ? otherField[cc] : 0;
+        const occPen = occVal >= 2 ? 0.35 : (occVal === 1 ? 0.62 : 1.0);
+        // 轻微确定性扰动按 orgId 分散不同公司的优选端点
+        const jitter = 0.90 + (((z * 17 + orgSeed * 31) % 21) / 100);
+        rawCands.push({ z: z, x: m.zCx[z], y: m.zCy[z], pj: pj, cov: cov, score: pj * (1 - cov) * occPen * jitter });
       }
-      cands.sort(function (a, b) { return b.score - a.score; });
+      rawCands.sort(function (a, b) { return b.score - a.score; });
+      // 空间分散筛选：首轮确保候选终点互相间隔 >= 5 格，避免所有候选挤在同一个片区
+      const cands = [];
+      const rest = [];
+      for (const rc of rawCands) {
+        if (cands.every(function (k) { return U.dist(k.x, k.y, rc.x, rc.y) >= 5; })) cands.push(rc);
+        else rest.push(rc);
+      }
+      for (const rc of rest) cands.push(rc);
+      const tryLimit = Math.max(o.tryN || 8, 12);
       const home = A.homeCell(g);   // 空网时的第一站起点（有既有站时不会被用到）
       const tryRange = function (minC, maxC) {
         const tried = [];
         for (const c of cands) {
-          if (tried.length >= (o.tryN || 8)) break;
+          if (tried.length >= tryLimit) break;
           const from = o.from || A.pickOrigin(g, c, orgId, minC, maxC, preferCells, home, cands, sys);
           if (!from) continue;
           const d = U.dist(from.x, from.y, c.x, c.y);
@@ -986,7 +1109,14 @@
           const ok = est.cover >= minCover && est.density >= minDensity;
           const roadFactor = 1 + 0.35 * (route.onRoad || 0);
           const lenFactor = 1 / (1 + 0.35 * Math.abs(route.km - preferKm) / Math.max(2, preferKm));
-          const score = c.score * (1 + 0.5 * conf.own) * (1 - 0.9 * conf.other) * roadFactor * lenFactor * (ok ? 1 : 0.25);
+          const ownFactor = conf.ownDup > 0.55
+            ? Math.max(0.12, 1 - 1.35 * (conf.ownDup - 0.50))
+            : (1 + 0.35 * Math.min(conf.own, 0.35));
+          const antiCluster = conf.other <= 0.12
+            ? 1
+            : (conf.other >= 0.58 ? Math.max(0.03, 0.14 * (1 - conf.other)) : Math.pow(1 - conf.other, 1.85));
+          const profitFactor = (sys === 'bus' || sys === 'tram') ? (0.85 + Math.min(0.65, est.cover * 0.6)) : 1;
+          const score = c.score * ownFactor * antiCluster * roadFactor * lenFactor * profitFactor * (ok ? 1 : 0.25);
           tried.push({ z: c.z, from: { x: from.x, y: from.y }, to: { x: c.x, y: c.y }, route: route, conf: conf, est: est, ok: ok, score: score });
         }
         return tried;
@@ -1002,9 +1132,22 @@
       return best;
     };
 
+    if (!o.sys && style === 'feeder') {
+      const bCand = runFor('bus');
+      const tCand = runFor('tram');
+      if (bCand && tCand) {
+        const bVal = bCand.score * (0.7 + Math.min(1.5, bCand.est.cover));
+        const tVal = tCand.score * (0.7 + Math.min(1.5, tCand.est.cover));
+        if (bCand.ok && (!tCand.ok || bVal >= tVal)) return bCand;
+        if (tCand.ok) return tCand;
+        return bVal >= tVal ? bCand : tCand;
+      }
+      return bCand || tCand;
+    }
+
     let best = runFor(wantSys);
-    // 中小城市若地铁走廊密度不达标，自动降级尝试有轨电车与骨干公交，避免卡死不出线
-    if ((!best || !best.ok) && !o.sys && small && wantSys === 'metro') {
+    // 任意规模城市若地铁走廊密度/盈利不达标，自动降级尝试有轨电车与骨干公交，避免卡死或亏钱硬上地铁
+    if ((!best || !best.ok) && !o.sys && wantSys === 'metro') {
       const altTram = runFor('tram');
       if (altTram && altTram.ok) return altTram;
       const altBus = runFor('bus');

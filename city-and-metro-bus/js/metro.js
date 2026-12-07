@@ -852,6 +852,66 @@
     const f = function (n) { const c = l - a * Math.max(-1, Math.min(k(n) - 3, 9 - k(n), 1)); return Math.round(255 * c).toString(16).padStart(2, '0'); };
     return '#' + f(0) + f(8) + f(4);
   }
+  function hexToHsl(hex) {
+    const m = /^#?([0-9a-f]{6})$/i.exec(String(hex || ''));
+    if (!m) return [340, 62, 54];
+    const v = parseInt(m[1], 16);
+    const r = ((v >> 16) & 255) / 255, g = ((v >> 8) & 255) / 255, b = (v & 255) / 255;
+    const mx = Math.max(r, g, b), mn = Math.min(r, g, b), l = (mx + mn) / 2;
+    let h = 0, s = 0;
+    if (mx !== mn) {
+      const d = mx - mn;
+      s = l > 0.5 ? d / (2 - mx - mn) : d / (mx + mn);
+      if (mx === r) h = (g - b) / d + (g < b ? 6 : 0);
+      else if (mx === g) h = (b - r) / d + 2;
+      else h = (r - g) / d + 4;
+      h *= 60;
+    }
+    return [h, s * 100, l * 100];
+  }
+  function hexRgbDist(a, b) {
+    const ma = /^#?([0-9a-f]{6})$/i.exec(a), mb = /^#?([0-9a-f]{6})$/i.exec(b);
+    if (!ma || !mb) return 999;
+    const va = parseInt(ma[1], 16), vb = parseInt(mb[1], 16);
+    return Math.hypot(((va >> 16) & 255) - ((vb >> 16) & 255), ((va >> 8) & 255) - ((vb >> 8) & 255), (va & 255) - (vb & 255));
+  }
+  M.pickSimilarColor = function (net, baseHex, excludeLid) {
+    const base = /^#[0-9a-f]{6}$/i.test(String(baseHex || '')) ? String(baseHex).toLowerCase() : '#d4537e';
+    const usedCols = [];
+    if (net && net.lines) {
+      for (const lid in net.lines) {
+        if (excludeLid && lid === excludeLid) continue;
+        const L = net.lines[lid];
+        if (L && L.color) usedCols.push(String(L.color).toLowerCase());
+      }
+    }
+    const okColor = function (c, minDist) {
+      if (usedCols.indexOf(c) >= 0) return false;
+      for (let i = 0; i < usedCols.length; i++) if (hexRgbDist(c, usedCols[i]) < minDist) return false;
+      return true;
+    };
+    const [h0, s0, l0] = hexToHsl(base);
+    // 同色系近似色偏移：[色相偏移°, 饱和度偏移%, 明度偏移%]，兼顾深浅底图辨识度
+    const offsets = [
+      [0, 0, 0], [12, 4, -8], [-12, 4, 8], [22, -6, 6], [-22, -6, -8],
+      [8, -12, 13], [-8, 8, -13], [30, 0, -5], [-30, 0, 7],
+      [17, 10, -14], [-17, 10, 12], [36, -8, 10], [-36, -8, -11],
+    ];
+    for (const [dh, ds, dl] of offsets) {
+      const cand = (dh === 0 && ds === 0 && dl === 0)
+        ? base
+        : hslToHex((h0 + dh + 360) % 360, U.clamp(s0 + ds, 38, 86), U.clamp(l0 + dl, 30, 62));
+      if (okColor(cand, 26)) return cand;
+    }
+    for (let k = 1; k <= 32; k++) {
+      const sign = k % 2 ? 1 : -1;
+      const dh = sign * (6 + ((k * 11) % 36));
+      const dl = ((k % 5) - 2) * 7;
+      const cand = hslToHex((h0 + dh + 360) % 360, U.clamp(s0 + ((k % 3) - 1) * 10, 35, 88), U.clamp(l0 + dl, 28, 64));
+      if (okColor(cand, 16)) return cand;
+    }
+    return M.pickNewLineColor ? M.pickNewLineColor(net, usedCols.length + 1) : base;
+  };
   M.pickNewLineColor = function (net, num) {
     const usedCols = new Set();
     if (net && net.lines) {
