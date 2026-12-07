@@ -471,5 +471,83 @@ ok(!!ser && ser.companies.some(x => x.kind === 'private' && x.fin && x.fin.cash 
   }
 }
 
+// 回归验证：私铁模式下连续绘制多段新线不被误判为公营线路（checkOwnerBlock / 产权隔离）
+{
+  await load('js/tools.js');
+  C.useMap('ms30');
+  const Pm = C.Private, M = C.Metro;
+  const gDraw = boot('ms30');
+  const orgDraw = Pm.org(gDraw);
+  orgDraw.fin.cash = 2000000;
+  Pm.enterPlan(gDraw, orgDraw.id);
+  const confirms = [];
+  const fakeTools = {
+    game: () => gDraw,
+    net: () => (gDraw.draft ? gDraw.draft.net : gDraw.net),
+    ui: {
+      highlightLine: null,
+      confirm: (t, msg) => confirms.push({ t, msg }),
+      enterPrivPlan: (id) => Pm.enterPlan(gDraw, id),
+      exitPrivPlan: () => Pm.exitPlan(gDraw, false),
+    },
+    lineChoice: 'new',
+    endLines: (sid) => C.Tools.prototype.endLines.call(fakeTools, sid),
+  };
+  // 找 4 个可用格模拟连续画 3 段
+  const pts = [];
+  for (let y = 20; y < gDraw.city.H - 20 && pts.length < 4; y += 6) {
+    for (let x = 20; x < gDraw.city.W - 20 && pts.length < 4; x += 6) {
+      if (M.checkSite(gDraw.city, x + 0.5, y + 0.5, 'underground').ok) {
+        if (!pts.length || Math.hypot(x + 0.5 - pts[pts.length - 1].x, y + 0.5 - pts[pts.length - 1].y) >= 4) {
+          pts.push({ x: x + 0.5, y: y + 0.5 });
+        }
+      }
+    }
+  }
+  ok(pts.length >= 4, '找到 4 个连续绘线测试点');
+  let draftLid = null, stIds = [];
+  // 第 1 段：建新线并即时写入 owner/coId（与 tools.js 一致）
+  gDraw.edit(n => {
+    const s0 = M.addStation(n, pts[0].x, pts[0].y, { type: 'underground', size: 'M' }, gDraw.city);
+    const s1 = M.addStation(n, pts[1].x, pts[1].y, { type: 'underground', size: 'M' }, gDraw.city);
+    draftLid = M.newLine(n, Pm.autoLineName(gDraw, n, orgDraw, 'metro'), 'metro');
+    n.lines[draftLid].owner = orgDraw.id;
+    n.lines[draftLid].coId = orgDraw.id;
+    M.addSegment(n, draftLid, s0, s1, [], 'underground');
+    stIds.push(s0, s1);
+  });
+  ok(!C.Tools.prototype.checkOwnerBlock.call(fakeTools, draftLid), '私铁模式画完第 1 段后 checkOwnerBlock 放行第 2 段继续延伸');
+  ok(C.Tools.prototype.lineForStart.call(fakeTools, stIds[1]) === draftLid, '从第 2 站继续延伸自动选中当前私铁草案线');
+  // 第 2、3 段连续延伸
+  gDraw.edit(n => {
+    const s2 = M.addStation(n, pts[2].x, pts[2].y, { type: 'underground', size: 'M' }, gDraw.city);
+    M.addSegment(n, draftLid, stIds[1], s2, [], 'underground');
+    stIds.push(s2);
+  });
+  ok(!C.Tools.prototype.checkOwnerBlock.call(fakeTools, draftLid), '私铁模式画完第 2 段后仍可继续画第 3 段');
+  gDraw.edit(n => {
+    const s3 = M.addStation(n, pts[3].x, pts[3].y, { type: 'underground', size: 'M' }, gDraw.city);
+    M.addSegment(n, draftLid, stIds[2], s3, [], 'underground');
+    stIds.push(s3);
+  });
+  ok(confirms.length === 0, '私铁模式连续画 3 段未触发误拦截弹窗');
+  // 创建一条未标 owner 的纯草案新线，验证兜底也能放行
+  let rawDraftLid = null;
+  gDraw.edit(n => { rawDraftLid = M.newLine(n, '未落地方案线', 'metro'); });
+  ok(!C.Tools.prototype.checkOwnerBlock.call(fakeTools, rawDraftLid), '未落地纯草案新线即使尚未写 owner 也不会被误拦');
+  // 校验对已落地的公营线路，私铁模式仍应拦截
+  const pubLid = Object.keys(gDraw.net.lines).find(id => !gDraw.net.lines[id].rail && !Pm.isPrivate(gDraw, gDraw.net.lines[id].owner || 0));
+  if (pubLid) {
+    ok(C.Tools.prototype.checkOwnerBlock.call(fakeTools, pubLid) === true, '私铁模式对已有公营线路仍正确拦截');
+  }
+  // 政府模式下对已有私铁线路仍应拦截
+  gDraw.cancelDraft();
+  Pm.exitPlan(gDraw, true);
+  const privLid = Object.keys(gDraw.net.lines).find(id => !gDraw.net.lines[id].rail && Pm.isPrivate(gDraw, gDraw.net.lines[id].owner || 0));
+  if (privLid) {
+    ok(C.Tools.prototype.checkOwnerBlock.call(fakeTools, privLid) === true, '政府模式对已有私铁线路仍正确拦截');
+  }
+}
+
 console.log(fail ? ('FAILED ' + fail) : 'ALL PASS');
 process.exit(fail ? 1 : 0);
