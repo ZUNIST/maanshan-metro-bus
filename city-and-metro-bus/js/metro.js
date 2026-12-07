@@ -1077,6 +1077,7 @@
     if (A.speed) B.speed = A.speed;
     if (A.sys) B.sys = A.sys;
     if (A.grade) B.grade = A.grade;
+    if (A.owner != null) B.owner = A.owner;
     if (A.coId != null) { B.coId = A.coId; B.coHist = (A.coHist || [[0, A.coId]]).map(function (x) { return x.slice(); }); }
   };
   // ---------------- 运行交路（v2.5 玩家反馈：快慢车、区间车） ----------------

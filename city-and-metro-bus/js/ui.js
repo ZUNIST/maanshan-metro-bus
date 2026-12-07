@@ -1620,6 +1620,17 @@
     const org = r.org, st = CM.Private.styleOf ? CM.Private.styleOf(org) : null;
     if (this.tools) {
       this.tools.newLineColor = org.color || null;
+      const curNet = g.draft ? g.draft.net : g.net;
+      const lc = this.tools.lineChoice;
+      if (lc && lc !== 'new' && curNet && curNet.lines && curNet.lines[lc]) {
+        const curL = curNet.lines[lc];
+        const ow = curL.owner != null ? curL.owner : (CM.Companies ? CM.Companies.lineCo(curL) : 0);
+        if (!CM.Private.isPrivate(g, ow)) {
+          this.tools.lineChoice = 'new';
+          this.tools.lineLock = false;
+          this.tools.chain = null;
+        }
+      }
       if (!(opt && opt.keepTool)) {
         if (this.tools.tool === 'select') this.tools.setTool('line');
         if (st && (st.sys === 'bus' || st.sys === 'tram') && M.systemOpen(st.sys, g.clock.y)) {
@@ -1639,7 +1650,20 @@
     const g = this.g(); if (!g || !CM.Private || !CM.Private.exitPlan) return false;
     const r = CM.Private.exitPlan(g, false);
     if (!r.ok) { this.toast(r.why, 'bad'); return false; }
-    if (this.tools) this.tools.newLineColor = null;
+    if (this.tools) {
+      this.tools.newLineColor = null;
+      const curNet = g.draft ? g.draft.net : g.net;
+      const lc = this.tools.lineChoice;
+      if (lc && lc !== 'new' && curNet && curNet.lines && curNet.lines[lc]) {
+        const curL = curNet.lines[lc];
+        const ow = curL.owner != null ? curL.owner : (CM.Companies ? CM.Companies.lineCo(curL) : 0);
+        if (CM.Private.isPrivate(g, ow)) {
+          this.tools.lineChoice = 'new';
+          this.tools.lineLock = false;
+          this.tools.chain = null;
+        }
+      }
+    }
     this.renderPrivPlanBar(); this.renderToolbar(); this.renderDraftbar(); this.renderToolOpts();
     this.toast('已退出私铁规划，切回政府自建模式', 'info');
     return true;
@@ -1859,17 +1883,20 @@
       const sg = net.segments[t.id]; if (!sg) return;
       const ln = net.lines[sg.line];
       if (ln && !ln.rail && CM.Private) {
-        const ow = ln.owner != null ? ln.owner : (CM.Companies ? CM.Companies.lineCo(ln) : 0);
-        const isPriv = CM.Private.isPrivate && CM.Private.isPrivate(g, ow);
-        const curPv = CM.Private.planOrg ? CM.Private.planOrg(g) : null;
-        if (!curPv && isPriv) {
-          const coName = (CM.Companies && CM.Companies.name) ? CM.Companies.name(g, ow) : '私营公司';
-          this.confirm('政府模式无法拆除私铁', '「' + ln.name + '」归属私营公司【' + coName + '】，当前为政府规划模式，不能直接拆除私营线路。', '切换至【' + coName + '】规划', function () { self.enterPrivPlan && self.enterPrivPlan(ow); }, false, 'train');
-          return;
-        }
-        if (curPv && !isPriv) {
-          this.confirm('私铁模式无法拆除公营线路', '「' + ln.name + '」为公营线路，当前处于【' + curPv.name + '】私铁规划模式，不能直接拆除公营线路。', '退出回政府模式', function () { self.exitPrivPlan && self.exitPrivPlan(); }, false, 'route');
-          return;
+        const isDraftNew = !(g.net && g.net.lines && g.net.lines[sg.line]);
+        if (!(isDraftNew && ln.owner == null && !ln.coId)) {
+          const ow = ln.owner != null ? ln.owner : (CM.Companies ? CM.Companies.lineCo(ln) : 0);
+          const isPriv = CM.Private.isPrivate && CM.Private.isPrivate(g, ow);
+          const curPv = CM.Private.planOrg ? CM.Private.planOrg(g) : null;
+          if (!curPv && isPriv) {
+            const coName = (CM.Companies && CM.Companies.name) ? CM.Companies.name(g, ow) : '私营公司';
+            this.confirm('政府模式无法拆除私铁', '「' + ln.name + '」归属私营公司【' + coName + '】，当前为政府规划模式，不能直接拆除私营线路。', '切换至【' + coName + '】规划', function () { self.enterPrivPlan && self.enterPrivPlan(ow); }, false, 'train');
+            return;
+          }
+          if (curPv && !isPriv) {
+            this.confirm('私铁模式无法拆除公营线路', '「' + ln.name + '」为公营线路，当前处于【' + curPv.name + '】私铁规划模式，不能直接拆除公营线路。', '退出回政府模式', function () { self.exitPrivPlan && self.exitPrivPlan(); }, false, 'route');
+            return;
+          }
         }
       }
       label = '轨道 ' + (ln ? ln.name + ' ' : '') + net.stations[sg.a].name + '—' + net.stations[sg.b].name;

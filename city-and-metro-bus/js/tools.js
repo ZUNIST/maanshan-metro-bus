@@ -611,6 +611,8 @@
     const g = this.game(), net = this.net(), ui = this.ui;
     const L = g && net && net.lines ? net.lines[lid] : null;
     if (!L || L.rail) return false;
+    const isDraftNew = !!(g && g.net && g.net.lines && !g.net.lines[lid]);
+    if (isDraftNew && L.owner == null && !L.coId) return false;
     const ow = L.owner != null ? L.owner : (CM.Companies ? CM.Companies.lineCo(L) : 0);
     const isPriv = !!(CM.Private && CM.Private.isPrivate && CM.Private.isPrivate(g, ow));
     const curPv = (CM.Private && CM.Private.planOrg) ? CM.Private.planOrg(g) : null;
@@ -1013,6 +1015,10 @@
         const pvOrg = CM.Private && CM.Private.planOrg ? CM.Private.planOrg(g) : null;
         const autoNm = (pvOrg && CM.Private.autoLineName) ? CM.Private.autoLineName(g, net, pvOrg, self.newLineSys || 'metro') : null;
         lid = M.newLine(net, autoNm, self.newLineSys);
+        if (pvOrg) {
+          net.lines[lid].owner = pvOrg.id;
+          net.lines[lid].coId = pvOrg.id;
+        }
         if (self.newLineColor) net.lines[lid].color = self.newLineColor;
         else if (pvOrg && pvOrg.color) net.lines[lid].color = pvOrg.color;
         if (M.isLight(net.lines[lid])) {
