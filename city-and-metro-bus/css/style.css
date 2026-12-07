@@ -4685,6 +4685,39 @@ input[type=range][disabled]::-webkit-slider-thumb { transform: none; box-shadow:
   background: linear-gradient(135deg, var(--pv-accent, #d4537e), #9d174d);
   box-shadow: 0 6px 16px rgba(212, 83, 126, 0.38);
 }
+
+/* v4.11 城市发展扩展：五年规划 / 土地收储 / 私铁沿线造城 */
+.ug-wrap { display: flex; flex-direction: column; gap: 10px; }
+.ug-hero, .ug-card {
+  border-radius: 14px; border: 1px solid var(--line);
+  background: var(--surface-solid); padding: 11px 12px;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.05);
+}
+.ug-strat-grid {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; margin-top: 8px;
+}
+.ug-strat-btn {
+  display: flex; flex-direction: column; align-items: stretch; gap: 2px;
+  padding: 8px 9px; border-radius: 10px; border: 1px solid var(--line);
+  background: var(--surface-2, rgba(128, 128, 128, 0.05));
+  cursor: pointer; color: inherit; font-size: 12px;
+}
+.ug-strat-btn.on {
+  border-color: #2563eb; background: rgba(37, 99, 235, 0.10);
+}
+.ug-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 6px 0; border-top: 1px solid rgba(128, 128, 128, 0.12); margin-top: 4px;
+}
+.ug-tag {
+  display: inline-flex; align-items: center; padding: 2px 7px; border-radius: 999px;
+  font-size: 10.5px; font-weight: 600; white-space: nowrap;
+  background: rgba(100, 116, 139, 0.12); color: var(--muted);
+}
+.ug-tag.good { color: #0f7f5c; background: rgba(15, 127, 92, 0.14); }
+.ug-tag.warn { color: #9a5b13; background: rgba(217, 154, 0, 0.16); }
+:root[data-theme="dark"] .ug-tag.good { color: #5ad392; }
+:root[data-theme="dark"] .ug-tag.warn { color: #facc15; }
 .pv-kpi small { display: block; font-size: 10.5px; color: var(--muted); }
 .pv-kpi b { display: block; font-size: 12.5px; margin-top: 1px; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 

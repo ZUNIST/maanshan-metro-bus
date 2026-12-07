@@ -1979,16 +1979,19 @@
     const wR = new Float32Array(N), wJ = new Float32Array(N), capR = new Float32Array(N), capJ = new Float32Array(N);
     let sR = 0, sJ = 0;
     const mi = ctx.monthIndex, hills = this.hillLimits();
+    const ug = ctx.urbanGrowth || null;
     for (let c = 0; c < N; c++) {
       const L = this.lu[c];
       if (L === LU.WATER || L === LU.HILL || L === LU.PARK || L === LU.AIRPORT || L === LU.LANDMARK) continue;
-      if (!this.regionOpen[this.region[c]]) continue;
+      const rk = this.region[c];
+      if (!this.regionOpen[rk]) continue;
       const lf = this.landFrac[c] * (1 - this.taken[c]);
       if (lf <= 0.05) continue;
       const P = L === LU.RURAL ? this.plan[c] : L;
       const pf = PL ? PL.field[c] : 0;
-      const cr = resCap(P) * eraMul * lf * hills.homes[c] * (1 + GL.capR * pw * Math.min(1.5, pf));
-      const cj = jobCap(P, this.regions[this.region[c]].plan) * eraMul * lf * hills.jobs[c] * (1 + GL.capJ * pw * Math.min(2, pf));
+      const ugCap = ug && ug.regionCapMul ? (ug.regionCapMul[rk] || 1) : 1;
+      const cr = resCap(P) * eraMul * lf * hills.homes[c] * ugCap * (1 + GL.capR * pw * Math.min(1.5, pf));
+      const cj = jobCap(P, this.regions[rk].plan) * eraMul * lf * hills.jobs[c] * ugCap * (1 + GL.capJ * pw * Math.min(2, pf));
       capR[c] = cr; capJ[c] = cj;
       const i = c % W, j = (c / W) | 0;
       let nb = 0;
@@ -2013,8 +2016,14 @@
       const rnd = 0.6 + 0.8 * U.hash2(c, mi, this.seed + 31);
       const remR = cr - this.pop[c], remJ = cj - this.jobs[c];
       let kR = EF ? Math.pow(EF.pop[this.region[c]], flat) : 1, kJ = EF ? Math.pow(EF.jobs[this.region[c]], flat) : 1;
-      const rgk = this.regions[this.region[c]].growK;
+      const rgk = this.regions[rk].growK;
       if (rgk) { kR *= rgk[0]; kJ *= rgk[1] != null ? rgk[1] : rgk[0]; }
+      if (ug) {
+        if (ug.regionMulPop) kR *= (ug.regionMulPop[rk] || 1);
+        if (ug.regionMulJobs) kJ *= (ug.regionMulJobs[rk] || 1);
+        if (ug.feederCells && ug.feederCells.has(c)) kR *= 1.6;
+        if (ug.hubCells && ug.hubCells.has(c)) kJ *= 2.0;
+      }
       if (gb && (i < gb[0] || j < gb[1] || i >= gb[0] + gb[2] || j >= gb[1] + gb[3])) { kR *= goP; kJ *= goJ; }
       const fg = 1 + (EXP && fringe ? 1.6 * EXP * fringe : 0);
       if (remR > 0) { wR[c] = remR * (0.25 + acc) * (1 + 1.6 * st) * (0.3 + nb) * rnd * seed * kR * (1 + GL.res * pw * pf) * fg; sR += wR[c]; }      if (remJ > 0) {
@@ -2111,6 +2120,44 @@
         project.addedJobs = reserve(this.jobs, capJ, project.jobsRate, false);
         project.regularJobs = project.addedJobs;
         project.netJobs = project.addedJobs;
+      }
+    }
+    // 轨交沿线拍地释放 & 私铁沿线造城人口岗位注入（v4.11）
+    if (ug && ug.injections && ug.injections.length) {
+      for (const inj of ug.injections) {
+        const cx = Math.round(inj.x), cy = Math.round(inj.y);
+        const cells = [];
+        for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) {
+          if (dx * dx + dy * dy > 5) continue;
+          const nx = cx + dx, ny = cy + dy;
+          if (nx < 0 || ny < 0 || nx >= W || ny >= this.H) continue;
+          const c = ny * W + nx;
+          const L = this.lu[c];
+          if (L === LU.WATER || L === LU.HILL || L === LU.PARK || L === LU.AIRPORT || L === LU.LANDMARK) continue;
+          if (!this.regionOpen[this.region[c]] || this.cellLocked(c) || this.landFrac[c] < 0.4) continue;
+          cells.push(c);
+        }
+        if (!cells.length) continue;
+        const targetLu = inj.type === 'housing' ? LU.RES : (inj.type === 'jobs' ? LU.COM : LU.MIX);
+        const addEachP = (inj.popInc || 0) / cells.length;
+        const addEachJ = (inj.jobsInc || 0) / cells.length;
+        for (const c of cells) {
+          const lf = Math.max(0.1, this.landFrac[c] * (1 - this.taken[c]));
+          const maxP = Math.max(capR[c], resCap(targetLu) * eraMul * lf);
+          const maxJ = Math.max(capJ[c], jobCap(targetLu, this.regions[this.region[c]].plan) * eraMul * lf);
+          const dPopC = Math.min(Math.max(0, maxP - this.pop[c]), addEachP * 1.4);
+          const dJobC = Math.min(Math.max(0, maxJ - this.jobs[c]), addEachJ * 1.4);
+          if (dPopC > 0 || dJobC > 0) {
+            this.pop[c] += dPopC;
+            this.jobs[c] += dJobC;
+            this.dirty.add(c);
+            changed.push(c);
+            if ((this.pop[c] + this.jobs[c] >= 40) && (this.lu[c] === LU.RURAL || !this.street[c])) {
+              if (this.lu[c] === LU.RURAL) this.lu[c] = this.plan[c] = targetLu;
+              if (!this.street[c]) { this.street[c] = 1; this.urbanYear[c] = Math.floor(year); projUrban++; }
+            }
+          }
+        }
       }
     }
     // 不把项目新增从自然增长里扣掉：市政投资是「额外创造」的增长（新区吸引外来人口与投资），

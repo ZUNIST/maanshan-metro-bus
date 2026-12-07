@@ -758,6 +758,12 @@
           h('div', { class: 'pv-kpi' }, h('small', null, '政府实付补贴 / PPP'), h('b', null, U.fmtMoney((fin.sub || 0) + (fin.ap || 0))))));
 
         if (fin.lastNote) sb.appendChild(h('div', { class: 'pv-note' }, '上次决策：' + fin.lastNote));
+        const ug = CM.UrbanGrowth && CM.UrbanGrowth.enabled(g) ? CM.UrbanGrowth.ensure(g) : null;
+        const ugCount = ug ? ug.privDev.filter(function (d) { return d.orgId === org.id; }).length : 0;
+        if (ugCount > 0 || (fin.devIncome || 0) > 0) {
+          sb.appendChild(h('div', { class: 'tiny muted', style: { marginTop: '4px' } },
+            '沿线造城项目 ' + ugCount + ' 处 · 月物业收益 +' + U.fmtMoney(fin.devIncome || 0)));
+        }
         const activePlanOrg = PV.planOrg ? PV.planOrg(g) : null;
         const isPlanning = !!(activePlanOrg && activePlanOrg.id === org.id);
         if (!fin.distress) {
@@ -768,7 +774,14 @@
                 if (isPlanning) { if (self.exitPrivPlan) self.exitPrivPlan(); rerender(); }
                 else if (self.enterPrivPlan && self.enterPrivPlan(org.id)) { rerender(); }
               },
-            }, isPlanning ? '正在规划中（点击退出）' : '进入该公司规划线路')));
+            }, isPlanning ? '正在规划中（点击退出）' : '进入该公司规划线路'),
+            ug ? h('button', {
+              class: 'btn sm',
+              onclick: function () {
+                ug._uiPrivOrg = org.id;
+                self.openPage('development', 'land', { root: true });
+              },
+            }, '沿线造城') : null));
         }
         if (fin.distress) {
           const bailCost = Math.max(10000, Math.round(Math.max(0, -(fin.cash || 0)) * 1.15));

@@ -209,7 +209,8 @@
     const pnl = (CM.Clearing && CM.Clearing.pnl) ? CM.Clearing.pnl(g) : null;
     const p = pnl && pnl[c.id];
     const fare = p ? (p.fare || 0) : 0;
-    const commerce = p ? (p.commerce || 0) : 0;
+    const devInc = (CM.UrbanGrowth && CM.UrbanGrowth.privPropertyIncome) ? CM.UrbanGrowth.privPropertyIncome(g, c.id) : 0;
+    const commerce = (p ? (p.commerce || 0) : 0) + devInc;
     const sub = p ? (p.sub || 0) : 0;
     const ops = p ? (p.cost || 0) : 0;
     // 政府实际从公账拨付给私铁的运营补贴（公私分账下不再虚记）
@@ -258,7 +259,7 @@
     }
     fin.centralMonth = centralPay;
     fin.ym = typeof g.ym === 'function' ? g.ym() : null;
-    fin.fare = fare; fin.commerce = commerce; fin.sub = sub; fin.ops = ops; fin.ap = ap; fin.net = net;
+    fin.fare = fare; fin.commerce = commerce; fin.devIncome = devInc; fin.sub = sub; fin.ops = ops; fin.ap = ap; fin.net = net;
 
     // 亏损计数与财务危机判定
     if (fin.cash < 0 && net < -1) fin.lossStreak = (fin.lossStreak || 0) + 1;

@@ -292,6 +292,15 @@
     b.appendChild(list);
     // 地铁带动发展（v2.3）：开发等级同时提高车站对周边新增人口与岗位的吸引
     b.appendChild(h('div', { class: 'note' }, ic('trend', 13), ' 开发等级越高，车站对周边约 1 km 新增人口与岗位的吸引越强，几年后这里会更繁华；城市发展图层 →「地铁带动」可以查看。'));
+    if (CM.UrbanGrowth && CM.UrbanGrowth.enabled(this.g())) {
+      const g = this.g();
+      b.appendChild(h('div', { class: 'row', style: { marginTop: '6px', gap: '6px' } },
+        h('button', { class: 'btn xs', onclick: function () {
+          const ugs = CM.UrbanGrowth.ensure(g);
+          if (ugs) { ugs._uiLandSt = id; ugs._uiPrivSt = id; }
+          self.openPage('development', 'land', { root: true });
+        } }, '前往土地收储 / 私铁沿线造城')));
+    }
     if (free) b.appendChild(h('div', { class: 'note' }, '自由建造：资金不限，收入只作参考。'));
     return b;
   };
@@ -1515,16 +1524,26 @@
     return { title: f.name, el: el };
   };
 
-  // ======================== 页面：城市发展（Starry 社区版） ========================
-  // 发展项目（片区圈选开发）、站城开发（地铁公司投资物业）与人口统计三个分页
+  // ======================== 页面：城市发展（Starry 社区版 + v4.11 扩展） ========================
+  // 五年规划、土地与造城、发展项目（片区圈选开发）、站城开发与人口统计五个分页
   UI.prototype.page_development = function (id) {
-    const g = this.g(), tab = id === 'population' || id === 'property' ? id : 'project';
+    const g = this.g();
+    const valid = ['plan', 'land', 'project', 'property', 'population'];
+    const tab = valid.indexOf(id) >= 0 ? id : 'project';
     const el = h('div');
-    el.appendChild(this.pageTabs([['project', '发展项目', 'building'], ['property', '站城开发', 'briefcase'], ['population', '人口统计', 'people']], tab, next => {
+    el.appendChild(this.pageTabs([
+      ['plan', '五年规划', 'flag'],
+      ['land', '土地与造城', 'coin'],
+      ['project', '发展项目', 'building'],
+      ['property', '站城开发', 'briefcase'],
+      ['population', '人口统计', 'people']
+    ], tab, next => {
       this.openPage('development', next, { replaceTop: true });
       this.rBody.scrollTop = 0;
     }));
     if (tab === 'population') el.appendChild(this.page_metric('pop').el);
+    else if (tab === 'plan' && CM.UrbanGrowth) el.appendChild(CM.UrbanGrowth.renderPlanTab(this, g));
+    else if (tab === 'land' && CM.UrbanGrowth) el.appendChild(CM.UrbanGrowth.renderLandTab(this, g));
     else if (CM.Development && CM.Development.enabled(g)) {
       el.appendChild(tab === 'property' ? CM.Development.propertyPanel(this, g, () => this.rerenderPage()) : CM.Development.panel(this, g));
     } else el.appendChild(h('div', { class: 'note' }, '发展项目在正式游玩中开放。'));

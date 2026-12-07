@@ -640,13 +640,15 @@
         this.emit('toast', { kind: 'info', text: '新区域开放：' + rg.name });
       }
     }
+    if (CM.UrbanGrowth && CM.UrbanGrowth.checkRailUnlock && CM.UrbanGrowth.checkRailUnlock(this)) regionOpened = true;
     yield;
     // 城市发展
     const acc = model.net ? model.net.acc : null;
     const econF = this.macro && CM.Macro ? CM.Macro.applyFactors(this) : null;
     // 城市发展（Starry 社区版）：本月片区分期开发计划随增长一起结算
     const development = CM.Development ? CM.Development.monthPlan(this) : null;
-    const gr = city.growMonth({ year: yr, monthIndex: this.ym(), zoneAccess: model.zoneAccessNorm, cellWalk: acc ? acc.cellWalk : null, coverage: acc ? acc.coverage : 0, econ: econF, pull: this.metroPull(), development: development });
+    const urbanGrowth = CM.UrbanGrowth ? CM.UrbanGrowth.monthGrowthCtx(this) : null;
+    const gr = city.growMonth({ year: yr, monthIndex: this.ym(), zoneAccess: model.zoneAccessNorm, cellWalk: acc ? acc.cellWalk : null, coverage: acc ? acc.coverage : 0, econ: econF, pull: this.metroPull(), development: development, urbanGrowth: urbanGrowth });
     if (CM.Development) CM.Development.record(this, development);
     yield;
     // 交通刷新节奏（v2.6）：见 trafficDue。不刷新的月份沿用上次的出行结果（模型年份也不变，结果仍算有效），城市发展与经营照常按月结算
@@ -716,6 +718,7 @@
     if (CM.Private && !this._twinCatchUp) CM.Private.monthly(this);   // 私营铁路公司（v3.91）：自有资金记账、每 6 个月自主投资决策
     if (CM.Fleet && this.fleet) CM.Fleet.monthly(this);   // 车队（v2.5）：高峰运力不足、列车超龄提示
     if (CM.Development) CM.Development.settleProperty(this);   // Starry 社区版：站城物业按成交与入驻收租，记入本月账本
+    if (CM.UrbanGrowth && !this._twinCatchUp) CM.UrbanGrowth.monthly(this);
     if (CM.Twin && !this._twinCatchUp) CM.Twin.monthly(this);   // 双城跨市客流与按里程票款分账
     this.econ.payGrant(y, m);
     this.econ.serviceDebt(y, m);   // 债券：到期利息与本金、逾期处理（每月一次，不会重复结算）
@@ -1440,6 +1443,7 @@
       voices: this.voices || undefined,   // 地铁圈：关注的市民与他们的动态存档（v2.3）
       folks: this.folks ? { ...this.folks, netVersion: this.netVersion } : undefined,   // 市民人物志（v3.4）：人设、家与去处、通勤历史与动态
       development: this.development || undefined,   // 城市发展（Starry 社区版）：片区分期开发进度
+      urbanGrowth: CM.UrbanGrowth ? CM.UrbanGrowth.serialize(this) : undefined,
       propertyContracts: this.propertyContracts && this.propertyContracts.length ? this.propertyContracts : undefined,   // 站城物业合同
       congRef: this.congRef ? Game.packCong(this.congRef) : undefined,   // 拥堵变化的对比基准（v2.3）
       milestones: this.milestones || null,
@@ -1533,6 +1537,7 @@
         g.propertyContracts = CM.Development.restoreContracts(s.propertyContracts, g.city);
         if (g.development && g.development.propertyId && !g.propertyContracts.some(function (q) { return q.id === g.development.propertyId; })) delete g.development.propertyId;
       }
+      if (CM.UrbanGrowth) CM.UrbanGrowth.restore(g, s.urbanGrowth);
       g.buildSeq = Number.isSafeInteger(s.buildSeq) && s.buildSeq > 0 ? s.buildSeq : 0;
       g.corp = s.corp && Array.isArray(s.corp.contracts) ? (CM.Corp ? CM.Corp.restore(s.corp, g.ym()) : s.corp) : null;
       g.fleet = s.fleet && Array.isArray(s.fleet.trains) ? s.fleet : null;
