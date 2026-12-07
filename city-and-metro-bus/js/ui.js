@@ -1312,9 +1312,9 @@
       const rc = (CM.Settings.get('recentColors') || []).filter(function (c) { return !usedSet.has(String(c).toLowerCase()); }).slice(0, 8);
       const popPicker = h('input', { type: 'color', class: 'lc-picker', value: /^#[0-9a-f]{6}$/i.test(getColor()) ? getColor() : '#000000', 'aria-label': '自由取色', onchange: function () { choose(popPicker.value); mark(); } });
       popEl = h('div', { class: 'qpop glass', style: { minWidth: '220px', maxWidth: '280px', zIndex: 1200 } },
-        h('div', { class: 'qpop-h' }, h('b', null, '可选颜色（已排除已有）'), h('button', { type: 'button', class: 'iconbtn', 'aria-label': '关闭', onclick: closePop }, ic('close', 14))),
+        h('div', { class: 'qpop-h' }, h('b', null, '线路颜色'), h('button', { type: 'button', class: 'iconbtn', 'aria-label': '关闭', onclick: closePop }, ic('close', 14))),
         h('div', null,
-          avail.length ? h('div', { class: 'lc-row' }, h('span', { class: 'tiny muted lc-k' }, '可选'), avail.map(sw)) : h('div', { class: 'tiny muted', style: { margin: '4px 0' } }, '预设色均已占用，请使用下方取色器'),
+          avail.length ? h('div', { class: 'lc-row' }, h('span', { class: 'tiny muted lc-k' }, '可选'), avail.map(sw)) : h('div', { class: 'tiny muted', style: { margin: '4px 0' } }, '点击下方取色器选择新颜色'),
           rc.length ? h('div', { class: 'lc-row' }, h('span', { class: 'tiny muted lc-k' }, '最近'), rc.map(sw)) : null,
           h('label', { class: 'btn sm lc-custom', style: { marginTop: '6px' } }, popPicker, ic('pencil', 14), '取色器')));
       document.body.appendChild(popEl);
@@ -2093,18 +2093,23 @@
     const self = this, p = this.layerPanel;
     p.innerHTML = '';
     this.dockBtns = {};
+    const makeRow = function (label, btns, ariaLabel) {
+      const box = h('div', { class: 'lp-btns', 'data-n': String(btns.length) }, btns);
+      return h('div', { class: 'lp-row', role: 'group', 'aria-label': ariaLabel || label },
+        h('span', { class: 'lp-lbl' }, label), box);
+    };
     const rows = [];
     for (const G of LAYER_GROUPS) {
-      const row = h('div', { class: 'lp-row', role: 'group', 'aria-label': G[1] });
+      const btns = [];
       for (const L of LAYERS) {
         if (L.group !== G[0]) continue;
         const on = self.layer === L.id;
         const b = h('button', { class: 'lp-btn' + (on ? ' on' : ''), 'data-tip': L.name + ' · ' + L.desc, 'aria-label': L.name, 'aria-pressed': on ? 'true' : 'false',
           onclick: function () { self.setLayer(self.layer === L.id ? 'none' : L.id); self.toggleLayerPanel(false); } }, ic(L.icon));
         b.style.setProperty('--lc', L.color);
-        self.dockBtns[L.id] = b; row.appendChild(b);
+        self.dockBtns[L.id] = b; btns.push(b);
       }
-      rows.push(row);
+      rows.push(makeRow(G[1], btns, G[1]));
     }
     // 小工具：网格（建站与绘线时可吸附到交叉点）、测距、线路标注、任务标记
     const S = CM.Settings, T = this.tools;
@@ -2112,12 +2117,15 @@
       return h('button', { class: 'lp-btn opt' + (on ? ' on' : ''), 'data-act': act, 'data-silent': '1', role: 'switch', 'aria-label': name, 'aria-checked': on ? 'true' : 'false', 'data-tip': name + ' · ' + desc, onclick: fn }, ic(icon));
     };
     const flip = function (key) { return function () { S.set(key, !S.get(key)); snd('toggle'); self.renderLayerPanel(); }; };
-    rows.push(h('div', { class: 'lp-row', role: 'group', 'aria-label': '小工具' },
+    const toolRow = makeRow('工具', [
       opt('graticule', '网格', '显示网格一格的实际距离；建站与绘线时可吸附', !!CM.Grid.on(), 'view.grid', function () { self.toggleGrid(); self.renderLayerPanel(); }),
       opt('ruler', '测距', '量距离，估算步行与乘车时间、站数和建设费', !!T && T.tool === 'measure', 'tool.measure', function () { T.setTool(T.tool === 'measure' ? 'select' : 'measure'); self.toggleLayerPanel(false); }),
       opt('lineTag', '线路标注', '在地图的线路上标出线路编号', !!S.get('lineTags'), null, flip('lineTags')),
-      opt('flag', '任务标记', '在地图上标出进行中任务的地点，点击查看任务', !!S.get('taskPins'), null, flip('taskPins'))));
-    rows.forEach(function (row, i) { if (i) p.appendChild(h('i', { class: 'lp-sep' })); p.appendChild(row); });
+      opt('flag', '任务标记', '在地图上标出进行中任务的地点，点击查看任务', !!S.get('taskPins'), null, flip('taskPins'))
+    ], '小工具');
+    rows.forEach(function (row) { p.appendChild(row); });
+    p.appendChild(h('i', { class: 'lp-sep' }));
+    p.appendChild(toolRow);
     this.placeLayerPanel();
   };
   // 双城切换按钮（v4.04）：顶栏使用与其它指标一致的 badge + 双行文字排版

@@ -3151,8 +3151,13 @@ body.cinema #immExit { display: inline-flex; }
 .tk-detail { margin: 0 4px 10px 38px; padding: 8px 10px 10px; border-radius: 10px; background: var(--surface-2); border-bottom: 1px solid var(--line); display: grid; gap: 6px; animation: riseIn .25s var(--ease) both; }
 .tk-detail .tk-desc { margin: 0; }
 
-#layerPanel { align-items: stretch; gap: 3px; overflow: auto; overscroll-behavior: contain; }
-#layerPanel .lp-row { display: grid; grid-template-columns: repeat(5, 38px); gap: 3px; }
+#layerPanel { align-items: stretch; gap: 3px; overflow: auto; overscroll-behavior: contain; padding: 6px 7px; }
+#layerPanel .lp-row { display: grid; grid-template-columns: 30px minmax(0, 1fr); align-items: center; gap: 6px; padding: 1px 0; }
+#layerPanel .lp-lbl { font-size: 11px; color: var(--muted); text-align: right; white-space: nowrap; user-select: none; }
+#layerPanel .lp-btns { width: 202px; max-width: 100%; display: grid; gap: 3px; }
+#layerPanel .lp-btns[data-n="5"] { grid-template-columns: repeat(5, 1fr); }
+#layerPanel .lp-btns[data-n="4"] { grid-template-columns: repeat(4, 1fr); }
+#layerPanel .lp-btn { width: 100%; height: 36px; }
 #layerPanel .lp-sep { width: 100%; margin: 4px 0; }
 body.cinema #draftbar, body.cinema #toolopts, body.cinema #pauseChip, body.cinema #fxLayer { opacity: 0 !important; pointer-events: none !important; }
 body.cinema #immExit { top: max(12px, env(safe-area-inset-top)); right: max(12px, env(safe-area-inset-right)); min-width: 44px; min-height: 44px; }
