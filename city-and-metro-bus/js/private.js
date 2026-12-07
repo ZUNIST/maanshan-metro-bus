@@ -101,8 +101,7 @@
   };
 
   P.enabled = function (g) {
-    if (!g || !g.econ) return false;
-    if (g.econ.isFree && g.econ.isFree()) return false;
+    if (!g || !g.econ || g.tutorial || g.preview) return false;
     if (P.mapId(g) === 'tutorial') return false;
     return !!(CM.Companies && CM.AIRoute && CM.PPP);
   };

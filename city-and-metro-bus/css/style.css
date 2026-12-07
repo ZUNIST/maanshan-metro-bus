@@ -1245,7 +1245,7 @@ button:focus-visible, [role="option"]:focus-visible, [role="tab"]:focus-visible,
   #rightPanel.closed { transform: translateY(calc(100% + 24px)); }
   #rightPanel::before { content: ''; position: absolute; top: 6px; left: 50%; width: 40px; height: 4px; margin-left: -20px; border-radius: 2px; background: var(--line-strong); }
   #toolbar { left: auto; right: calc(8px / var(--uiz, 1)); transform: none; bottom: calc(10px + env(safe-area-inset-bottom)); padding: 4px; border-radius: 18px; }
-  .tbtn { width: clamp(36px, calc((100vw - 80px) / var(--uiz, 1) / 5 - 4px), 46px); height: 46px; border-radius: 14px; }
+  .tbtn { width: clamp(32px, calc((100vw - 80px) / var(--uiz, 1) / 7 - 4px), 46px); height: 46px; border-radius: 14px; }
   .tind { top: 4px; height: calc(100% - 8px); border-radius: 14px; }
   #buildStack { --build-stack-bottom: calc((84px + env(safe-area-inset-bottom)) / var(--uiz, 1)); max-width: calc((100vw - 16px) / var(--uiz, 1)); }
   #draftbar { max-width: calc((100vw - 16px) / var(--uiz, 1)); overflow-x: auto; scrollbar-width: none; }
@@ -1907,7 +1907,7 @@ html.vt-theme *, html.vt-theme *::before, html.vt-theme *::after { transition: n
   .p-title { min-width: 0; }
   #toolbar { right: calc((var(--view-right) + var(--safe-right) + 8px) / var(--uiz, 1)); bottom: calc((var(--view-bottom) + var(--safe-bottom) + 10px) / var(--uiz, 1)); transform: none; }
   #toolbar .lb { display: none; }
-  #toolbar .tbtn { width: clamp(32px, calc((var(--view-width) - var(--safe-left) - var(--safe-right) - 80px) / var(--uiz, 1) / 5 - 4px), 46px); }
+  #toolbar .tbtn { width: clamp(30px, calc((var(--view-width) - var(--safe-left) - var(--safe-right) - 80px) / var(--uiz, 1) / 7 - 4px), 46px); }
   #zoomCtl { left: calc((var(--view-left) + var(--safe-left) + 8px) / var(--uiz, 1)); bottom: calc((var(--view-bottom) + var(--safe-bottom) + 10px) / var(--uiz, 1)); }
   #buildStack { --build-stack-bottom: calc(var(--mobile-build-bottom, 78px) / var(--uiz, 1)); left: calc((var(--view-left) + var(--safe-left) + (var(--view-width) - var(--safe-left) - var(--safe-right)) / 2) / var(--uiz, 1)); max-width: calc((var(--view-width) - var(--safe-left) - var(--safe-right) - 16px) / var(--uiz, 1)); }
   #draftbar.hidden, #toolopts.hidden { display: none; }
@@ -3154,7 +3154,8 @@ body.cinema #immExit { display: inline-flex; }
 #layerPanel { align-items: stretch; gap: 3px; overflow: auto; overscroll-behavior: contain; padding: 6px 7px; }
 #layerPanel .lp-row { display: grid; grid-template-columns: 30px minmax(0, 1fr); align-items: center; gap: 6px; padding: 1px 0; }
 #layerPanel .lp-lbl { font-size: 11px; color: var(--muted); text-align: right; white-space: nowrap; user-select: none; }
-#layerPanel .lp-btns { width: 202px; max-width: 100%; display: grid; gap: 3px; }
+#layerPanel .lp-btns { width: 202px; max-width: 100%; display: grid; grid-template-columns: repeat(3, 1fr); gap: 3px; }
+#layerPanel .lp-btns[data-n="6"] { grid-template-columns: repeat(3, 1fr); }
 #layerPanel .lp-btns[data-n="5"] { grid-template-columns: repeat(5, 1fr); }
 #layerPanel .lp-btns[data-n="4"] { grid-template-columns: repeat(4, 1fr); }
 #layerPanel .lp-btn { width: 100%; height: 36px; }
@@ -4684,6 +4685,7 @@ input[type=range][disabled]::-webkit-slider-thumb { transform: none; box-shadow:
   border: 1px solid rgba(212, 83, 126, 0.25);
   color: #be185d;
 }
+.tbtn.priv-btn.hidden { display: none !important; }
 :root[data-theme="dark"] .tbtn.priv-btn {
   color: #f472b6;
   border-color: rgba(244, 114, 182, 0.28);
