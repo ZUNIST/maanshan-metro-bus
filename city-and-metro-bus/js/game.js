@@ -1205,11 +1205,10 @@
     }   // 随线配车落实；私铁规划由私企自配初配车队
     if (CM.OpsAlerts) { try { CM.OpsAlerts.restructure(this, netBefore); } catch (e) { console.error(e); } }   // 贯通、拆开后地铁芯的历史记录跟着调整（只影响显示）
     this.model.cancelPredict();
-    // 沿线拆迁减少了人口与就业：立即重算小区人口岗位与出行需求，不等到月度结算
+    // 沿线拆迁减少了人口与就业：标记需求脏位，由求解器在后台分帧异步重建，避免确认建设瞬间同步卡顿
     if (ev.demolitions.length) {
       this.model.demolishVer = (this.model.demolishVer || 0) + 1;
-      this.model.buildZones();
-      this.model.buildDemand();
+      this.model.demandDirty = true;
     }
     this.model.setNetwork(this.compiled);
     this._impactPlan = { before: beforeNet, version: this.netVersion, lines: Array.from(ev.affectedLines), cost: ev.total || 0, summary: summary };

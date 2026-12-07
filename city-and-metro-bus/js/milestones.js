@@ -39,8 +39,8 @@
   // 无名水面（鱼塘、明渠、无名河段）不再按本城主要河流记「首次跨越」，等线路真正跨过有名水体时再记。按编译结果缓存
   const crossCache = new WeakMap();
   function crossing(g) {
-    const C = g.compiled;
-    if (!C || !C.segs || !g.city.waterCrossings) return { river: null, m: 0 };
+    const C = g.compiled, st = state(g);
+    if ((st && st.done && st.done['first-cross']) || !C || !C.segs || !g.city.waterCrossings) return { river: null, m: 0 };
     let r = crossCache.get(C);
     if (r) return r;
     r = { river: null, m: 0 };
@@ -52,19 +52,28 @@
     return r;
   }
   function netInfo(g) {
-    const C = g.compiled, net = g.net, cr = crossing(g);
+    const C = g.compiled, net = g.net, cr = crossing(g), st = state(g);
     let km = 0;
     const crossM = cr.m, river = cr.river;
     if (C && C.segs) C.segs.forEach(function (cs) { if (cs.g) km += cs.g.lenM / 1000; });
     let lines = 0, loop = null, xfer = null, first = null;
     for (const lid of M.sortIds(Object.keys(net.lines))) {
-      const tp = M.lineTopo(net, lid);
+      const tp = (C && C.topo && C.topo.get(lid)) || M.lineTopo(net, lid);
       if (!tp.stations || tp.stations.length < 2 || tp.topo === 'invalid' || tp.topo === 'empty') continue;
       lines++;
       if (!first) first = { L: net.lines[lid], tp: tp };
       if (tp.topo === 'loop' && !loop) loop = net.lines[lid];
     }
-    for (const id in net.stations) if (!net.stations[id].v && M.stationLines(net, id).length >= 2) { xfer = net.stations[id]; break; }
+    if (!(st && st.done && st.done['first-xfer'])) {
+      if (C && C.stations && C.stationLines) {
+        for (let i = 0; i < C.stations.length; i++) {
+          const s = C.stations[i];
+          if (s && !s.v && C.stationLines[i] && C.stationLines[i].size >= 2) { xfer = s; break; }
+        }
+      } else {
+        for (const id in net.stations) if (!net.stations[id].v && M.stationLines(net, id).length >= 2) { xfer = net.stations[id]; break; }
+      }
+    }
     return { km: km, lines: lines, river: river, crossM: crossM, loop: loop, xfer: xfer, first: first };
   }
 

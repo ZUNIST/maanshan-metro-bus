@@ -2940,6 +2940,12 @@
   Model.prototype.liveLoop = function* () {
     const self=this;
     for(;;){
+      if (this.demandDirty) {
+        this.demandDirty = false;
+        this.buildZones();
+        yield;
+        yield* this.buildDemandGen();
+      }
       const order=this.dayType==='we'?['we','wd']:['wd','we'],jobs=[];
       for(const dt of order)for(let p=0;p<NP;p++){const P=this.ctxs[dt].per[p],limit=Math.max(this.solveLimit||2,this.periodCurrent(P)?P.reviewLimit||0:0);if(this.needsWork(P,limit))jobs.push([dt,p]);}
       if(!jobs.length){this.finishTraffic();return;}
@@ -2984,6 +2990,12 @@
     cycles=Math.max(1,Math.min(12,cycles||2));this.wake(cycles);dts=dts||DT;
     const self=this;this.solving=(this.solving||0)+1;
     try{
+      if (this.demandDirty) {
+        this.demandDirty = false;
+        this.buildZones();
+        yield;
+        yield* this.buildDemandGen();
+      }
       for(let c=0;c<cycles;c++){
         const jobs=[];for(const dt of dts)for(let p=0;p<NP;p++)if(this.needsWork(this.ctxs[dt].per[p],cycles))jobs.push([dt,p]);
         if(!jobs.length)break;

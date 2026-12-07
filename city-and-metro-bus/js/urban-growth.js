@@ -124,6 +124,42 @@
     return (CM.Milestones && CM.Milestones.netInfo) ? CM.Milestones.netInfo(g).km : 0;
   };
 
+  // O(E) 汇总每个车站连接的非国铁线路列表，优先复用 g.compiled.stationLines
+  const buildStationLineMap = function (g) {
+    const map = new Map();
+    if (!g || !g.net || !g.net.lines) return map;
+    const lines = g.net.lines;
+    const C = g.compiled;
+    if (C && C.stations && C.stationLines && C.stations.length === C.stationLines.length) {
+      for (let i = 0; i < C.stations.length; i++) {
+        const st = C.stations[i], set = C.stationLines[i];
+        if (!st || !set || !set.size) continue;
+        const arr = [];
+        for (const lid of set) {
+          const L = lines[lid];
+          if (L && !L.rail) arr.push(lid);
+        }
+        if (arr.length) map.set(st.id, arr);
+      }
+      return map;
+    }
+    const segs = g.net.segments || {};
+    const add = function (sid, lid) {
+      let arr = map.get(sid);
+      if (!arr) { arr = []; map.set(sid, arr); }
+      if (arr.indexOf(lid) < 0) arr.push(lid);
+    };
+    for (const sgId in segs) {
+      const sg = segs[sgId];
+      if (!sg || !sg.line) continue;
+      const L = lines[sg.line];
+      if (!L || L.rail) continue;
+      if (sg.a) add(sg.a, sg.line);
+      if (sg.b) add(sg.b, sg.line);
+    }
+    return map;
+  };
+
   const stationLineCount = function (g, stId) {
     if (!g || !g.net || !CM.Metro || !CM.Metro.stationLines) return 1;
     return Math.max(1, CM.Metro.stationLines(g.net, stId).length);
@@ -279,7 +315,7 @@
     return { ok: true, plan: s.plan };
   };
 
-  // 轨交先导提前造城：车站通车触达未开放片区 -> 提前 3~6 年激活开放
+  // 轨交先导提前造城：车站通车触达未开放片区 -> 提前 3~6 年激活开放（O(N) 一次遍历）
   UG.checkRailUnlock = function (g) {
     if (!UG.enabled(g) || !g.net || !g.net.stations || !g.city) return false;
     const s = UG.ensure(g);
@@ -288,45 +324,63 @@
     const focusSet = new Set((plan && plan.focusIds) || []);
     const y = g.clock.y, m = g.clock.m;
     const yr = y + (m - 1) / 12;
+    const baseWin = (plan && plan.strategy === 'tod_expand') ? 5 : 3;
 
-    const sts = Object.values(g.net.stations).filter(function (st) {
-      if (!st) return false;
-      if (CM.Metro && CM.Metro.isVirt && CM.Metro.isVirt(st)) return false;
-      const lines = CM.Metro && CM.Metro.stationLines ? CM.Metro.stationLines(g.net, st.id) : [];
-      return lines.some(function (lid) { return g.net.lines[lid] && !g.net.lines[lid].rail; });
-    });
-    if (!sts.length) return false;
-
-    let any = false;
+    // 1) 先筛选当前已进入提前开放时间窗的未开放片区；无候选时毫秒级直接返回
+    const cand = new Set();
     for (let k = 0; k < city.regions.length; k++) {
       const rg = city.regions[k];
       if (city.regionOpen[k] || !rg || typeof rg.open !== 'number' || rg.foreign || rg.mapBackground || rg.empty || rg.passOnly) continue;
       if (rg.id === 'airport' && CM.DATA && CM.DATA.airport && CM.DATA.airport.closeYear < 9999 && yr < CM.DATA.airport.closeYear + 7 / 12) continue;
+      const win = baseWin + (focusSet.has(rg.id) ? 1 : 0);
+      if (y >= rg.open - win) cand.add(k);
+    }
+    if (!cand.size) return false;
 
-      const isFocus = focusSet.has(rg.id);
-      const baseWin = (plan && plan.strategy === 'tod_expand') ? 5 : 3;
-      const win = baseWin + (isFocus ? 1 : 0);
-      if (y < rg.open - win) continue;
+    // 2) O(N) 一次性收集已接入非国铁线路的实体车站及最高线路速度
+    const stLines = buildStationLineMap(g);
+    if (!stLines.size) return false;
+    const hitBy = new Map();
+    const isVirt = CM.Metro && CM.Metro.isVirt;
+    const lineKmh = CM.Metro && CM.Metro.lineKmh;
 
-      let touchedBy = null;
-      for (const st of sts) {
-        const reach = stationMaxSpeed(g, st.id) >= 100 ? 5.0 : 4.0;
-        const r2 = reach * reach;
-        const x0 = Math.max(0, Math.floor(st.x - reach)), x1 = Math.min(city.W - 1, Math.ceil(st.x + reach));
-        const y0 = Math.max(0, Math.floor(st.y - reach)), y1 = Math.min(city.H - 1, Math.ceil(st.y + reach));
-        let hit = false;
-        for (let gy = y0; gy <= y1 && !hit; gy++) {
-          for (let gx = x0; gx <= x1; gx++) {
-            const c = gy * city.W + gx;
-            if (city.region[c] === k && city.landFrac[c] >= 0.5) {
-              const dx = gx + 0.5 - st.x, dy = gy + 0.5 - st.y;
-              if (dx * dx + dy * dy <= r2) { hit = true; break; }
-            }
+    for (const [sid, lids] of stLines) {
+      if (!cand.size) break;
+      const st = g.net.stations[sid];
+      if (!st || (isVirt && isVirt(st))) continue;
+      let mx = 0;
+      for (let i = 0; i < lids.length; i++) {
+        const L = g.net.lines[lids[i]];
+        if (!L) continue;
+        const spd = (lineKmh ? lineKmh(L) : 0) || L.kmh || (L.sys === 'bus' ? 35 : (L.sys === 'tram' ? 50 : 80));
+        if (spd > mx) mx = spd;
+      }
+      const reach = (mx || 80) >= 100 ? 5.0 : 4.0;
+      const r2 = reach * reach;
+      const x0 = Math.max(0, Math.floor(st.x - reach)), x1 = Math.min(city.W - 1, Math.ceil(st.x + reach));
+      const y0 = Math.max(0, Math.floor(st.y - reach)), y1 = Math.min(city.H - 1, Math.ceil(st.y + reach));
+      for (let gy = y0; gy <= y1 && cand.size; gy++) {
+        for (let gx = x0; gx <= x1; gx++) {
+          const c = gy * city.W + gx;
+          const rk = city.region[c];
+          if (!cand.has(rk) || city.landFrac[c] < 0.5) continue;
+          const dx = gx + 0.5 - st.x, dy = gy + 0.5 - st.y;
+          if (dx * dx + dy * dy <= r2) {
+            hitBy.set(rk, st);
+            cand.delete(rk);
+            if (!cand.size) break;
           }
         }
-        if (hit) { touchedBy = st; break; }
       }
-      if (touchedBy && city.openRegion(k, y, m)) {
+    }
+
+    if (!hitBy.size) return false;
+    let any = false;
+    for (let k = 0; k < city.regions.length; k++) {
+      const touchedBy = hitBy.get(k);
+      if (!touchedBy) continue;
+      const rg = city.regions[k];
+      if (city.openRegion(k, y, m)) {
         any = true;
         s.earlyUnlocks = (s.earlyUnlocks || 0) + 1;
         const ahead = Math.max(1, rg.open - y);
@@ -369,9 +423,11 @@
         }
       } else if (plan.strategy === 'hub_upgrade') {
         hubCells = new Set();
-        for (const sid in (g.net && g.net.stations || {})) {
+        const stLines = buildStationLineMap(g);
+        for (const [sid, lids] of stLines) {
+          if (lids.length < 2) continue;
           const st = g.net.stations[sid];
-          if (!st || stationLineCount(g, sid) < 2) continue;
+          if (!st) continue;
           const cx = Math.round(st.x), cy = Math.round(st.y);
           for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) {
             if (dx * dx + dy * dy > 5) continue;
@@ -384,11 +440,11 @@
         }
       } else if (plan.strategy === 'renewal') {
         feederCells = new Set();
-        for (const sid in (g.net && g.net.stations || {})) {
+        const stLines = buildStationLineMap(g);
+        for (const [sid, lids] of stLines) {
           const st = g.net.stations[sid];
           if (!st) continue;
-          const lines = CM.Metro && CM.Metro.stationLines ? CM.Metro.stationLines(g.net, sid) : [];
-          const hasFeeder = lines.some(function (lid) {
+          const hasFeeder = lids.some(function (lid) {
             const L = g.net.lines[lid];
             const sys = L && CM.Metro.sysOf ? CM.Metro.sysOf(L) : 'metro';
             return sys === 'bus' || sys === 'tram';
