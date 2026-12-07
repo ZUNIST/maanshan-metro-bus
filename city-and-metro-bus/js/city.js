@@ -55,6 +55,8 @@
     this.plan = new Uint8Array(N);
     this.pop = new Float32Array(N);
     this.jobs = new Float32Array(N);
+    this.landPrice = new Float32Array(N);
+    this.landPriceVer = 0;
     this.bh = new Float32Array(N);
     this.street = new Uint8Array(N);
     this.protectedId = new Int16Array(N);
@@ -1993,8 +1995,8 @@
       const zCode = ug && ug.zoning ? (ug.zoning[c] | 0) : 0;
       if (zCode === 4 && (!this.street[c] || this.pop[c] + this.jobs[c] < 180)) continue;   // 捂地留白：冻结自然低密度蔓延
       const hubCap = (ug && ug.hubCapMap && ug.hubCapMap.get(c)) || 1;
-      const zCapR = zCode === 1 ? 1.25 : (zCode === 3 ? 1.18 : 1);
-      const zCapJ = zCode === 2 ? 1.35 : (zCode === 3 ? 1.18 : 1);
+      const zCapR = zCode === 1 ? 1.25 : (zCode === 3 ? 1.18 : (zCode === 5 ? 0.45 : 1));
+      const zCapJ = zCode === 2 ? 1.35 : (zCode === 3 ? 1.18 : (zCode === 5 ? 1.48 : 1));
       const cr = resCap(P) * eraMul * lf * hills.homes[c] * ugCap * hubCap * zCapR * (1 + GL.capR * pw * Math.min(1.5, pf));
       const cj = jobCap(P, this.regions[rk].plan) * eraMul * lf * hills.jobs[c] * ugCap * hubCap * zCapJ * (1 + GL.capJ * pw * Math.min(2, pf));
       capR[c] = cr; capJ[c] = cj;
@@ -2031,6 +2033,7 @@
         if (zCode === 1) kR *= 1.85;
         else if (zCode === 2) kJ *= 2.1;
         else if (zCode === 3) { kR *= 1.45; kJ *= 1.45; }
+        else if (zCode === 5) { kR *= 0.25; kJ *= 2.35; }
       }
       if (gb && (i < gb[0] || j < gb[1] || i >= gb[0] + gb[2] || j >= gb[1] + gb[3])) { kR *= goP; kJ *= goJ; }
       const fg = 1 + (EXP && fringe ? 1.6 * EXP * fringe : 0);
@@ -2157,7 +2160,7 @@
           }
         }
         if (!cells.length) continue;
-        const targetLu = inj.type === 'housing' ? LU.RES : (inj.type === 'jobs' ? LU.COM : LU.MIX);
+        const targetLu = inj.type === 'housing' ? LU.RES : (inj.type === 'industrial' ? LU.IND : (inj.type === 'jobs' ? LU.COM : LU.MIX));
         const addEachP = (inj.popInc || 0) / cells.length;
         const addEachJ = (inj.jobsInc || 0) / cells.length;
         for (const c of cells) {

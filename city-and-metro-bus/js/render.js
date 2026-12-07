@@ -3122,7 +3122,7 @@
     const g = this.game, city = g.city, model = g.model, W = city.W, H = city.H, LO = this.layerOpt, lay = this.layer;
     const access = lay === 'cover' || lay === 'gap' ? model.net : null;
     const dyn = lay === 'fac' || lay === 'gap' || lay === 'flow' || lay === 'mshare' || lay === 'bgt';
-    const key = this.themeName + ':' + AX.flag() + ':' + lay + ':' + city.version + ':' + g.clock.y + ':' + g.clock.m + ':' + (lay === 'cover' ? g.netVersion + ':' + LO.cover : '') + (lay === 'fac' ? LO.facP + ':' + LO.facDt : '') + (lay === 'gap' ? LO.gapDt + ':' + g.netVersion : '') + (lay === 'mshare' ? LO.shareDt : '') + (lay === 'dev' ? LO.devK + ':' + LO.devB + ':' + (g.eraBase ? g.eraBase.id : '') + (LO.devK === 'pull' ? ':' + g.netVersion + ':' + (model.dailyStale ? 0 : model.version) : '') : '') + (dyn ? ':' + model.cycles + ':' + (model.settled ? 's' : '') : '') + (lay === 'bgt' ? ':' + LO.bgK + ':' + LO.bgDt : '') + (lay === 'econ' ? ':' + LO.econK : '');
+    const key = this.themeName + ':' + AX.flag() + ':' + lay + ':' + city.version + ':' + g.clock.y + ':' + g.clock.m + ':' + (lay === 'cover' ? g.netVersion + ':' + LO.cover : '') + (lay === 'fac' ? LO.facP + ':' + LO.facDt : '') + (lay === 'gap' ? LO.gapDt + ':' + g.netVersion : '') + (lay === 'mshare' ? LO.shareDt : '') + (lay === 'dev' ? LO.devK + ':' + LO.devB + ':' + (g.eraBase ? g.eraBase.id : '') + (LO.devK === 'pull' ? ':' + g.netVersion + ':' + (model.dailyStale ? 0 : model.version) : '') : '') + (lay === 'land' ? ':' + g.netVersion + ':' + (g.urbanGrowth ? (g.urbanGrowth.zoningVer + ':' + g.urbanGrowth.hubVer) : 0) : '') + (dyn ? ':' + model.cycles + ':' + (model.settled ? 's' : '') : '') + (lay === 'bgt' ? ':' + LO.bgK + ':' + LO.bgDt : '') + (lay === 'econ' ? ':' + LO.econK : '');
     const old = this.heatLayers.get(lay);
     if (old && old.key === key && old.access === access) { this.heat = old.cv; this.heatKey = key; return; }
     this.heatKey = key;
@@ -3209,10 +3209,22 @@
     } : null;
     const plan = lay === 'dev' && dv && !this.devScale.any && CM.Eras ? CM.Eras.devPlan(g) : null;
     const stCol = function (k) { if (AX.enabled()) return U.hex2rgb(AX.category(k)); const hsh = (k * 2654435761) >>> 0; return [40 + (hsh & 127), 110 + ((hsh >> 7) & 100), 60 + ((hsh >> 14) & 140)]; };
+    let landStats = null;
+    if (lay === 'land' && CM.UrbanGrowth && CM.UrbanGrowth.updateLandPrices) {
+      landStats = CM.UrbanGrowth.updateLandPrices(g);
+    }
     for (let c = 0; c < W * H; c++) {
       let col = null, a = 0;
       const p = city.pop[c] / 0.0625, jb = city.jobs[c] / 0.0625;
-      if (lay === 'fac') {
+      if (lay === 'land') {
+        const lpVal = city.landPrice ? city.landPrice[c] : 0;
+        if (lpVal > 0 && landStats) {
+          const lo = landStats.min || 100, hi = Math.max(landStats.p95 || 1500, lo + 300);
+          const t = U.clamp((lpVal - lo) / (hi - lo), 0, 1);
+          col = AX.ramp([[0, [96, 165, 250]], [0.25, [134, 239, 172]], [0.5, [253, 224, 71]], [0.75, [251, 146, 60]], [1, [220, 38, 38]]], t);
+          a = 0.24 + 0.42 * t;
+        }
+      } else if (lay === 'fac') {
         if (facCell) { const v = facCell[c] / 0.0625; if (v > 150) { const t = U.clamp(Math.sqrt(v / 40000), 0, 1); col = U.hex2rgb(AX.category(facDom[c], TR.color[PK[facDom[c]]] || '#888888')); a = 0.1 + 0.42 * t; } }
       } else if (lay === 'gap') {
         if (gapCell) { const v = gapCell[c] / 0.0625; if (v > 400) { const t = U.clamp(Math.sqrt(v / 60000), 0, 1); col = AX.ramp([[0, [255, 214, 170]], [0.5, [236, 112, 72]], [1, [180, 24, 34]]], t); a = 0.12 + 0.45 * t; } }
@@ -3272,6 +3284,10 @@
       // 图例的色标与说明随之更新（自适应满色、是否改为显示规划倾向）
       const sig = this.devScale ? this.devScale.key + ':' + this.devScale.any + ':' + Math.round(this.devScale.full * 100) : '';
       if (sig !== this._devSig) { this._devSig = sig; if (CM.ui && CM.ui.layer === 'dev' && CM.ui.renderDock) CM.ui.renderDock(); }
+    }
+    if (lay === 'land' && landStats) {
+      const lsig = landStats.min + ':' + landStats.p95 + ':' + landStats.avg;
+      if (lsig !== this._landSig) { this._landSig = lsig; if (CM.ui && CM.ui.layer === 'land' && CM.ui.renderDock) CM.ui.renderDock(); }
     }
   };
   // 区域经济图层（v3.71）：区县轮廓与配色。
@@ -3557,7 +3573,7 @@
     ctx.globalAlpha = 1;
     // ---- 图层（地面） ----
     const layerOn = this.layer !== 'none';
-    if (layerOn && ['pop', 'jobs', 'cover', 'region', 'fac', 'gap', 'dev', 'flow', 'mshare', 'bgt', 'econ'].indexOf(this.layer) >= 0) {
+    if (layerOn && ['pop', 'jobs', 'land', 'cover', 'region', 'fac', 'gap', 'dev', 'flow', 'mshare', 'bgt', 'econ'].indexOf(this.layer) >= 0) {
       this.buildHeat();
       setWorld();
       ctx.globalAlpha = 1;
@@ -5546,7 +5562,7 @@
         const img = zctx.createImageData(W, H), d = img.data;
         const zArr = s.zoning;
         const walk = (g.model && g.model.net && g.model.net.acc && g.model.net.acc.cellWalk) ? g.model.net.acc.cellWalk : null;
-        const cols = [null, [59, 130, 246, 145], [239, 68, 68, 150], [139, 92, 246, 145], [100, 116, 139, 155]];
+        const cols = [null, [59, 130, 246, 145], [239, 68, 68, 150], [139, 92, 246, 145], [100, 116, 139, 155], [245, 158, 11, 145]];
         for (let c = 0; c < city.N; c++) {
           const m = zArr[c];
           const p = c * 4;
@@ -5572,14 +5588,15 @@
       ctx.restore();
     }
 
-    // 枢纽辐射光环与能级徽章（常态视图仅克制展示 Lv.3 / Lv.4 高能级副中心外环）
+    // 枢纽辐射光环与能级徽章（控规/发展/地价图层展示全部 Lv.2–Lv.4，常态视图仅克制展示 Lv.3 / Lv.4）
     const hubs = s.hubList;
-    if (Array.isArray(hubs) && hubs.length && (showZoning || this.z >= 10)) {
+    const showHubRing = showZoning || this.layer === 'land';
+    if (Array.isArray(hubs) && hubs.length && (showHubRing || this.z >= 10)) {
       ctx.save();
       for (let i = 0; i < hubs.length; i++) {
         const h = hubs[i];
         if (!h || h.lv < 2 || h.radius <= 0) continue;
-        if (!showZoning && h.lv < 3) continue;
+        if (!showHubRing && h.lv < 3) continue;
         const col = h.lv >= 4 ? '#b45309' : (h.lv === 3 ? '#d97706' : '#0ea5e9');
         const steps = 28;
         ctx.beginPath();
@@ -5589,7 +5606,7 @@
           if (k === 0) ctx.moveTo(pt.x, pt.y); else ctx.lineTo(pt.x, pt.y);
         }
         ctx.strokeStyle = col;
-        ctx.globalAlpha = showZoning ? 0.58 : 0.30;
+        ctx.globalAlpha = showHubRing ? 0.58 : 0.30;
         ctx.lineWidth = h.lv >= 3 ? 2.0 : 1.3;
         ctx.setLineDash([6, 4]);
         ctx.stroke();

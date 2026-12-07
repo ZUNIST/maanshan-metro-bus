@@ -13,13 +13,14 @@
   UG.AUCTION_PERIOD = 3;
   UG.DEV_MONTHS = 18;
 
-  // 控规画笔枚举：0=未控规, 1=居住, 2=商业CBD, 3=产城混合, 4=捂地留白
+  // 控规画笔枚举：0=未控规, 1=居住, 2=商业CBD, 3=产城混合, 4=捂地留白, 5=工业园区
   UG.ZONING_MODES = {
     0: { id: 0, name: '未控规', short: '擦除', color: '#94a3b8', useMul: 0.72, type: 'mixed' },
     1: { id: 1, name: '居住用地', short: '居住', color: '#3b82f6', useMul: 1.00, type: 'housing' },
     2: { id: 2, name: '商业CBD', short: '商业CBD', color: '#ef4444', useMul: 1.48, type: 'jobs' },
     3: { id: 3, name: '产城混合', short: '产城混合', color: '#8b5cf6', useMul: 1.24, type: 'mixed' },
     4: { id: 4, name: '捂地留白', short: '捂地留白', color: '#64748b', useMul: 0.85, type: 'hold' },
+    5: { id: 5, name: '工业园区', short: '工业', color: '#f59e0b', useMul: 0.85, type: 'industrial' },
   };
 
   // 枢纽四级能级定义
@@ -159,6 +160,7 @@
     s.landBank = s.landBank.filter(function (p) { return p && (p.status === 'sold' || !!sts[p.stationId]); });
     s.privDev = s.privDev.filter(function (p) { return p && !!sts[p.stationId]; });
     UG.refreshHubs(g);
+    UG.updateLandPrices(g);
   };
 
   // ---------------- 辅助：站线映射、客流、双城账户与严格非负财政 ----------------
@@ -288,7 +290,7 @@
     const city = g.city, W = city.W, H = city.H;
     const gx0 = Math.round(cx), gy0 = Math.round(cy);
     const r = U.clamp(radius | 0, 0, 4);
-    const val = U.clamp(mode | 0, 0, 4);
+    const val = U.clamp(mode | 0, 0, 5);
     let changed = 0, skipped = 0;
 
     for (let dy = -r; dy <= r; dy++) {
@@ -306,7 +308,18 @@
         }
       }
     }
-    if (changed > 0) s.zoningVer = (s.zoningVer || 0) + 1;
+    if (changed > 0) {
+      s.zoningVer = (s.zoningVer || 0) + 1;
+      if (city.landPrice && city.landPriceVer > 0) {
+        const prevMul = function (oldV, newV) {
+          const a = (UG.ZONING_MODES[oldV] || UG.ZONING_MODES[0]).useMul;
+          const b = (UG.ZONING_MODES[newV] || UG.ZONING_MODES[0]).useMul;
+          return b / Math.max(0.1, a);
+        };
+        // 快速重算全图地价缓存版本号或逐格更新，保持 100% 一致
+        UG.updateLandPrices(g);
+      }
+    }
     return { changed: changed, skipped: skipped };
   };
 
@@ -505,6 +518,7 @@
     s.hubUpgrades[sid] = nextLv;
     s.stats.hubInvestTotal = (s.stats.hubInvestTotal || 0) + cost;
     UG.refreshHubs(g);
+    UG.updateLandPrices(g);
     if (g.logEvent) {
       g.logEvent({
         tag: '规划',
@@ -547,11 +561,137 @@
       : { lv: 1, landMul: 1, capMul: 1, name: '' };
   };
 
-  // ---------------- C2. 实时地价引擎与季度土地拍卖 ----------------
+  // ---------------- C2. 全图实时地价引擎与季度土地拍卖 ----------------
+  // O(N) 刷新全城逐格地价属性 city.landPrice[c]（单位：万元/格），供地价图层、控规悬停与土拍估值统一复用
+  UG.updateLandPrices = function (g) {
+    if (!g || !g.city) return null;
+    const city = g.city, W = city.W, H = city.H, N = city.N;
+    if (!(city.landPrice instanceof Float32Array) || city.landPrice.length !== N) {
+      city.landPrice = new Float32Array(N);
+    }
+    const lp = city.landPrice;
+    const s = UG.ensure(g);
+    const zArr = s ? s.zoning : null;
+
+    // 1) 局部写入枢纽光环倍数（避免 O(N × H)）
+    let hubMulBuf = null;
+    if (s && Array.isArray(s.hubList) && s.hubList.length) {
+      hubMulBuf = new Float32Array(N);
+      hubMulBuf.fill(1);
+      for (let i = 0; i < s.hubList.length; i++) {
+        const hb = s.hubList[i];
+        if (!hb || hb.lv < 2 || hb.radius <= 0) continue;
+        const r = hb.radius, r2 = r * r, m = hb.landMul || 1;
+        const x0 = Math.max(0, Math.floor(hb.x - r)), x1 = Math.min(W - 1, Math.ceil(hb.x + r));
+        const y0 = Math.max(0, Math.floor(hb.y - r)), y1 = Math.min(H - 1, Math.ceil(hb.y + r));
+        for (let gy = y0; gy <= y1; gy++) {
+          for (let gx = x0; gx <= x1; gx++) {
+            const dx = gx + 0.5 - hb.x, dy = gy + 0.5 - hb.y;
+            if (dx * dx + dy * dy <= r2) {
+              const c = gy * W + gx;
+              if (m > hubMulBuf[c]) hubMulBuf[c] = m;
+            }
+          }
+        }
+      }
+    }
+
+    // 2) 若当前模型尚未生成 cellWalk，按站点局部半径 9 格预写入最近距离（严禁 O(N × S)）
+    const cellWalk = (g.model && g.model.net && g.model.net.acc && g.model.net.acc.cellWalk) ? g.model.net.acc.cellWalk : null;
+    let stDistBuf = null;
+    if (!cellWalk && s && Array.isArray(s._stCache) && s._stCache.length) {
+      stDistBuf = new Float32Array(N);
+      stDistBuf.fill(1e6);
+      const cellM = CFG.CELL_M || 160;
+      const rad = 9;
+      for (let i = 0; i < s._stCache.length; i++) {
+        const st = s._stCache[i];
+        const x0 = Math.max(0, Math.floor(st.x - rad)), x1 = Math.min(W - 1, Math.ceil(st.x + rad));
+        const y0 = Math.max(0, Math.floor(st.y - rad)), y1 = Math.min(H - 1, Math.ceil(st.y + rad));
+        for (let gy = y0; gy <= y1; gy++) {
+          for (let gx = x0; gx <= x1; gx++) {
+            const dM = Math.hypot(st.x - (gx + 0.5), st.y - (gy + 0.5)) * cellM;
+            const c = gy * W + gx;
+            if (dM < stDistBuf[c]) stDistBuf[c] = dM;
+          }
+        }
+      }
+    }
+
+    const ci = (g.econ && g.econ.costIndex) ? g.econ.costIndex(g.clock.y) : 1;
+    const macro = (g.macro && CM.Macro && CM.Macro.factors) ? (CM.Macro.factors(g).com || 1) : 1;
+    const baseConst = 420 * ci * macro;
+    const luTab = [0.72, 1.00, 1.25, 0.82, 1.10, 0, 0.90, 0, 0, 0, 0];
+    const modeTab = [1.00, 1.00, 1.48, 1.24, 0.85, 0.85];
+    const luArr = city.lu, popArr = city.pop, jobArr = city.jobs, lfArr = city.landFrac, regArr = city.region, regOpen = city.regionOpen;
+
+    let min = Infinity, max = 0, sum = 0, cnt = 0;
+    const BINS = 64;
+    const hist = new Int32Array(BINS);
+
+    for (let gy = 0, c = 0; gy < H; gy++) {
+      for (let gx = 0; gx < W; gx++, c++) {
+        const lu = luArr[c];
+        if (lu === 5 || lu === 7 || lu === 8 || lu === 9 || lu === 10 || (lfArr && lfArr[c] < 0.35)) {
+          lp[c] = 0;
+          continue;
+        }
+        const densBonus = 1 + Math.min(0.80, ((popArr[c] || 0) + (jobArr[c] || 0)) / 2200);
+        const luF = luTab[lu] || 0.90;
+        let envBonus = 1;
+        if ((gx > 0 && (luArr[c - 1] === 5 || luArr[c - 1] === 7)) ||
+            (gx + 1 < W && (luArr[c + 1] === 5 || luArr[c + 1] === 7)) ||
+            (gy > 0 && (luArr[c - W] === 5 || luArr[c - W] === 7)) ||
+            (gy + 1 < H && (luArr[c + W] === 5 || luArr[c + W] === 7))) {
+          envBonus = 1.10;
+        }
+        const walk = cellWalk ? cellWalk[c] : (stDistBuf ? stDistBuf[c] : Infinity);
+        const railMul = walk <= 500 ? 1.95 : (walk <= 950 ? 1.38 : (walk <= 1350 ? 1.05 : 0.42));
+        const hubMul = hubMulBuf ? hubMulBuf[c] : 1;
+        const m = zArr ? (zArr[c] | 0) : 0;
+        const useMul = modeTab[m] || 1.0;
+        const rk = regArr ? regArr[c] : -1;
+        const openF = (rk >= 0 && regOpen && !regOpen[rk]) ? 0.35 : 1.0;
+
+        const v = Math.max(80, Math.round(baseConst * densBonus * luF * envBonus * railMul * hubMul * useMul * openF));
+        lp[c] = v;
+        if (openF >= 1) {
+          if (v < min) min = v;
+          if (v > max) max = v;
+          sum += v; cnt++;
+          const bi = Math.min(BINS - 1, (v / 100) | 0);
+          hist[bi]++;
+        }
+      }
+    }
+
+    let p50 = 0, p95 = 0;
+    if (cnt > 0) {
+      let acc = 0;
+      const t50 = cnt * 0.5, t95 = cnt * 0.95;
+      for (let b = 0; b < BINS; b++) {
+        acc += hist[b];
+        if (!p50 && acc >= t50) p50 = (b + 1) * 100;
+        if (!p95 && acc >= t95) { p95 = (b + 1) * 100; break; }
+      }
+    }
+    const stats = {
+      min: cnt ? min : 0,
+      max: cnt ? max : 0,
+      avg: cnt ? Math.round(sum / cnt) : 0,
+      p50: p50 || (cnt ? Math.round(sum / cnt) : 0),
+      p95: p95 || max,
+    };
+    city.landPriceStats = stats;
+    city.landPriceVer = (city.landPriceVer || 0) + 1;
+    return stats;
+  };
+
   UG.cellLandPrice = function (g, gx, gy) {
     if (!g || !g.city) return { valid: false, price: 0, mode: 0 };
     const city = g.city, x = gx | 0, y = gy | 0;
     if (x < 0 || y < 0 || x >= city.W || y >= city.H) return { valid: false, reason: '超出边界', price: 0, mode: 0 };
+    if (!city.landPriceVer || !(city.landPrice instanceof Float32Array)) UG.updateLandPrices(g);
     const c = y * city.W + x;
     const s = UG.ensure(g);
     const mode = s.zoning ? (s.zoning[c] | 0) : 0;
@@ -559,7 +699,6 @@
     const rk = city.region ? city.region[c] : -1;
     const locked = rk >= 0 && city.regionOpen && !city.regionOpen[rk];
 
-    // 轨道可达性：优先读取模型 cellWalk，其次用站点缓存距离
     let walk = (g.model && g.model.net && g.model.net.acc && g.model.net.acc.cellWalk) ? g.model.net.acc.cellWalk[c] : Infinity;
     if (!isFinite(walk) && s._stCache && s._stCache.length) {
       let minD = Infinity;
@@ -571,14 +710,10 @@
       }
       if (isFinite(minD)) walk = minD * (CFG.CELL_M || 160);
     }
-    const railMul = walk <= 500 ? 1.95 : (walk <= 950 ? 1.38 : (walk <= 1350 ? 1.05 : 0.40));
+    const railMul = walk <= 500 ? 1.95 : (walk <= 950 ? 1.38 : (walk <= 1350 ? 1.05 : 0.42));
     const hub = UG.hubBonusAt(g, x + 0.5, y + 0.5);
     const useMeta = UG.ZONING_MODES[mode] || UG.ZONING_MODES[0];
-    const useMul = useMeta.useMul;
-    const ci = (g.econ && g.econ.costIndex) ? g.econ.costIndex(g.clock.y) : 1;
-    const macro = (g.macro && CM.Macro && CM.Macro.factors) ? (CM.Macro.factors(g).com || 1) : 1;
-    const densBonus = 1 + Math.min(0.65, ((city.pop[c] || 0) + (city.jobs[c] || 0)) / 2400);
-    const price = chk.ok ? Math.max(120, Math.round(420 * ci * macro * densBonus * railMul * hub.landMul * useMul)) : 0;
+    const price = chk.ok ? Math.round(city.landPrice[c] || 0) : 0;
 
     return {
       valid: chk.ok,
@@ -592,7 +727,7 @@
       hubMul: hub.landMul,
       hubLv: hub.lv,
       hubName: hub.name,
-      useMul: useMul,
+      useMul: useMeta.useMul,
       walkM: isFinite(walk) ? Math.round(walk) : null,
     };
   };
@@ -677,14 +812,14 @@
       for (let x = 0; x < W; x++) {
         const c = y * W + x;
         const m = zArr[c];
-        if (m !== 1 && m !== 2 && m !== 3) continue;
+        if (m !== 1 && m !== 2 && m !== 3 && m !== 5) continue;
         if (occ.has(c)) continue;
         if (!cellPaintable(city, c).ok) continue;
         // 按 6×6 网格聚合成宗地
         const bx = (x / 6) | 0, by = (y / 6) | 0;
         const key = bx + ':' + by;
         let b = buckets.get(key);
-        if (!b) { b = { cells: [], counts: [0, 0, 0, 0], sumX: 0, sumY: 0, sumPrice: 0, maxHubLv: 1, maxHubName: '', railSum: 0 }; buckets.set(key, b); }
+        if (!b) { b = { cells: [], counts: [0, 0, 0, 0, 0, 0], sumX: 0, sumY: 0, sumPrice: 0, maxHubLv: 1, maxHubName: '', railSum: 0 }; buckets.set(key, b); }
         const info = UG.cellLandPrice(g, x, y);
         b.cells.push(c);
         b.counts[m]++;
@@ -704,8 +839,9 @@
       const n = cells.length;
       const cx = b.sumX / b.cells.length, cy = b.sumY / b.cells.length;
       let domMode = 3;
-      if (b.counts[2] >= b.counts[1] && b.counts[2] >= b.counts[3]) domMode = 2;
-      else if (b.counts[1] >= b.counts[2] && b.counts[1] >= b.counts[3]) domMode = 1;
+      if (b.counts[2] >= b.counts[1] && b.counts[2] >= b.counts[3] && b.counts[2] >= b.counts[5]) domMode = 2;
+      else if (b.counts[5] >= b.counts[1] && b.counts[5] >= b.counts[3]) domMode = 5;
+      else if (b.counts[1] >= b.counts[2] && b.counts[1] >= b.counts[3] && b.counts[1] >= b.counts[5]) domMode = 1;
       const avgPrice = b.sumPrice / b.cells.length;
       const basePrice = Math.max(800, Math.round(avgPrice * n));
       const cMid = Math.round(cy) * W + Math.round(cx);
@@ -768,6 +904,7 @@
     const scale = Math.max(1, cellCount) * (1 + Math.max(0, hubLv - 1) * 0.28);
     if (domMode === 1) return { popTotal: Math.round(scale * 920), jobsTotal: Math.round(scale * 160), type: 'housing' };
     if (domMode === 2) return { popTotal: Math.round(scale * 180), jobsTotal: Math.round(scale * 980), type: 'jobs' };
+    if (domMode === 5) return { popTotal: Math.round(scale * 70), jobsTotal: Math.round(scale * 1180), type: 'industrial' };
     return { popTotal: Math.round(scale * 560), jobsTotal: Math.round(scale * 560), type: 'mixed' };
   }
 
@@ -1342,8 +1479,9 @@
     const ym = typeof g.ym === 'function' ? g.ym() : 0;
     const cyc = (g.macro && CM.Macro && CM.Macro.factors) ? (CM.Macro.factors(g).com || 1) : 1;
 
-    // 1) 刷新枢纽能级与都市圈阶段
+    // 1) 刷新枢纽能级与都市圈阶段，并同步全图实时地价
     UG.refreshHubs(g);
+    UG.updateLandPrices(g);
 
     // 2) 推进土拍在建项目
     for (const p of s.projects) {

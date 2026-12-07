@@ -31,6 +31,7 @@
     { id: 'pop', metric: true, group: 'city', name: '人口密度', icon: 'lyPop', color: '#e9641f', desc: '各街区常住人口' },
     { id: 'econ', group: 'city', name: '区域经济', icon: 'lyPop', color: '#2b7ea8', desc: '各区县 GDP 与常住人口' },
     { id: 'jobs', group: 'city', name: '住宅与就业', icon: 'lyJobs', color: '#6447dc', desc: '居住与岗位的分布' },
+    { id: 'land', group: 'city', name: '地价分布', icon: 'coin', color: '#d97706', desc: '全城各街区实时地价（受轨交、枢纽与控规影响）' },
     { id: 'fac', group: 'city', name: '设施出行需求', icon: 'lyFac', color: '#c2410c', desc: '重要设施与各片区吸引的出行（按目的）' },
     { id: 'cong', metric: true, group: 'traffic', name: '道路拥堵', icon: 'lyCong', color: '#df3030', desc: '主要道路当前的拥堵程度' },
     { id: 'flow', group: 'traffic', name: '出行与通勤', icon: 'lyFlow', color: '#2557d6', desc: '箭头显示主要出行方向，底色显示各片区的通勤时间' },
@@ -1265,7 +1266,7 @@
     if (this.multi && this.topIs(['multi'])) this.renderPage(false);   // 切到或切出拆除工具时，多选页随之变为批量拆除或批量修改
   };
   // 工具选项条：绘线时显示正在绘制的线路（可切换为新线路或支线）、建设方式与新站规模
-  UI.prototype.lineColorInput = function (getColor, onPick, prefix) {
+  UI.prototype.lineColorInput = function (getColor, onPick, prefix, opts) {
     const self = this, label = prefix || '';
     const choose = function (value) {
       if (self._replacingToolOpts || self._replacingPage || !/^#[0-9a-f]{6}$/i.test(value)) return;
@@ -1273,8 +1274,48 @@
     };
     const picker = h('input', { type: 'color', class: 'lc-picker', value: getColor(), 'aria-label': label + '自定义颜色', onchange: function () { choose(picker.value); } });
     const preview = h('span', { class: 'lc-preview', style: { background: getColor() } });
-    const box = h('div', { class: 'lc-cur' }, preview,
-      h('label', { class: 'btn sm lc-custom', 'data-tip': '用取色器选择任意颜色' }, picker, ic('pencil', 14), '自定义'));
+    let popEl = null, offDoc = null;
+    const closePop = function () {
+      if (popEl) { popEl.remove(); popEl = null; }
+      if (offDoc) { document.removeEventListener('pointerdown', offDoc, true); document.removeEventListener('keydown', offKey, true); offDoc = null; }
+    };
+    const offKey = function (e) { if (e.key === 'Escape') closePop(); };
+    const openCommonPop = function (anchor) {
+      if (popEl) { closePop(); return; }
+      const citySet = new Set((D.lineColorsNice || []).map(function (c) { return String(c).toLowerCase(); }));
+      const common = (UI.LINE_PALETTE || []).filter(function (c) { return !citySet.has(String(c).toLowerCase()); });
+      const sws = [];
+      const sw = function (c) {
+        const btn = h('button', { type: 'button', class: 'lc-sw', 'data-tip': c, 'aria-label': '线路颜色 ' + c, style: { background: c }, onclick: function () { choose(c); mark(); } });
+        btn.dataset.c = c.toLowerCase(); sws.push(btn); return btn;
+      };
+      const mark = function () {
+        const cur = String(getColor() || '').toLowerCase();
+        for (const b of sws) b.classList.toggle('on', b.dataset.c === cur);
+      };
+      const rc = (CM.Settings.get('recentColors') || []).slice(0, 8);
+      const popPicker = h('input', { type: 'color', class: 'lc-picker', value: /^#[0-9a-f]{6}$/i.test(getColor()) ? getColor() : '#000000', 'aria-label': '自由取色', onchange: function () { choose(popPicker.value); mark(); } });
+      popEl = h('div', { class: 'qpop glass', style: { minWidth: '220px', maxWidth: '280px', zIndex: 1200 } },
+        h('div', { class: 'qpop-h' }, h('b', null, '常用颜色（非本市）'), h('button', { type: 'button', class: 'iconbtn', 'aria-label': '关闭', onclick: closePop }, ic('close', 14))),
+        h('div', null,
+          h('div', { class: 'lc-row' }, h('span', { class: 'tiny muted lc-k' }, '常用'), common.map(sw)),
+          rc.length ? h('div', { class: 'lc-row' }, h('span', { class: 'tiny muted lc-k' }, '最近'), rc.map(sw)) : null,
+          h('label', { class: 'btn sm lc-custom', style: { marginTop: '6px' } }, popPicker, ic('pencil', 14), '取色器')));
+      document.body.appendChild(popEl);
+      mark();
+      const r = anchor.getBoundingClientRect(), z = CM.Settings.scale();
+      const left = U.clamp(r.left, 8, Math.max(8, window.innerWidth - popEl.offsetWidth * z - 8));
+      const top = Math.max(8, r.top - popEl.offsetHeight * z - 8);
+      popEl.style.left = (left / z) + 'px';
+      popEl.style.top = (top / z) + 'px';
+      offDoc = function (e) { if (popEl && !popEl.contains(e.target) && !anchor.contains(e.target)) closePop(); };
+      document.addEventListener('pointerdown', offDoc, true);
+      document.addEventListener('keydown', offKey, true);
+    };
+    const customBtn = (opts && opts.commonPop)
+      ? h('button', { type: 'button', class: 'btn sm lc-custom', 'data-tip': '从非本市常用色或取色器选色', onclick: function (e) { e.stopPropagation(); openCommonPop(e.currentTarget); } }, ic('pencil', 14), '自定义')
+      : h('label', { class: 'btn sm lc-custom', 'data-tip': '用取色器选择任意颜色' }, picker, ic('pencil', 14), '自定义');
+    const box = h('div', { class: 'lc-cur' }, preview, customBtn);
     box.syncColor = function () { const c = getColor(); preview.style.background = c; picker.value = /^#[0-9a-f]{6}$/i.test(c) ? c : '#000000'; };
     return box;
   };
@@ -1400,7 +1441,7 @@
         if (colorLine) { self.setLineLook(colorLine.id, { color: c }); self.refreshObjectPage(); }
         else { T.newLineColor = c; self.renderToolOpts(); }
         const rc = (CM.Settings.get('recentColors') || []).filter(function (x) { return x !== c; }); rc.unshift(c); CM.Settings.set('recentColors', rc.slice(0, 8));
-      }, '绘线');
+      }, '绘线', { commonPop: true });
       const colorGroup = grp(colorLine ? '线路颜色' : '新线颜色', colors);
       colorGroup.classList.add('to-color');
       colorGroup.setAttribute('data-tip', (colorLine ? '修改当前线路整条线的颜色，立即生效且不产生费用' : '为即将新建的线路选色，预览与建成后的线路使用同一颜色') + (AX.enabled() ? '；色盲辅助已开启，地图使用辅助配色，所选原色会保留' : ''));
@@ -1527,6 +1568,7 @@
         [1, '居住', '划定居住用地（蓝），提升住宅人口吸引', '#3b82f6'],
         [2, '商业CBD', '划定高密度商业办公区（红），高地价与大量岗位', '#ef4444'],
         [3, '产城混合', '划定职住混合 TOD 用地（紫）', '#8b5cf6'],
+        [5, '工业', '划定工业园区（橙），低地价、以提供大量就业岗位为主', '#f59e0b'],
         [4, '捂地留白', '冻结自然低密度蔓延（灰），等通车后再开发', '#64748b'],
         [0, '擦除', '清除已画控规标记']
       ], function (v) { T.zoningBrush = v; });
@@ -2173,6 +2215,18 @@
         note = '线路按运营公司着色，车站沿用原线路色。跨公司换乘壁垒可在任务面板「公司」里调整；只有一家公司时本图层不生效。'; break;
       }
       case 'jobs': li('#f0963c', '以住宅为主'); li('#9aa0b0', '职住混合'); li('#3468d6', '以就业岗位为主'); note = '颜色越深，人口与岗位越密集。'; break;
+      case 'land': {
+        const g = self.g();
+        if (CM.UrbanGrowth && CM.UrbanGrowth.updateLandPrices && g && (!g.city.landPriceVer || !g.city.landPriceStats)) CM.UrbanGrowth.updateLandPrices(g);
+        const st = g && g.city && g.city.landPriceStats;
+        const lo = st && st.min ? U.fmtMoney(st.min) : '低地价';
+        const hi = st && st.p95 ? U.fmtMoney(Math.max(st.p95, (st.min || 0) + 300)) : '高地价';
+        grad(['#60a5fa', '#86efac', '#fde047', '#fb923c', '#dc2626'], lo + '/格', hi + '/格');
+        if (st && st.avg) {
+          box.appendChild(h('div', { class: 'tiny muted', style: { margin: '4px 0 2px' } }, '开放区均价 ' + U.fmtMoney(st.avg) + '/格 · 峰值 ' + U.fmtMoney(st.max) + '/格'));
+        }
+        note = '全城逐格实时地价（受轨道可达性、枢纽能级、控规用途与城市密度共同影响）。悬停任意地块可查看详细地价构成。'; break;
+      }
       case 'cong': {
         // v2.3 重新设计：「拥堵程度」看当前时刻或工作日早高峰；「拥堵变化」与对比基准（最近一次新增车站的建设前、一年前）相比
         const g = self.g(), v = R.layerOpt.cong || 'now', diff = v === 'build' || v === 'year';

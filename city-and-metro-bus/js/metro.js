@@ -844,15 +844,48 @@
     return n;
   };
   M.tramLineNumber = function (net) { return M.lineNumberFor(net, 'tram'); };
+  const FALLBACK_PALETTE = ['#e4002b', '#b5121b', '#ef7c8e', '#e87722', '#f8a51c', '#ffd100', '#97d700', '#00a651', '#1b7a3e', '#00a3ad', '#009fe3', '#0072ce', '#003da5', '#5b4fa8', '#7d4ea8', '#c06eb8', '#8c5e3c', '#a8a9ad', '#5c6670', '#2a2a2a'];
+  function hslToHex(h, s, l) {
+    s /= 100; l /= 100;
+    const k = function (n) { return (n + h / 30) % 12; };
+    const a = s * Math.min(l, 1 - l);
+    const f = function (n) { const c = l - a * Math.max(-1, Math.min(k(n) - 3, 9 - k(n), 1)); return Math.round(255 * c).toString(16).padStart(2, '0'); };
+    return '#' + f(0) + f(8) + f(4);
+  }
+  M.pickNewLineColor = function (net, num) {
+    const usedCols = new Set();
+    if (net && net.lines) {
+      for (const lid in net.lines) {
+        const L = net.lines[lid];
+        if (L && L.color) usedCols.add(String(L.color).toLowerCase());
+      }
+    }
+    const cols = (D && D.lineColorsNice && D.lineColorsNice.length) ? D.lineColorsNice : FALLBACK_PALETTE;
+    const startIdx = Math.max(0, ((num || 1) - 1)) % cols.length;
+    for (let i = 0; i < cols.length; i++) {
+      const c = cols[(startIdx + i) % cols.length];
+      if (c && !usedCols.has(c.toLowerCase())) return c.toLowerCase();
+    }
+    const common = (CM.UI && CM.UI.LINE_PALETTE && CM.UI.LINE_PALETTE.length) ? CM.UI.LINE_PALETTE : FALLBACK_PALETTE;
+    for (let i = 0; i < common.length; i++) {
+      const c = common[i];
+      if (c && !usedCols.has(c.toLowerCase())) return c.toLowerCase();
+    }
+    for (let k = 0; k < 48; k++) {
+      const h = ((num || 1) * 137.508 + k * 29) % 360;
+      const c = hslToHex(h, 68, 46);
+      if (!usedCols.has(c)) return c;
+    }
+    return cols[startIdx];
+  };
   M.newLine = function (net, name, sys) {
     const used = new Set(Object.values(net.lines).map(function (l) { return l.num; }));
     let num = 1; while (used.has(num)) num++;
     const id = M.newId(net, 'l');
-    const cols = D.lineColorsNice;
     const prefix = { tram: '有轨', bus: '公交' }[sys];
     const suffix = sys === 'bus' ? '路' : '号线';
     const auto = prefix ? prefix + M.lineNumberFor(net, sys) + suffix : (num + ' 号线');
-    net.lines[id] = { id: id, num: num, name: name || auto, color: cols[(num - 1) % cols.length], root: null, coId: 0, coHist: [[0, 0]] };
+    net.lines[id] = { id: id, num: num, name: name || auto, color: M.pickNewLineColor(net, num), root: null, coId: 0, coHist: [[0, 0]] };
     if (prefix) {
       const cfg = CFG[sys];
       net.lines[id].sys = sys; net.lines[id].grade = cfg.defaultGrade; net.lines[id].speed = cfg.defaultSpeed;
@@ -1499,7 +1532,7 @@
     for (let k = 1; k < 99; k++) { const nm = base + k + '站'; if (!used.has(nm)) return nm; }
     return '新站';
   };
-  // 站名候选（#2）：复用本站命名评分体系（保留马鞍山/和县地名类目优势）并补充附近已建成道路名，供详情改名快捷按钮一键选用
+  // 站名候选（#2 + v4.12 重要地点优先）：融合周边重要设施、城市地标、片区聚落名与道路名，抑制清一色 xx 路
   M.stationNameOptions = function (net, sid, city) {
     const st = net && net.stations && net.stations[sid];
     if (!st) return [];
@@ -1509,15 +1542,50 @@
     const lines = M.stationLines(net, sid), firstLine = lines.length ? net.lines[lines[0]] : null;
     const opts = M.nameOpts(firstLine ? M.sysOf(firstLine) : null);
     const cands = [];
+    const yr = (city && city.terrainYear) || CFG.START.y;
+    const isStreetName = function (n) { return /(路|街|道|巷)$/.test(n) && !/(高铁|铁路|火车|客运|机场|大学|医院|公园|广场|中心|大厦|景区)/.test(n); };
+
+    // 1) 周边重要设施（大学、医院、商圈、体育馆、公园、火车站等）
+    if (CM.Fac && CM.Fac.list) {
+      for (const f of CM.Fac.list()) {
+        if (!f || f.ext) continue;
+        if (CM.Fac.active && !CM.Fac.active(f, yr, city)) continue;
+        const d = U.dist(st.x, st.y, f.x, f.y);
+        if (d > 4.5) continue;
+        const nm = CM.Fac.shortName ? CM.Fac.shortName(f) : (f.name || '').replace(/（.*）/, '');
+        if (!nm || used.has(nm) || !okName(nm, opts)) continue;
+        const bon = (f.T && f.T.hub) ? 2.8 : 2.1;
+        cands.push({ n: nm, d: d, s: d - bon, imp: true });
+      }
+    }
+
+    // 2) 周边城市地标
+    for (const lm of (D.landmarks || [])) {
+      if (!lm || !lm.name) continue;
+      const d = U.dist(st.x, st.y, lm.x, lm.y);
+      if (d > 4.2) continue;
+      const nm = lm.name.replace(/（.*）/, '');
+      if (!nm || used.has(nm) || !okName(nm, opts)) continue;
+      cands.push({ n: nm, d: d, s: d - 2.0, imp: true });
+    }
+
+    // 3) 地名库：重要地点（枢纽/院校场馆公园/村镇山水）加大半径与加分，纯道路降权
+    const impBon = { '-1': 2.6, 1: 1.55, 2: 2.25, 3: 1.85, 5: 0.7 };
     for (const p of (D.places || [])) {
       const t = p[3] || 0, n = p[0], c = p[5] || 0;
       const d = U.dist(st.x, st.y, p[1], p[2]);
-      const sc = kindScore(kindOf(t, c, n), ui, c, opts);
-      if (d > sc.r * 1.15 || !usable(n, c, opts) || used.has(n)) continue;
-      cands.push({ n: n, d: d, s: d - sc.bon });
+      const k = kindOf(t, c, n);
+      const sc = kindScore(k, ui, c, opts);
+      const imp = (k === -1 || k === 1 || k === 2 || k === 3);
+      const maxR = imp ? Math.max(sc.r * 1.45, 3.8) : sc.r * 1.05;
+      if (d > maxR || !usable(n, c, opts) || used.has(n)) continue;
+      const bon = imp ? (impBon[k] || sc.bon) : (k === 4 ? -0.9 : sc.bon);
+      cands.push({ n: n, d: d, s: d - bon, imp: imp && !isStreetName(n) });
     }
+
+    // 4) 附近已建成道路名（作为降权备选，避免铺满 xx 路）
     if (city && city.roadWays && city.roadGroups && city.roadsBuilt) {
-      const r = 3.2, ways = city.roadWays;
+      const r = 2.8, ways = city.roadWays;
       const nearby = city.roadWayBk && CM.Geo && CM.Geo.query ? CM.Geo.query(city.roadWayBk, st.x - r, st.y - r, st.x + r, st.y + r).map(function (i) { return ways[i]; }) : ways;
       for (const way of nearby) {
         const road = city.roadGroups[way.g], name = road && road.name ? road.name.trim() : '';
@@ -1527,12 +1595,30 @@
         const p = way.p;
         let best = Infinity;
         for (let i = 0; i + 3 < p.length; i += 2) { const d = U.distToSeg(st.x, st.y, p[i], p[i + 1], p[i + 2], p[i + 3]); if (d < best) best = d; }
-        if (best <= r) cands.push({ n: name, d: best, s: best + 0.6 });
+        if (best <= r) cands.push({ n: name, d: best, s: best + 1.35, imp: false });
       }
     }
+
     cands.sort(function (a, b) { return (a.s - b.s) || (a.d - b.d); });
     const out = [], seen = new Set();
-    for (const c of cands) { if (seen.has(c.n)) continue; seen.add(c.n); out.push(c.n); if (out.length >= 4) break; }
+    let streetCnt = 0;
+    // 第一遍优先填充重要地点与少量非冲突道路（道路最多占 2 席）
+    for (const c of cands) {
+      if (seen.has(c.n)) continue;
+      const stNm = !c.imp && isStreetName(c.n);
+      if (stNm && streetCnt >= 2) continue;
+      seen.add(c.n); out.push(c.n);
+      if (stNm) streetCnt++;
+      if (out.length >= 6) break;
+    }
+    // 重要地点不足时再用道路名补足
+    if (out.length < 4) {
+      for (const c of cands) {
+        if (seen.has(c.n)) continue;
+        seen.add(c.n); out.push(c.n);
+        if (out.length >= 4) break;
+      }
+    }
     return out;
   };
 

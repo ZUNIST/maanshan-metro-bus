@@ -326,5 +326,83 @@ g2.city.growMonth({
 const totPostInj = g2.city.totals();
 ok(totPostInj.pop > totPreInj.pop && totPostInj.jobs > totPreInj.jobs, '土拍成交与自持 TOD 在月度生长中真实注入人口与岗位');
 
+// 11) 控规「工业园区（5）」、全图逐格地价属性 city.landPrice 与地价图层校验
+let indCell = -1;
+for (let y = 12; y < g2.city.H - 12 && indCell < 0; y++) {
+  for (let x = 12; x < g2.city.W - 12 && indCell < 0; x++) {
+    const cidx = y * g2.city.W + x;
+    if (g2.city.lu[cidx] === 0 && g2.city.landFrac[cidx] >= 0.8 && g2.city.regionOpen[g2.city.region[cidx]] && g2.urbanGrowth.zoning[cidx] === 0) {
+      indCell = cidx;
+    }
+  }
+}
+ok(indCell >= 0, '找到可涂抹工业园区的空白开放格');
+const ix = indCell % g2.city.W, iy = (indCell / g2.city.W) | 0;
+const indPaint = UG.paintZoning(g2, ix, iy, 1, 5);
+ok(indPaint.changed > 0 && g2.urbanGrowth.zoning[indCell] === 5, '控规画笔成功涂抹工业园区（编码 5）');
+g2.urbanGrowth.auctions = [];
+UG.refreshAuctions(g2, true);
+const indAuc = g2.urbanGrowth.auctions.find(a => a.domMode === 5);
+ok(!!indAuc, '工业园区控规用地成功聚类挂牌拍卖（domMode === 5）');
+if (indAuc) {
+  const indJobsBefore = g2.city.jobs[indCell], indPopBefore = g2.city.pop[indCell];
+  UG.acceptAuction(g2, indAuc.id);
+  for (let m = 0; m < 4; m++) {
+    g2.city.growMonth({
+      year: g2.clock.y, monthIndex: g2.ym() + m, zoneAccess: null, cellWalk: null,
+      coverage: 0.2, econ: null, pull: g2.metroPull(), development: null, urbanGrowth: UG.monthGrowthCtx(g2),
+    });
+  }
+  const dJ = g2.city.jobs[indCell] - indPopBefore * 0 - indJobsBefore;
+  const dP = g2.city.pop[indCell] - indPopBefore;
+  ok(dJ > dP * 3 && g2.city.lu[indCell] === 3, '工业园区落地注入以就业为主（岗增 ' + Math.round(dJ) + ' >> 人增 ' + Math.round(dP) + '，lu=IND）');
+}
+
+// 全图地价场属性校验
+UG.updateLandPrices(g2); // pre-warm JIT
+const tLp0 = performance.now();
+const lpStats = UG.updateLandPrices(g2);
+const tLp1 = performance.now();
+ok((tLp1 - tLp0) < 120 && !!lpStats && lpStats.avg > 0, '全图地价场 updateLandPrices O(N) 刷新耗时正常（实测 ' + (tLp1 - tLp0).toFixed(2) + 'ms，均价 ' + lpStats.avg + ' 万）');
+ok(ArrayBuffer.isView(g2.city.landPrice) && g2.city.landPrice.length === g2.city.N, 'city.landPrice 为全图 Float32Array 属性');
+if (waterCell >= 0) ok(g2.city.landPrice[waterCell] === 0, '水域单元格地价为 0');
+const hubLp = UG.cellLandPrice(g2, px, py);
+ok(hubLp.price === Math.round(g2.city.landPrice[paintCell]) && hubLp.price > lpStats.min, '枢纽旁开放格地价与全图属性一致且高于偏远格（' + hubLp.price + ' vs ' + lpStats.min + ' 万）');
+
+// 检查 ui.js 与 render.js 已接线「地价分布（land）」图层
+const uiSrc = await fs.readFile(new URL('js/ui.js', root), 'utf8');
+const rdSrc = await fs.readFile(new URL('js/render.js', root), 'utf8');
+ok(uiSrc.includes("id: 'land'") && rdSrc.includes("lay === 'land'"), 'UI.LAYERS 与 Renderer 已注册「地价分布（land）」图层');
+
+// 12) 新线自动避重选色 + 车站改名按钮去重 + 重要地点候选比重
+const gCol = boot('ms');
+const pickedColors = new Set();
+let dupColors = 0;
+gCol.edit(n => {
+  for (let i = 0; i < 24; i++) {
+    const lid = M.newLine(n, null, 'metro');
+    const lc = String(n.lines[lid].color).toLowerCase();
+    if (pickedColors.has(lc)) dupColors++;
+    pickedColors.add(lc);
+  }
+});
+ok(dupColors === 0 && pickedColors.size === 24, '连续新建 24 条线路自动颜色完全无重复（覆盖本市色->常用色->HSL 衍生）');
+
+// 验证车站候选名重要地点优先（如马鞍山重要设施附近不铺满 xx路）
+const fac0 = (C.Fac && C.Fac.list) ? C.Fac.list().find(f => f && !f.ext) : null;
+if (fac0) {
+  let tstId = null;
+  gCol.edit(n => {
+    tstId = M.addStation(n, fac0.x + 0.5, fac0.y + 0.5, { type: 'underground', size: 'M', sys: 'metro' }, gCol.city);
+  });
+  const nmOpts = M.stationNameOptions(gCol.draft.net, tstId, gCol.city);
+  const nonRoad = nmOpts.filter(x => !/[路街巷]$/.test(x));
+  ok(nmOpts.length >= 3 && nonRoad.length >= 2 && !/[路街巷]$/.test(nmOpts[0]), '车站改名候选优先给出重要地点名称而非清一色 xx路（候选：' + nmOpts.join('、') + '）');
+  gCol.cancelDraft();
+}
+
+const quickSrc = await fs.readFile(new URL('js/quick.js', root), 'utf8');
+ok(quickSrc.includes('actsFor(cur, { bar: true })') && quickSrc.includes('stationNameButtons'), 'quick.js 已去除悬浮栏重复改名按钮并接入自动候选名称');
+
 console.log(fail ? ('FAILED ' + fail) : 'ALL PASS');
 process.exit(fail ? 1 : 0);

@@ -48,16 +48,14 @@
 
   // 当前选中对象的快捷操作：{ icon, label, fn(anchorEl), danger }
   function lineOf(sel) { const n = net(), s = sel.kind === 'seg' ? n.segments[sel.id] : null; return s ? s.line : null; }
-  function stationActs(id) {
+  function stationActs(id, withRename) {
     const n = net(), s = n.stations[id]; if (!s) return [];
     if (s.v) return [   // 虚拟节点（v3.0）：只能移动、从这里继续绘线和拆除
       { icon: 'route', label: '从这里绘线', fn: function (b) { popDraw(id, b); } },
       { icon: 'cursor', label: '移动节点', fn: function () { ui.tools.setTool('edit'); ui.select({ kind: 'station', id: id }); ui.toast('拖动虚拟节点到新位置', 'info'); } },
       { icon: 'bulldozer', label: '拆除节点', danger: true, fn: function () { ui.demolish({ kind: 'station', id: id }); } }];
-    const acts = [
-      { icon: 'pencil', label: '改名', fn: function (b) { popRename('station', id, b); } },
-      { icon: 'route', label: '从这里绘线', fn: function (b) { popDraw(id, b); } },
-    ];
+    const acts = withRename !== false ? [{ icon: 'pencil', label: '改名', fn: function (b) { popRename('station', id, b); } }] : [];
+    acts.push({ icon: 'route', label: '从这里绘线', fn: function (b) { popDraw(id, b); } });
     // 在此拆开线路（v3.27）：和地铁一样，只要本站有线路就给出这一项；拆不了时说明原因，
     // 而不是把入口藏起来——藏起来最容易被当成「功能没了」。
     const cuts = splitLines(id);
@@ -91,7 +89,7 @@
       { icon: 'bulldozer', label: '拆除', danger: true, fn: function (b) { popDemolish(segId, b); } },
     ]);
   }
-  function actsFor(sel) { return sel.kind === 'station' ? stationActs(sel.id) : lineActs(sel.id); }
+  function actsFor(sel, opts) { return sel.kind === 'station' ? stationActs(sel.id, opts && opts.bar ? false : true) : lineActs(sel.id); }
   // 经过本站、可在本站拆开的线路（本站是线路中间站）
   function splitLines(sid) {
     const n = net();
@@ -130,7 +128,7 @@
     bar.innerHTML = '';
     bar.appendChild(h('button', { class: 'ob-name', 'data-tip': '改名', onclick: function (e) { popRename(cur.kind === 'station' ? 'station' : 'line', cur.kind === 'station' ? cur.id : lineOf(cur), e.currentTarget); } },
       color ? h('span', { class: 'dot', style: { background: color } }) : ic('station', 14), h('span', null, name)));
-    for (const a of actsFor(cur)) bar.appendChild(h('button', { class: 'ob-btn' + (a.danger ? ' danger' : ''), 'data-tip': a.label, 'aria-label': a.label, onclick: function (e) { snd('soft'); a.fn(e.currentTarget); } }, ic(a.icon, 17)));
+    for (const a of actsFor(cur, { bar: true })) bar.appendChild(h('button', { class: 'ob-btn' + (a.danger ? ' danger' : ''), 'data-tip': a.label, 'aria-label': a.label, onclick: function (e) { snd('soft'); a.fn(e.currentTarget); } }, ic(a.icon, 17)));
     bar.appendChild(h('button', { class: 'ob-btn', 'data-tip': '详情', 'aria-label': '详情', onclick: function () { if (cur.kind === 'station') ui.openObj('station', cur.id, 'info'); else ui.openObj('line', lineOf(cur) + '|' + cur.id, 'info'); } }, ic('info', 17)));
     if (CM.I18n) CM.I18n.localize(bar);
   }
@@ -213,7 +211,12 @@
       closePop(); key = ''; render();
     };
     input.addEventListener('keydown', function (e) { if (e.isComposing || e.keyCode === 229) return; if (e.key === 'Enter') { e.preventDefault(); apply(); } if (e.key === 'Escape') { e.preventDefault(); closePop(); } });
-    openPop(anchor, kind === 'station' ? '车站改名' : '线路改名', h('div', null, h('div', { class: 'row' }, input, h('button', { class: 'btn sm primary', onclick: apply }, '确定')), msg));
+    const g = game();
+    const opts = kind === 'station' && M.stationNameOptions && g ? M.stationNameOptions(n, id, g.city) : [];
+    const optEl = (opts && opts.length && CM.UI && CM.UI.stationNameButtons)
+      ? CM.UI.stationNameButtons(opts, function (name) { input.value = name; apply(); })
+      : null;
+    openPop(anchor, kind === 'station' ? '车站改名' : '线路改名', h('div', null, h('div', { class: 'row' }, input, h('button', { class: 'btn sm primary', onclick: apply }, '确定')), optEl, msg));
   }
   function popColor(lid, anchor) {
     const n = net(), L = n.lines[lid]; if (!L) return;

@@ -452,6 +452,19 @@
         tip = { title: (ln && ln.name ? ln.name + ' · ' : '') + net.stations[sg.a].name + '—' + net.stations[sg.b].name, lines: [CFG.metro.typeName[sg.type] + '轨道'] };
         if (this.tool === 'demolish') this.demolishTip(tip, { kind: 'seg', id: seg });
         if (this.tool === 'edit') tip.lines.push('点击选中后可拖动控制点调整线形');
+      } else if (this.tool === 'select' && R.layer === 'land' && CM.UrbanGrowth && CM.UrbanGrowth.cellLandPrice) {
+        const gx = Math.floor(w.x), gy = Math.floor(w.y);
+        const lp = CM.UrbanGrowth.cellLandPrice(g, gx, gy);
+        if (lp && lp.valid) {
+          tip = {
+            title: '实时地价：' + U.fmtMoney(lp.price) + ' / 格',
+            lines: [
+              '控规用途：' + lp.modeName + (lp.locked ? '（片区未开放）' : ''),
+              (lp.walkM != null ? ('距轨交站 ' + lp.walkM + ' m（区位 ×' + lp.railMul.toFixed(2) + '）') : '暂无轨交覆盖（区位 ×' + lp.railMul.toFixed(2) + '）'),
+              lp.hubLv >= 2 ? ('命中 Lv.' + lp.hubLv + ' 枢纽「' + lp.hubName + '」（光环 ×' + lp.hubMul.toFixed(2) + '）') : '无高能级枢纽光环',
+            ],
+          };
+        }
       } else if (this.tool === 'select' && R.tEase < 0.5) {
         const L = R.pickLink(w.x, w.y, 0.22);
         if (L && L.name) {
@@ -687,7 +700,7 @@
   Tools.prototype.nextLineColor = function (raw) {
     const net = this.net(), used = new Set(Object.values(net.lines).map(function (l) { return l.num; }));
     let n = 1; while (used.has(n)) n++;
-    const cols = CM.DATA.lineColorsNice, color = this.newLineColor || cols[(n - 1) % cols.length];
+    const color = this.newLineColor || (M.pickNewLineColor ? M.pickNewLineColor(net, n) : CM.DATA.lineColorsNice[(n - 1) % CM.DATA.lineColorsNice.length]);
     return raw ? color : AX.line({ num: n, color: color });
   };
   // 当前绘制线路允许的最小转弯半径（米）：延长既有线路按该线的运行速度，新线路按选定的运行速度
@@ -1063,7 +1076,11 @@
           net.lines[lid].coId = pvOrg.id;
         }
         if (self.newLineColor) net.lines[lid].color = self.newLineColor;
-        else if (pvOrg && pvOrg.color) net.lines[lid].color = pvOrg.color;
+        else if (pvOrg && pvOrg.color) {
+          const pvCol = String(pvOrg.color).toLowerCase();
+          const clash = Object.values(net.lines).some(function (l) { return l && l.id !== lid && l.color && String(l.color).toLowerCase() === pvCol; });
+          if (!clash) net.lines[lid].color = pvOrg.color;
+        }
         if (M.isLight(net.lines[lid])) {
           if (self.newLineGrade) net.lines[lid].grade = self.newLineGrade;
           if (self.newLineSpeed) net.lines[lid].speed = self.newLineSpeed;
