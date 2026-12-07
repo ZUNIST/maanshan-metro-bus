@@ -1957,41 +1957,56 @@
       if (!this._laneBk || this._laneBkVer !== this.roadVer || this._laneBkRef !== road) {
         this._laneBk = Geo.buckets(road.links, 8, city.W, city.H);
         this._laneBkVer = this.roadVer; this._laneBkRef = road;
+        this._segRoadLinks = new Map();
       }
+      if (!this._segRoadLinks) this._segRoadLinks = new Map();
       laneBk = this._laneBk;
     }
     const eRoadArcs = new Map();
-    const matchStep = 90 / CFG.CELL_M, matchRad = CFG.CELL_M * 1.05 / CFG.CELL_M;
-    const findLegArcs = function (segRefs, dir) {
-      if (!laneBk || !C.segs || !segRefs) return null;
-      const list = Array.isArray(segRefs) ? segRefs : [segRefs];
-      const out = [], seenArc = new Set(), seenLk = new Set();
-      for (const ref of list) {
-        const cs = ref && C.segs.get(ref.id);
-        if (!cs || !cs.seg || cs.seg.type !== 'surface' || !cs.g || !cs.g.pts || cs.g.pts.length < 2) continue;
-        const pts = cs.g.pts;
-        for (let i = 1; i < pts.length; i++) {
-          const a = pts[i - 1], b = pts[i], L = U.dist(a[0], a[1], b[0], b[1]);
-          const nStep = Math.max(1, Math.ceil(L / matchStep));
-          for (let k = 0; k < nStep; k++) {
-            const t = (k + 0.5) / nStep, x = a[0] + (b[0] - a[0]) * t, y = a[1] + (b[1] - a[1]) * t;
-            seenLk.clear();
-            const ids = Geo.query(laneBk, x - matchRad, y - matchRad, x + matchRad, y + matchRad, seenLk);
-            let best = matchRad, bi = -1;
-            for (const li of ids) {
-              const Lk = road.links[li];
-              if (!Lk || !Lk.pts || Lk.cls < 2) continue;
-              const d = U.distToPoly(x, y, Lk.pts);
-              if (d < best) { best = d; bi = li; }
-            }
-            if (bi >= 0) {
-              const arc = 2 * bi + (dir ? 1 : 0);
-              if (!seenArc.has(arc)) { seenArc.add(arc); out.push(arc); }
-            }
+    const matchStep = 180 / CFG.CELL_M, matchRad = CFG.CELL_M * 1.05 / CFG.CELL_M;
+    const segLinksOf = function (cs) {
+      if (!laneBk || !cs || !cs.seg || cs.seg.type !== 'surface' || !cs.g || !cs.g.pts || cs.g.pts.length < 2) return null;
+      const cacheKey = cs.seg.id + '|' + Math.round(cs.g.lenM || 0) + '|' + cs.g.pts.length;
+      if (this._segRoadLinks && this._segRoadLinks.has(cacheKey)) return this._segRoadLinks.get(cacheKey);
+      const pts = cs.g.pts, seenLk = new Set(), links = [], seenQuery = new Set();
+      for (let i = 1; i < pts.length; i++) {
+        const a = pts[i - 1], b = pts[i], L = U.dist(a[0], a[1], b[0], b[1]);
+        const nStep = Math.min(5, Math.max(1, Math.ceil(L / matchStep)));
+        for (let k = 0; k < nStep; k++) {
+          const t = (k + 0.5) / nStep, x = a[0] + (b[0] - a[0]) * t, y = a[1] + (b[1] - a[1]) * t;
+          seenQuery.clear();
+          const ids = Geo.query(laneBk, x - matchRad, y - matchRad, x + matchRad, y + matchRad, seenQuery);
+          let best = matchRad, bi = -1;
+          for (const li of ids) {
+            const Lk = road.links[li];
+            if (!Lk || !Lk.pts || Lk.cls < 2) continue;
+            const d = U.distToPoly(x, y, Lk.pts);
+            if (d < best) { best = d; bi = li; }
           }
+          if (bi >= 0 && !seenLk.has(bi)) { seenLk.add(bi); links.push(bi); }
         }
       }
-      return out.length ? Int32Array.from(out) : null;
+      const res = links.length ? Int32Array.from(links) : null;
+      if (this._segRoadLinks) {
+        if (this._segRoadLinks.size > 4096) this._segRoadLinks.clear();
+        this._segRoadLinks.set(cacheKey, res);
+      }
+      return res;
+    }.bind(this);
+    const findLegArcsPair = function (segRefs) {
+      if (!laneBk || !C.segs || !segRefs) return null;
+      const list = Array.isArray(segRefs) ? segRefs : [segRefs];
+      const out0 = [], out1 = [], seen = new Set();
+      for (const ref of list) {
+        const cs = ref && C.segs.get(ref.id);
+        const lks = segLinksOf(cs);
+        if (!lks) continue;
+        for (let i = 0; i < lks.length; i++) {
+          const bi = lks[i];
+          if (!seen.has(bi)) { seen.add(bi); out0.push(2 * bi); out1.push(2 * bi + 1); }
+        }
+      }
+      return out0.length ? [Int32Array.from(out0), Int32Array.from(out1)] : null;
     };
     const rideEdge = [], boardEdge = [];
     for (let r = 0; r < R; r++) {
@@ -2020,9 +2035,8 @@
         const e1 = push(b, a, 2, r, k, 1, -1, km, t0, 0, rt.tram, rt.bus, sens, dwMin);
         re[2 * k] = e0; re[2 * k + 1] = e1;
         if (sens > 0 && rt.legSegs) {
-          const a0 = findLegArcs(rt.legSegs[k], 0), a1 = findLegArcs(rt.legSegs[k], 1);
-          if (a0) eRoadArcs.set(e0, a0);
-          if (a1) eRoadArcs.set(e1, a1);
+          const pair = findLegArcsPair(rt.legSegs[k]);
+          if (pair) { eRoadArcs.set(e0, pair[0]); eRoadArcs.set(e1, pair[1]); }
         }
       }
       rideEdge.push(re); boardEdge.push(be);
@@ -2263,11 +2277,20 @@
       });
     }
   };
-  // 设置正式运营网络
+  // 设置正式运营网络：车站位置/服务/接驳半径未变化时复用既有步行接驳表 acc，显著降低调线改速落地延迟
   Model.prototype.setNetwork = function (C, keepState, acc0) {
     this.wake(keepState ? 1 : 4);
     const oldNet = this.net;
+    const accKey = [
+      this.roadVer || 0, this.year || 0, this.fn ? this.fn.key : '', this.demolishVer || 0,
+      CFG.walk.maxAccessM, CFG.walk.transferMaxM, CFG.CELL_M, C.stations.length,
+      C.stations.map(function (s, i) {
+        return s.id + '@' + s.x + ',' + s.y + ':' + (C.serviced && C.serviced[i] ? 1 : 0) + ':' + (C.accM ? (C.accM[i] || 0) : 0);
+      }).join(';')
+    ].join('|');
+    if (!acc0 && oldNet && oldNet.acc && oldNet._accKey === accKey) acc0 = oldNet.acc;
     const net = this.buildMetro(C, acc0);
+    net._accKey = accKey;
     if(!oldNet||oldNet.N!==net.N||oldNet.R!==net.R||oldNet.nE!==net.nE)this.results=null;
     if (oldNet && (oldNet.N !== net.N || oldNet.nE !== net.nE || oldNet.nNodes !== net.nNodes)) { this.liveBuf = {}; this.predBuf = {}; this.pipeBufs = null; this.predBufs = null; }
     for (const dt of DT) for (let p = 0; p < this.ctxs[dt].per.length; p++) {

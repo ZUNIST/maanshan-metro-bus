@@ -1302,7 +1302,7 @@
       return c;
     };
     const grp = function (label, ctl) { return h('div', { class: 'to-grp' }, h('span', { class: 'to-k' }, label), ctl); };
-    const hint = function (icon, text) { return h('div', { class: 'to-hint', 'data-tip': gridOn || T.tool === 'line' ? text : null }, ic(icon), h('span', null, text)); };
+    const hint = function (icon, text, tip) { return h('div', { class: 'to-hint', 'data-tip': (tip || gridOn || T.tool === 'line') ? (tip || text) : null }, ic(icon), h('span', null, text)); };
     // 网格吸附（只在显示经纬网格时出现）
     const snapCtl = function () {
       if (!gridOn) return [];
@@ -1383,7 +1383,7 @@
     this._replacingToolOpts = true;
     try { el.innerHTML = ''; } finally { this._replacingToolOpts = false; }
     if (T.tool === 'line') {
-      if (!T.chain || !net.stations[T.chain]) el.appendChild(hint('route', '点击空地开始新线路 · 点击线路端点继续延长'));
+      if (!T.chain || !net.stations[T.chain]) el.appendChild(hint('route', '空地建新线 · 端点延长', '点击空地开始新线路 · 点击线路端点继续延长'));
       else {
         const opts = [['new', T.lineName('new').replace('（新）', ''), '从「' + net.stations[T.chain].name + '」开始一条新线路（与已有线路换乘）', T.nextLineColor()]];
         for (const lid of M.stationLines(net, T.chain)) {
@@ -1436,7 +1436,7 @@
         }
       }
       const curGdObj = lcfg ? (lcfg.grades.find(function (x) { return x.id === curGrade; }) || lcfg.grades[0]) : null;
-      const gradeCtl = lcfg ? grp('服务等级', segc(curGrade, lcfg.grades.map(function (x) {
+      const gradeCtl = lcfg ? grp('等级', segc(curGrade, lcfg.grades.map(function (x) {
         const occupy = x.laneTake && x.laneTake < 1 ? ' · 沿路段占路：道路通行能力×' + x.laneTake.toFixed(2) : '';
         const rng = (lcfg.gradeSpeeds && lcfg.gradeSpeeds[x.id]) ? lcfg.gradeSpeeds[x.id].join('–') + ' km/h' : '';
         const congTip = x.congSens >= 0.7 ? '高峰强受堵车影响' : (x.congSens > 0 ? '仅轻微受堵车影响' : '免疫道路拥堵');
@@ -1452,7 +1452,7 @@
       const curToolSpeed = lcfg
         ? (legalToolSpeeds.indexOf(T.newLineSpeed) >= 0 ? T.newLineSpeed : ((curGdObj && curGdObj.defaultSpeed) || legalToolSpeeds[0]))
         : (T.newLineSpeed || Math.min(80, ((M.system({ sys: selSysLine }) || {}).maxKmh) || 120));
-      const speedCtl = grp(colorLine ? '速度' : '运营速度', colorLine
+      const speedCtl = grp('速度', colorLine
         ? h('span', { class: 'tag', 'data-tip': (M.isBus(colorLine) ? '公交沿道路转弯，不设最小曲线半径' : '本线最小转弯半径 ' + M.minRadius(colorLine) + ' m') + '；可在线路详情「列车运营」中调整' }, M.lineKmh(colorLine) + ' km/h')
         : (lightLine
           ? segc(curToolSpeed, legalToolSpeeds.map(function (v, idx) {
@@ -1829,8 +1829,13 @@
     const g = this.g();
     // 记录新增的线路、车站与区段，用于建成反馈
     const on = g.net;
+    const prevChain = this.tools.chain, prevBends = this.tools.bends, prevHover = this.hoverConflict;
+    this.tools.chain = null; this.tools.bends = []; this.hoverConflict = null;
     const r = g.confirmDraft(phaseIds);
-    if (!r.ok) { this.toast(r.reason, 'bad'); snd('error'); return; }
+    if (!r.ok) {
+      this.tools.chain = prevChain; this.tools.bends = prevBends; this.hoverConflict = prevHover;
+      this.toast(r.reason, 'bad'); snd('error'); return;
+    }
     snd('build');
     const R = this.R, net = g.net;
     const newLines = [], newSt = [], newSeg = [];
@@ -1847,10 +1852,6 @@
       const n = M.lineTopo(net, L.id).stations.length;
       this.celebrate(L.name + ' 开通运营', n + ' 座车站 · 乘客正在规划新的出行路线', AX.line(L));
     }
-    this.tools.chain = null; this.tools.bends = [];
-    this.hoverConflict = null;
-    this.renderDraftbar(); this.renderToolOpts();
-    if (this.stack.length && this.stack[this.stack.length - 1].kind === 'build') this.rerenderPage();
   };
   UI.prototype.discardDraft = function () {
     const g = this.g(); if (!g.draft) return;
@@ -3692,7 +3693,17 @@
     const self = this;
     if (!CM.Settings.get('autosave')) return;
     clearTimeout(this._autoT);
-    this._autoT = setTimeout(function () { const g = self.g(); if (g && !g.jumping && !g.pending) self.doAutosave(); else if (g) self.scheduleAutosave(); }, 700);
+    if (this._autoIdle && typeof cancelIdleCallback === 'function') { cancelIdleCallback(this._autoIdle); this._autoIdle = 0; }
+    this._autoT = setTimeout(function () {
+      const run = function () {
+        self._autoIdle = 0;
+        const g = self.g();
+        if (g && !g.jumping && !g.pending) self.doAutosave();
+        else if (g) self.scheduleAutosave();
+      };
+      if (typeof requestIdleCallback === 'function') self._autoIdle = requestIdleCallback(run, { timeout: 3000 });
+      else run();
+    }, 1500);
   };
   // 自动保存；返回 Promise<{ok, error}>。force：返回菜单等场合，等待进行中的保存结束后再保存最新状态
   UI.prototype.doAutosave = function (force) {

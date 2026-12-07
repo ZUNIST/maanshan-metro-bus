@@ -4,9 +4,9 @@
   const U = CM.U, R = CM.Companies;
   const UI = {};
 
-  // 划转目标：私营公司不接收别人的线路（它只修自己的线）
+  // 划转目标：支持公营子公司与私营公司（私营资产仍需通过收购按钮归公）
   function coTargets(g) {
-    return (g.companies || []).filter(function (c) { return c.kind !== 'private'; });
+    return (g.companies || []).slice();
   }
 
   // 分公司账本：按线路归属汇总客流、客运周转量与票款。
@@ -304,13 +304,33 @@
               } }, '收购 · ' + U.fmtMoney(bVal)) : h('span', { class: 'tiny', style: { color: '#854f0b' } }, '私营资产'))));
           continue;
         }
-        const sel = h('select', { 'aria-label': '线路归属', onchange: function () {
-          if (R.assign(g, lid, +sel.value)) changed('「' + line.name + '」已划转，从本月起记入新公司');
-        } });
-        coTargets(g).forEach(function (t) {
-          sel.appendChild(h('option', { value: t.id, selected: t.id === c.id ? 'selected' : null }, t.name));
-        });
-        list.appendChild(h('div', { class: 'row between', style: { margin: '2px 0' } }, label, sel));
+        const assignSelect = function (lid, line, curVal) {
+          const sel = h('select', { 'aria-label': '线路归属', onchange: function () {
+            const targetId = +sel.value, target = R.get(g, targetId);
+            const runAssign = function () {
+              if (R.assign(g, lid, targetId)) {
+                changed('「' + line.name + '」已划转给' + (target ? target.name : '新公司') + '，从本月起生效');
+              }
+            };
+            if (target && target.kind === 'private' && self.confirm) {
+              self.confirm(
+                '确认划转给私营公司',
+                '确定将公营线路「' + line.name + '」连同配属车辆划转给【' + target.name + '】经营吗？划转后日后修改该线需切入该私企规划模式，收归公营需按估值收购。',
+                '确认划转',
+                runAssign,
+                function () { sel.value = String(curVal); },
+                'train'
+              );
+              return;
+            }
+            runAssign();
+          } });
+          coTargets(g).forEach(function (t) {
+            sel.appendChild(h('option', { value: t.id, selected: t.id === curVal ? 'selected' : null }, t.name + (t.kind === 'private' ? '（私营）' : '')));
+          });
+          return sel;
+        };
+        list.appendChild(h('div', { class: 'row between', style: { margin: '2px 0' } }, label, assignSelect(lid, line, c.id)));
       }
       if (!any) list.appendChild(h('div', { class: 'tiny muted' }, '暂无线路，用下面的下拉把线路划进来'));
       card.appendChild(list);
@@ -329,20 +349,40 @@
           changed('已新建公司，把线路划给它即可开始运营');
         } }, full ? '已达上限 ' + R.MAX + ' 家' : '新建公司')));
 
-    // 把线路划入某公司的快捷下拉（覆盖所有未在本公司名下的线路）
+    // 把线路划入某公司的快捷下拉（覆盖所有未在私营名下的公营线路，支持划转给公营或私营公司）
     body.appendChild(h('h3', null, '线路划转'));
     for (const lid in g.net.lines) {
       const line = g.net.lines[lid]; if (!line || line.rail) continue;
-      if (line.owner != null && CM.Private && CM.Private.isPrivate(g, line.owner)) continue;   // 私营资产不划转
+      if (line.owner != null && CM.Private && CM.Private.isPrivate(g, line.owner)) continue;   // 私营资产需通过收购归公
+      const curCo = R.lineCo(line);
       const sel = h('select', { 'aria-label': '线路归属', onchange: function () {
-        if (R.assign(g, lid, +sel.value)) changed('「' + line.name + '」已划转，从本月起记入新公司');
+        const targetId = +sel.value, target = R.get(g, targetId);
+        const runAssign = function () {
+          if (R.assign(g, lid, targetId)) {
+            changed('「' + line.name + '」已划转给' + (target ? target.name : '新公司') + '，从本月起生效');
+          }
+        };
+        if (target && target.kind === 'private' && self.confirm) {
+          self.confirm(
+            '确认划转给私营公司',
+            '确定将公营线路「' + line.name + '」连同配属车辆划转给【' + target.name + '】经营吗？划转后日后修改该线需切入该私企规划模式，收归公营需按估值收购。',
+            '确认划转',
+            runAssign,
+            function () { sel.value = String(curCo); },
+            'train'
+          );
+          return;
+        }
+        runAssign();
       } });
-      coTargets(g).forEach(function (t) { sel.appendChild(h('option', { value: t.id, selected: t.id === R.lineCo(line) ? 'selected' : null }, t.name)); });
+      coTargets(g).forEach(function (t) {
+        sel.appendChild(h('option', { value: t.id, selected: t.id === curCo ? 'selected' : null }, t.name + (t.kind === 'private' ? '（私营）' : '')));
+      });
       body.appendChild(h('div', { class: 'row between', style: { margin: '3px 0' } },
         h('span', { class: 'tiny grow' }, line.name), sel));
     }
     body.appendChild(h('div', { class: 'tiny muted', style: { marginTop: '8px' } },
-      '划转从当月起生效：历史账目留在原公司，本月起的票款与客流记入新公司。撤销公司时其线路回到第一家公司。'));
+      '划转从当月起生效：历史账目留在原公司，本月起的票款与客流记入新公司。公营线路可划转给私营公司经营（连同车辆移交产权）；私营线路收归公营需通过上方收购按钮办理。撤销公司时其线路回到第一家公司。'));
   };
 
   CM.CompaniesUI = UI;

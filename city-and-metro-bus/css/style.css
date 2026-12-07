@@ -761,6 +761,10 @@ table.tbl th:first-child, table.tbl td:first-child { text-align: left; }
 .to-grp > .seg-ctl { min-width: 0; flex-wrap: wrap; }
 .to-grp > select { min-width: 0; }
 #toolopts .seg-ctl button { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+#toolopts[data-tool="line"] { gap: 4px 6px; padding: 5px 8px; }
+#toolopts[data-tool="line"] .to-grp { gap: 4px; }
+#toolopts[data-tool="line"] .to-hint { gap: 4px; font-size: 12px; padding-right: 0; white-space: nowrap; }
+#toolopts[data-tool="line"] .seg-ctl.sm button { padding: 4px 7px; font-size: 11.5px; }
 .to-k { font-size: 11.5px; color: var(--muted); font-weight: 600; white-space: nowrap; }
 .to-hint { display: flex; align-items: center; gap: 7px; font-size: 12.5px; color: var(--muted); padding-right: 4px; overflow-wrap: anywhere; }
 .to-hint .ico { width: 16px; height: 16px; color: var(--accent); }
