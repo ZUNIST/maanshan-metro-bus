@@ -1144,7 +1144,7 @@
     const pvPlan = CM.Private && CM.Private.planOrg ? CM.Private.planOrg(this) : null;
     let pvCommit = null;
     if (pvPlan && CM.Private.evaluateDraft && CM.Private.commitManualDraft) {
-      const pv = CM.Private.evaluateDraft(this, ev, targetNet, pvPlan);
+      const pv = can.priv || CM.Private.evaluateDraft(this, ev, targetNet, pvPlan);
       if (!pv || !pv.ok || !pv.afford) return { ok: false, reason: (pv && pv.reason) || '私铁董事会审查未通过' };
       pvCommit = CM.Private.commitManualDraft(this, pv, targetNet, beforeNet, ev);
     } else {
@@ -1206,7 +1206,11 @@
     if (CM.OpsAlerts) { try { CM.OpsAlerts.restructure(this, netBefore); } catch (e) { console.error(e); } }   // 贯通、拆开后地铁芯的历史记录跟着调整（只影响显示）
     this.model.cancelPredict();
     // 沿线拆迁减少了人口与就业：立即重算小区人口岗位与出行需求，不等到月度结算
-    if (ev.demolitions.length) { this.model.buildZones(); this.model.buildDemand(); }
+    if (ev.demolitions.length) {
+      this.model.demolishVer = (this.model.demolishVer || 0) + 1;
+      this.model.buildZones();
+      this.model.buildDemand();
+    }
     this.model.setNetwork(this.compiled);
     this._impactPlan = { before: beforeNet, version: this.netVersion, lines: Array.from(ev.affectedLines), cost: ev.total || 0, summary: summary };
     this.impactReport = { status: 'waiting', at: [this.clock.y, this.clock.m] };

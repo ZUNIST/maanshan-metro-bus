@@ -549,5 +549,35 @@ ok(!!ser && ser.companies.some(x => x.kind === 'private' && x.fin && x.fin.cash 
   }
 }
 
+// 回归验证：公营线路划转给私营公司（产权/列车同步移交、可回购）与 setNetwork 接驳表复用
+{
+  const Pm = C.Private, M = C.Metro, R = C.Companies, F = C.Fleet;
+  const gXfer = boot('ms30');
+  const privOrg = Pm.org(gXfer);
+  const pubLid = Object.keys(gXfer.net.lines).find(id => !gXfer.net.lines[id].rail && !Pm.isPrivate(gXfer, gXfer.net.lines[id].owner || 0));
+  ok(!!pubLid, '找到公营测试线路用于划转');
+  if (pubLid) {
+    if (!gXfer.fleet) F.ensure(gXfer, false);
+    const rt = gXfer.compiled && gXfer.compiled.routes ? gXfer.compiled.routes.find(r => r.lineId === pubLid) : null;
+    const mdl = F.recommend(gXfer.mapId, gXfer.clock.y, 80, M.sysOf(gXfer.net.lines[pubLid]));
+    gXfer.fleet.trains.push({ id: 'tr-xfer-1', model: mdl.id, cars: 4, line: pubLid, svc: rt ? F.svcId(rt, 0) : '0', bought: gXfer.ym(), cost: 1000 });
+    const assigned = R.assign(gXfer, pubLid, privOrg.id);
+    ok(assigned === true, 'Companies.assign 允许将公营线路划转给私营公司');
+    const L = gXfer.net.lines[pubLid];
+    ok(L.coId === privOrg.id && L.owner === privOrg.id && L.funded === 'transfer', '划转后线路 coId/owner/funded 正确写入私企');
+    ok(F.isPrivateLine(gXfer, pubLid) === true, 'Fleet.isPrivateLine 立即识别划转后的私企线路');
+    const tr = gXfer.fleet.trains.find(t => t.id === 'tr-xfer-1');
+    ok(tr && tr.privOwner === privOrg.id, '划转后配属列车产权同步移交私企');
+    gXfer.econ.funds = Math.max(gXfer.econ.funds, 5000000);
+    const bo = Pm.buyoutLine(gXfer, pubLid);
+    ok(bo && bo.ok, '划转给私企的线路后续可正常按估值收购归公');
+    ok(L.owner === 0 && tr.privOwner == null, '收购归公后线路 owner 与列车 privOwner 均清零');
+  }
+  // 验证 setNetwork 在车站未变时复用 acc，避免无谓重算
+  const prevAcc = gXfer.model.net && gXfer.model.net.acc;
+  gXfer.model.setNetwork(gXfer.compiled);
+  ok(prevAcc && gXfer.model.net.acc === prevAcc, '车站未变时 setNetwork 复用既有步行接驳表 acc');
+}
+
 console.log(fail ? ('FAILED ' + fail) : 'ALL PASS');
 process.exit(fail ? 1 : 0);

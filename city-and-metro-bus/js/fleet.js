@@ -634,7 +634,8 @@
     const sys = CM.Metro && CM.Metro.sysOf ? CM.Metro.sysOf(L) : 'metro';
     const defKmh = sys === 'bus' ? 20 : (sys === 'tram' ? 40 : 80);
     const kmh = (CM.Metro && CM.Metro.lineKmh ? CM.Metro.lineKmh(L) : 0) || L.kmh || defKmh;
-    const compiled = CM.Metro && CM.Metro.compile ? CM.Metro.compile(g.net, g.city) : g.compiled;
+    const compiled = (g.compiled && g.compiled.routes && g.compiled.routes.some(function (rt) { return rt.lineId === lid; })) ? g.compiled
+      : (CM.Metro && CM.Metro.compile ? CM.Metro.compile(g.net, g.city) : g.compiled);
     const routes = compiled && compiled.routes ? compiled.routes.filter(function (rt) { return rt.lineId === lid && !rt.svc; }) : [];
     const rt = routes[0];
     const maxCars = rt ? rt.cars : (sys === 'bus' ? 1 : (sys === 'tram' ? 3 : (L.size === 'S' ? 4 : (L.size === 'L' ? 8 : 6))));
@@ -650,7 +651,7 @@
       if (tr && org) tr.privOwner = org.id;
     }
     if (o.charge && org && org.fin) org.fin.cash = (org.fin.cash || 0) - total;
-    changed(g);
+    if (!o.silent) changed(g);
     return { ok: true, n: need, cars: cars, model: mdl.id, cost: total };
   };
   // 私铁月度自主车队维护：缺车补底线，高满载且自有资金充裕时自主增购或更换老旧车
@@ -721,6 +722,16 @@
     let n = 0;
     for (const t of g.fleet.trains) {
       if (t.line === lid && t.privOwner != null) { delete t.privOwner; n++; }
+    }
+    if (n) changed(g);
+    return n;
+  };
+  // 线路划转给私铁时同步移交该线名下列车产权
+  F.transferLineTrainsToPrivate = function (g, lid, orgId) {
+    if (!g || !g.fleet || !lid || !orgId) return 0;
+    let n = 0;
+    for (const t of g.fleet.trains) {
+      if (t.line === lid && t.privOwner !== orgId) { t.privOwner = orgId; n++; }
     }
     if (n) changed(g);
     return n;

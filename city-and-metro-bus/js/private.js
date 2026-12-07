@@ -1078,7 +1078,7 @@
     if (!commitRes || !commitRes.newLineIds || !commitRes.newLineIds.length) return;
     if (!CM.Fleet || !CM.Fleet.provisionPrivate) return;
     for (const lid of commitRes.newLineIds) {
-      CM.Fleet.provisionPrivate(g, lid, commitRes.org, { km: commitRes.pv.km, charge: false });
+      CM.Fleet.provisionPrivate(g, lid, commitRes.org, { km: commitRes.pv.km, charge: false, silent: true });
     }
   };
 })(window.CM);

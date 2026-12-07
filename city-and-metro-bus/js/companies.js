@@ -91,15 +91,31 @@
     return true;
   };
 
-  // 划转：按当前游戏年月记入 coHist，之后分账按月份切
+  // 划转：按当前游戏年月记入 coHist，之后分账按月份切；划入/划出私营公司时同步处理线路产权与列车归属
   R.assign = function (g, lid, coId) {
     R.ensure(g);
     const L = g.net && g.net.lines[lid]; if (!L) return false;
     if (!g.companies.some(function (c) { return c.id === coId; })) return false;
-    if (R.lineCo(L) === coId) return false;
+    const prevCo = R.lineCo(L);
+    if (prevCo === coId) return false;
+    const isPriv = CM.Private && CM.Private.isPrivate;
+    const wasPriv = !!(isPriv && isPriv(g, L.owner != null ? L.owner : prevCo));
+    const toPriv = !!(isPriv && isPriv(g, coId));
     const idx = typeof g.ym === 'function' ? +g.ym() : ((CM.CFG ? CM.CFG.START.y : 2030) * 12);
     L.coId = coId;
     (L.coHist || (L.coHist = [])).push([idx, coId]);
+    if (toPriv) {
+      L.owner = coId;
+      if (!L.funded) L.funded = 'transfer';
+      if (CM.Fleet && CM.Fleet.transferLineTrainsToPrivate) CM.Fleet.transferLineTrainsToPrivate(g, lid, coId);
+      if (!wasPriv && CM.Private && CM.Private.note) {
+        const org = R.get(g, coId);
+        if (org) CM.Private.note(g, org, idx, '政府将公营线路「' + L.name + '」连同配属车辆划转至本公司经营。');
+      }
+    } else if (wasPriv) {
+      L.owner = 0;
+      if (CM.Fleet && CM.Fleet.transferLineTrainsToPublic) CM.Fleet.transferLineTrainsToPublic(g, lid);
+    }
     return true;
   };
   R.coAt = function (L, ymIndex) {
