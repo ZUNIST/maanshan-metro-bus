@@ -159,6 +159,57 @@
         }
         if (m >= 0) cellD[c] = m;
       }
+      // 四色原理着色（v4.12）：扫描区县邻接关系，保证任意相邻两区县不同色
+      const nd = districts.length;
+      if (nd > 0) {
+        const adj = Array.from({ length: nd }, function () { return new Set(); });
+        const link = function (a, b) {
+          if (a !== b && a < nd && b < nd) { adj[a].add(b); adj[b].add(a); }
+        };
+        const H = city.H;
+        for (let gy = 0, c = 0; gy < H; gy++) {
+          for (let gx = 0; gx < W; gx++, c++) {
+            const a = cellD[c];
+            if (a >= nd) continue;
+            if (gx + 1 < W) link(a, cellD[c + 1]);
+            if (gy + 1 < H) {
+              link(a, cellD[c + W]);
+              if (gx + 1 < W) link(a, cellD[c + W + 1]);
+              if (gx > 0) link(a, cellD[c + W - 1]);
+            }
+          }
+        }
+        const adjArr = adj.map(function (s) { return Array.from(s); });
+        const order = Array.from({ length: nd }, function (_, i) { return i; })
+          .sort(function (a, b) { return adjArr[b].length - adjArr[a].length || a - b; });
+        const col = new Int16Array(nd).fill(-1);
+        const solve = function (idx, maxC) {
+          if (idx >= nd) return true;
+          const u = order[idx], nb = adjArr[u];
+          let mask = 0;
+          for (let i = 0; i < nb.length; i++) {
+            const c = col[nb[i]];
+            if (c >= 0 && c < 30) mask |= (1 << c);
+          }
+          for (let c = 0; c < maxC; c++) {
+            if (mask & (1 << c)) continue;
+            col[u] = c;
+            if (solve(idx + 1, maxC)) return true;
+            col[u] = -1;
+          }
+          return false;
+        };
+        if (!solve(0, 4)) {
+          col.fill(-1);
+          for (let idx = 0; idx < nd; idx++) {
+            const u = order[idx], nb = adjArr[u], used = new Set();
+            for (let i = 0; i < nb.length; i++) if (col[nb[i]] >= 0) used.add(col[nb[i]]);
+            let c = 0; while (used.has(c)) c++;
+            col[u] = c;
+          }
+        }
+        for (let i = 0; i < nd; i++) districts[i].colorIdx = col[i] >= 0 ? col[i] : (i % 4);
+      }
       const data = { list: list, districts: districts, cellD: cellD, total: { pop: tpop, jobs: tjobs, gdp: gdp }, err: tjobs > 0 ? 'jobs' : 'pop', key: key };
       this._cache = { key: key, data: data };
       return data;

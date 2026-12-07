@@ -3303,7 +3303,8 @@
     const hi = Math.max.apply(null, vs) || 1;
     const fill = econ.districts.map(function (q, i) {
       const t = 0.45 + 0.55 * Math.sqrt(U.clamp((LO.econK === 'pop' ? q.pop : q.gdp) / hi, 0, 1));
-      const base = ECON_COLORS[i % ECON_COLORS.length];
+      const ci = q.colorIdx != null ? q.colorIdx : i;
+      const base = ECON_COLORS[ci % ECON_COLORS.length];
       return { col: base.map(function (v) { return Math.round(v * (0.78 + 0.3 * t)); }), a: 0.2 + 0.2 * t };
     });
     // 转角倒圆（半径约 0.22 格）：直边仍落在格子边界上，相邻两区共用的一条边完全重合，不会有缝；

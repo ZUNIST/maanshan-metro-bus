@@ -279,6 +279,18 @@
       { id: 'nj_qac', n: '青奥村', t: 'venue', at: [56.4, 119.8], y0: [2014, 7], w: [[2014.5, 0.002], [2014.6, 0.012], [2014.7, 0.002]], note: '青奥会期间运动员村，赛后转为居住区。' },
       { id: 'nj_expo', n: '南京国际博览中心', t: 'venue', lm: 'nj_expo', w: 0.012 },
     ],
+    districtTier: ['鼓楼', '玄武', '秦淮', '建邺', '雨花台', '栖霞', '江宁', '浦口', '六合'],
+    districtOf: {
+      xinjiekou: '鼓楼', gulou_n: '鼓楼', xiaguan: '鼓楼',
+      zhongshan: '玄武', xuanwu_e: '玄武',
+      minggugong: '秦淮', fuzimiao: '秦淮', qinhuai_e: '秦淮', qinhuai_s: '秦淮',
+      hexi_cbd: '建邺', hexi_n: '建邺', hexi: '建邺', jiangxinzhou: '建邺',
+      yuhua: '雨花台', tiexinqiao: '雨花台', banqiao: '雨花台',
+      maigaoqiao: '栖霞', xianlin: '栖霞', qixia: '栖霞', baguazhou: '栖霞', maqun: '栖霞',
+      dongshan: '江宁', jiangning_kfq: '江宁', lukou: '江宁', airport: '江宁', jiangning_w: '江宁', lishui: '江宁', jurong: '江宁',
+      jiangbei_xq: '浦口', qiaobei: '浦口', jiangpu: '浦口',
+      dachang: '六合',
+    },
     districtLabels: [['鼓楼', ['鼓楼区']], ['玄武', ['玄武区']], ['秦淮', ['秦淮区']], ['建邺', ['建邺区']], ['雨花台', ['雨花台区']], ['栖霞', ['栖霞区']], ['江宁', ['江宁区']], ['浦口', ['浦口区']], ['六合', ['六合区']], ['古雄', [41.9, 153.7]], ['桥北', [63.5, 55.1]], ['淳化', [140.5, 143.0]]],
     // 纪事（只能在末尾追加：已发生记录按序号保存）
     events: [

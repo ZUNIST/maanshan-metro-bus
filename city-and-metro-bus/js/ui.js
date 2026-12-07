@@ -26,7 +26,7 @@
   CM.fillRange = fillRange;   // 只改了 min / max 时手动刷新
 
   // 分析图层（v1.9 起分为三组）：城市（人口、职住、设施出行需求、发展）· 交通（拥堵、出行方向、通勤时间、乘地铁比例）· 地铁（覆盖、车站客流、服务缺口、商业开发）
-  const LAYER_GROUPS = [['city', '城市'], ['traffic', '交通'], ['metro', '地铁']];
+  const LAYER_GROUPS = [['city', '城市'], ['metro', '地铁'], ['traffic', '交通']];
   const LAYERS = [
     { id: 'pop', metric: true, group: 'city', name: '人口密度', icon: 'lyPop', color: '#e9641f', desc: '各街区常住人口' },
     { id: 'econ', group: 'city', name: '区域经济', icon: 'lyPop', color: '#2b7ea8', desc: '各区县 GDP 与常住人口' },
@@ -1282,8 +1282,24 @@
     const offKey = function (e) { if (e.key === 'Escape') closePop(); };
     const openCommonPop = function (anchor) {
       if (popEl) { closePop(); return; }
-      const citySet = new Set((D.lineColorsNice || []).map(function (c) { return String(c).toLowerCase(); }));
-      const common = (UI.LINE_PALETTE || []).filter(function (c) { return !citySet.has(String(c).toLowerCase()); });
+      const g = self.g(), net = g ? (g.draft ? g.draft.net : g.net) : null;
+      const exLid = opts && opts.lineId;
+      const usedSet = new Set();
+      if (net && net.lines) {
+        for (const lid in net.lines) {
+          if (exLid && lid === exLid) continue;
+          const L = net.lines[lid];
+          if (L && L.color) usedSet.add(String(L.color).toLowerCase());
+        }
+      }
+      const rawPool = (D.lineColorsNice || []).concat(UI.LINE_PALETTE || []);
+      const seen = new Set();
+      const avail = rawPool.filter(function (c) {
+        const lc = String(c).toLowerCase();
+        if (seen.has(lc) || usedSet.has(lc)) return false;
+        seen.add(lc);
+        return true;
+      });
       const sws = [];
       const sw = function (c) {
         const btn = h('button', { type: 'button', class: 'lc-sw', 'data-tip': c, 'aria-label': '线路颜色 ' + c, style: { background: c }, onclick: function () { choose(c); mark(); } });
@@ -1293,12 +1309,12 @@
         const cur = String(getColor() || '').toLowerCase();
         for (const b of sws) b.classList.toggle('on', b.dataset.c === cur);
       };
-      const rc = (CM.Settings.get('recentColors') || []).slice(0, 8);
+      const rc = (CM.Settings.get('recentColors') || []).filter(function (c) { return !usedSet.has(String(c).toLowerCase()); }).slice(0, 8);
       const popPicker = h('input', { type: 'color', class: 'lc-picker', value: /^#[0-9a-f]{6}$/i.test(getColor()) ? getColor() : '#000000', 'aria-label': '自由取色', onchange: function () { choose(popPicker.value); mark(); } });
       popEl = h('div', { class: 'qpop glass', style: { minWidth: '220px', maxWidth: '280px', zIndex: 1200 } },
-        h('div', { class: 'qpop-h' }, h('b', null, '常用颜色（非本市）'), h('button', { type: 'button', class: 'iconbtn', 'aria-label': '关闭', onclick: closePop }, ic('close', 14))),
+        h('div', { class: 'qpop-h' }, h('b', null, '可选颜色（已排除已有）'), h('button', { type: 'button', class: 'iconbtn', 'aria-label': '关闭', onclick: closePop }, ic('close', 14))),
         h('div', null,
-          h('div', { class: 'lc-row' }, h('span', { class: 'tiny muted lc-k' }, '常用'), common.map(sw)),
+          avail.length ? h('div', { class: 'lc-row' }, h('span', { class: 'tiny muted lc-k' }, '可选'), avail.map(sw)) : h('div', { class: 'tiny muted', style: { margin: '4px 0' } }, '预设色均已占用，请使用下方取色器'),
           rc.length ? h('div', { class: 'lc-row' }, h('span', { class: 'tiny muted lc-k' }, '最近'), rc.map(sw)) : null,
           h('label', { class: 'btn sm lc-custom', style: { marginTop: '6px' } }, popPicker, ic('pencil', 14), '取色器')));
       document.body.appendChild(popEl);
@@ -1441,7 +1457,7 @@
         if (colorLine) { self.setLineLook(colorLine.id, { color: c }); self.refreshObjectPage(); }
         else { T.newLineColor = c; self.renderToolOpts(); }
         const rc = (CM.Settings.get('recentColors') || []).filter(function (x) { return x !== c; }); rc.unshift(c); CM.Settings.set('recentColors', rc.slice(0, 8));
-      }, '绘线', { commonPop: true });
+      }, '绘线', { commonPop: true, lineId: colorLine ? colorLine.id : null });
       const colorGroup = grp(colorLine ? '线路颜色' : '新线颜色', colors);
       colorGroup.classList.add('to-color');
       colorGroup.setAttribute('data-tip', (colorLine ? '修改当前线路整条线的颜色，立即生效且不产生费用' : '为即将新建的线路选色，预览与建成后的线路使用同一颜色') + (AX.enabled() ? '；色盲辅助已开启，地图使用辅助配色，所选原色会保留' : ''));
@@ -2195,7 +2211,7 @@
         if (ec) {
           const grads = CM.Renderer.ECON_COLORS || [[222, 118, 76]];
           for (let i = 0; i < Math.min(4, ec.districts.length); i++) {
-            const c = grads[i % grads.length], d = ec.districts[i], v = R.layerOpt.econK === 'pop' ? CM.EconLayer.popText(d.pop) : CM.EconLayer.gdpText(d.gdp);
+            const d = ec.districts[i], ci = d.colorIdx != null ? d.colorIdx : i, c = grads[ci % grads.length], v = R.layerOpt.econK === 'pop' ? CM.EconLayer.popText(d.pop) : CM.EconLayer.gdpText(d.gdp);
             box.appendChild(h('div', { class: 'li' }, h('span', { class: 'swatch', style: { background: 'rgb(' + c.join(',') + ')' } }), d.name + ' · ' + v));
           }
           box.appendChild(h('div', { class: 'tiny muted', style: { margin: '4px 0 2px' } }, '全区 ' + (R.layerOpt.econK === 'pop' ? CM.EconLayer.popText(ec.total.pop) : CM.EconLayer.gdpText(ec.total.gdp)) + ' · 共 ' + ec.districts.length + ' 个区县'));

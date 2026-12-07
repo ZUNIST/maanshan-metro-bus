@@ -28,12 +28,32 @@ for (const src of ['js/macro.js', 'js/econlayer.js']) vm.runInContext(await read
 const C = context.CM;
 assert.ok(C.EconLayer && C.EconLayer.stats, '区域经济图层模块已加载');
 
-for (const id of ['ms', 'ms27', 'ms30', 'hx', 'hx27', 'ny']) {
+for (const id of ['ms', 'ms27', 'ms30', 'hx', 'hx27', 'ny', 'nj', 'msnj']) {
   C.useMap(id);
   const g = C.Game.create({ mode: 'free', seed: 20270101 });
   C.game = g;
   const s = C.EconLayer.stats(g);
   assert.ok(s && s.districts.length > 0, id + ' 统计非空');
+  // 四色原理邻接检查：任意相邻两区县不同色
+  const nd = s.districts.length, W = g.city.W, H = g.city.H, cellD = s.cellD;
+  const maxColor = Math.max(...s.districts.map(d => d.colorIdx ?? 0));
+  assert.ok(maxColor <= 3, id + ' 四色着色仅使用 <= 4 种颜色（maxIdx=' + maxColor + '）');
+  let clash = 0;
+  for (let gy = 0, c = 0; gy < H; gy++) {
+    for (let gx = 0; gx < W; gx++, c++) {
+      const a = cellD[c]; if (a >= nd) continue;
+      if (gx + 1 < W) { const b = cellD[c + 1]; if (b < nd && b !== a && s.districts[a].colorIdx === s.districts[b].colorIdx) clash++; }
+      if (gy + 1 < H) { const b = cellD[c + W]; if (b < nd && b !== a && s.districts[a].colorIdx === s.districts[b].colorIdx) clash++; }
+    }
+  }
+  assert.strictEqual(clash, 0, id + ' 任意相邻区县无同色冲突');
+  if (id === 'msnj') {
+    const names = new Set(s.districts.map(d => d.name));
+    for (const req of ['鼓楼', '玄武', '秦淮', '建邺', '雨花台', '栖霞', '江宁', '浦口', '六合', '溧水', '高淳', '句容', '花山', '雨山', '博望', '当涂', '含山', '和县', '郑蒲港']) {
+      assert.ok(names.has(req), 'msnj 包含区县：' + req);
+    }
+    assert.ok(!names.has('乌溪') && !names.has('新市'), 'msnj 不再误将马鞍山乡镇作为大区');
+  }
   const dp = s.districts.reduce((a, d) => a + d.pop, 0), dg = s.districts.reduce((a, d) => a + d.gdp, 0);
   const lp = s.list.reduce((a, r) => a + r.pop, 0);
   assert.ok(Math.abs(dp - s.total.pop) / Math.max(1, s.total.pop) < 1e-6, id + ' 区县人口之和 = 全城');

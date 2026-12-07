@@ -3151,9 +3151,9 @@ body.cinema #immExit { display: inline-flex; }
 .tk-detail { margin: 0 4px 10px 38px; padding: 8px 10px 10px; border-radius: 10px; background: var(--surface-2); border-bottom: 1px solid var(--line); display: grid; gap: 6px; animation: riseIn .25s var(--ease) both; }
 .tk-detail .tk-desc { margin: 0; }
 
-#layerPanel { align-items: stretch; gap: 0; overflow: auto; overscroll-behavior: contain; }
-#layerPanel .lp-row { display: flex; gap: 3px; }
-#layerPanel .lp-sep { width: 100%; margin: 5px 0; }
+#layerPanel { align-items: stretch; gap: 3px; overflow: auto; overscroll-behavior: contain; }
+#layerPanel .lp-row { display: grid; grid-template-columns: repeat(5, 38px); gap: 3px; }
+#layerPanel .lp-sep { width: 100%; margin: 4px 0; }
 body.cinema #draftbar, body.cinema #toolopts, body.cinema #pauseChip, body.cinema #fxLayer { opacity: 0 !important; pointer-events: none !important; }
 body.cinema #immExit { top: max(12px, env(safe-area-inset-top)); right: max(12px, env(safe-area-inset-right)); min-width: 44px; min-height: 44px; }
 #immHint { max-width: calc(100vw - 110px); white-space: normal; text-align: center; }
