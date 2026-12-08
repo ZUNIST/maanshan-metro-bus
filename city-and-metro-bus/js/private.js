@@ -35,6 +35,13 @@
   const MS_EXTRA = ['雨山', '采石', '当涂', '花山', '博望', '秀山', '慈湖', '诗城', '太白', '佳山', '向山', '姑孰'];
   const HX_EXTRA = ['历阳', '和州', '乌江', '陋室', '香泉', '郑蒲', '西梁', '鸡笼', '功桥', '善厚', '石杨', '霸王'];
   // 全图 36 张地图本地字号（每张均配置 10~12 个地道地名/文化字号）
+  // 双城地图私铁严格按两城各 5 个字号交替生成（合计 10 家，避免完全随机地名）
+  const DUAL_LOCAL = {
+    gf:   [['岭南', '珠江', '五羊', '白云', '越秀'], ['禅城', '南海', '顺德', '祖庙', '千灯']],
+    mshx: [['雨山', '当涂', '采石', '博望', '花山'], ['和州', '历阳', '郑蒲', '乌江', '陋室']],
+    msnj: [['雨山', '当涂', '采石', '慈湖', '花山'], ['金陵', '秦淮', '江宁', '钟山', '玄武']],
+    wutl: [['鸠兹', '镜湖', '赭山', '弋江', '无为'], ['铜都', '铜官', '义安', '狮子山', '大通']],
+  };
   const LOCAL = {
     bj: ['京华', '燕山', '西山', '通惠', '紫禁', '永定', '中轴', '皇城', '芦沟', '玉泉', '亦庄', '望京'],
     sh: ['申城', '黄浦', '吴淞', '沪西', '浦江', '张江', '虹桥', '徐汇', '静安', '杨浦', '陆家嘴', '外滩'],
@@ -113,6 +120,23 @@
     const id = P.mapId(g);
     const nSeq = Math.abs(seq | 0);
     if (MS_HX[id] && nSeq === 0) return '宁马轨道交通';
+    const sysKey = sys || 'metro';
+    const sfx = (LOCAL_SFX[id] && LOCAL_SFX[id][sysKey]) || SUFFIX_BY_SYS[sysKey] || SUFFIX_BY_SYS.metro;
+    const used = new Set((g && g.companies || []).map(function (x) { return x.name; }));
+    const dual = DUAL_LOCAL[id];
+    if (dual) {
+      const side = nSeq % 2;
+      const sidePool = dual[side];
+      const slot = Math.floor(nSeq / 2);
+      for (let sOff = 0; sOff < sfx.length; sOff++) {
+        for (let pOff = 0; pOff < sidePool.length; pOff++) {
+          const base = sidePool[(slot + pOff) % sidePool.length];
+          const cand = base + sfx[(nSeq + sOff + pOff) % sfx.length];
+          if (!used.has(cand)) return cand;
+        }
+      }
+      return sidePool[slot % sidePool.length] + sfx[nSeq % sfx.length] + (nSeq + 1);
+    }
     const pool = (LOCAL[id] || []).slice();
     const m = CM.MAPS && CM.MAPS[id];
     const regs = m && m.data && m.data.regions;
@@ -122,9 +146,6 @@
       if (n.length >= 2 && n.length <= 4 && pool.indexOf(n) < 0) pool.push(n);
     }
     if (!pool.length) { const nm = (m && m.name) || '城市'; pool.push(nm.slice(0, 2)); }
-    const sysKey = sys || 'metro';
-    const sfx = (LOCAL_SFX[id] && LOCAL_SFX[id][sysKey]) || SUFFIX_BY_SYS[sysKey] || SUFFIX_BY_SYS.metro;
-    const used = new Set((g && g.companies || []).map(function (x) { return x.name; }));
     for (let sOff = 0; sOff < sfx.length; sOff++) {
       for (let pOff = 0; pOff < pool.length; pOff++) {
         const idx = (nSeq + pOff) % pool.length;

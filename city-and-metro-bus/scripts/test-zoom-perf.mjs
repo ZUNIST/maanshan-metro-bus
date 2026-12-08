@@ -36,17 +36,17 @@ const CM = scope.CM;
 CM.DATA = { landmarks: [], reclaimed: [], reclaim: [] };
 CM.Settings = { get: () => null };
 
-// 1) 大地图桌面端 cacheLimit 应放宽到 >= 56e6
+// 1) 大地图桌面端 cacheLimit 应放宽到 >= 64e6，常规地图 >= 48e6
 CM.CFG.W = 504; CM.CFG.H = 424;
 const R = new CM.Renderer(fakeCanvas());
-assert.ok(R.cacheLimit() >= 56e6, '504×424 大图桌面端 cacheLimit 应 >= 56e6（实际：' + R.cacheLimit() + '）');
+assert.ok(R.cacheLimit() >= 64e6, '504×424 大图桌面端 cacheLimit 应 >= 64e6（实际：' + R.cacheLimit() + '）');
 
 // 2) zoomAt 记录 wheelAt
 const tBefore = performance.now();
 R.zoomAt(640, 400, 0.7);
 assert.ok(R.wheelAt >= tBefore, 'zoomAt 应记录 wheelAt 时间戳');
 
-// 3) 缩小时旧档位视口内覆盖块数 > 48 时，rasterLevel 立即切换至更粗目标档位
+// 3) 缩小时保持原 displayedLevel（防止建筑消失或整图退回总览重载），同时将 requestedLevel 设为目标档位
 R.cam = { cx: 250, cy: 200, zoom: 10, tz: 10, t: 0, view: 0, under: 0, tu: 0 };
 R.displayedLevel = 64;
 R.requestedLevel = 64;
@@ -54,7 +54,15 @@ R.requestedTier = 0;
 R.groundVisible = () => true;
 const q = [];
 const chosen = R.rasterLevel(8.5, { x0: 0, y0: 0, x1: 504, y1: 424 }, q, false);
-assert.equal(chosen, 8, '视口覆盖 >48 个旧档位块时，缩小应立即切到目标档位 8（实际：' + chosen + '）');
+assert.equal(chosen, 64, '缩小时应保留当前 displayedLevel 64 直到目标档就绪（实际：' + chosen + '）');
+assert.equal(R.requestedLevel, 8, '缩小时 requestedLevel 应切到目标档位 8');
+
+// 4) adaptDetail 在缩放/交互期间冻结 detailTier，避免触发全图档位重载
+R.detail = { tier: 0, ema: 40, busy: 10, calm: 0 };
+R._zoomingFast = true;
+R.adaptDetail(0.05);
+assert.equal(R.detail.tier, 0, '快速缩放期间 adaptDetail 不应降档触发全图重载');
+R._zoomingFast = false;
 
 // 4) 快速缩放期间 drawLabels 跳过重排，停手后恢复排版
 let layoutCount = 0;

@@ -287,10 +287,11 @@
     const touch = window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
     if (memory <= 2) return 8e6;
     if (memory <= 4 || touch) return 14e6;
-    return (CFG.W * CFG.H > 120000 && memory >= 8) ? Math.max(CFG.perf.cacheMaxPx, 56e6) : CFG.perf.cacheMaxPx;
+    return (CFG.W * CFG.H > 120000) ? Math.max(CFG.perf.cacheMaxPx, 64e6) : Math.max(CFG.perf.cacheMaxPx, 48e6);
   };
   Renderer.prototype.adaptDetail = function (dt) {
     const d = this.detail, elapsed = Math.min(0.1, dt || 1 / 60);
+    if (this.interacting || this._zoomingFast) { this.stats.detailTier = d.tier; return; }
     // 地图块绘制时间不计入：它有自己的预算，补块时降低细节只会换来更多重绘
     const q = this.lastQueueMs || 0;
     const work = Math.max(0, (this.lastFrameMs == null ? (this.lastRenderMs || 0) : this.lastFrameMs) - q);
@@ -430,8 +431,8 @@
     if (eff > 5) { target = 64; for (const level of LEVELS) if (level >= need) { target = level; break; } }
     const previous = this.requestedLevel;
     if (previous && target && this.requestedTier === this.detail.tier) {
-      if (target > previous && need <= previous * 1.12) target = previous;
-      else if (target < previous && need >= previous / 2 * 0.88) target = previous;
+      if (target > previous && need <= previous * 1.18) target = previous;
+      else if (target < previous && need >= previous / 2 * 0.82) target = previous;
     }
     this.requestedTier = this.detail.tier;
     this.requestedLevel = target;
@@ -439,18 +440,6 @@
     this.stats.targetLevel = target;
     this.stats.lodPreparing = false;
     if (target === this.displayedLevel) { this.stats.rasterLevel = target; return target; }
-    // 缩小时旧档位分块数在大地图上会暴涨到上千块，若直接遍历/渲染旧档位会导致瞬间卡顿，立即切到更粗档位并用总览图/低档块兜底
-    if (target < this.displayedLevel) {
-      const oldC = CHUNK_PX / this.displayedLevel;
-      const oci0 = Math.max(0, Math.floor(bounds.x0 / oldC)), oci1 = Math.min(Math.ceil(CFG.W / oldC) - 1, Math.floor(bounds.x1 / oldC));
-      const ocj0 = Math.max(0, Math.floor(bounds.y0 / oldC)), ocj1 = Math.min(Math.ceil(CFG.H / oldC) - 1, Math.floor(bounds.y1 / oldC));
-      if ((oci1 - oci0 + 1) * (ocj1 - ocj0 + 1) > 48) {
-        this.displayedLevel = target;
-        this.stageSince = 0;
-        this.stats.rasterLevel = target;
-        return target;
-      }
-    }
     let ready = true;
     const C = CHUNK_PX / target;
     const ci0 = Math.max(0, Math.floor(bounds.x0 / C)), ci1 = Math.min(Math.ceil(CFG.W / C) - 1, Math.floor(bounds.x1 / C));
@@ -461,7 +450,7 @@
       if (e) e.used = this.frame; // Protect completed staging tiles until the atomic handover.
       if (!e || e.stale) {
         ready = false;
-        if (!this._wheelActive) queue.push({ kind: 'g', key: key, lvl: target, ci: ci, cj: cj, d: Math.abs((ci + 0.5) * C - this.cam.cx) + Math.abs((cj + 0.5) * C - this.cam.cy) - 1 });
+        queue.push({ kind: 'g', key: key, lvl: target, ci: ci, cj: cj, d: Math.abs((ci + 0.5) * C - this.cam.cx) + Math.abs((cj + 0.5) * C - this.cam.cy) - 1 });
       }
     }
     const staged = [];
@@ -475,7 +464,7 @@
         if (e) { e.used = this.frame; staged.push(e); }
         if (!e || e.stale) {
           ready = false;
-          if (!this._wheelActive) queue.push({ kind: 'i', key: key, lvl: target, ci: ci, cj: cj, C: size, d: Math.abs((ci + 0.5) * size - this.cam.cx) + Math.abs((cj + 0.5) * size - this.cam.cy) - 1.5 });
+          queue.push({ kind: 'i', key: key, lvl: target, ci: ci, cj: cj, C: size, d: Math.abs((ci + 0.5) * size - this.cam.cx) + Math.abs((cj + 0.5) * size - this.cam.cy) - 1.5 });
         }
       }
     }
@@ -3534,10 +3523,8 @@
     const setWorld = () => ctx.setTransform(dpr * M[0] * z, dpr * M[2] * z, dpr * M[1] * z, dpr * M[3] * z, dpr * this.ox, dpr * this.oy);
     const detailScale = z >= 28 ? 1 : (this.detail.tier === 2 ? 0.68 : this.detail.tier === 1 ? 0.85 : 1);
     const zoomingFast = Math.abs(cam.zoom - cam.tz) / Math.max(1, cam.tz) > 0.04;
-    const wheelActive = performance.now() - (this.wheelAt || -1e9) < 90;
     this._zoomingFast = zoomingFast;
-    this._wheelActive = wheelActive;
-    const eff = (zoomingFast ? cam.tz : z) * Math.min(dpr, 1.5) * (1 - 0.28 * t) * detailScale;
+    const eff = z * Math.min(dpr, 1.5) * (1 - 0.28 * t) * detailScale;
     const queue = [];
     if (this.layer !== 'none') this._lastLayer = this.layer;
     const congestion = this._lastLayer === 'cong';
@@ -3555,38 +3542,49 @@
       const C = CHUNK_PX / lvl;
       const ci0 = Math.max(0, Math.floor(wx0 / C)), ci1 = Math.min(Math.ceil(CFG.W / C) - 1, Math.floor(wx1 / C));
       const cj0 = Math.max(0, Math.floor(wy0 / C)), cj1 = Math.min(Math.ceil(CFG.H / C) - 1, Math.floor(wy1 / C));
-      for (let cj = cj0; cj <= cj1; cj++) for (let ci = ci0; ci <= ci1; ci++) {
-        if (!this.groundVisible(ci * C, cj * C, C)) continue;
-        const key = lvl + ':' + ci + ':' + cj;
-        let e = this.ground.get(key);
-        if (!e || e.stale) {
-          if (!switchingLevel) queue.push({ kind: 'g', key: key, lvl: lvl, ci: ci, cj: cj, d: Math.abs((ci + 0.5) * C - cam.cx) + Math.abs((cj + 0.5) * C - cam.cy) });
-          if (!e) {
-            // 退而使用较低分辨率的块
-            for (const L2 of LEVELS.slice().reverse()) {
-              if (L2 >= lvl) continue;
-              const C2 = CHUNK_PX / L2, k2 = L2 + ':' + Math.floor(ci * C / C2) + ':' + Math.floor(cj * C / C2);
-              const e2 = this.ground.get(k2);
-              if (e2) { e = e2; break; }
+      if (downSwitch && (ci1 - ci0 + 1) * (cj1 - cj0 + 1) > 48) {
+        // 缩小且旧档位覆盖块数过多时，仅遍历已缓存块，避免上千次空查与 clip() 造成卡顿
+        this.ground.forEach((e) => {
+          if (e.lvl !== lvl) return;
+          if (e.x0 === undefined) { const k = e.key.split(':'); e.x0 = +k[1] * C; e.y0 = +k[2] * C; }
+          if (!this.groundVisible(e.x0, e.y0, C)) return;
+          e.used = this.frame;
+          ctx.drawImage(e.cv, 0, 0, CHUNK_PX + 2, CHUNK_PX + 2, e.x0 - 1 / lvl, e.y0 - 1 / lvl, C + 2 / lvl, C + 2 / lvl);
+        });
+      } else {
+        for (let cj = cj0; cj <= cj1; cj++) for (let ci = ci0; ci <= ci1; ci++) {
+          if (!this.groundVisible(ci * C, cj * C, C)) continue;
+          const key = lvl + ':' + ci + ':' + cj;
+          let e = this.ground.get(key);
+          if (!e || e.stale) {
+            if (!switchingLevel) queue.push({ kind: 'g', key: key, lvl: lvl, ci: ci, cj: cj, d: Math.abs((ci + 0.5) * C - cam.cx) + Math.abs((cj + 0.5) * C - cam.cy) });
+            if (!e) {
+              // 退而使用较低分辨率的块
+              for (const L2 of LEVELS.slice().reverse()) {
+                if (L2 >= lvl) continue;
+                const C2 = CHUNK_PX / L2, k2 = L2 + ':' + Math.floor(ci * C / C2) + ':' + Math.floor(cj * C / C2);
+                const e2 = this.ground.get(k2);
+                if (e2) { e = e2; break; }
+              }
+              if (!e) continue;
             }
-            if (!e) continue;
           }
+          e.used = this.frame;
+          const C2 = CHUNK_PX / e.lvl;
+          if (e.x0 === undefined) { const k = e.key.split(':'); e.x0 = +k[1] * C2; e.y0 = +k[2] * C2; }
+          const x0 = e.x0, y0 = e.y0;
+          if (e.lvl !== lvl) {
+            // A coarse fallback covers several requested tiles. Clip it so a later fallback
+            // cannot paint over a neighbouring tile that already has sharper imagery.
+            ctx.save(); ctx.beginPath(); ctx.rect(ci * C - 1 / lvl, cj * C - 1 / lvl, C + 2 / lvl, C + 2 / lvl); ctx.clip();
+          }
+          ctx.drawImage(e.cv, 0, 0, CHUNK_PX + 2, CHUNK_PX + 2, x0 - 1 / e.lvl, y0 - 1 / e.lvl, C2 + 2 / e.lvl, C2 + 2 / e.lvl);
+          if (e.lvl !== lvl) ctx.restore();
         }
-        e.used = this.frame;
-        const C2 = CHUNK_PX / e.lvl;
-        if (e.x0 === undefined) { const k = e.key.split(':'); e.x0 = +k[1] * C2; e.y0 = +k[2] * C2; }
-        const x0 = e.x0, y0 = e.y0;
-        if (e.lvl !== lvl) {
-          // A coarse fallback covers several requested tiles. Clip it so a later fallback
-          // cannot paint over a neighbouring tile that already has sharper imagery.
-          ctx.save(); ctx.beginPath(); ctx.rect(ci * C - 1 / lvl, cj * C - 1 / lvl, C + 2 / lvl, C + 2 / lvl); ctx.clip();
-        }
-        ctx.drawImage(e.cv, 0, 0, CHUNK_PX + 2, CHUNK_PX + 2, x0 - 1 / e.lvl, y0 - 1 / e.lvl, C2 + 2 / e.lvl, C2 + 2 / e.lvl);
-        if (e.lvl !== lvl) ctx.restore();
       }
-      // 放大切换中（requestedLevel > lvl）：已就绪的目标档位地面块立即叠加显示，不再苦等最后一块建筑画完才变清晰
+      // 档位切换中（requestedLevel !== lvl）：已就绪的目标档位地面块立即叠加显示，放大缩小均不闪烁
       const req = this.requestedLevel;
-      if (req && req > lvl) {
+      if (req && req !== lvl) {
         const Cr = CHUNK_PX / req;
         const ri0 = Math.max(0, Math.floor(wx0 / Cr)), ri1 = Math.min(Math.ceil(CFG.W / Cr) - 1, Math.floor(wx1 / Cr));
         const rj0 = Math.max(0, Math.floor(wy0 / Cr)), rj1 = Math.min(Math.ceil(CFG.H / Cr) - 1, Math.floor(wy1 / Cr));
@@ -3632,8 +3630,6 @@
       const ci0 = Math.max(0, Math.floor(wx0 / C) - 1), ci1 = Math.min(Math.ceil(CFG.W / C) - 1, Math.floor(wx1 / C) + 1);
       const cj0 = Math.max(0, Math.floor(wy0 / C) - 1), cj1 = Math.min(Math.ceil(CFG.H / C) - 1, Math.floor(wy1 / C) + 1);
       const list = [];
-      for (let cj = cj0; cj <= cj1; cj++) for (let ci = ci0; ci <= ci1; ci++) list.push([ci, cj]);
-      list.sort(function (a, b) { return (a[0] + a[1]) - (b[0] + b[1]) || a[0] - b[0]; });
       const buckets = agents && agentAlpha > 0 ? agents.bucket(C, this) : null;
       const sc = z / ilvl;
       // 地标按其中心所在分块归组，在该分块之后绘制（与前后建筑正确遮挡）
@@ -3650,6 +3646,23 @@
         const key = Math.floor(it.x / C) + ':' + Math.floor(it.y / C);
         let a = extraBy.get(key); if (!a) extraBy.set(key, a = []); a.push(it);
       }
+      if (downSwitch && (ci1 - ci0 + 1) * (cj1 - cj0 + 1) > 48) {
+        const seenCell = new Set();
+        const pushCell = (ci, cj) => { const kk = ci + ':' + cj; if (!seenCell.has(kk)) { seenCell.add(kk); list.push([ci, cj]); } };
+        const prefix = 'i' + ilvl + ':';
+        this.iso.forEach((e, k) => {
+          if (!k.startsWith(prefix) || e.empty) return;
+          const p = k.split(':'), ci = +p[1], cj = +p[2];
+          if (ci < ci0 || ci > ci1 || cj < cj0 || cj > cj1) return;
+          pushCell(ci, cj);
+        });
+        for (const kk of lmBy.keys()) { const p = kk.split(':'); pushCell(+p[0], +p[1]); }
+        for (const kk of extraBy.keys()) { const p = kk.split(':'); pushCell(+p[0], +p[1]); }
+        if (buckets) for (const kk of buckets.keys()) { const p = kk.split(':'); pushCell(+p[0], +p[1]); }
+      } else {
+        for (let cj = cj0; cj <= cj1; cj++) for (let ci = ci0; ci <= ci1; ci++) list.push([ci, cj]);
+      }
+      list.sort(function (a, b) { return (a[0] + a[1]) - (b[0] + b[1]) || a[0] - b[0]; });
       for (const it of list) {
         const ci = it[0], cj = it[1];
         if (buckets) { const bk = buckets.get(ci + ':' + cj); if (bk) agents.drawList(ctx, this, bk, agentAlpha); }
@@ -3724,7 +3737,7 @@
     if (!warming) this.warmUntil = 0;
     // 镜头移动中（拖动、滚轮缩放、键盘平移）：仅在明显移动/缩放阶段收紧预算；缩放收尾阶段立刻恢复满额补块，消除停手后半秒才变清晰的拖尾
     const panKey = cam.cx.toFixed(2) + ':' + cam.cy.toFixed(2) + ':' + cam.t.toFixed(2) + ':' + cam.under.toFixed(2);
-    const moving = panKey !== this._camKey || zoomingFast || wheelActive; this._camKey = panKey;
+    const moving = panKey !== this._camKey || zoomingFast; this._camKey = panKey;
     if (moving) this.movedAt = performance.now();
     this.interacting = performance.now() - (this.movedAt || -1e9) < 120;
     let budget;
@@ -3757,8 +3770,8 @@
     let n = 0;
     if (pool && this.groundJob) this.groundJob = null;
     for (const q of queue) {
-      if (pool && q.kind === 'g' && pool.list) { if (!g.jumping && !wheelActive) pool.request(q); continue; }
-      if (zoomingFast || wheelActive) continue;
+      if (pool && q.kind === 'g' && pool.list) { if (!g.jumping) pool.request(q); continue; }
+      if (zoomingFast && performance.now() - frameStart >= 10) continue;
       if (n > 0 && performance.now() - queueStart >= budget) break;
       const t1 = performance.now();
       if (q.kind === 'g') {

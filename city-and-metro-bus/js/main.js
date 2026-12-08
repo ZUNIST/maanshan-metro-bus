@@ -327,7 +327,8 @@
     const prefetch = (!o.tutorial && !(o.startYear > mp.cfg.START.y) && CM.TrafficCache && CM.TrafficCache.get)
       ? CM.TrafficCache.get(key).then(function (snap) { if (snap) o.__trafficState = snap; }).catch(function () {})
       : null;
-    runLoad(mp.id, o.startYear > mp.cfg.START.y ? '从 ' + mp.cfg.START.y + ' 年推演到 ' + o.startYear + ' 年的' + mp.data.city : '正在生成 ' + mp.cfg.START.y + ' 年的' + mp.data.city + '，并计算居民出行…', function () { return CM.Game.createGen(o); }, true, '创建新游戏', false, prefetch);
+    const cityLabel = mp.data.city || mp.name || mp.id;
+    runLoad(mp.id, o.startYear > mp.cfg.START.y ? '从 ' + mp.cfg.START.y + ' 年推演到 ' + o.startYear + ' 年的' + cityLabel : '正在生成 ' + mp.cfg.START.y + ' 年的' + cityLabel + '，并计算居民出行…', function () { return CM.Game.createGen(o); }, true, '创建新游戏', false, prefetch);
   };
   CM.loadGame = function (data, options) {
     if (CM.Soundscape) CM.Soundscape.reset();

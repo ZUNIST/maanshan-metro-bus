@@ -123,4 +123,18 @@ assert.ok(CM.Fleet.available('wu', 2000, 'mono').length > 0, 'wu 2000 年应可�
 assert.equal(CM.Fleet.recommend('wu', 2021, 80, 'mono').id, 'wu-mono', 'wu 2021 年 80km/h 单轨应推荐 wu-mono');
 for (const rg of city.regions) assert.ok(!/其余/.test(rg.name), '开放区域不应有「其余」命名: ' + rg.name);
 
+// 12) 城市名非空、2000 年主城核心已开放且无为未开放、选图排在 msnj 之后、湾沚/新芜经开等建成区充足
+assert.equal(D.city, '芜湖', 'wu data.city 必须为「芜湖」');
+const openSet = new Set(city.regions.filter((_, k) => city.regionOpen[k] === 1).map(r => r.id));
+for (const id of ['jh_c', 'jh_e', 'jh_fc', 'jj_ls', 'jh_n', 'yj_c']) {
+  assert.ok(openSet.has(id), '2000 年芜湖主城核心 ' + id + ' 应开局开放');
+}
+for (const id of ['ww', 'ww_g', 'ww_n', 'ww_w', 'ww_sw']) {
+  assert.ok(!openSet.has(id), '2000 年无为片区 ' + id + ' 开局不应开放');
+}
+const iMsnj = CM.MAP_ORDER.indexOf('msnj'), iWu = CM.MAP_ORDER.indexOf('wu'), iWutl = CM.MAP_ORDER.indexOf('wutl');
+assert.ok(iMsnj >= 0 && iWu > iMsnj && iWutl > iWu, 'wu 与 wutl 应排在 msnj 之后');
+assert.ok(popById.wz + popById.wz_n > 100000, '湾沚与新芜经开区建成人口应充足');
+assert.ok(popById.ww > 80000 && popById.jj_sx > 30000, '无城与沈巷建成区人口应充足');
+
 console.log('ALL PASS: 芜湖地图全面核验通过 (' + W + 'x' + H + ', 7区县完整, 14地标, ' + realFacs.length + '设施)');

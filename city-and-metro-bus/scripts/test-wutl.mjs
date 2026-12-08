@@ -94,18 +94,25 @@ for (const t of D.histTasks) {
   }
 }
 
-// 6) 区域经济 10 区县 & 私铁 10 个本地名称
+// 6) 区域经济 10 区县 & 私铁 10 个本地名称（芜湖 5 个 + 铜陵 5 个）
 const es = CM.EconLayer.stats(g);
 assert.equal(es.districts.length, 10, '区域经济应精确聚合为 10 个区县');
-const privNames = new Set();
+const privNames = [];
 for (let i = 0; i < 10; i++) {
   const nm = CM.Private.nameFor(g, i, ['metro', 'bus', 'tram'][i % 3]);
-  privNames.add(nm);
+  privNames.push(nm);
   g.companies.push({ id: i + 10, name: nm, kind: 'private' });
 }
-assert.equal(privNames.size, 10, 'wutl 应生成 10 个不重名私铁名称');
+assert.equal(new Set(privNames).size, 10, 'wutl 应生成 10 个不重名私铁名称');
+const wuCount = privNames.filter(n => /^(鸠兹|镜湖|赭山|弋江|无为)/.test(n)).length;
+const tlCount = privNames.filter(n => /^(铜都|铜官|义安|狮子山|大通)/.test(n)).length;
+assert.equal(wuCount, 5, 'wutl 私铁前 10 家应含 5 个芜湖名称，实际 ' + wuCount);
+assert.equal(tlCount, 5, 'wutl 私铁前 10 家应含 5 个铜陵名称，实际 ' + tlCount);
 
-// 7) 线路配色（lineColorsNice）、单轨制式（mono）、细化市界折线（_dualBoundPolys）与无「其余」片区
+// 7) 线路配色（lineColorsNice）、单轨制式（mono）、细化市界折线（_dualBoundPolys）与无「其余」片区、开局无为未开放
+assert.equal(D.city, '芜湖-铜陵', 'wutl data.city 必须为「芜湖-铜陵」');
+const wwIdx = city.regions.findIndex(r => r.id === 'ww');
+assert.ok(wwIdx >= 0 && city.regionOpen[wwIdx] === 0, 'wutl 2000 年开局无为不应开放');
 assert.ok(Array.isArray(D.lineColorsNice) && D.lineColorsNice.length >= 8, 'wutl 必须继承 lineColorsNice');
 assert.ok(CM.CFG.systems.list.includes('mono'), 'wutl 必须包含跨座式单轨制式 mono');
 assert.ok(CM.Fleet.available('wutl', 2000, 'mono').length > 0, 'wutl 2000 年应可购买单轨列车');
