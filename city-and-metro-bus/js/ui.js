@@ -3312,7 +3312,11 @@
           row('expand', '界面大小', seg('uiScale', [[0.9, '小'], [1, '标准'], [1.15, '大']])),
           row('eyeOff', '沉浸模式', toggle('immersive'), '城市中隐藏全部界面，只看画面' + (CM.Keys.hint('ui.hideUI') ? '（' + CM.Keys.hint('ui.hideUI') + ' 切换）' : '')),
           group('地图'),
-          row('view3d', '画质', seg('gfx', [['auto', '自动'], ['standard', '标准'], ['high', '高质量']]), '自动：按画面负载调整细节。标准：减少远景细节和动画，优先流畅。高质量：保留更多细节，优先画面。'),
+          row('view3d', '画质', seg('gfx', [['auto', '自动'], ['standard', '标准'], ['high', '高质量']], function () {
+            // 换档后立刻按新的像素预算重建画布与地图块缓存（否则要等窗口尺寸变化才生效）
+            const R = CM.R;
+            if (R) { R.w = 0; R.resize(); if (R.tiles) R.tiles.reset(); R.invalidateBack && R.invalidateBack(); }
+          }), '自动：按画面负载调整细节。标准：减少远景细节与动画，画布也降到 1.5 倍以内，优先流畅。高质量：保留更多细节，优先画面。'),
           row('label', '地图标注', seg('labels', [['all', '全部'], ['stations', '仅车站'], ['none', '关闭']])),
           row('car', '车辆与行人', toggle('agents'), '关闭后交通模拟照常进行，只是不显示运动的车辆和行人'),
           group('辅助功能'),
