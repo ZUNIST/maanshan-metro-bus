@@ -1,4 +1,4 @@
-// 芜湖 · 2000 全域核验：完整包含无为最西端、7 区县边界与统计、地标/设施/事件/任务锚点无异常、私铁本地命名、无区划演变残留
+// 芜湖 · 2000 全域核验：完整包含无为最西端、7 区县边界与统计、地标/设施/事件/任务锚点无异常、私铁本地命名、区划演变钩子在位
 import { readFile } from 'node:fs/promises';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
@@ -25,8 +25,9 @@ for (const f of ['fleet', 'facility', 'econlayer', 'private', 'airoute']) {
 }
 
 const { CM } = scope;
-assert.equal(CM.City.prototype.applyRegionHistory, undefined, '非性能改动 applyRegionHistory 不应保留');
-assert.equal(CM.Game.prototype.applyRegimeChange, undefined, '非性能改动 applyRegimeChange 不应保留');
+// 区划演变是玩家要的功能（v4.14 恢复）：这两个钩子必须存在，具体行为见 scripts/test-regime.mjs
+assert.equal(typeof CM.City.prototype.applyRegionHistory, 'function', 'applyRegionHistory 应当存在（区划随年份演变）');
+assert.equal(typeof CM.Game.prototype.applyRegimeChange, 'function', 'applyRegimeChange 应当存在（区划演变事件）');
 
 CM.useMap('wu');
 const wuMeta = CM.MAPS.wu;

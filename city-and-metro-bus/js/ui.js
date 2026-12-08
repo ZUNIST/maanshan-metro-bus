@@ -26,7 +26,7 @@
   CM.fillRange = fillRange;   // 只改了 min / max 时手动刷新
 
   // 分析图层（v1.9 起分为三组）：城市（人口、职住、设施出行需求、发展）· 交通（拥堵、出行方向、通勤时间、乘地铁比例）· 地铁（覆盖、车站客流、服务缺口、商业开发）
-  const LAYER_GROUPS = [['city', '城市'], ['metro', '地铁'], ['traffic', '交通']];
+  const LAYER_GROUPS = [['city', '城市'], ['traffic', '交通'], ['metro', '地铁']];
   const LAYERS = [
     { id: 'pop', metric: true, group: 'city', name: '人口密度', icon: 'lyPop', color: '#e9641f', desc: '各街区常住人口' },
     { id: 'econ', group: 'city', name: '区域经济', icon: 'lyPop', color: '#2b7ea8', desc: '各区县 GDP 与常住人口' },
@@ -2093,23 +2093,18 @@
     const self = this, p = this.layerPanel;
     p.innerHTML = '';
     this.dockBtns = {};
-    const makeRow = function (label, btns, ariaLabel) {
-      const box = h('div', { class: 'lp-btns', 'data-n': String(btns.length) }, btns);
-      return h('div', { class: 'lp-row', role: 'group', 'aria-label': ariaLabel || label },
-        h('span', { class: 'lp-lbl' }, label), box);
-    };
     const rows = [];
     for (const G of LAYER_GROUPS) {
-      const btns = [];
+      const row = h('div', { class: 'lp-row', role: 'group', 'aria-label': G[1] });
       for (const L of LAYERS) {
         if (L.group !== G[0]) continue;
         const on = self.layer === L.id;
         const b = h('button', { class: 'lp-btn' + (on ? ' on' : ''), 'data-tip': L.name + ' · ' + L.desc, 'aria-label': L.name, 'aria-pressed': on ? 'true' : 'false',
           onclick: function () { self.setLayer(self.layer === L.id ? 'none' : L.id); self.toggleLayerPanel(false); } }, ic(L.icon));
         b.style.setProperty('--lc', L.color);
-        self.dockBtns[L.id] = b; btns.push(b);
+        self.dockBtns[L.id] = b; row.appendChild(b);
       }
-      rows.push(makeRow(G[1], btns, G[1]));
+      rows.push(row);
     }
     // 小工具：网格（建站与绘线时可吸附到交叉点）、测距、线路标注、任务标记
     const S = CM.Settings, T = this.tools;
@@ -2117,15 +2112,12 @@
       return h('button', { class: 'lp-btn opt' + (on ? ' on' : ''), 'data-act': act, 'data-silent': '1', role: 'switch', 'aria-label': name, 'aria-checked': on ? 'true' : 'false', 'data-tip': name + ' · ' + desc, onclick: fn }, ic(icon));
     };
     const flip = function (key) { return function () { S.set(key, !S.get(key)); snd('toggle'); self.renderLayerPanel(); }; };
-    const toolRow = makeRow('工具', [
+    rows.push(h('div', { class: 'lp-row', role: 'group', 'aria-label': '小工具' },
       opt('graticule', '网格', '显示网格一格的实际距离；建站与绘线时可吸附', !!CM.Grid.on(), 'view.grid', function () { self.toggleGrid(); self.renderLayerPanel(); }),
       opt('ruler', '测距', '量距离，估算步行与乘车时间、站数和建设费', !!T && T.tool === 'measure', 'tool.measure', function () { T.setTool(T.tool === 'measure' ? 'select' : 'measure'); self.toggleLayerPanel(false); }),
       opt('lineTag', '线路标注', '在地图的线路上标出线路编号', !!S.get('lineTags'), null, flip('lineTags')),
-      opt('flag', '任务标记', '在地图上标出进行中任务的地点，点击查看任务', !!S.get('taskPins'), null, flip('taskPins'))
-    ], '小工具');
-    rows.forEach(function (row) { p.appendChild(row); });
-    p.appendChild(h('i', { class: 'lp-sep' }));
-    p.appendChild(toolRow);
+      opt('flag', '任务标记', '在地图上标出进行中任务的地点，点击查看任务', !!S.get('taskPins'), null, flip('taskPins'))));
+    rows.forEach(function (row, i) { if (i) p.appendChild(h('i', { class: 'lp-sep' })); p.appendChild(row); });
     this.placeLayerPanel();
   };
   // 双城切换按钮（v4.04）：顶栏使用与其它指标一致的 badge + 双行文字排版

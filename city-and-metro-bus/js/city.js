@@ -1074,6 +1074,32 @@
     if (linked.length) s += '。同时与城区连通：' + linked.map(function (j) { return R[j].name; }).join('、');
     return s;
   };
+  // 行政区划演变（v4.14）：片区所属行政区随年份变化。
+  // D.regime 是一串「调整」（[{y, title, note, set:{片区id: 行政区名}}]），按年份依次叠加：
+  // 只改名称与归属，边界沿用现行 OSM 界线（没有逐年的历史界线数据，也不重切片区）。
+  // 返回这一次新应用的调整，交给 game 记事件；同一调整只应用一次。
+  City.prototype.applyRegionHistory = function (y) {
+    const D = CM.DATA || {}, list = D.regime;
+    if (!list || !list.length) return [];
+    // 基准：data 里的 admin 是 2000 年的归属，第一次调用时记到 admin0（存档检查点是浅拷贝，回退不会弄丢基准）
+    for (const rg of this.regions) if (rg.admin0 === undefined) rg.admin0 = rg.admin || null;
+    // 目标归属 = 基准叠加所有不晚于 y 的调整；每次都从基准重算，所以反复调用、回退年份都不会出错
+    const target = {}, applied = [];
+    for (const ch of list) {
+      if (ch.y > y) break;
+      applied.push(ch);
+      for (const id in ch.set) target[id] = ch.set[id];
+    }
+    for (const rg of this.regions) {
+      const want = target[rg.id] !== undefined ? target[rg.id] : rg.admin0;
+      if (want != null) rg.admin = want;
+    }
+    // 只把「这次新跨过」的调整交上去记事件
+    const done = this.regimeDone || 0;
+    const fresh = applied.filter(function (ch) { return ch.y > done; });
+    this.regimeDone = applied.length ? Math.max(done, applied[applied.length - 1].y) : done;
+    return fresh;
+  };
   // 区域状态（界面文字）：整片可以建设 / 部分可以建设 / 尚未开放；未开放但被城区包围的规划用地可以建设，开发按参考年份
   City.prototype.regionLockText = function (k) {
     const f = this.lockState().info[k], rg = this.regions[k];

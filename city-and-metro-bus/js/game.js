@@ -221,6 +221,7 @@
     model.fare = this.econ.fare; model.fareTram = this.econ.fareTram; model.fareBus = this.econ.fareBus; model.crossFee = this.econ.cross;
     if (this.macro && CM.Macro) CM.Macro.sync(this);
     this.startYear = this.clock.y;
+    this.applyRegimeChange(this.clock.y, true);   // 起点年份的行政区划（v4.14）
     this.tasks = new CM.Tasks();
     this.events = this.events.filter(function (e) { return e.tag !== '任务'; });
     this.econ.startMonth(this.clock.y, this.clock.m);
@@ -300,6 +301,17 @@
     this.emit('jump', this.jumping);
   };
 
+  // 行政区划演变（v4.14）：到调整年份就改片区所属行政区，并记一条「史实」事件（quiet 用于开局/读档时静默对齐）
+  Game.prototype.applyRegimeChange = function (y, quiet) {
+    if (!this.city || !this.city.applyRegionHistory) return [];
+    const list = this.city.applyRegionHistory(y);
+    if (!list.length || quiet) return list;
+    for (const ch of list) {
+      this.logEvent({ tag: '史实', title: '区划调整：' + (ch.title || ''), desc: ch.note });
+      this.emit && this.emit('toast', { kind: 'info', text: '区划调整：' + (ch.title || '') });
+    }
+    return list;
+  };
   Game.prototype.settlementCheckpoint = function (monthEnd) {
     const { clock, econ, rev } = this;
     const lastDay = { clock: { ...clock }, rev, speed: this.speed, cur: { ...econ.cur }, funds: econ.funds, lastDay: econ.lastDay,
@@ -681,6 +693,7 @@
     if (due) {
       const previousRoad = model.road, previousCompiled = this.compiled;
       model.setYear(yr);
+      this.applyRegimeChange(yr);   // 区划演变：跨过调整年份时改归属并记事件（v4.14）
       if (this._graphsDirty || roadsChanged) { if (roadsChanged) city.updateStreets(); yield* city.buildGraphsGen(); this._graphsDirty = false; yield; }
       // 编译与模型刷新分多步执行；this.compiled 与模型网络在同一步内一起替换
       // 线网与线路几何没变时沿用上次的编译结果（只取决于线网和城市几何，与日期无关）：省去几十毫秒的同步编译，以及随之重建的三维轨道网格与线网缓存图（v2.6）
