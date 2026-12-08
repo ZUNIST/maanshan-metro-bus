@@ -752,7 +752,8 @@
       for (const l of (M.stationLines(g.net, st.id) || [])) { const L = g.net.lines[l]; if (L) return M.sysOf(L); }
       return 'metro';
     })();
-    const ord = stSys !== 'metro' ? (CFG[stSys].stationSizes || ['S', 'M']).slice() : M.sizeList(g.clock.y, st.size);
+    const stCfg = M.isLight({ sys: stSys }) ? CFG[stSys] : null;
+    const ord = stCfg && stCfg.stationSizes ? stCfg.stationSizes.slice() : M.sizeList(g.clock.y, st.size);
     const next = function (sz) { const i = ord.indexOf(sz); return ord[Math.min(ord.length - 1, i < 0 ? 0 : i + 1)]; }, topSize = ord[ord.length - 1];
     const sizeNm = function (sz) { return M.sizeText({ sys: stSys }, sz); };
     const trains = [];
@@ -1267,7 +1268,7 @@
       for (const l of (M.stationLines(net, sid) || [])) {
         const L = net.lines[l]; if (!L) continue;
         const sy = M.sysOf(L);
-        if (sy !== 'metro') return (CFG[sy].stationSizes || ['S', 'M']).slice();
+        if (M.isLight({ sys: sy }) && CFG[sy] && CFG[sy].stationSizes) return CFG[sy].stationSizes.slice();
         break;
       }
       return M.sizeList(g.clock.y);

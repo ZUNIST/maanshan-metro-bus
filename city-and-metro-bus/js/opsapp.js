@@ -16,7 +16,7 @@
   // 下一档规模（v3.46）：公交四档 S/M/L/XL 不受史实阶段限制；地铁 L→XL 只在超大型解锁后才有
   const nextSizeOf = function (g, s) {
     const sys = sysOfStation(g, s);
-    const ord = sys !== 'metro' ? ((CFG[sys] || {}).stationSizes || ['S', 'M']) : M.sizeList(g.clock.y);
+    const ord = (M.isLight({ sys: sys }) && CFG[sys] && CFG[sys].stationSizes) ? CFG[sys].stationSizes : M.sizeList(g.clock.y);
     const i = ord.indexOf(s && s.size);
     return i >= 0 && i + 1 < ord.length ? ord[i + 1] : undefined;
   };
