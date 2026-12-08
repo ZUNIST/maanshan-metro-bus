@@ -42,8 +42,10 @@ await loadGeoFor('gf', 'js/geo_gf.js');
 await loadGeoFor('ms', 'js/geo_ms.js');
 for (const k of ['water', 'roads', 'streets', 'rail', 'parks', 'reserves', 'woods', 'admin']) C.MAPS.mshx.geo[k] = C.MAPS.ms.geo[k];
 await loadGeoFor('msnj', 'js/geo_msnj.js');
+await loadGeoFor('wu', 'js/geo_wu.js');
+for (const k of ['water', 'roads', 'streets', 'rail', 'parks', 'reserves', 'woods', 'admin']) C.MAPS.wutl.geo[k] = C.MAPS.wu.geo[k];
 
-for (const id of ['gf', 'mshx', 'msnj']) {
+for (const id of ['gf', 'mshx', 'msnj', 'wutl']) {
   console.log('\n--- 验证免刷新双城：' + id + ' ---');
   const mp = C.MAPS[id];
   ok(!!mp && !mp.twin && !!G.info(mp), id + ' 声明了免刷新单图双账（无 twin 重载）');
