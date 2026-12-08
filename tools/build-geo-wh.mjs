@@ -8,8 +8,8 @@ const OUT = process.env.CM_OUT || 'C:/Users/zuni/WorkBuddy/2026-11-15-15-18-24/m
 const ID = 'wu';
 
 // 地图范围与格网：380 × 300 格（95 km × 75 km），交通小区 8 格
-const BBOX = { s: 30.830, w: 117.720, n: 31.500, e: 118.720 };
-const W = 380, H = 300;
+const BBOX = { s: 30.620, w: 117.630, n: 31.535, e: 118.760 };
+const W = 432, H = 408;
 const KX = W / (BBOX.e - BBOX.w), KY = H / (BBOX.n - BBOX.s);
 
 const proj = (lat, lon) => [(lon - BBOX.w) * KX, (BBOX.n - lat) * KY];
@@ -351,6 +351,26 @@ for (const e of places) {
   const name = e.tags.name; if (!name) continue;
   const type = e.tags.railway === 'station' || e.tags.railway === 'halt' ? 1 : 2;
   placesOut.push([name, +p[0].toFixed(2), +p[1].toFixed(2), type]);
+}
+// 次级中心提级（v4.13）：OSM 里镇/街道/乡驻地只是普通 place 节点（level 2，要放到 z≥15 才画），
+// 缩略视野里满屏只剩村名，沈巷、汤沟这类次级中心反而看不到。这里把「XX镇 / XX街道 / XX乡」提到 level 1，
+// 与火车站同级（z≥13 就画、字号更大）；同时去掉同一位置重复的裸名（「沈巷镇」与「沈巷」只留前者）。
+{
+  const seat = /(镇|街道|乡)$/;
+  const before = placesOut.length;
+  const key = function (p) { return Math.round(p[1] / 3) + ',' + Math.round(p[2] / 3); };
+  // 先把驻地提到 L1
+  for (const p of placesOut) if (seat.test(String(p[0])) && p[0].length <= 8) p[3] = 1;
+  // 再去重：裸名与「带后缀名」落在同一 3 格网格里时，删掉裸名
+  const suffixed = new Set(placesOut.filter(function (p) { return seat.test(String(p[0])); })
+    .map(function (p) { return String(p[0]).replace(seat, '') + '@' + key(p); }));
+  for (let i = placesOut.length - 1; i >= 0; i--) {
+    const p = placesOut[i], nm = String(p[0]);
+    if (seat.test(nm)) continue;
+    if (suffixed.has(nm + '@' + key(p))) placesOut.splice(i, 1);
+  }
+  const promoted = placesOut.filter(function (p) { return p[3] === 1; }).length;
+  console.log('次级中心提级：L1 共', promoted, '个；同名去重', before - placesOut.length, '个');
 }
 
 // ---------- 地名补充（v3.3）----------

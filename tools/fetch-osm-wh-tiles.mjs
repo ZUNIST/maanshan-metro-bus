@@ -12,11 +12,12 @@ const ENDPOINTS = [
   'https://overpass.kumi.systems/api/interpreter',
   'https://overpass.private.coffee/api/interpreter',
 ];
-const BB = { s: 30.830, w: 117.720, n: 31.500, e: 118.720 };
+// 整个芜湖市辖区（含南陵南部、无为西部）：北纬 30°38′–31°32′、东经 117°38′–118°46′
+const BB = { s: 30.620, w: 117.630, n: 31.535, e: 118.760 };
 const BASE = 3;      // 默认基础 3×3
 const MAX_DEPTH = 2; // 失败再四等分两级（→ 12×12）
 // 道路要素最多、最容易触发镜像限流：用更细的网格一次成功，不再靠四等分重试
-const BASE_BY = { roads: 6, water: 4, waterway: 4 };
+const BASE_BY = { roads: 8, water: 5, waterway: 5 };
 const PACE_MS = 1500;   // 镜像对我们已限流，放慢到 1.5 秒一次 // 请求之间的间隔，避免连续大查询被 504
 
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));

@@ -3,8 +3,8 @@
 import { writeFile, readFile, stat, mkdir } from 'node:fs/promises';
 import path from 'node:path';
 
-const CACHE = path.resolve(process.argv[2] === '--' ? process.argv[3] : 'C:/Users/zuni/WorkBuddy/2026-11-15-15-18-24/osm-cache-wh');
-const BB = '30.830,117.720,31.500,118.720';   // south,west,north,east（芜湖全域：无为、南陵、湾沚、繁昌、市区）
+const CACHE = path.resolve(process.argv[2] === '--' ? process.argv[3] : 'C:/Users/zuni/WorkBuddy/2026-11-15-15-18-24/osm-cache-wu');
+const BB = '30.600,117.620,31.540,118.770';   // south,west,north,east（整个芜湖市辖区：无为、南陵、湾沚、繁昌、镜湖、弋江、鸠江）
 const ENDPOINTS = [
   'https://maps.mail.ru/osm/tools/overpass/api/interpreter',   // 实测可用（2026-12）
   'https://overpass-api.de/api/interpreter',

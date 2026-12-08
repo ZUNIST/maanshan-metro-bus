@@ -26,7 +26,7 @@ console.log('screen:', await ev("(function(){ return (document.body.innerText||'
 console.log('screen:', await ev("(function(){ return (document.body.innerText||'').replace(/\\s+/g,' ').slice(0,300); })()"));
 console.log('totals:', await ev("(function(){ var g=CM.game, t=g.city.totals(); var empty=[]; for (var k=0;k<g.city.regions.length;k++){ if(!g.city.regions[k].id) continue; } return JSON.stringify({ pop: Math.round(t.pop), jobs: Math.round(t.jobs), regions: g.city.regions.length, built: +g.city.roadsBuilt.reduce?0:0 }); })()"));
 console.log('regions:', await ev("(function(){ var g=CM.game, W=g.city.W, H=g.city.H, cnt={}; for (var c=0;c<W*H;c++){ var k=g.city.region[c]; if(k<0) continue; var rg=g.city.regions[k]; cnt[rg.id]=(cnt[rg.id]||0)+1; } return JSON.stringify(Object.entries(cnt).sort(function(a,b){return b[1]-a[1];}).slice(0,14)); })()"));
-await ev('(function(){ try{ CM.ui.closeScreen(); }catch(e){} var R=CM.R; R.cam.cx=248; R.cam.cy=74; R.cam.zoom=30; return 1 })()');
+await ev('(function(){ try{ CM.ui.closeScreen(); }catch(e){} var R=CM.R; R.cam.cx=283; R.cam.cy=88; R.cam.zoom=30; R.cam.tz=30; R.cam.tz=30; return 1 })()');
 await sleep(4000);
 const shot = await send('Page.captureScreenshot', { format: 'jpeg', quality: 85 });
 await fs.writeFile(OUT, Buffer.from(shot.data, 'base64'));
