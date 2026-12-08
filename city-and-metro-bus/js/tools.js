@@ -701,9 +701,12 @@
     const g = this.game(), net = this.net(), used = new Set(Object.values(net.lines).map(function (l) { return l.num; }));
     let n = 1; while (used.has(n)) n++;
     const pvOrg = g && CM.Private && CM.Private.planOrg ? CM.Private.planOrg(g) : null;
+    const fbCols = (CM.DATA && Array.isArray(CM.DATA.lineColorsNice) && CM.DATA.lineColorsNice.length)
+      ? CM.DATA.lineColorsNice
+      : ['#e4002b', '#0072ce', '#009a44', '#f0a500'];
     const autoCol = (pvOrg && pvOrg.color && M.pickSimilarColor)
       ? M.pickSimilarColor(net, pvOrg.color)
-      : (M.pickNewLineColor ? M.pickNewLineColor(net, n) : CM.DATA.lineColorsNice[(n - 1) % CM.DATA.lineColorsNice.length]);
+      : (M.pickNewLineColor ? M.pickNewLineColor(net, n) : fbCols[(n - 1) % fbCols.length]);
     const color = this.newLineColor || autoCol;
     return raw ? color : AX.line({ num: n, color: color });
   };

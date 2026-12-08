@@ -19,7 +19,8 @@ for (const [, file] of html.matchAll(/<script src="([^"]+)"/g)) {
   vm.runInContext(await readFile(new URL(file, root), 'utf8'), scope, { filename: file });
   if (file === 'js/save.js') break;
 }
-for (const f of ['facility', 'econlayer', 'private', 'airoute']) {
+scope.CM.UI = scope.UI;
+for (const f of ['fleet', 'facility', 'econlayer', 'private', 'airoute']) {
   vm.runInContext(await readFile(new URL('js/' + f + '.js', root), 'utf8'), scope, { filename: 'js/' + f + '.js' });
 }
 
@@ -114,5 +115,12 @@ assert.equal(privNames.size, 10, 'wu 应生成 10 个不重名私铁名称');
 
 // 10) 市外片区一律 passOnly 不可开放
 for (const rg of city.regions) if (rg.passOnly) assert.ok(rg.open == null, rg.id + ' 不应开放');
+
+// 11) 线路配色（修复 pages.js 崩溃）、单轨制式（mono）与车型、无「其余」片区
+assert.ok(Array.isArray(D.lineColorsNice) && D.lineColorsNice.length >= 8, 'wu 必须定义 lineColorsNice');
+assert.ok(CM.CFG.systems.list.includes('mono'), 'wu 必须包含跨座式单轨制式 mono');
+assert.ok(CM.Fleet.available('wu', 2000, 'mono').length > 0, 'wu 2000 年应可购买单轨列车');
+assert.equal(CM.Fleet.recommend('wu', 2021, 80, 'mono').id, 'wu-mono', 'wu 2021 年 80km/h 单轨应推荐 wu-mono');
+for (const rg of city.regions) assert.ok(!/其余/.test(rg.name), '开放区域不应有「其余」命名: ' + rg.name);
 
 console.log('ALL PASS: 芜湖地图全面核验通过 (' + W + 'x' + H + ', 7区县完整, 14地标, ' + realFacs.length + '设施)');

@@ -285,7 +285,9 @@
   Renderer.prototype.cacheLimit = function () {
     const memory = Number(navigator.deviceMemory) || 8;
     const touch = window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
-    return memory <= 2 ? 8e6 : memory <= 4 || touch ? 14e6 : CFG.perf.cacheMaxPx;
+    if (memory <= 2) return 8e6;
+    if (memory <= 4 || touch) return 14e6;
+    return (CFG.W * CFG.H > 120000 && memory >= 8) ? Math.max(CFG.perf.cacheMaxPx, 56e6) : CFG.perf.cacheMaxPx;
   };
   Renderer.prototype.adaptDetail = function (dt) {
     const d = this.detail, elapsed = Math.min(0.1, dt || 1 / 60);
@@ -437,6 +439,18 @@
     this.stats.targetLevel = target;
     this.stats.lodPreparing = false;
     if (target === this.displayedLevel) { this.stats.rasterLevel = target; return target; }
+    // 缩小时旧档位分块数在大地图上会暴涨到上千块，若直接遍历/渲染旧档位会导致瞬间卡顿，立即切到更粗档位并用总览图/低档块兜底
+    if (target < this.displayedLevel) {
+      const oldC = CHUNK_PX / this.displayedLevel;
+      const oci0 = Math.max(0, Math.floor(bounds.x0 / oldC)), oci1 = Math.min(Math.ceil(CFG.W / oldC) - 1, Math.floor(bounds.x1 / oldC));
+      const ocj0 = Math.max(0, Math.floor(bounds.y0 / oldC)), ocj1 = Math.min(Math.ceil(CFG.H / oldC) - 1, Math.floor(bounds.y1 / oldC));
+      if ((oci1 - oci0 + 1) * (ocj1 - ocj0 + 1) > 48) {
+        this.displayedLevel = target;
+        this.stageSince = 0;
+        this.stats.rasterLevel = target;
+        return target;
+      }
+    }
     let ready = true;
     const C = CHUNK_PX / target;
     const ci0 = Math.max(0, Math.floor(bounds.x0 / C)), ci1 = Math.min(Math.ceil(CFG.W / C) - 1, Math.floor(bounds.x1 / C));
@@ -447,7 +461,7 @@
       if (e) e.used = this.frame; // Protect completed staging tiles until the atomic handover.
       if (!e || e.stale) {
         ready = false;
-        queue.push({ kind: 'g', key: key, lvl: target, ci: ci, cj: cj, d: Math.abs((ci + 0.5) * C - this.cam.cx) + Math.abs((cj + 0.5) * C - this.cam.cy) - 1 });
+        if (!this._wheelActive) queue.push({ kind: 'g', key: key, lvl: target, ci: ci, cj: cj, d: Math.abs((ci + 0.5) * C - this.cam.cx) + Math.abs((cj + 0.5) * C - this.cam.cy) - 1 });
       }
     }
     const staged = [];
@@ -461,7 +475,7 @@
         if (e) { e.used = this.frame; staged.push(e); }
         if (!e || e.stale) {
           ready = false;
-          queue.push({ kind: 'i', key: key, lvl: target, ci: ci, cj: cj, C: size, d: Math.abs((ci + 0.5) * size - this.cam.cx) + Math.abs((cj + 0.5) * size - this.cam.cy) - 1.5 });
+          if (!this._wheelActive) queue.push({ kind: 'i', key: key, lvl: target, ci: ci, cj: cj, C: size, d: Math.abs((ci + 0.5) * size - this.cam.cx) + Math.abs((cj + 0.5) * size - this.cam.cy) - 1.5 });
         }
       }
     }
@@ -813,6 +827,7 @@
     const w = this.unproject(sx, sy);
     c.anchor = { sx: sx, sy: sy, wx: w.x, wy: w.y };
     c.fly = null;
+    this.wheelAt = performance.now();
   };
   Renderer.prototype.flyTo = function (x, y, zoom) {
     const c = this.cam;
@@ -1869,6 +1884,15 @@
     const lm = D.landmarks[k], s = lvl, siteVersion = CM.Sites.complex(lm) ? CM.Sites.version(this) : null;
     let e = this.iso.get(key);
     if (e && !e.stale && e.siteVersion === siteVersion) { e.used = this.frame; return e; }
+    // 平移/缩放期间优先复用已缓存的其他档位地标精灵，避免跨档瞬间同步重绘全部地标导致卡顿
+    if (this.interacting || this._zoomingFast) {
+      for (let i = LEVELS.length - 1; i >= 0; i--) {
+        const alt = this.iso.get('L' + LEVELS[i] + ':' + k);
+        if (alt && !alt.stale && alt.siteVersion === siteVersion) { alt.used = this.frame; return alt; }
+      }
+      if (this._zoomingFast && this._lmBuiltFrame === this.frame) return e || null;
+      this._lmBuiltFrame = this.frame;
+    }
     const R = Math.hypot(lm.w, lm.d) / 2 / CFG.CELL_M + 0.15;
     const tall = lm.kind === 'tvtower' || lm.kind === 'skyscraper' || lm.kind === 'lattice';
     const hMax = (lm.h || (lm.kind === 'pagoda' ? 70 : (lm.kind === 'church' ? 62 : 55))) * EX * (tall ? 1.05 : 1.6) + 0.05;
@@ -3509,7 +3533,11 @@
     ctx.imageSmoothingEnabled = true;
     const setWorld = () => ctx.setTransform(dpr * M[0] * z, dpr * M[2] * z, dpr * M[1] * z, dpr * M[3] * z, dpr * this.ox, dpr * this.oy);
     const detailScale = z >= 28 ? 1 : (this.detail.tier === 2 ? 0.68 : this.detail.tier === 1 ? 0.85 : 1);
-    const eff = z * Math.min(dpr, 1.5) * (1 - 0.28 * t) * detailScale;
+    const zoomingFast = Math.abs(cam.zoom - cam.tz) / Math.max(1, cam.tz) > 0.04;
+    const wheelActive = performance.now() - (this.wheelAt || -1e9) < 90;
+    this._zoomingFast = zoomingFast;
+    this._wheelActive = wheelActive;
+    const eff = (zoomingFast ? cam.tz : z) * Math.min(dpr, 1.5) * (1 - 0.28 * t) * detailScale;
     const queue = [];
     if (this.layer !== 'none') this._lastLayer = this.layer;
     const congestion = this._lastLayer === 'cong';
@@ -3640,10 +3668,10 @@
         if (facilities) for (const it of facilities) this.drawFacilitySprite(ctx, it.lm, Math.min(64, ilvl), bAlpha);
         const lks = lmBy.get(ci + ':' + cj);
         if (lks) for (const k of lks) {
-          let landmarkLvl = 64;
-          const landmarkEff = z * Math.min(dpr, 1.5) * (1 - 0.28 * t);
-          for (const L of LEVELS) if (L >= landmarkEff * 0.85) { landmarkLvl = L; break; }
-          const sp = this.landmarkSprite(k, landmarkLvl), lm = D.landmarks[k], a = this.P(lm.x, lm.y, 0), ls = z / landmarkLvl;
+          const landmarkLvl = Math.min(64, ilvl);
+          const sp = this.landmarkSprite(k, landmarkLvl);
+          if (!sp) continue;
+          const lm = D.landmarks[k], a = this.P(lm.x, lm.y, 0), ls = z / (sp.lvl || landmarkLvl);
           if (!this.screenVisible(a.x - sp.ax * ls, a.y - sp.ay * ls, sp.cv.width * ls, sp.cv.height * ls, 2)) { sp.used = this.frame - 1; continue; }
           ctx.globalAlpha = bAlpha * Math.min(1, (this.time - sp.born) / 0.25);
           ctx.drawImage(sp.cv, a.x - sp.ax * ls, a.y - sp.ay * ls, sp.cv.width * ls, sp.cv.height * ls);
@@ -3696,8 +3724,7 @@
     if (!warming) this.warmUntil = 0;
     // 镜头移动中（拖动、滚轮缩放、键盘平移）：仅在明显移动/缩放阶段收紧预算；缩放收尾阶段立刻恢复满额补块，消除停手后半秒才变清晰的拖尾
     const panKey = cam.cx.toFixed(2) + ':' + cam.cy.toFixed(2) + ':' + cam.t.toFixed(2) + ':' + cam.under.toFixed(2);
-    const zoomingFast = Math.abs(cam.zoom - cam.tz) / Math.max(1, cam.tz) > 0.04;
-    const moving = panKey !== this._camKey || zoomingFast; this._camKey = panKey;
+    const moving = panKey !== this._camKey || zoomingFast || wheelActive; this._camKey = panKey;
     if (moving) this.movedAt = performance.now();
     this.interacting = performance.now() - (this.movedAt || -1e9) < 120;
     let budget;
@@ -3730,7 +3757,8 @@
     let n = 0;
     if (pool && this.groundJob) this.groundJob = null;
     for (const q of queue) {
-      if (pool && q.kind === 'g' && pool.list) { if (!g.jumping) pool.request(q); continue; }
+      if (pool && q.kind === 'g' && pool.list) { if (!g.jumping && !wheelActive) pool.request(q); continue; }
+      if (zoomingFast || wheelActive) continue;
       if (n > 0 && performance.now() - queueStart >= budget) break;
       const t1 = performance.now();
       if (q.kind === 'g') {
@@ -6189,6 +6217,7 @@
     let redo = !L || !L.items || L.sig !== sig || L.C !== this.drawnC;
     if (!redo && L.cam !== camKey) redo = !moving || now - L.at >= 110;
     if (!redo && L.more) redo = now - L.at >= 50;
+    if (redo && L && L.items && L.sig === sig && L.C === this.drawnC && this._zoomingFast) redo = false;
     if (redo) L = this.labelImage = this.layoutLabels(ui, sig, camKey, now, moving);
     // 每帧贴图
     const W = this.w, H = this.h, dpr = this.dpr, tmp = this._lblTmp || (this._lblTmp = { x: 0, y: 0 }), stPx = this.stPx, A = [this.labA, this.mapLabA, 1];

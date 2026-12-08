@@ -123,9 +123,10 @@
     const IN = D.initialNetwork; if (!IN) return null;
     const net = g.net, city = g.city, desc = [], byName = {};
     for (const L of IN.lines) {
-      const lid = M.newLine(net);
+      const lid = M.newLine(net, L.name || undefined, L.sys || undefined);
       if (L.color) net.lines[lid].color = L.color;
       if (L.name) net.lines[lid].name = L.name;
+      if (L.speed) net.lines[lid].speed = L.speed;
       if (L.model) net.lines[lid].model0 = L.model;   // 开局列车的车型
       let prev = null, first = null, count = 0;
       // st[5]：这一站与到这一站的区间的建设方式

@@ -41,16 +41,17 @@
     { id: 'tl_tjh', account: 'tl', name: '天井湖公园', poly: tianjinghu, scenic: true, open: null, relief: 15, lockNote: '城市湖泊公园，不可开发', note: '铜陵城中心的天井湖景区。' },
   ];
   const tlClusters = [
-    { id: 'tl_tg', account: 'tl', name: '铜官主城（铜官山·天井湖）', poly: poly([[30.9680, 117.7820], [30.9700, 117.8450], [30.9150, 117.8450], [30.9150, 117.7820]]), open: 2000, plan: 'oldmix', urban: true, note: '铜陵老城中心，铜官山、铜陵有色与天井湖周边。' },
-    { id: 'tl_jkq', account: 'tl', name: '铜陵经开区·新城', poly: poly([[31.0120, 117.7850], [31.0140, 117.8550], [30.9680, 117.8550], [30.9680, 117.7850]]), open: 2004, plan: 'ind', urban: true, note: '翠湖与经开区，铜陵向北拓展的新城与产业园区。' },
-    { id: 'tl_szs', account: 'tl', name: '狮子山·高新区', poly: poly([[30.9650, 117.8550], [30.9660, 117.9250], [30.9050, 117.9250], [30.9050, 117.8550]]), open: 2000, plan: 'ind', urban: true, note: '狮子山城区、铜陵站与高新技术产业区。' },
-    { id: 'tl_ws', account: 'tl', name: '义安主城（五松·顺安）', poly: poly([[30.9850, 117.9250], [30.9860, 117.9900], [30.9350, 117.9900], [30.9350, 117.9250]]), open: 2000, plan: 'mix', urban: true, note: '原铜陵县城五松与顺安镇区。' },
-    { id: 'tl_dt', account: 'tl', name: '大通古镇·桥南', poly: poly([[30.9150, 117.7350], [30.9150, 117.8150], [30.7950, 117.8150], [30.7950, 117.7350]]), open: 2004, plan: 'mix', note: '大通古镇、横港港区与桥南街道。' },
-  ];
-  const tlFallbacks = [
-    { id: 'tl_tg_r', account: 'tl', name: '铜官区（其余）', district: ['铜官区'], open: 2000, plan: 'res', urban: true, note: '铜官区其余街道与西湖镇一带。' },
-    { id: 'tl_ya_r', account: 'tl', name: '义安区（其余）', district: ['义安区'], open: 2004, plan: 'resind', note: '义安区其余乡镇：钟鸣、东联、西联、天门、胥坝、老洲等。' },
-    { id: 'tl_jq_r', account: 'tl', name: '郊区（江北·大通外围）', district: ['郊区'], open: 2006, plan: 'res', note: '铜陵郊区（含老洲、灰河、陈瑶湖、周潭等，不含枞阳县）。' },
+    // 铜官区（100% 沿真实 OSM L8 街道与区界展开）
+    { id: 'tl_jkq', account: 'tl', name: '铜陵经开·滨江新城', streets: ['新城街道'], open: 2004, plan: 'ind', urban: true, note: '翠湖与经开区，铜陵向北拓展的新城与产业园区。' },
+    { id: 'tl_szs', account: 'tl', name: '狮子山·西湖（高新区）', streets: ['西湖镇', '东郊街道'], open: 2000, plan: 'ind', urban: true, note: '狮子山城区、铜陵站、西湖镇与高新技术产业区。' },
+    { id: 'tl_tg', account: 'tl', name: '铜官老城（铜官山·天井湖）', district: ['铜官区'], open: 2000, plan: 'oldmix', urban: true, note: '铜陵老城中心，铜官山、铜陵有色与天井湖周边街道。' },
+    // 义安区（9 乡镇 99.9% 真实 L8 边界）
+    { id: 'tl_ws', account: 'tl', name: '五松·顺安·新桥（义安主城）', streets: ['五松镇', '顺安镇', '新桥街道'], open: 2000, plan: 'mix', urban: true, note: '原铜陵县城五松、顺安镇区与新桥。' },
+    { id: 'tl_dl', account: 'tl', name: '东联·西联·钟鸣（沿江东翼）', streets: ['东联镇', '西联镇', '钟鸣镇'], open: 2006, plan: 'resind', note: '铜陵北站、东联、西联江心洲与钟鸣沿江片区。' },
+    { id: 'tl_tm', account: 'tl', name: '天门·胥坝·老洲乡（江洲与南麓）', streets: ['天门镇', '胥坝乡', '老洲乡'], district: ['义安区'], open: 2012, plan: 'res', note: '义安南麓天门山镇与长江北岸胥坝、老洲乡。' },
+    // 郊区（不含枞阳县，100% 沿真实 L8 乡镇街道展开）
+    { id: 'tl_dt', account: 'tl', name: '大通古镇·桥南（沿江港区）', streets: ['大通镇', '桥南街道'], open: 2004, plan: 'mix', note: '大通古镇、横港港区与桥南街道。' },
+    { id: 'tl_jb', account: 'tl', name: '江北郊区（老洲·陈瑶湖·周潭·灰河）', streets: ['老洲镇', '陈瑶湖镇', '周潭镇', '灰河乡'], district: ['郊区'], open: 2010, plan: 'res', note: '铜陵长江北岸老洲、灰河、陈瑶湖与周潭（不含枞阳县）。' },
   ];
 
   // 按顺序重组：风景区 -> 城区组团 -> 区县兜底 -> 邻市 passOnly
@@ -58,14 +59,14 @@
   const clusters = origRegions.filter(function (r) { return !r.scenic && !r.district && !r.passOnly; });
   const fallbacks = origRegions.filter(function (r) { return !r.scenic && r.district && !r.passOnly; });
   const neighbors = origRegions.filter(function (r) { return r.passOnly; });
-  d.regions = scenics.concat(tlScenics, clusters, tlClusters, fallbacks, tlFallbacks, neighbors);
+  d.regions = scenics.concat(tlScenics, clusters, tlClusters, fallbacks, neighbors);
 
   // 2) 区域经济（芜湖 7 区县 + 铜陵 3 市辖区 = 10 区县）
   d.districtTier = (d.districtTier || []).concat(['铜官区', '义安区', '郊区']);
   d.districtOf = Object.assign({}, d.districtOf, {
-    tl_tjh: '铜官区', tl_tg: '铜官区', tl_jkq: '铜官区', tl_szs: '铜官区', tl_tg_r: '铜官区',
-    tl_ws: '义安区', tl_ya_r: '义安区',
-    tl_dt: '郊区', tl_jq_r: '郊区',
+    tl_tjh: '铜官区', tl_tg: '铜官区', tl_jkq: '铜官区', tl_szs: '铜官区',
+    tl_ws: '义安区', tl_dl: '义安区', tl_tm: '义安区',
+    tl_dt: '郊区', tl_jb: '郊区',
   });
 
   // 3) 铜陵区县与镇街标签
@@ -100,8 +101,9 @@
   // 4) 铜陵人口与岗位中心
   const tlCentersRaw = [
     [30.9452, 117.8104, 240000, 150000, 0.56, 'c'],  // 铜官主城（5×5 连续建成区）
-    [30.9349, 117.8887, 90000, 75000, 0.50, 'c'],    // 狮子山·高新区
-    [30.9800, 117.8220, 65000, 68000, 0.46, 'c'],    // 铜陵经开区·新城
+    [30.9420, 117.8360, 105000, 80000, 0.50, 'c'],   // 铜官山·翠湖东侧（紧接铜官主城与铜陵站）
+    [30.9760, 117.8220, 65000, 68000, 0.46, 'c'],    // 铜陵经开区·新城
+    [30.9349, 117.8887, 18000, 16000, 0.34],         // 狮子山（矿区聚落，不再单设大建成区）
     [30.9523, 117.9556, 52000, 32000, 0.48],         // 五松·顺安
     [30.8134, 117.7572, 28000, 16000, 0.42],         // 大通古镇
     [30.8814, 117.7489, 24000, 18000, 0.40],         // 横港·桥南
@@ -153,7 +155,7 @@
       fx: { grow: { region: ['tl_tg', 'tl_szs'], pop: 1.15, jobs: 1.2, years: 8 } } },
     { y: 2015, m: 6, tag: '史实', title: '合福高铁与铜陵长江公铁大桥通车',
       desc: '6 月合福高铁、12 月宁安高铁先后开通，铜陵北站与铜陵站双双接入高铁网，并跨江连接铜陵江北片区。',
-      fx: { grow: { region: ['tl_jkq', 'tl_ws', 'tl_jq_r'], pop: 1.2, jobs: 1.25, years: 8 } } },
+      fx: { grow: { region: ['tl_jkq', 'tl_ws', 'tl_jb'], pop: 1.2, jobs: 1.25, years: 8 } } },
   ]);
 
   const tagAccount = function (list, acc) {
@@ -235,7 +237,7 @@
     region: '中国内地',
     tagline: '江城鸠兹携手古铜都，双城分账跨市连网',
     difficulty: 3,
-    tags: ['双城分账', '跨市连通', '皖江城市带'],
+    tags: ['双城分账', '跨座式单轨', '跨市连通', '皖江城市带'],
     intro: '芜湖与铜陵两座皖江工业重镇同处 126 km × 106 km 版图之中：芜湖拥有 7 个市辖区县，铜陵则涵盖铜官、义安与郊区（不含枞阳县）。拖动镜头跨越芜铜边界即可自动切换主政账户，按 Q 键也可一键飞镜调度两市。',
     features: [
       ['bridge', '皖江双核', '芜湖与铜陵独立核算建设资金、拨款与亏损上限'],

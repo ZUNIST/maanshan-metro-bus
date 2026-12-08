@@ -1203,8 +1203,9 @@
           if (custom) { const rc = (CM.Settings.get('recentColors') || []).filter(function (x) { return x !== c; }); rc.unshift(c); CM.Settings.set('recentColors', rc.slice(0, 8)); renderRecent(); }
           mark();
         };
-        const std = h('div', { class: 'lc-row' }, h('span', { class: 'tiny muted lc-k' }, '本市'), D.lineColorsNice.map(function (c) { return sw(c); }));
-        const common = h('div', { class: 'lc-row' }, h('span', { class: 'tiny muted lc-k' }, '常用'), LINE_PALETTE.filter(function (c) { return D.lineColorsNice.indexOf(c) < 0; }).map(function (c) { return sw(c); }));
+        const cityColors = Array.isArray(D.lineColorsNice) ? D.lineColorsNice : [];
+        const std = h('div', { class: 'lc-row' }, h('span', { class: 'tiny muted lc-k' }, '本市'), cityColors.map(function (c) { return sw(c); }));
+        const common = h('div', { class: 'lc-row' }, h('span', { class: 'tiny muted lc-k' }, '常用'), LINE_PALETTE.filter(function (c) { return cityColors.indexOf(c) < 0; }).map(function (c) { return sw(c); }));
         renderRecent();
         b.append(h('div', { class: 'field' }, h('label', null, '颜色'), colorInput),
           std, common, recentBox);

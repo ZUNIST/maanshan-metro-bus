@@ -11,6 +11,7 @@ const scope = {
   console, performance, atob, btoa, TextEncoder, TextDecoder, setTimeout, clearTimeout,
   setInterval: () => 0, navigator: { hardwareConcurrency: 4, deviceMemory: 4 },
   matchMedia: () => ({ matches: false }),
+  UI: { prototype: {} },
   localStorage: { getItem: k => mem.get(k) ?? null, setItem: (k, v) => mem.set(k, String(v)), removeItem: k => mem.delete(k) },
 };
 scope.window = scope;
@@ -20,7 +21,8 @@ for (const [, file] of html.matchAll(/<script src="([^"]+)"/g)) {
   vm.runInContext(await readFile(new URL(file, root), 'utf8'), scope, { filename: file });
   if (file === 'js/save.js') break;
 }
-for (const f of ['facility', 'econlayer', 'private', 'airoute']) {
+scope.CM.UI = scope.UI;
+for (const f of ['fleet', 'facility', 'econlayer', 'private', 'airoute']) {
   vm.runInContext(await readFile(new URL('js/' + f + '.js', root), 'utf8'), scope, { filename: 'js/' + f + '.js' });
 }
 
@@ -103,4 +105,12 @@ for (let i = 0; i < 10; i++) {
 }
 assert.equal(privNames.size, 10, 'wutl 应生成 10 个不重名私铁名称');
 
-console.log('ALL PASS: 芜湖-铜陵双城地图核验通过 (10区县, wuPop=' + Math.round(wuPop) + ', tlPop=' + Math.round(tlPop) + ', bounds=' + bounds.length + ')');
+// 7) 线路配色（lineColorsNice）、单轨制式（mono）、细化市界折线（_dualBoundPolys）与无「其余」片区
+assert.ok(Array.isArray(D.lineColorsNice) && D.lineColorsNice.length >= 8, 'wutl 必须继承 lineColorsNice');
+assert.ok(CM.CFG.systems.list.includes('mono'), 'wutl 必须包含跨座式单轨制式 mono');
+assert.ok(CM.Fleet.available('wutl', 2000, 'mono').length > 0, 'wutl 2000 年应可购买单轨列车');
+assert.equal(CM.Fleet.recommend('wutl', 2021, 80, 'mono').id, 'wu-mono', 'wutl 2021 年 80km/h 单轨应推荐 wu-mono');
+assert.ok(Array.isArray(city._dualBoundPolys) && city._dualBoundPolys.length > 0, 'wutl 应生成连续市界折线 _dualBoundPolys');
+for (const rg of city.regions) assert.ok(!/其余/.test(rg.name), 'wutl 开放区域不应有「其余」命名: ' + rg.name);
+
+console.log('ALL PASS: 芜湖-铜陵双城地图核验通过 (10区县, wuPop=' + Math.round(wuPop) + ', tlPop=' + Math.round(tlPop) + ', bounds=' + bounds.length + ', polys=' + city._dualBoundPolys.length + ')');

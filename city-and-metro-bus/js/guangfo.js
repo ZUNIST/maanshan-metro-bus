@@ -313,7 +313,7 @@
           for (const ae of buildOuterEdges(pa)) {
             const sx0 = ae[0], sy0 = ae[1], sx1 = ae[2], sy1 = ae[3];
             const len = Math.hypot(sx1 - sx0, sy1 - sy0);
-            const steps = len > 1.2 ? Math.ceil(len / 1.0) : 1;
+            const steps = len > 0.8 ? Math.ceil(len / 0.6) : 1;
             for (let st = 0; st < steps; st++) {
               const p0x = sx0 + (sx1 - sx0) * (st / steps), p0y = sy0 + (sy1 - sy0) * (st / steps);
               const p1x = sx0 + (sx1 - sx0) * ((st + 1) / steps), p1y = sy0 + (sy1 - sy0) * ((st + 1) / steps);
@@ -328,12 +328,12 @@
               if (!hit) continue;
               const nx = -(p1y - p0y) / slen, ny = (p1x - p0x) / slen;
               let sPos = 0, sNeg = 0;
-              for (const d of [1.2, 2.2]) {
+              for (const d of [0.55, 1.1, 1.8]) {
                 if (!sPos) sPos = sideNear(mx + nx * d, my + ny * d);
                 if (!sNeg) sNeg = sideNear(mx - nx * d, my - ny * d);
               }
               if (!(sPos > 0 && sNeg > 0 && sPos !== sNeg)) continue;
-              const keySeg = Math.round(mx * 4) + ',' + Math.round(my * 4);
+              const keySeg = Math.round(mx * 6) + ',' + Math.round(my * 6);
               if (!seen.has(keySeg)) { seen.add(keySeg); out.push([p0x, p0y, p1x, p1y]); }
             }
           }
@@ -417,25 +417,89 @@
         if (closed && smooth.length > 2) out.push([smooth[smooth.length - 1][0], smooth[smooth.length - 1][1], smooth[0][0], smooth[0][1]]);
       }
     }
-    city._dualBounds = out; city._dualBoundsKey = key;
+    // 将散落交界线段串联为连续折线，消除每段独立重置虚线导致的锯齿毛刺
+    const polys = [];
+    if (out.length) {
+      const used = new Uint8Array(out.length);
+      const findBest = function (px, py, maxD2) {
+        let best = -1, rev = false, bd = maxD2;
+        for (let i = 0; i < out.length; i++) {
+          if (used[i]) continue;
+          const s = out[i];
+          const d0 = (s[0] - px) * (s[0] - px) + (s[1] - py) * (s[1] - py);
+          if (d0 < bd) { bd = d0; best = i; rev = false; }
+          const d1 = (s[2] - px) * (s[2] - px) + (s[3] - py) * (s[3] - py);
+          if (d1 < bd) { bd = d1; best = i; rev = true; }
+        }
+        return best >= 0 ? { i: best, rev: rev } : null;
+      };
+      for (let i = 0; i < out.length; i++) {
+        if (used[i]) continue;
+        used[i] = 1;
+        const pts = [[out[i][0], out[i][1]], [out[i][2], out[i][3]]];
+        while (true) {
+          const tail = pts[pts.length - 1];
+          const hit = findBest(tail[0], tail[1], 0.15 * 0.15) || findBest(tail[0], tail[1], 1.4 * 1.4);
+          if (!hit) break;
+          used[hit.i] = 1;
+          const ns = out[hit.i];
+          pts.push(hit.rev ? [ns[0], ns[1]] : [ns[2], ns[3]]);
+        }
+        while (true) {
+          const head = pts[0];
+          const hit = findBest(head[0], head[1], 0.15 * 0.15) || findBest(head[0], head[1], 1.4 * 1.4);
+          if (!hit) break;
+          used[hit.i] = 1;
+          const ns = out[hit.i];
+          pts.unshift(hit.rev ? [ns[2], ns[3]] : [ns[0], ns[1]]);
+        }
+        let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+        for (const pt of pts) { if (pt[0] < x0) x0 = pt[0]; if (pt[0] > x1) x1 = pt[0]; if (pt[1] < y0) y0 = pt[1]; if (pt[1] > y1) y1 = pt[1]; }
+        polys.push({ pts: pts, bbox: [x0, y0, x1, y1] });
+      }
+    }
+    city._dualBounds = out; city._dualBoundPolys = polys; city._dualBoundsKey = key;
     return out;
   };
   G.draw = function (R, ctx, alpha) {
     if (!G.on() || !R || !R.game || !R.game.city || alpha <= 0.02) return;
     const bounds = G.boundary(R.game.city);
     if (!bounds.length) return;
+    const polys = R.game.city._dualBoundPolys;
     const BV = R.viewAll || R.view, bx0 = BV ? BV.x0 - 2 : -1e9, by0 = BV ? BV.y0 - 2 : -1e9, bx1 = BV ? BV.x1 + 2 : 1e9, by1 = BV ? BV.y1 + 2 : 1e9;
     ctx.save();
-    ctx.globalAlpha = alpha * 0.75;
-    ctx.strokeStyle = R.th && R.th.night ? 'rgba(200,210,226,.8)' : 'rgba(70,82,104,.8)';
-    ctx.lineWidth = 1.6;
-    ctx.setLineDash([7, 5]);
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
     ctx.beginPath();
-    for (const s of bounds) {
-      if (Math.max(s[0], s[2]) < bx0 || Math.min(s[0], s[2]) > bx1 || Math.max(s[1], s[3]) < by0 || Math.min(s[1], s[3]) > by1) continue;
-      const a = R.P(s[0], s[1], 0, BP), ax = a.x, ay = a.y, b = R.P(s[2], s[3], 0, BP);
-      ctx.moveTo(ax, ay); ctx.lineTo(b.x, b.y);
+    if (polys && polys.length) {
+      for (const pl of polys) {
+        const bb = pl.bbox;
+        if (bb[2] < bx0 || bb[0] > bx1 || bb[3] < by0 || bb[1] > by1) continue;
+        const pts = pl.pts;
+        const p0 = R.P(pts[0][0], pts[0][1], 0, BP);
+        ctx.moveTo(p0.x, p0.y);
+        for (let k = 1; k < pts.length; k++) {
+          const pk = R.P(pts[k][0], pts[k][1], 0, BP);
+          ctx.lineTo(pk.x, pk.y);
+        }
+      }
+    } else {
+      for (const s of bounds) {
+        if (Math.max(s[0], s[2]) < bx0 || Math.min(s[0], s[2]) > bx1 || Math.max(s[1], s[3]) < by0 || Math.min(s[1], s[3]) > by1) continue;
+        const a = R.P(s[0], s[1], 0, BP), ax = a.x, ay = a.y, b = R.P(s[2], s[3], 0, BP);
+        ctx.moveTo(ax, ay); ctx.lineTo(b.x, b.y);
+      }
     }
+    const night = R.th && R.th.night;
+    ctx.globalAlpha = alpha * 0.5;
+    ctx.strokeStyle = night ? 'rgba(12,18,28,0.65)' : 'rgba(255,255,255,0.65)';
+    ctx.lineWidth = 2.0;
+    ctx.setLineDash([]);
+    ctx.stroke();
+    ctx.globalAlpha = alpha * 0.82;
+    ctx.strokeStyle = night ? 'rgba(196,208,226,0.9)' : 'rgba(62,76,98,0.9)';
+    ctx.lineWidth = 1.15;
+    ctx.setLineDash([6, 3.5, 1.5, 3.5]);
     ctx.stroke();
     ctx.setLineDash([]);
     ctx.restore();
