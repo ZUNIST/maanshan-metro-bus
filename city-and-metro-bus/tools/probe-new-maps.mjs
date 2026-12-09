@@ -28,11 +28,15 @@ const fs = await import('node:fs/promises');
 for (const mid of maps) {
   errs.length = 0;
   const r = await ev(`(function(){
-    try {
-      CM.useMap('${mid}');
-      CM.newGame({ map:'${mid}', mode:'challenge' });
-      return 'ok';
-    } catch(e) { return 'ERR ' + e.message; }
+    return (async function(){
+      try {
+        await CM.loadGeo('${mid}');      // 地理数据现在是按需加载的，开局前先等它到
+        if (CM.Twin && CM.Twin.partnerOf) { const p = CM.Twin.partnerOf('${mid}'); if (p) await CM.loadGeo(p); }
+        CM.useMap('${mid}');
+        CM.newGame({ map:'${mid}', mode:'challenge' });
+        return 'ok';
+      } catch(e) { return 'ERR ' + e.message; }
+    })();
   })()`);
   await sleep(9000);
   await ev('(function(){ try{ CM.ui.closeScreen(); }catch(e){} try{ CM.R.setView(false); }catch(e){} return 1 })()');

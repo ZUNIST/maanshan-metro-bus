@@ -71,7 +71,10 @@ ok(gmsnj.city.W === 540 && gmsnj.city.H === 630 && C.CFG.ZONE === 15, 'msnj 网�
 ok(countRoadsNear(msnjGeo, 32.337, 118.832) > 100, 'msnj 六合雄州城区附近路网已补齐');
 ok(countRoadsNear(msnjGeo, 31.662, 119.039) > 100, 'msnj 溧水城区附近路网已补齐');
 ok(countRoadsNear(msnjGeo, 31.336, 118.881) > 100, 'msnj 高淳城区附近路网已补齐');
-ok(countRoadsNear(msnjGeo, 32.15, 118.42) > 50, 'msnj 浦口西北与皖苏交界路网已补齐');
+// 皖苏交界在 msnj 里是「滁州市（市外）」片区：v4.18 起市外要素不再入图（加载优化），
+// 只剩跨边界的那几十条贯通道路，够地图看起来不断头即可
+ok(countRoadsNear(msnjGeo, 32.15, 118.42) > 30, 'msnj 皖苏交界仍有跨界道路贯通（市外要素已裁）');
+ok(countRoadsNear(msnjGeo, 32.09, 118.63) > 500, 'msnj 浦口城区路网完整（裁剪只针对市外）');
 for (const rid of ['luhe_core', 'pukou_w', 'longtan', 'lishui_core', 'gaochun_core']) {
   const idx = gmsnj.city.regions.findIndex(r => r.id === rid);
   const rg = idx >= 0 ? gmsnj.city.regions[idx] : null;

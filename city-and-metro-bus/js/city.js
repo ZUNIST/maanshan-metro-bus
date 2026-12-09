@@ -528,6 +528,32 @@
     const wcov = Geo.coverage(wm, FW, FS, W, H);
     this.landFrac = new Float32Array(N); this.waterD = new Float32Array(N);
     for (let c = 0; c < N; c++) { this.landFrac[c] = 1 - wcov[c]; this.waterD[c] = this.waterDistAt(c % W + 0.5, ((c / W) | 0) + 0.5); }
+    // v4.18 大图加载优化：跨水标记（edgeBlock）的快速通路。
+    // 图幅里的格子边有约 4·W·H 条（滁州 794×620 = 197 万条），以前每条边都要在 4 倍超采样的水域栅格上采样十几次，
+    // 大图上仅这一步就要 3.6 秒、占「生成城市与道路」的一半。这里先把「本格有水」的格子按 2 格半径膨胀一遍，
+    // 边的两端都不在膨胀范围里就直接判为陆地——采样点全都落在这两个格的邻域内，结论与逐点采样完全一致，
+    // 只是绝大多数陆地边省掉了十几次水域查询。填海（applyReclaim → buildWater）时随水面一起重算。
+    const near = this.wNear || (this.wNear = new Uint8Array(N)), tmp = this._wNearTmp || (this._wNearTmp = new Uint8Array(N));
+    for (let c = 0; c < N; c++) near[c] = wcov[c] > 0 ? 1 : 0;
+    const R = 2;
+    for (let j = 0; j < H; j++) {   // 横向膨胀
+      const b = j * W; let cnt = 0;
+      for (let i = 0; i <= R && i < W; i++) cnt += near[b + i];
+      for (let i = 0; i < W; i++) {
+        tmp[b + i] = cnt ? 1 : 0;
+        if (i + R + 1 < W) cnt += near[b + i + R + 1];
+        if (i - R >= 0) cnt -= near[b + i - R];
+      }
+    }
+    for (let i = 0; i < W; i++) {   // 纵向膨胀
+      let cnt = 0;
+      for (let j = 0; j <= R && j < H; j++) cnt += tmp[j * W + i];
+      for (let j = 0; j < H; j++) {
+        near[j * W + i] = cnt ? 1 : 0;
+        if (j + R + 1 < H) cnt += tmp[(j + R + 1) * W + i];
+        if (j - R >= 0) cnt -= tmp[(j - R) * W + i];
+      }
+    }
   };
   // 运营中的机场范围（数据中的 airport 区域，关闭前）
   City.prototype.isAirportCell = function (c, year) {
@@ -584,8 +610,20 @@
   // 格网边的跨水标记：0 陆地；1 跨越现代水面（快速路、主干道可作为桥梁通行）；
   // 2 位于尚未填海成陆的海面（v2.1）：任何道路都不通行，车辆与行人不会出现在填海前的海上
   City.prototype.edgeBlock = function (e) {
-    const uv = this.edgeVerts(e), VW = this.VW;
-    const ax = uv[0] % VW, ay = (uv[0] / VW) | 0, bx = uv[1] % VW, by = (uv[1] / VW) | 0, mx = (ax + bx) / 2, my = (ay + by) / 2;
+    // 顶点下标直接算，不再走 edgeVerts（它每次返回一个新数组，大图上 200 万条边就是 200 万次分配）
+    const W = this.W, VW = this.VW;
+    let ax, ay, bx, by;
+    if (e < this.eOff[1]) { const j = (e / W) | 0, i = e % W; ax = i; ay = j; bx = i + 1; by = j; }
+    else if (e < this.eOff[2]) { const k = e - this.eOff[1], j = (k / VW) | 0, i = k % VW; ax = i; ay = j; bx = i; by = j + 1; }
+    else if (e < this.eOff[3]) { const k = e - this.eOff[2], j = (k / W) | 0, i = k % W; ax = i; ay = j; bx = i + 1; by = j + 1; }
+    else { const k = e - this.eOff[3], j = (k / W) | 0, i = k % W; ax = i + 1; ay = j; bx = i; by = j + 1; }
+    const near = this.wNear;
+    if (near) {   // 两端格都不在「有水」的 2 格邻域里：这条边一定在陆地内部
+      const H = this.H;
+      const c1 = (ay < H ? ay : H - 1) * W + (ax < W ? ax : W - 1), c2 = (by < H ? by : H - 1) * W + (bx < W ? bx : W - 1);
+      if (!near[c1] && !near[c2]) return 0;
+    }
+    const mx = (ax + bx) / 2, my = (ay + by) / 2;
     if (this.waterAt(mx, my) > 60000) return 2;
     return this.waterDistAt(mx, my) < 0.08 || this.crossesRiver(ax, ay, bx, by) ? 1 : 0;
   };
