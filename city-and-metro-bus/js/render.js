@@ -817,9 +817,15 @@
     const fit = Math.min((this.w || 1200) / (CFG.W + 4), (this.h || 800) / (CFG.H + 4));
     return Math.max(1, Math.min(5, fit));
   };
+  // v4.21 大图最大缩放：放大到 90 倍时一块 250 m 的格子占 90 px，画面里全是立体建筑与地面块细分，
+  // 帧率掉得最狠，但再放大也看不清更多东西。按图幅面积分档限制上限：大图 64、中等 80、小图维持 96。
+  Renderer.prototype.maxZoom = function () {
+    const cells = CFG.W * CFG.H;
+    return cells > 380000 ? 64 : (cells > 190000 ? 80 : 96);
+  };
   Renderer.prototype.zoomAt = function (sx, sy, factor) {
     const c = this.cam;
-    c.tz = U.clamp(c.tz * factor, this.minZoom(), 96);
+    c.tz = U.clamp(c.tz * factor, this.minZoom(), this.maxZoom());
     const w = this.unproject(sx, sy);
     c.anchor = { sx: sx, sy: sy, wx: w.x, wy: w.y };
     c.fly = null;
@@ -827,7 +833,7 @@
   };
   Renderer.prototype.flyTo = function (x, y, zoom) {
     const c = this.cam;
-    c.fly = { fx: c.cx, fy: c.cy, fz: c.zoom, tx: x, ty: y, tzm: zoom || Math.max(c.zoom, 20), t: 0 };
+    c.fly = { fx: c.cx, fy: c.cy, fz: c.zoom, tx: x, ty: y, tzm: U.clamp(zoom || Math.max(c.zoom, 20), this.minZoom(), this.maxZoom()), t: 0 };
     c.anchor = null;
   };
   Renderer.prototype.setView = function (iso) { this.cam.view = iso ? 1 : 0; };
@@ -6268,6 +6274,52 @@
     ctx.globalAlpha = 1;
     if (CM.__mark) CM.__mark('labels:draw');
   };
+  // 名字去掉通名后缀后的「基名」：全椒／全椒县、乌衣／乌衣镇 视为同一个地方，避免两套数据源各标一次
+  Renderer.prototype.labelBase = function (nm) {
+    return String(nm == null ? '' : nm).replace(/(市辖区|自治县|街道|镇|乡|市|县|区)$/, '');
+  };
+  // 标注分级（v4.21）：缩略视野里不再把所有乡镇小地名一次铺满。按「市辖区 > 建成规模大的次级中心 > 小地名」
+  // 定出每个名字最早出现的缩放级别，退远时只留区县与几个大中心——与高德／百度随缩放逐级出地名的做法一致。
+  // 规模取标注点周围约 2.5 km 内成片建成格的人口与岗位之和：比只看名字后缀（镇/街道）更贴近图上真实密度。
+  Renderer.prototype.labelTiers = function (city) {
+    const L = city.districtLabels || [], n = L.length;
+    const key = city.version + '|' + n;
+    if (this._ltKey === key && this._lt) return this._lt;
+    const W = city.W, H = city.H, pop = city.pop, jobs = city.jobs;
+    const k2 = CM.cellKm2 ? CM.cellKm2() : 0.0625;
+    const R = Math.max(4, Math.round(2.5 / ((CM.CFG && CM.CFG.CELL_M || 250) / 1000)));
+    const w = new Float64Array(n);
+    for (let k = 0; k < n; k++) {
+      const cx = Math.round(L[k][1]), cy = Math.round(L[k][2]);
+      let s = 0;
+      for (let y = Math.max(0, cy - R), y1 = Math.min(H - 1, cy + R); y <= y1; y++) {
+        const row = y * W;
+        for (let x = Math.max(0, cx - R), x1 = Math.min(W - 1, cx + R); x <= x1; x++) {
+          const v = pop[row + x] + jobs[row + x];
+          if (v > 0 && v * k2 > 600) s += v;
+        }
+      }
+      w[k] = s;
+    }
+    // 市辖区／市名（geo 行政边界 level ≤ 6）永远优先：即便中心城区被同名短名占了位，区县名也不该被挤掉
+    let dn = this._dnCache;
+    if (!dn || dn.src !== CM.Geo) {
+      const names = [];
+      for (const f of (CM.Geo && CM.Geo.admin) || []) if (f.level <= 6 && f.name && f.name.length >= 2) names.push(f.name);
+      dn = this._dnCache = { src: CM.Geo, s: '|' + names.join('|') + '|' };
+    }
+    const order = Array.from({ length: n }, function (_, i) { return i; });
+    order.sort(function (a, b) { return w[b] - w[a] || a - b; });
+    const zmin = new Float64Array(n);
+    for (let r = 0; r < n; r++) {
+      const k = order[r], nm = L[k][0];
+      const isDistrict = nm.length >= 2 && dn.s.indexOf(nm) > 0;   // 「琅琊」命中「琅琊区」即视为区县名
+      // rank → 首次出现的缩放级别：曲线 -2.8 + 6·ln(1+r/6.5)，实测约 z2 出 8 个、z5 出 18 个、z9 出 40 个
+      zmin[k] = isDistrict ? 0 : Math.max(0, -2.8 + 6 * Math.log(1 + r / 6.5));
+    }
+    this._ltKey = key; this._lt = { w: w, zmin: zmin };
+    return this._lt;
+  };
   Renderer.prototype.layoutLabels = function (ui, sig, camKey, now, moving) {
     const g = this.game, z = this.z, v = this.view, city = g.city, items = [], tmp = {};
     this.labelsBegin(moving ? 70 : 800);
@@ -6458,23 +6510,51 @@
         }      }
     }
     // 区名（含乡镇小地名）。区域经济图层由 drawEconLabels 自己标区县，底图的南义、腰埠这类小地名不再叠加（v3.72）
+    // v4.21：只标当前缩放级别「够格」的名字（区县与大的次级中心先出，小地名放大后才补），
+    // 并且逐个过避让网格——以前是全部无冲突检查地直接画，缩略视野里十几二十个镇名会叠在一起。
     if (z < 16 && mapOn && this.layer !== 'flow' && this.layer !== 'econ') {
-      const a = U.clamp((16 - z) / 5, 0, 1) * 0.75, font = TYPE.district(z);
-      for (const dl of (city.districtLabels || [])) {
-        const p = this.P(dl[1], dl[2], 0, tmp), px = p.x, py = p.y;
-        put(dl[0], px, py, font, TH.district, true, 1, a, -1, dl[1], dl[2], 0);
-        // 占位：之后的未开放区域标签避开区名
-        const tw = this.textW(font, dl[0]); fits(px - tw / 2 - 2, py - 11, px + tw / 2 + 2, py + 11);
+      const a = U.clamp((16 - z) / 5, 0, 1) * 0.75, font = TYPE.district(z), list = city.districtLabels || [];
+      this._placedD = null;
+      if (list.length) {
+        const tiers = this.labelTiers(city), ord = [];
+        for (let k = 0; k < list.length; k++) if (tiers.zmin[k] <= z) ord.push(k);
+        ord.sort(function (x, y) { return tiers.zmin[x] - tiers.zmin[y] || tiers.w[y] - tiers.w[x]; });
+        // 未开放片区的「🔒 XX县 · 参考 2004 年开放」牌子本身就带地区名，同一处不再叠一个区县名
+        let lockNames = null;
+        if (city.regions && city.lockState) {
+          const LK0 = city.lockState();
+          lockNames = [];
+          for (let k = 0; k < city.regions.length; k++) {
+            const rg0 = city.regions[k], f0 = LK0.info[k];
+            if (rg0.scenic || !f0 || f0.n < 20) continue;
+            lockNames.push(this.labelBase(rg0.name.replace(/（.*）/, '')));
+          }
+        }
+        const placedBase = [];
+        for (const k of ord) {
+          const dl = list[k], p = this.P(dl[1], dl[2], 0, tmp), px = p.x, py = p.y;
+          if (px < -40 || py < -20 || px > this.w + 40 || py > this.h + 20) continue;
+          const base = this.labelBase(dl[0]);
+          if (lockNames && lockNames.indexOf(base) >= 0) continue;
+          if (placedBase.some(function (q) { return q.b === base && U.dist(q.x, q.y, dl[1], dl[2]) < 8; })) continue;
+          const tw = this.textW(font, dl[0]);
+          if (!fits(px - tw / 2 - 4, py - 11, px + tw / 2 + 4, py + 11)) continue;
+          put(dl[0], px, py, font, TH.district, true, 1, a, -1, dl[1], dl[2], 0);
+          placedBase.push({ b: base, x: dl[1], y: dl[2] });
+        }
+        this._placedD = placedBase;
       }
     }
     // 未开放区域标签
     if (z < 24 && !busyLayer) {
-      const shown = new Set(), LK = city.lockState();
+      const shown = new Set(), LK = city.lockState(); let passShown = 0;
       const neighborIds = CM.Twin && CM.Twin.regionIds ? CM.Twin.regionIds(this.game) : null;
       for (let k = 0; k < city.regions.length; k++) {
         // v2.2：按各区域不能建设的部分标注（位置取该部分的中心，年份为该处的预计开放年份）；太小的零星部分不标
         const rg = city.regions[k], f = LK.info[k];
         if (rg.scenic || f.n < 20 || shown.has(k) || (neighborIds && neighborIds.indexOf(rg.id) >= 0)) continue;
+        // v4.21：全图视野下邻市的「可穿过，不能设站」牌子只留最近的一两个，退得这么远时它们只是噪声
+        if (z < 3.5 && rg.passOnly && ++passShown > 4) continue;
         const cx = f.x, cy = f.y;
         if (cx < v.x0 || cx > v.x1 || cy < v.y0 || cy > v.y1) continue;
         const p = this.P(cx, cy, 0);
@@ -6500,7 +6580,10 @@
       // v3.53：缩略视野（z<16）画着乡镇名标签，同名的 OSM place 节点（如「郑蒲港」在图上有两个节点）
       // 会在几公里内重复标一次。缩略时把这些同名节点让给乡镇名标签，放大后（z≥16，乡镇名不画）照常显示。
       const dlab = z < 16 ? (city.districtLabels || []).filter(function (d) { return typeof d[1] === 'number'; }) : [];
-      const maxL = z >= 15 ? 2 : (z >= 13 ? 1 : 0);
+      const pd0 = this._placedD;
+      // v4.21：二级小地名（村、小区、自然村）从 z15 推迟到 z17，一级城镇名保持 z13——
+      // 缩略视野里先只留区县与大的次级中心，继续放大才补小地名，和区县名的分级衔接起来
+      const maxL = z >= 17 ? 2 : (z >= 13 ? 1 : 0);
       if (maxL) {
         const cand = [];
         for (const p of CM.Geo.places) {
@@ -6511,12 +6594,15 @@
             if (siteNames.some(function (s) { return s.n === nm && U.dist(s.x, s.y, p[1], p[2]) < 3; })) continue;
           }
           if (dlab.length && dlab.some(function (d) { return d[0] === p[0] && U.dist(d[1], d[2], p[1], p[2]) < 25; })) continue;
+          // 刚刚标过区县／镇名的同一处（3 格内）不再用地名库的点重复标一次：定城镇 vs 定远 这类
+          if (pd0 && pd0.length && pd0.some(function (d) { return U.dist(d.x, d.y, p[1], p[2]) < 3; })) continue;
           cand.push(p);
         }
-        if (cand.length > 90) {
+        const cap = maxL === 2 ? 70 : 90;
+        if (cand.length > cap) {
           const cx = (v.x0 + v.x1) / 2, cy = (v.y0 + v.y1) / 2;
           cand.sort(function (a, b) { return U.dist(a[1], a[2], cx, cy) - U.dist(b[1], b[2], cx, cy); });
-          cand.length = 90;
+          cand.length = cap;
         }
         for (const p of cand) {
           const pt = this.P(p[1], p[2], 0, tmp), px = pt.x, py = pt.y;
