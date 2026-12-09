@@ -881,15 +881,22 @@
       this.iso.forEach(function (e, k) { if (k.charAt(0) !== 'L') e.stale = true; });
       if (pend) pend.forEach(function (p) { p.stale = true; });
     }
+    // v4.22 卡顿：道路变化（新通车的路段、新开放的片区）以前一律把**全部地面块**标为过期，
+    // 画面看起来就是「整张地图重新加载」——一屏十几块 512² 的图块连带立体建筑一起重画，卡几百毫秒。
+    // 这类变化其实只涉及少数格子：city.dirty 里有逐格记录时就不再整图扫，交给下面的逐格标记
+    // （每格 ±1 块、四个层级，只重画受影响的那几块）；没有逐格信息时才退回整图重绘。
+    const dirtyN = city.dirty ? city.dirty.size : 0;
     if (city.roadVersion !== this.roadVer) {
       this.roadVer = city.roadVersion;
-      this.ground.forEach(function (e) { e.stale = true; });
-      if (saved) saved.forEach(function (e) { e.stale = true; });
-      if (pend) pend.forEach(function (p) { p.stale = true; });
+      if (!dirtyN) {
+        this.ground.forEach(function (e) { e.stale = true; });
+        if (saved) saved.forEach(function (e) { e.stale = true; });
+        if (pend) pend.forEach(function (p) { p.stale = true; });
+      }
       this.overviewStale = true;
     }
     this.syncMetroMask();
-    if (!city.dirty.size) return;
+    if (!dirtyN) return;
     const keys = new Set(), ikeys = new Set(), self = this;
     city.dirty.forEach(function (c) {
       const i = c % city.W, j = (c / city.W) | 0;

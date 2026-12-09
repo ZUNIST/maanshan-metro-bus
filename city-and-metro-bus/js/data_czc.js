@@ -62,11 +62,11 @@
 
       // 四个县与两个县级市（区县兜底，镇域按所属区县归并）
       { id: 'nj_r', name: '南谯区（其余）', district: ['南谯区'], open: 2004, plan: 'res', urban: true, note: '南谯区其余镇：沙河、珠龙、施集、章广、黄泥岗、大柳。' },
-      { id: 'la', name: '来安县', district: ['来安县'], open: 2004, plan: 'resind', note: '来安：新安镇县城，汊河、水口、半塔、施官等镇。' },
-      { id: 'qj', name: '全椒县', district: ['全椒县'], open: 2004, plan: 'resind', note: '全椒：襄河镇县城，古河、大墅、马厂等镇；吴敬梓故里。' },
+      { id: 'la', name: '来安县', district: ['来安县'], open: 2000, plan: 'resind', note: '来安：新安镇县城，汊河、水口、半塔、施官等镇。' },
+      { id: 'qj', name: '全椒县', district: ['全椒县'], open: 2000, plan: 'resind', note: '全椒：襄河镇县城，古河、大墅、马厂等镇；吴敬梓故里。' },
       { id: 'dy', name: '定远县', district: ['定远县'], open: null, empty: true, passOnly: true, lockNote: '定远县不在本图范围内：线路可穿过，不能设站' },
       { id: 'fy', name: '凤阳县', district: ['凤阳县'], open: null, empty: true, passOnly: true, lockNote: '凤阳县不在本图范围内：线路可穿过，不能设站' },
-      { id: 'tc', name: '天长市', district: ['天长市'], open: 2004, plan: 'resind', note: '天长：伸进江苏的一块，秦栏的电子、铜城的仪表；距扬州比距滁州近。' },
+      { id: 'tc', name: '天长市', district: ['天长市'], open: 2000, plan: 'resind', note: '天长：伸进江苏的一块，秦栏的电子、铜城的仪表；距扬州比距滁州近。' },
       { id: 'mg', name: '明光市', district: ['明光市'], open: null, empty: true, passOnly: true, lockNote: '明光市不在本图范围内：线路可穿过，不能设站' },
 
       // 邻市（图幅内但不是滁州辖区，不能建设）
@@ -222,13 +222,17 @@
     places: (G.places || []).map(function (p) { return p; }),
   };
 
+
+  // v4.21：辖区外（定远、凤阳、明光与邻省）的乡镇名不再标注——那几片只留水体与山作背景
+  var OUT_LABELS = ["定远","凤阳","明光"];
+  data.districtLabels = data.districtLabels.filter(function (d) { return OUT_LABELS.indexOf(d[0]) < 0; });
   // 位置校正：与 OSM 地名同名的设施与任务锚点，改用 OSM 位置（相距 12 格以内时）
   const ST = {}; for (const p of G.places || []) if (p[3] <= 1 && !ST[p[0]]) ST[p[0]] = p;
   const nearSt = function (name, x, y) { const p = ST[name.replace(/（.*?）/g, '')]; return p && Math.hypot(p[1] - x, p[2] - y) < 12 ? p : null; };
   for (const t of data.histTasks.concat(data.dynTasks)) for (const a of t.anchors || []) { const p = nearSt(a.name, a.x, a.y); if (p) { a.x = p[1]; a.y = p[2]; } }
 
   (CM.MAP_LIST = CM.MAP_LIST || []).push({
-    id: 'czc', name: '滁州核心区', title: '滁州核心区 · 2000', sub: '真实地理 · 2000 年起 · 人民币',
+    id: 'czc', name: '滁州', title: '滁州 · 2000 市辖区剧本', sub: '真实地理 · 2000 年起 · 人民币 · 只含市辖区与来安、全椒、天长',
     desc: '从 2000 年的滁州核心区开始：清流河穿城而过，京沪铁路把老城分成东西两块，城北的家电与食品厂是主要就业地。南边的乌衣、东边的来安与江苏只隔一条滁河。京沪高铁、苏滁产业园、长三角一体化与宁滁城际将陆续到来，你的线路要在琅琊老城、城南高铁站、来安汊河与凤阳、定远、天长、明光之间找到走向。',
     facts: [['范围', '138 km × 127 km'], ['起始', '2000 年'], ['人口', '约 400 万'], ['货币', '人民币（元）'], ['模式', '经营挑战 / 自由建造']],
     modes: ['challenge', 'free'], kind: 'real', mapVersion: 1, scenario: 'czc-2000',

@@ -75,7 +75,12 @@ const W = Math.ceil(bb[2]) - X0 + M, H = Math.ceil(bb[3]) - Y0 + M;
 const proj = { lon0: +(P.lon0 + X0 / P.kx).toFixed(6), lat0: +(P.lat0 - Y0 / P.ky).toFixed(6), kx: P.kx, ky: P.ky };
 const sh = p => { const o = new Array(p.length); for (let i = 0; i < p.length; i += 2) { o[i] = p[i] - X0; o[i + 1] = p[i + 1] - Y0; } return o; };
 const bboxOf = p => { let b = [1e9, 1e9, -1e9, -1e9]; for (let i = 0; i < p.length; i += 2) { const x = p[i], y = p[i + 1]; if (x < b[0]) b[0] = x; if (y < b[1]) b[1] = y; if (x > b[2]) b[2] = x; if (y > b[3]) b[3] = y; } return b; };
-const hit = b => b[2] >= -M - 2 && b[0] <= W + M + 2 && b[3] >= -M - 2 && b[1] <= H + M + 2;
+// 注意：传进来的是「原图坐标」的包围盒，这里要先换算到裁剪后的坐标再判相交——
+// 早先直接与原图坐标比窗口大小，天长、高邮湖这些图幅东侧远端的要素会被整个漏掉（天长市因此原地消失）。
+const hit = b => {
+  const x0 = b[0] - X0, y0 = b[1] - Y0, x1 = b[2] - X0, y1 = b[3] - Y0;
+  return x1 >= -M - 2 && x0 <= W + M + 2 && y1 >= -M - 2 && y0 <= H + M + 2;
+};
 
 // ---- 3. 逐层裁剪 ----
 const names = ['']; const nameIdx = new Map([['', 0]]);
@@ -127,19 +132,39 @@ for (const row of G.rail) {
   let keep = false; for (let i = 0; i < p.length; i += 2) if (near(p[i], p[i + 1])) { keep = true; break; }
   if (keep) { const r = [nm(G.names[row[0]]), row[1], enc(sh(p))]; if (row[3]) r.push(row[3]); out.rail.push(r); }
 }
-out.parks = polyRows(G.parks, 'parks');
-out.reserves = polyRows(G.reserves, 'reserves');
+// 辖区外只保留水体与山（woods）作背景；公园、保护区这类人工要素只在辖区内保留
+function polyRowsInside(rows, tag) {
+  const out = [];
+  for (const row of rows) {
+    const keepRings = [];
+    let mine = false;
+    for (let k = 1; k < row.length; k++) {
+      const s = row[k], p = dec(s, 1);
+      if (!hit(bboxOf(p))) continue;
+      keepRings.push((s[0] === 'o' ? 'o' : 'i') + enc(sh(p)));
+      if (!mine) for (let i = 0; i < p.length; i += 2) if (near(p[i], p[i + 1])) { mine = true; break; }
+    }
+    if (keepRings.length && mine) { out.push([nm(G.names[row[0]])].concat(keepRings)); stat[tag] = (stat[tag] || 0) + 1; }
+  }
+  return out;
+}
+out.parks = polyRowsInside(G.parks, 'parks');
+out.reserves = polyRowsInside(G.reserves, 'reserves');
 out.woods = polyRows(G.woods, 'woods');
 for (const row of G.admin) {                    // 行政边界整块保留（区县归属栅格化要用），只裁到窗口内
   const keepRings = [];
   for (let k = 2; k < row.length; k++) { const s = row[k], p = dec(s, 1); if (hit(bboxOf(p))) keepRings.push((s[0] === 'o' ? 'o' : 'i') + enc(sh(p))); }
   if (keepRings.length) out.admin.push([row[0], nm(G.names[row[1]])].concat(keepRings));
 }
+let pOut = 0;
 for (const p of G.places) {
   const x = p[1] - X0, y = p[2] - Y0;
   if (x < -2 || y < -2 || x > W + 2 || y > H + 2) continue;
+  // 辖区外（定远、凤阳、明光与邻省）的小地名不再入图：那几片只作为水体与山的背景
+  if (!near(p[1], p[2])) { pOut++; continue; }
   out.places.push([p[0], +x.toFixed(2), +y.toFixed(2), p[3]]);
 }
+stat.places = out.places.length; stat.placesOut = pOut;
 out.places.sort((a, b) => a[3] - b[3]);
 
 const km = (n) => Math.round(n * 0.25);
@@ -210,6 +235,14 @@ const slice = (startMark, endMark) => { const a = src.indexOf(startMark); const 
   const [a, b] = slice('    facilities: [', '    ],');
   src = src.slice(0, a) + dropByPoint(src.slice(a, b), l => l.match(/(?:at: ll|seat\('[^']*',)\s*\(?(-?\d+\.\d+),\s*(-?\d+\.\d+)/) || l.match(/ll\((-?\d+\.\d+),\s*(-?\d+\.\d+)\)/), 'facilities') + src.slice(b);
 }
+// 4.2b 核心区里的来安、全椒、天长按「本图辖区」一并从 2000 年开放（原 cz 里 2004 年才开放）
+must("      { id: 'la', name: '来安县', district: ['来安县'], open: 2004, plan: 'resind'",
+  "      { id: 'la', name: '来安县', district: ['来安县'], open: 2000, plan: 'resind'", 'la open');
+must("      { id: 'qj', name: '全椒县', district: ['全椒县'], open: 2004, plan: 'resind'",
+  "      { id: 'qj', name: '全椒县', district: ['全椒县'], open: 2000, plan: 'resind'", 'qj open');
+must("      { id: 'tc', name: '天长市', district: ['天长市'], open: 2004, plan: 'resind'",
+  "      { id: 'tc', name: '天长市', district: ['天长市'], open: 2000, plan: 'resind'", 'tc open');
+
 // 4.3 任务：cz6（凤阳）、cz7（定远）不在本图
 src = src.replace(/\s*\{ id: 'cz[67]',[\s\S]*?anchors: \[[^\]]*\] \},/g, '');
 
@@ -222,7 +255,7 @@ must('gdp0: 2500000', 'gdp0: 1380000', 'gdp0');
 
 // 4.5 地图登记
 must("id: 'cz', name: '滁州', title: '滁州 · 2000', sub: '真实地理 · 2000 年起 · 人民币',",
-  "id: 'czc', name: '滁州核心区', title: '滁州核心区 · 2000', sub: '真实地理 · 2000 年起 · 人民币',", 'id');
+  "id: 'czc', name: '滁州', title: '滁州 · 2000 市辖区剧本', sub: '真实地理 · 2000 年起 · 人民币 · 只含市辖区与来安、全椒、天长',", 'id');
 must('W: 794, H: 620, CELL_M: 250', `W: ${W}, H: ${H}, CELL_M: 250`, 'W/H');
 must("scenario: 'cz-2000'", "scenario: 'czc-2000'", 'scenario');
 must("['范围', '198 km × 155 km']", `['范围', '${km(W)} km × ${km(H)} km']`, 'facts');
@@ -232,4 +265,31 @@ must("difficulty: 3, tags: ['无地铁开局', '跨省通勤', '县域为主', '
 must("mapVersion: 1, scenario: 'czc-2000'", "mapVersion: 1, scenario: 'czc-2000'", 'noop');
 
 fs.writeFileSync(OUT_DATA, src);
+
+// ---- 5. 辖区外的乡镇名不标：跑一遍生成好的数据文件，把落在辖区外的标注名过滤掉 ----
+{
+  const sandbox = { CM: { GEOS: { czc: { proj, names: [], places: out.places } }, U: scope.CM.U, CFG: { START: { y: 2000, m: 1, d: 1 } }, MAP_LIST: [], DATA: {} }, console };
+  sandbox.window = sandbox;
+  vm.createContext(sandbox);
+  vm.runInContext(fs.readFileSync(OUT_DATA, 'utf8'), sandbox, { filename: 'data_czc.js' });
+  const ent = sandbox.CM.MAP_LIST[0];
+  const labels = (ent && ent.data && ent.data.districtLabels) || [];
+  const keep = [], drop = [];
+  for (const d of labels) {
+    const x = (Array.isArray(d[1]) ? d[1][0] : d[1]) + X0, y = (Array.isArray(d[1]) ? d[1][1] : d[2]) + Y0;
+    (near(x, y) ? keep : drop).push(d[0]);
+  }
+  console.log('  districtLabels', labels.length, '辖区外去除', drop.length, drop.slice(0, 10).join(','));
+  if (drop.length) {
+    const tail = '\n  // v4.21：辖区外（定远、凤阳、明光与邻省）的乡镇名不再标注——那几片只留水体与山作背景\n' +
+      '  data.districtLabels = data.districtLabels.filter(function (d) { return OUT_LABELS.indexOf(d[0]) < 0; });\n' +
+      '  var OUT_LABELS = ' + JSON.stringify(drop) + ';\n';
+    let out2 = fs.readFileSync(OUT_DATA, 'utf8');
+    const mark = '  // 位置校正：与 OSM 地名同名的设施与任务锚点，改用 OSM 位置（相距 12 格以内时）';
+    out2 = out2.includes(mark) ? out2.replace(mark, tail + mark) : out2 + tail;
+    // 变量声明要在使用之前
+    out2 = out2.replace(tail, tail.split('\n').slice(0, 2).join('\n') + '\n  var OUT_LABELS = ' + JSON.stringify(drop) + ';\n  data.districtLabels = data.districtLabels.filter(function (d) { return OUT_LABELS.indexOf(d[0]) < 0; });\n');
+    fs.writeFileSync(OUT_DATA, out2);
+  }
+}
 console.log('data_czc.js', (fs.statSync(OUT_DATA).size / 1024).toFixed(0) + ' KB', 'changed', before.length !== src.length);
