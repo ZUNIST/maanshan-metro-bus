@@ -3228,7 +3228,7 @@
     }
     for (let c = 0; c < W * H; c++) {
       let col = null, a = 0;
-      const p = city.pop[c] / 0.0625, jb = city.jobs[c] / 0.0625;
+      const p = city.pop[c] / CM.cellKm2(), jb = city.jobs[c] / CM.cellKm2();
       if (lay === 'land') {
         const lpVal = city.landPrice ? city.landPrice[c] : 0;
         if (lpVal > 0 && landStats) {
@@ -3238,9 +3238,9 @@
           a = 0.24 + 0.42 * t;
         }
       } else if (lay === 'fac') {
-        if (facCell) { const v = facCell[c] / 0.0625; if (v > 150) { const t = U.clamp(Math.sqrt(v / 40000), 0, 1); col = U.hex2rgb(AX.category(facDom[c], TR.color[PK[facDom[c]]] || '#888888')); a = 0.1 + 0.42 * t; } }
+        if (facCell) { const v = facCell[c] / CM.cellKm2(); if (v > 150) { const t = U.clamp(Math.sqrt(v / 40000), 0, 1); col = U.hex2rgb(AX.category(facDom[c], TR.color[PK[facDom[c]]] || '#888888')); a = 0.1 + 0.42 * t; } }
       } else if (lay === 'gap') {
-        if (gapCell) { const v = gapCell[c] / 0.0625; if (v > 400) { const t = U.clamp(Math.sqrt(v / 60000), 0, 1); col = AX.ramp([[0, [255, 214, 170]], [0.5, [236, 112, 72]], [1, [180, 24, 34]]], t); a = 0.12 + 0.45 * t; } }
+        if (gapCell) { const v = gapCell[c] / CM.cellKm2(); if (v > 400) { const t = U.clamp(Math.sqrt(v / 60000), 0, 1); col = AX.ramp([[0, [255, 214, 170]], [0.5, [236, 112, 72]], [1, [180, 24, 34]]], t); a = 0.12 + 0.45 * t; } }
       } else if (lay === 'cover' && LO.cover === 'station') {
         const w = acc ? acc.cellWalk[c] : Infinity, k = acc ? acc.cellStation[c] : -1;
         const km = acc && acc.cellMax ? (acc.cellMax[c] || CFG.walk.maxAccessM) : CFG.walk.maxAccessM;

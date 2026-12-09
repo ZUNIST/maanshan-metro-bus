@@ -5,7 +5,7 @@
   const CFG = CM.CFG, U = CM.U;
   // 随地图切换的配置项：格网、起始日期、人口增长、货币与价格基年、建设与运营成本、票价、财政、城市经济、出行选择与道路参数
   // fareDist：里程计价的起步里程与加价规则（各城市不同，如南京地铁 2 元/10 km、每 10 km 加 1 元）
-  const CFG_KEYS = ['W', 'H', 'ZONE', 'START', 'growth', 'money', 'econBase', 'cost', 'ops', 'fareDefault', 'fareRange', 'fareDist', 'economy', 'macro', 'choice', 'road', 'workWeek'];
+  const CFG_KEYS = ['W', 'H', 'ZONE', 'CELL_M', 'START', 'growth', 'money', 'econBase', 'cost', 'ops', 'fareDefault', 'fareRange', 'fareDist', 'economy', 'macro', 'choice', 'road', 'workWeek'];
   const GZ_CFG = {}; for (const k of CFG_KEYS) GZ_CFG[k] = k === 'START' ? Object.assign({}, CFG.START) : CFG[k];
   // 制式表（v3.97）：全局默认（地铁 / 电车 / 公交）打底，各图可以在 cfg.systems 里加自己的制式——
   // 重庆的跨座式单轨（mono）、天津的市域快轨（rapid）。list 决定这张图能建哪几种，def 是默认制式。
@@ -265,19 +265,20 @@
   }
   CM.MAPS = MAPS;
   // 选择列表由易到难；同难度保留既有城市顺序，新地图按登记顺序接在同档末尾。
-  // v3.48：本分支的四个剧本固定在教程之后最上面（马鞍山 2000 / 2027、和县 2000 / 2027），
-  // 玩家打开选图页先看到它们；其余城市仍按难度排序排在后面。
-  // v3.54：马鞍山 2030 排在同城 2027 之后（教程 → 马鞍山 2000 → 马鞍山 2027 → 马鞍山 2030 → 和县 2000 → 和县 2027）。
-  const PINNED = ['tutorial', 'ms', 'ms27', 'ms30', 'hx', 'hx27', 'mshx', 'msnj', 'wu', 'wu27', 'wutl'];
-  const mapOrder = ['tutorial', 'ms', 'ms27', 'ms30', 'hx', 'hx27', 'mshx', 'msnj', 'wu', 'wu27', 'wutl', 'gz', 'gf', 'hz', 'hk', 'tp', 'tk'];
+  // 选图顺序（v4.17）：
+  //   1) 本分支自己新增的剧本优先，按加入顺序排：教程 → 马鞍山 → 和县 → 马鞍山–和县 → 南京–马鞍山
+  //      → 南京（含全域）→ 芜湖 → 芜湖–铜陵 → 滁州；
+  //   2) 其余（原版 / 社区移植）按「中国内地 → 港澳台 → 外国」分组，组内按拼音（外国按英文名）排序。
+  const NEW_MAPS = ['tutorial', 'ms', 'ms27', 'ms30', 'hx', 'hx27', 'mshx', 'msnj', 'nj', 'njall', 'wu', 'wu27', 'wutl', 'cz'];
+  const CN_ORDER = ['bj', 'cd', 'cq', 'gz', 'gf', 'hz', 'nb', 'qd', 'sh', 'sz', 'su', 'tj', 'tj2004', 'wh', 'xa'];
+  const HMT_ORDER = ['tp', 'hk'];
+  const FOREIGN_ORDER = ['ld', 'mi', 'ny', 'ny1900', 'pa', 'sg', 'sg1980', 'sy', 'tk'];
+  const mapOrder = NEW_MAPS.concat(CN_ORDER, HMT_ORDER, FOREIGN_ORDER);
   for (const id of Object.keys(MAPS)) if (mapOrder.indexOf(id) < 0) mapOrder.push(id);
   const mapRank = new Map(mapOrder.map(function (id, i) { return [id, i]; }));
-  const pinRank = new Map(PINNED.map(function (id, i) { return [id, i]; }));
-  CM.MAP_ORDER = mapOrder.filter(function (id) { return MAPS[id]; }).sort(function (a, b) {
-    const pa = pinRank.has(a), pb = pinRank.has(b);
-    if (pa || pb) return pa && pb ? pinRank.get(a) - pinRank.get(b) : (pa ? -1 : 1);
-    return (MAPS[a].difficulty || 2) - (MAPS[b].difficulty || 2) || mapRank.get(a) - mapRank.get(b);
-  });
+  // 只按上表顺序排（不再按难度打散）：分组与组内顺序就是玩家看到的顺序
+  CM.MAP_ORDER = mapOrder.filter(function (id) { return MAPS[id]; })
+    .sort(function (a, b) { return mapRank.get(a) - mapRank.get(b); });
   // 双城组合（源自上游 v3.2）：互为 twin 的两张地图在选图列表里合并为排在前面的主入口（如 gf 代表「广州–佛山」，隐藏搭档 gffs）
   CM.mapGroup = function (id) {
     const m = MAPS[id], T = m && m.twin, o = T && MAPS[T.map];

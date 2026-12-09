@@ -62,7 +62,6 @@
         note: '南谯区政府所在的乌衣镇，紧邻滁河南岸，与南京浦口隔河相望。' },
 
       // 四个县与两个县级市（区县兜底，镇域按所属区县归并）
-      { id: 'ly_r', name: '琅琊区（其余）', district: ['琅琊区'], open: 2000, plan: 'res', urban: true, note: '琅琊区其余街道。' },
       { id: 'nj_r', name: '南谯区（其余）', district: ['南谯区'], open: 2004, plan: 'res', urban: true, note: '南谯区其余镇：沙河、珠龙、施集、章广、黄泥岗、大柳。' },
       { id: 'la', name: '来安县', district: ['来安县'], open: 2004, plan: 'resind', note: '来安：新安镇县城，汊河、水口、半塔、施官等镇。' },
       { id: 'qj', name: '全椒县', district: ['全椒县'], open: 2004, plan: 'resind', note: '全椒：襄河镇县城，古河、大墅、马厂等镇；吴敬梓故里。' },
@@ -159,12 +158,14 @@
       [32.4800, 118.1000, 2500, 1800, 0.30],           // 施集
     ].reduce(function (out, c, i) {
       const p = ll(c[0], c[1]);
+      // 本图用 500 m 格网：表里的核宽是按 250 m 格网调的，这里折半换算，保持实地的建成区尺度不变
+      const RK = 1, SP = 3;   // 250 m 格网：表里的核宽直接可用
       if (c[5] === 'c') {
-        const n = 25, r = c[4];
+        const n = 25, r = c[4] * RK;
         for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) {
-          out.push({ x: p[0] + dx * 3, y: p[1] + dy * 3, pop: c[2] / n, jobs: c[3] / n, r: r });
+          out.push({ x: p[0] + dx * SP, y: p[1] + dy * SP, pop: c[2] / n, jobs: c[3] / n, r: r });
         }
-      } else out.push({ x: p[0], y: p[1], pop: c[2], jobs: c[3], r: c[4] });
+      } else out.push({ x: p[0], y: p[1], pop: c[2], jobs: c[3], r: c[4] * RK });
       return out;
     }, []),
 
@@ -265,7 +266,7 @@
     geo: G, data: data,
     econ: { devOffset: -6, money: 0.8 },
     cfg: {
-      W: 794, H: 620, START: { y: 2000, m: 1, d: 1, minute: 360 },
+      W: 794, H: 620, CELL_M: 250, START: { y: 2000, m: 1, d: 1, minute: 360 },
       growth: Object.assign({}, CM.CFG.growth, {
         // 地图范围内的常住人口：滁州 2000 年约 400 万，2020 年七普 398.7 万（县域人口外流，总量基本持平）
         popCurve: [[2000, 4.00e6], [2010, 3.93e6], [2020, 3.99e6], [2030, 4.05e6], [2050, 4.15e6], [2300, 4.3e6]],

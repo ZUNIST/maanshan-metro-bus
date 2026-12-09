@@ -159,6 +159,67 @@ for (const e of waterway) {
 // ---------- 道路 ----------
 // 引擎只使用 2（次干道）、3（主干道）、4（快速路）三级；支路一律并入次干道，细小的街巷另由 streets 提供
 const CLS = { motorway: 4, trunk: 3, primary: 3, secondary: 2, tertiary: 2, residential: 2, unclassified: 2 };
+// 滁州辖区轮廓（8 个区县的 level-6 边界）：邻市境内的道路与铁路不入图（v4.17）。
+// 图幅是矩形，四角必然带进南京、扬州、淮安、蚌埠、合肥的地界——这些地方在本作里不可建设，
+// 把它们的道路/铁路也丢掉，可以少建一大片城市道路网，开局更快、内存更省，画面仍保留水系与地名。
+const CZ_DISTRICTS = new Set(['琅琊区', '南谯区', '来安县', '全椒县', '定远县', '凤阳县', '天长市', '明光市']);
+const czRings = [];
+{
+  // OSM 的区县边界是由很多段 way 拼成的（琅琊区 27 段），每段只有十来个点，
+  // 不能把每段当独立环——要按首尾相接拼成闭合环，否则射线法判不出任何一个点在里面。
+  const segs = [];
+  for (const e of admin) {
+    if (e.type !== 'relation' || !e.tags) continue;
+    if (String(e.tags.admin_level) !== '6' || !CZ_DISTRICTS.has(e.tags.name)) continue;
+    for (const m of e.members || []) {
+      if (m.role === 'inner' || !m.geometry || m.geometry.length < 2) continue;
+      const p = [];
+      for (const g of m.geometry) { const q = proj(g.lat, g.lon); p.push(q[0], q[1]); }
+      if (p.length >= 4) segs.push(p);
+    }
+  }
+  const near = function (a, b) { return Math.abs(a[0] - b[0]) < 0.6 && Math.abs(a[1] - b[1]) < 0.6; };
+  const pt = function (p, i) { return [p[i * 2], p[i * 2 + 1]]; };
+  const used = new Array(segs.length).fill(false);
+  for (let i = 0; i < segs.length; i++) {
+    if (used[i]) continue;
+    used[i] = true;
+    let ring = segs[i].slice();
+    let guard = 0;
+    while (guard++ < segs.length) {
+      const head = [ring[0], ring[1]], tail = [ring[ring.length - 2], ring[ring.length - 1]];
+      if (near(head, tail) && ring.length >= 6) break;   // 已闭合
+      let joined = false;
+      for (let j = 0; j < segs.length; j++) {
+        if (used[j]) continue;
+        const q = segs[j], qh = pt(q, 0), qt = pt(q, q.length / 2 - 1);
+        if (near(tail, qh)) { ring = ring.concat(q.slice(2)); used[j] = true; joined = true; break; }
+        if (near(tail, qt)) { const rev = []; for (let k = q.length - 2; k >= 0; k -= 2) rev.push(q[k], q[k + 1]); ring = ring.concat(rev.slice(2)); used[j] = true; joined = true; break; }
+        if (near(head, qt)) { ring = q.slice(0, q.length - 2).concat(ring); used[j] = true; joined = true; break; }
+      }
+      if (!joined) break;
+    }
+    if (ring.length >= 8) czRings.push(ring);
+  }
+}
+console.log('辖区轮廓环', czRings.length, '个');
+const inCz = function (x, y) {
+  let hit = false;
+  for (const p of czRings) {
+    const n = p.length / 2;
+    for (let i = 0, j = n - 1; i < n; j = i++) {
+      const xi = p[2 * i], yi = p[2 * i + 1], xj = p[2 * j], yj = p[2 * j + 1];
+      if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) hit = !hit;
+    }
+  }
+  return hit;
+};
+for (const [nmz, la, lo] of [['琅琊', 32.306, 118.312], ['乌衣', 32.202, 118.421], ['天长', 32.669, 118.999], ['凤阳', 32.874, 117.555], ['南京浦口', 32.06, 118.60]]) {
+  const q = proj(la, lo);
+  console.log('  抽查', nmz, inCz(q[0], q[1]) ? '在辖区内' : '在辖区外');
+}
+let dropRoad = 0, dropRail = 0;
+
 const roadsOut = [], streets = [];
 const roadNames = new Map();
 for (const e of roads) {
@@ -171,6 +232,7 @@ for (const e of roads) {
   const f = geoOf(e.geometry);
   if (!inBox(f)) continue;
   const p = dp(f, link ? 0.12 : 0.08, false);
+  if (!inCz(p[0], p[1])) { dropRoad++; continue; }
   const s = enc(p);
   if (s.length < 4) continue;
   let flags = 0;
@@ -243,7 +305,9 @@ for (const e of rail) {
   const t = e.tags || {};
   const f = geoOf(e.geometry);
   if (!inBox(f)) continue;
-  const s = enc(dp(f, 0.08, false));
+  const rp = dp(f, 0.08, false);
+  if (!inCz(rp[0], rp[1])) { dropRail++; continue; }
+  const s = enc(rp);
   if (s.length < 4) continue;
   let flags = 0;
   if (t.bridge && t.bridge !== 'no') flags |= 1;
@@ -370,6 +434,7 @@ for (const e of places) {
     if (suffixed.has(nm + '@' + key(p))) placesOut.splice(i, 1);
   }
   const promoted = placesOut.filter(function (p) { return p[3] === 1; }).length;
+  console.log('邻市剔除：道路', dropRoad, '条、铁路', dropRail, '条');
   console.log('次级中心提级：L1 共', promoted, '个；同名去重', before - placesOut.length, '个');
 }
 

@@ -6,7 +6,10 @@
   CM.LU = LU;
   CM.LU_NAME = ['农村/待开发', '住宅', '商业办公', '工业仓储', '混合功能', '公园绿地', '学校与机构', '水域', '山地风景区', '机场', '历史地标'];
   const PLAN_KEYS = { RES: LU.RES, COM: LU.COM, IND: LU.IND, MIX: LU.MIX, INST: LU.INST };
-  const CELL_KM2 = 0.0625;
+  // 每格面积（km²）：随地图格网边长走（v4.17）。大范围地图（滁州 198×155 km）用 500 m 格网，
+  // 小范围城市仍 250 m；密度与人口换算都从这里取，不能写死 0.0625。
+  const cellKm2 = function () { const m = CFG.CELL_M || 250; return (m / 1000) * (m / 1000); };
+  CM.cellKm2 = cellKm2;
 
   let CITY_SEQ = 0;
   function City() {
@@ -146,7 +149,7 @@
       }
       if (L === LU.LANDMARK) { const lm = D.landmarks[this.protectedId[c] - 1]; if (lm && lm.kind === 'campus') { p *= 0.5; } else { p = 0; jb *= 0.3; } this.street[c] = 1; }
       const lf = this.landFrac[c];
-      this.pop[c] = p * CELL_KM2 * lf; this.jobs[c] = jb * CELL_KM2 * lf;
+      this.pop[c] = p * cellKm2() * lf; this.jobs[c] = jb * cellKm2() * lf;
       sumP += this.pop[c]; sumJ += this.jobs[c];
     }
     const tP = U.interp(CFG.growth.popCurve, startYear), tJ = tP * U.interp(CFG.growth.jobsRatio, startYear);
@@ -1915,7 +1918,7 @@
   }
   City.prototype.heightFor = function (c, year) {
     const L = this.lu[c];
-    const pd = this.pop[c] / CELL_KM2, jd = this.jobs[c] / CELL_KM2;
+    const pd = this.pop[c] / cellKm2(), jd = this.jobs[c] / cellKm2();
     const hsh = U.hash2(c, 7, this.seed);
     let h = 0, cap = 400;
     const era = year < 1995 ? 0 : (year < 2005 ? 1 : 2);
