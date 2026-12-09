@@ -4715,7 +4715,7 @@
       const w = Math.pow(q, 1.5) + 1;   // 偏向密集处，避免被低密度新区、工业区把标签拉走
       sx[d] += (c % W + 0.5) * w; sy[d] += (((c / W) | 0) + 0.5) * w; sw[d] += w;
     }
-    const B = model.B, BW = model.BW, blk = new Int16Array(B).fill(-1), Z = CFG.ZONE * 2;
+    const B = model.B, BW = model.BW, blk = new Int16Array(B).fill(-1), Z = CFG.ZONE * (model.desZ || 2);
     for (let b = 0; b < B; b++) {
       const bi = b % BW, bj = (b / BW) | 0, cnt = new Map();
       for (let j = bj * Z; j < Math.min(H, bj * Z + Z); j++) for (let i = bi * Z; i < Math.min(W, bi * Z + Z); i++) { const c = j * W + i, d = area[c]; if (d >= 0) cnt.set(d, (cnt.get(d) || 0) + city.pop[c] + city.jobs[c] + 1); }
@@ -6219,6 +6219,9 @@
   Renderer.prototype.drawLabels = function (ctx, ui) {
     const g = this.game;
     if (g.preview) return;
+    // v4.19 拖拽流畅度：标注层是整帧最贵的一段（十来次从 2048² 精灵图集贴图，实测大图 30+ ms/帧）。
+    // 镜头移动/缩放的这 120 ms 里整层跳过，松手后下一帧照常重排并立即显示，位置不会错位。
+    if (this.interacting || this._zoomingFast) return;
     const step = (this.dt || 0.016) / 0.25;
     this.labA = U.clamp((this.labA == null ? (this.labelsOn ? 1 : 0) : this.labA) + (this.labelsOn ? step : -step), 0, 1);
     this.mapLabA = U.clamp((this.mapLabA == null ? (this.mapLabelsOn !== false ? 1 : 0) : this.mapLabA) + (this.mapLabelsOn !== false ? step : -step), 0, 1);
@@ -6231,7 +6234,9 @@
     if (!redo && L.cam !== camKey) redo = !moving || now - L.at >= 110;
     if (!redo && L.more) redo = now - L.at >= 50;
     if (redo && L && L.items && L.sig === sig && L.C === this.drawnC && this._zoomingFast) redo = false;
+    if (CM.__mark) CM.__mark('labels:pre');
     if (redo) L = this.labelImage = this.layoutLabels(ui, sig, camKey, now, moving);
+    if (CM.__mark) CM.__mark('labels:layout');
     // 每帧贴图
     const W = this.w, H = this.h, dpr = this.dpr, tmp = this._lblTmp || (this._lblTmp = { x: 0, y: 0 }), stPx = this.stPx, A = [this.labA, this.mapLabA, 1];
     for (const it of L.items) {
@@ -6254,6 +6259,7 @@
       ctx.drawImage(e.cv, e.sx, e.sy, e.sw, e.sh, x, y, dw, dh);
     }
     ctx.globalAlpha = 1;
+    if (CM.__mark) CM.__mark('labels:draw');
   };
   Renderer.prototype.layoutLabels = function (ui, sig, camKey, now, moving) {
     const g = this.game, z = this.z, v = this.view, city = g.city, items = [], tmp = {};

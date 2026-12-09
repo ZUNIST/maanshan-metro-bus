@@ -1186,7 +1186,13 @@
     // 以前直接用除法，ZW 是小数 → Z 变成 30767.5，`new Array(Z + F)` 抛 RangeError，整张图算不出客流。
     // 这里改为向上取整，边缘小区只收落在图幅内的格子。
     this.ZW = Math.ceil(CFG.W / CFG.ZONE); this.ZH = Math.ceil(CFG.H / CFG.ZONE); this.Z = this.ZW * this.ZH;
-    this.BW = Math.ceil(this.ZW / 2); this.BH = Math.ceil(this.ZH / 2); this.B = this.BW * this.BH;
+    // v4.19 内存/卡顿修复：期望线（desTot/desMetro）按「块对」存 OD 汇总，原来每块跨 2 个小区（500 m），
+    // 大图上 B 能达到 7800，B² = 6084 万格 × 4 字节 = 243 MB **每个时段、每张表**，16 个时段再复制一份，
+    // 单局常驻接近 8 GB。期望线只是给渲染用的粗粒度可视化（只被 render.js 的 flow 图层读取），
+    // 这里按图幅自适应把块放大到约 1000 块以内：B² ≤ 100 万，内存与日汇总拷贝都降 1~2 个数量级，
+    // 需求、OD、客流与线路结果一律不变。
+    this.desZ = Math.max(2, Math.min(12, Math.ceil(Math.sqrt(this.Z / 1000))));  // 每块跨几个小区
+    this.BW = Math.ceil(this.ZW / this.desZ); this.BH = Math.ceil(this.ZH / this.desZ); this.B = this.BW * this.BH;
     const norm = function (prof) { const s = prof.reduce(function (a, b) { return a + b; }, 0); return prof.map(function (v) { return v / s; }); };
     this.profiles = { wd: norm(CFG.hourProfile.slice()), we: norm((CFG.hourProfileWe || CFG.hourProfile).slice()) };
     this.hourPeriod = new Int8Array(24);
@@ -2620,7 +2626,7 @@
     const bgn = P.bgDS && CM.BgNet ? CM.BgNet.forModel(this, prm) : null, bgS = new Float64Array(4);
     if (P.bgDS) { P.zBgR.fill(0); P.zBgF.fill(0); P.bgDS.fill(0); }
     const BW = this.BW, ZW = this.ZW;
-    if (!this.zoneBlock) this.zoneBlock = Int32Array.from({ length: Z }, function (_, z) { return (((z / ZW) | 0) >> 1) * BW + ((z % ZW) >> 1); });
+    if (!this.zoneBlock) { const dZ = this.desZ; this.zoneBlock = Int32Array.from({ length: Z }, function (_, z) { return Math.floor(((z / ZW) | 0) / dZ) * BW + Math.floor((z % ZW) / dZ); }); }
     const blocks = this.zoneBlock;
     // The same directed OD can appear in several purpose flows. Cache top-3 access pairs
     // and weights within this iteration (#14).
@@ -3161,8 +3167,10 @@
     return o;
   };
   Model.prototype.computeDaily = function () {
+    pmark('daily:begin');
     const net = this.net;
     const dW = this.aggregate(this.ctxs.wd.per, net), dE = this.aggregate(this.ctxs.we.per, net);
+    pmark('daily:aggregate');
     dW.dt = 'wd'; dE.dt = 'we';
     this.dailyWk = dW; this.dailyWe = dE;
     this.daily = this.weekAvg(dW, dE, net);
@@ -3175,17 +3183,21 @@
       this.stDaily = { inn: mix(a.inn, b.inn), out: mix(a.out, b.out), xfer: mix(a.xfer, b.xfer), peak: peak, routeBoard: mix(a.routeBoard, b.routeBoard) };
       this.dailyStale = false;
     }
+    pmark('daily:station');
     this.facDaily = { wd: this.attractDaily(this.ctxs.wd.per), we: this.attractDaily(this.ctxs.we.per) };
     this.bgDaily = CM.BgNet && CM.BgNet.lines() ? CM.BgNet.daily(this) : null;   // 背景交通线路的日客流（v2.9）
+    pmark('daily:fac');
     // 小区可达性（用于城市发展）：工作日早高峰
     const za = this.ctxs.wd.per[0].zAccess;
     let mx = 0; for (let z = 0; z < this.Z; z++) if (za[z] > mx) mx = za[z];
     this.zoneAccessNorm = new Float32Array(this.Z);
     if (mx > 0) for (let z = 0; z < this.Z; z++) this.zoneAccessNorm[z] = Math.sqrt(za[z] / mx);
-    const copy=P=>{const o={};for(const k of ['arcVol','arcTime','freq','freqDir','needDir','load','stIn','stOut','stXfer','stDelay','stBoard','zTrips','zMetro','zCW','zCT','desTot','desMetro'])if(P[k])o[k]=P[k].slice();o.stats=P.stats;o.stable=P.stable;return o;};
+    pmark('daily:access');
+    const copy=P=>{const o={};for(const k of ['arcVol','arcTime','freq','freqDir','needDir','load','stIn','stOut','stXfer','stDelay','stBoard','zTrips','zMetro','zCW','zCT','desTot','desMetro'])if(P[k]){pmark('copy:'+k);o[k]=P[k].slice();}o.stats=P.stats;o.stable=P.stable;return o;};
     this.results={wd:{per:this.ctxs.wd.per.map(copy)},we:{per:this.ctxs.we.per.map(copy)}};
     this.live=this.resultsFor(this.dayType);
     this.version++;
+    pmark('daily:copy');
   };
   // 设施启停期间只提供与当前设施表对应且四时段均已完成的数据。
   Model.prototype.facData = function (dt) {
