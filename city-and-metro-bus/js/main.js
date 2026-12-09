@@ -277,7 +277,9 @@
               error.code = 'LOAD_TIMEOUT'; throw error;
             }
             if (CM.CarPool) CM.CarPool.onReq = job.resume;
-            job.timer = setTimeout(step, 80);   // 后台标签页或异常环境下仍可继续检查回退状态
+            // v4.18：等线程结果的兜底轮询从 80 ms 收到 10 ms。工作线程一算完就会通过 onReq 立刻唤醒，
+            // 这个定时器只是后台标签页／异常环境的保险；80 ms 意味着每次等待最多白等两帧，大图十几轮下来能差 1–2 秒。
+            job.timer = setTimeout(step, 10);
             return;
           }
           job.waitAt = null;

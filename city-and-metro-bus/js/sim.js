@@ -7,6 +7,10 @@
   const U = CM.U, CFG = CM.CFG;
   const NP = 4;
   const INF = 1e30;
+  // 分段计时钩子（默认不启用）：探针在页面上设 CM.__mark = name => {...} 后，各段耗时会累加到 CM.__perf，
+  // 用来定位「某张图开局慢」到底慢在需求表、地铁最短路径、方式选择还是客流加载。没有设钩子时只是几次空判断。
+  function pmark(name) { if (CM.__mark) CM.__mark(name); }
+  CM.pmark = pmark;
   const PK = ['hw', 'sc', 'sh', 'md', 'lz', 'hb'], NPK = 6;
   const HW = 0, SH = 2, LZ = 4;
   const skimKeys = new WeakMap(); let skimSerial = 0;
@@ -1489,6 +1493,7 @@
   Model.prototype.buildDemandGen = function* () {
     const Z = this.Z, y = this.year, c = CFG.choice, T = CFG.trips, Fac = CM.Fac;
     const fn = this.fn, F = fn.F, NZ = fn.NZ;
+    pmark('demand:prep');
     // 历史发展阶段（v2.2，eras.js）：各目的出行强度、通勤与生活出行的距离、枢纽接驳与区域间走廊随年代平滑变化
     const ED = CM.Eras && CM.Eras.enabled() ? CM.Eras.demand(y) : null;
     const L1 = U.interp(c.distDecayHW, y) * (ED ? ED.decayHW : 1), L2 = U.interp(c.distDecayHO, y) * (ED ? ED.decayHO : 1);
@@ -1594,8 +1599,10 @@
       demandOrigin(D, i);
       start[i + 1] = D.n;
     }
+    pmark('demand:loop');
     const n = D.n, o = D.out;
     const skim = yield* skimLayoutGen(Z, start, o.dest, fn.hostZ, n);
+    pmark('demand:skim');
     this.od = { skim: skim, start: start, dest: o.dest.subarray(0, n), t: o.t.map(function (a) { return a.subarray(0, n); }), tot: D.tot, F: F, NZ: NZ, key: fn.key };
     this.version++;
   };
@@ -2585,17 +2592,22 @@
     for (let q = 0; q < NPK; q++) { const m = WM ? WM[q] : 1; co[q] = m * SPL[PK[q]].o[p] / hrs; cr[q] = m * SPL[PK[q]].r[p] / hrs; }
     const facW = dt === 'we';
     const IND = T.induced;
+    pmark('iter:prep');
     this.allocStatArrays(P);
+    pmark('iter:alloc');
     let store = null;
     const hasMetro = net && net.R > 0;
     if (hasMetro) { store = this.allocSkimStore(net, buf); yield* this.metroSkim(net, P, p, prm, store); store.D.fill(0); }
+    pmark('iter:skim');
     // ---- 方式选择 ----
     const lay = this.alignSkims(P, od);
+    pmark('iter:align');
     if (!buf.carDem || buf.carDem.length !== lay.n) buf.carDem = new Float32Array(lay.n);
     if (!buf.hasCar || buf.hasCar.length !== Z) buf.hasCar = new Uint8Array(Z);
     const carDem = buf.carDem, hasCar = buf.hasCar;
     carDem.fill(0);
     hasCar.fill(0);
+    pmark('iter:fills');
     const st = { trips: 0, metro: 0, car: 0, timeSum: 0, commTrips: 0, commTime: 0, fare: 0, metroPkm: 0, vkt: 0, carPkm: 0, congNum: 0, congDen: 0, crowdPkm: 0, metroTime: 0, carTime: 0,
       tHW: 0, tSC: 0, tSH: 0, tMD: 0, tLZ: 0, tHB: 0, mHW: 0, mSC: 0, mSH: 0, mMD: 0, mLZ: 0, mHB: 0, ind: 0, indM: 0 };
     const pT = new Float64Array(NPK), pM = new Float64Array(NPK);
@@ -2636,7 +2648,9 @@
       zDest: P.zDest, zDestM: P.zDestM, fIn: P.fIn, fInM: P.fInM, fOut: P.fOut, fOutM: P.fOutM, fP: P.fP, fPM: P.fPM,
       bgNB: bgn ? bgn.NB : 0, bgG: bgn ? bgn.G : null, bgA: bgn ? bgn.A : null, bgF: bgn ? bgn.F : null, bgKM: bgn ? bgn.KM : null, bgZs: bgn ? bgn.zs : null, bgZg: bgn ? bgn.zg : null, bgZt: bgn ? bgn.zt : null, bgMax: bgn ? bgn.max : 0,
       zBgR: bgn ? P.zBgR : null, zBgF: bgn ? P.zBgF : null, bgDS: bgn ? P.bgDS : null, bgS: bgn ? bgS : null };
+    pmark('iter:K');
     let odDone = false;
+    pmark('iter:odsubmit');
     if (!this.syncSolve && OdPool.ready()) {
       const self = this, isPred = !!opts.pred || buf === this.predBuf, ep = isPred ? this.predEpoch : this.epoch;
       const req = OdPool.submit(this, K, od, fn, function () { return !self.retired && (isPred ? self.predEpoch === ep : self.epoch === ep); });
@@ -2649,7 +2663,9 @@
         K.gtS = store.gt; K.tmS = store.tm; K.kmS = store.km; K.trS = store.tr; K.brS = store.br;
       }
     }
+    pmark(odDone ? 'iter:odpool' : 'iter:odmain');
     if (!odDone) for (let i = 0; i < Z; i++) { odOrigin(K, i); if ((i & 7) === 7) yield; }
+    pmark('iter:choice');
     st.trips = S[0]; st.metro = S[1]; st.car = S[2]; st.timeSum = S[3]; st.carTime = S[4]; st.metroTime = S[5]; st.fare = S[6]; st.metroPkm = S[7]; st.carPkm = S[8]; st.vkt = S[9];
     // 各公司自收票款（v3.89）：键是公司 id，值为该时段该公司的票款（元）
     if ((K.coN | 0) > 1) { const byCo = {}; for (let c = 0; c < K.coN; c++) byCo[K.coOf[c]] = S[14 + c]; st.byCo = byCo; } else st.byCo = null;
@@ -2663,6 +2679,7 @@
       if (!work || work.load.length !== nE || !work.tw || work.tw.pos.length !== nn || work.stIn.length !== N) work = buf.metroLoad = { load: new Float32Array(nE), tw: loadTemp(nn, nE), stIn: new Float32Array(N), stOut: new Float32Array(N), stBoard: new Float32Array(N), walkIn: new Float32Array(N) };
       const load = work.load, stIn = work.stIn, stOut = work.stOut;
       load.fill(0); stIn.fill(0); stOut.fill(0);
+      pmark('iter:ml0');
       // 客流分摊（Dial，#14）：有线程时在线程上按段计算，主线程只合计；否则按同样的分段在主线程算
       const rtTh = CFG.choice.rtTheta || 0.3, rtGap = CFG.choice.rtGap || 12;
       let loaded = false;
@@ -2695,6 +2712,7 @@
           }
         }
       }
+      pmark('iter:ml1');
       const lam = opts.metroLam || 0.5;
       // 没有列车的路线和关闭的车站本轮起就没有客流：不参与平滑，否则旧客流逐轮减半，稳定后每月只迭代一轮，要好几个月才清零
       const blocked = store.work.cost, open = store.work.open;
@@ -2705,6 +2723,7 @@
       for (let s = 0; s < N; s++) { rawIn += stIn[s]; oldIn += P.stIn[s]; }
       const smoothIn = oldIn * (1 - lam) + rawIn * lam, total = smoothIn > 0 ? rawIn / smoothIn : 1;
       for (let e = 0; e < nE; e++) { const old = P.load[e]; P.load[e] = (old * (1 - lam) + load[e] * lam) * total; }
+      pmark('iter:ml2');
       const stBoard = work.stBoard, walkIn = work.walkIn;
       stBoard.fill(0); walkIn.fill(0);
       for (let e = 0; e < nE; e++) {
@@ -2779,6 +2798,7 @@
       if (!hasCar[o] && !(fullSkim && zPop[o] > 0) && iters > 0) continue;
       runList.push(o);
     }
+    pmark('car:list');
     const nRun = runList.length, bounds = [];
     for (let b = 0; b <= CAR_BLOCKS; b++) bounds.push(Math.floor(b * nRun / CAR_BLOCKS));
     // 每个起点只算行程表里有的终点（lay.dest[lay.start[o]..lay.start[o+1])，升序），需求 carDem 与之对齐
@@ -2797,6 +2817,7 @@
       yield* waitForWorker(CarPool, req, () => req.remaining);
       res = req.res;
     }
+    pmark('car:pool');
     // 按块顺序合并：行程时间表逐个小区对写回，路段流量逐块相加；缺少的块（工作线程失败）在主线程补算。
     // 算到的值覆盖；不可达的保留原值，但新小区对的估算值（负数）改回 0（与从未算到时一样，用直线距离估）
     const merge = function (a0, len, rT, rK, off) {
@@ -2830,7 +2851,9 @@
       for (let a = 0; a < nA; a++) aux[a] += auxB[a];
       yield; // 分块合并也遵守主线程时间切片，避免一次吞掉所有工作线程的结果。
     }
+    pmark('car:merge');
     const A = CFG.road.bprA, capF = this.capF || 1, laneMul = this.busLaneMul, surface = this.surfaceRoadImpact(net);
+    pmark('car:surface');
     // 公交占路与地面重轨平交折减后的有效容量（未占路且无地面重轨交叉时等价于原式）
     const effCap = a => road.arcCap[a] * capF * (laneMul ? laneMul[a] : 1) * (surface.capacities ? surface.capacities[a >> 1] : 1);
     // 弹性需求先按总量投影，再对实际 BPR 成本做线搜索。固定 0.4 混合会使近似等价道路反复抢走整股客流。
@@ -2865,6 +2888,7 @@
       if(Math.max(v,oldVol)>5){const w=Math.max(v,oldVol)*road.arcLen[a],e=(P.arcTime[a]-oldTime)/Math.max(road.arcT0[a],oldTime);timeError+=w*e*e;timeWeight+=w;}
       cost+=oldVol*scale*oldTime;gap+=(oldVol*scale-aux[a])*oldTime;
     }
+    pmark('car:ls');
     P.demandTotal=demand;P.solveSteps=(P.solveSteps||0)+1;
     P.error={time:Math.sqrt(timeError/Math.max(1,timeWeight)),gap:Math.abs(gap)/Math.max(1,cost),metro:Math.abs(st.metro-previousMetro)/Math.max(100,st.metro),demand:Math.abs(scale-1)};
     const e=P.error,good=P.solveSteps>=6&&e.time<.015&&e.gap<.005&&e.metro<.003&&e.demand<.002;
@@ -2878,6 +2902,7 @@
     P.stats = st;
     P.facKey = fn.key;   // 数组下标只属于本次迭代使用的设施表，不能按新的设施顺序解读。
     P.stable=P.quiet>=3;
+    pmark('iter:end');
   };
 
   // ---------------- 时段流水线（v2.1） ----------------
@@ -2946,9 +2971,11 @@
     for(;;){
       if (this.demandDirty) {
         this.demandDirty = false;
+        pmark('solve:zones');
         this.buildZones();
         yield;
         yield* this.buildDemandGen();
+        pmark('solve:demand');
       }
       const order=this.dayType==='we'?['we','wd']:['wd','we'],jobs=[];
       for(const dt of order)for(let p=0;p<NP;p++){const P=this.ctxs[dt].per[p],limit=Math.max(this.solveLimit||2,this.periodCurrent(P)?P.reviewLimit||0:0);if(this.needsWork(P,limit))jobs.push([dt,p]);}
@@ -3003,9 +3030,13 @@
       for(let c=0;c<cycles;c++){
         const jobs=[];for(const dt of dts)for(let p=0;p<NP;p++)if(this.needsWork(this.ctxs[dt].per[p],cycles))jobs.push([dt,p]);
         if(!jobs.length)break;
+        pmark('solve:pipe-in');
         yield* this.pipeline(jobs,(j,buf)=>self.iterate(self.net,self.ctxs[j[0]].per[j[1]],j[1],{fullSkim:c===0,buf,noSmooth:true}));
+        pmark('solve:pipe');
         this.cycles++;
+        pmark('solve:prog0');
         if(this.onSolveProgress)this.onSolveProgress((c+1)/cycles);   // 载入界面的进度（每完成一轮）
+        pmark('solve:prog1');
       }
       if(DT.every(dt=>this.ctxs[dt].per.every(P=>this.periodUsable(P))))this.finishTraffic();else{this.computeDaily();this.gen=null;}
     }finally{this.solving--;}
