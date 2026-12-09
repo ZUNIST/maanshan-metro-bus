@@ -1178,7 +1178,10 @@
 
   function Model(city, opts) {
     this.city = city;
-    this.ZW = CFG.W / CFG.ZONE; this.ZH = CFG.H / CFG.ZONE; this.Z = this.ZW * this.ZH;
+    // 交通小区网格（v4.16）：图幅宽高不必被 ZONE 整除（滁州 794×620，794/4=198.5）。
+    // 以前直接用除法，ZW 是小数 → Z 变成 30767.5，`new Array(Z + F)` 抛 RangeError，整张图算不出客流。
+    // 这里改为向上取整，边缘小区只收落在图幅内的格子。
+    this.ZW = Math.ceil(CFG.W / CFG.ZONE); this.ZH = Math.ceil(CFG.H / CFG.ZONE); this.Z = this.ZW * this.ZH;
     this.BW = Math.ceil(this.ZW / 2); this.BH = Math.ceil(this.ZH / 2); this.B = this.BW * this.BH;
     const norm = function (prof) { const s = prof.reduce(function (a, b) { return a + b; }, 0); return prof.map(function (v) { return v / s; }); };
     this.profiles = { wd: norm(CFG.hourProfile.slice()), we: norm((CFG.hourProfileWe || CFG.hourProfile).slice()) };
@@ -1200,7 +1203,8 @@
     const Z = CFG.ZONE;
     for (let z = 0; z < this.Z; z++) {
       const zi = z % this.ZW, zj = (z / this.ZW) | 0, arr = [];
-      for (let j = zj * Z; j < zj * Z + Z; j++) for (let i = zi * Z; i < zi * Z + Z; i++) arr.push(j * CFG.W + i);
+      const jEnd = Math.min(zj * Z + Z, CFG.H), iEnd = Math.min(zi * Z + Z, CFG.W);
+      for (let j = zj * Z; j < jEnd; j++) for (let i = zi * Z; i < iEnd; i++) arr.push(j * CFG.W + i);
       this.zoneCells.push(Int32Array.from(arr));
     }
     this.zPop = new Float32Array(this.Z); this.zJobs = new Float32Array(this.Z); this.zAttr = new Float32Array(this.Z);
