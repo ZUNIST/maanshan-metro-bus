@@ -3652,6 +3652,11 @@
       const list = [];
       const buckets = agents && agentAlpha > 0 ? agents.bucket(C, this) : null;
       const sc = z / ilvl;
+      // v4.23 拖拽流畅度：建筑瓦片是整帧最贵的一段（实测一屏 140–246 块、约 16 ms）。
+      // 镜头移动/快速缩放时整层跳过，画面暂时「扁平化」；松手后下一帧照常全量绘制，
+      // 与 v4.19「拖拽跳过标注」同一策略。地面、线路、地标、车辆照常绘制，
+      // 所以地图结构、可辨识度和操作反馈都在，只是少了立体建筑。
+      const dragSkip = this.interacting || this._zoomingFast;
       // 地标按其中心所在分块归组，在该分块之后绘制（与前后建筑正确遮挡）
       const city = this.game.city, lmBy = new Map();
       for (let k = 0; k < D.landmarks.length; k++) {
@@ -3693,9 +3698,11 @@
         if (visible && (!e || e.stale) && !downSwitch) queue.push({ kind: 'i', key: key, lvl: ilvl, ci: ci, cj: cj, C: C, d: Math.abs((ci + 0.5) * C - cam.cx) + Math.abs((cj + 0.5) * C - cam.cy) - 0.5 });
         if (visible && e && !e.empty) {
           e.used = this.frame;
-          const fade = Math.min(1, (this.time - e.born) / 0.25);
-          ctx.globalAlpha = bAlpha * fade;
-          ctx.drawImage(e.cv, a.x - e.ax * sc, a.y - e.ay * sc, e.cv.width * sc, e.cv.height * sc);
+          if (!dragSkip) {
+            const fade = Math.min(1, (this.time - e.born) / 0.25);
+            ctx.globalAlpha = bAlpha * fade;
+            ctx.drawImage(e.cv, a.x - e.ax * sc, a.y - e.ay * sc, e.cv.width * sc, e.cv.height * sc);
+          }
         } else if (visible && e) e.used = this.frame;
         const facilities = extraBy.get(ci + ':' + cj);
         if (facilities) for (const it of facilities) this.drawFacilitySprite(ctx, it.lm, Math.min(64, ilvl), bAlpha);
