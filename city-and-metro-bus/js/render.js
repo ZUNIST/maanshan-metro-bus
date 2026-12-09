@@ -810,9 +810,16 @@
     const d = this.screenToWorldDelta(dx, dy);
     this.cam.cx -= d.x; this.cam.cy -= d.y; this.cam.fly = null; this.cam.anchor = null; this.clampCam(); this.computeTransform();
   };
+  // v4.20 大图最小缩放：滁州 794×620 / 宁马 540×630 这类全域图，固定 5 倍时一屏只装得下三分之一，
+  // 滚轮退到底也看不到辖区。按图幅给「刚好能装下整张图」的下限，小图仍保持原来的 5 倍。
+  Renderer.prototype.minZoom = function () {
+    if (CFG.W <= 600 && CFG.H <= 600) return 5;
+    const fit = Math.min((this.w || 1200) / (CFG.W + 4), (this.h || 800) / (CFG.H + 4));
+    return Math.max(1, Math.min(5, fit));
+  };
   Renderer.prototype.zoomAt = function (sx, sy, factor) {
     const c = this.cam;
-    c.tz = U.clamp(c.tz * factor, 5, 96);
+    c.tz = U.clamp(c.tz * factor, this.minZoom(), 96);
     const w = this.unproject(sx, sy);
     c.anchor = { sx: sx, sy: sy, wx: w.x, wy: w.y };
     c.fly = null;
@@ -6652,7 +6659,8 @@
   };
   Renderer.prototype.fitAllSmooth = function () {
     const b = (CM.Twin && CM.Twin.camBounds && CM.Twin.camBounds(this.game)) || [0, 0, CFG.W, CFG.H];
-    const z = U.clamp(Math.min(this.w / (b[2] - b[0] + 4), this.h / (b[3] - b[1] + 4)) * 1.05, 5, 96);
+    const large = CFG.W > 600 || CFG.H > 600;
+    const z = U.clamp(Math.min(this.w / (b[2] - b[0] + 4), this.h / (b[3] - b[1] + 4)) * (large ? 1 : 1.05), large ? 1 : 5, 96);
     this.flyTo((b[0] + b[2]) / 2, (b[1] + b[3]) / 2, z); this.cam.fly.duration = 0.9;
   };
   CM.RENDER_CONST = { EX: EX, HSF: HSF, ISO: ISO, UNDER_DEPTH: UNDER_DEPTH };

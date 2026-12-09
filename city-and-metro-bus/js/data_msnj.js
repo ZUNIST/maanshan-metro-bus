@@ -220,7 +220,50 @@
     o.jobs = Math.round((o.jobs || 0) * MS_JOBS_K);
     return o;
   });
-  const centers = njCenters.concat(njExtraCenters, msCenters);
+  // v4.20：和县 / 含山的建成区直接移植「和县」地图的标定。
+  // 宁马原来沿用马鞍山图里的 OSM 建成格（r=0.09 的细格掩膜），江北县城与 8 个镇的轮廓
+  // 和和县地图对不上：同一座城在两张图里范围、密度都不一样。和县剧本已经按 39 个镇
+  // （Voronoi 归镇 + 目标人口→建成面积 + 掩膜缺口连片补格）重新标定过，这里直接借用同一份结果，
+  // 只做两图投影之间的仿射换算，并按「被替换中心的原有体量」等比缩放权重，避免人口份额漂移。
+  let hxMap = null;
+  for (const m of CM.MAP_LIST) if (m.id === 'hx') hxMap = m;
+  const PH = hxMap && CM.GEOS && CM.GEOS.hx && CM.GEOS.hx.proj;
+  let msKeep = msCenters, hxCenters = [];
+  if (PH && hxMap.data && hxMap.data.towns && hxMap.data.centers) {
+    const hxToNjX = x => +(x * (PT.kx / PH.kx) + (PH.lon0 - PT.lon0) * PT.kx).toFixed(2);
+    const hxToNjY = y => +(y * (PT.ky / PH.ky) + (PT.lat0 - PH.lat0) * PT.ky).toFixed(2);
+    const njToHxX = x => x * (PH.kx / PT.kx) + (PT.lon0 - PH.lon0) * PH.kx;
+    const njToHxY = y => y * (PH.ky / PT.ky) + (PH.lat0 - PT.lat0) * PH.ky;
+    const hxTowns = hxMap.data.towns;
+    // 和县图东缘切进的长江东岸（马鞍山主城与当涂）不移植，那一带继续用 ms 剧本的原始中心
+    const EAST_BANK = new Set(['采石', '雨山', '花山', '佳山', '节庆广场', '银塘', '姑孰', '太白', '江心']);
+    const nearTown = (x, y) => {
+      let bi = 0, bd = 1e9;
+      for (let i = 0; i < hxTowns.length; i++) {
+        const q = Math.hypot(x - hxTowns[i][1], y - hxTowns[i][2]);
+        if (q < bd) { bd = q; bi = i; }
+      }
+      return hxTowns[bi][0];
+    };
+    const isHx = (x, y) => x > -1 && y > -1 && x < 233 && y < 289 && !EAST_BANK.has(nearTown(x, y));
+    // 1. 去掉宁马里落在和县图幅内、且属江北的和县/含山中心（南京片区不在这里处理）
+    let oldPop = 0, oldJobs = 0;
+    msKeep = msCenters.filter(c => {
+      if (!isHx(njToHxX(c.x), njToHxY(c.y))) return true;
+      oldPop += c.pop || 0; oldJobs += c.jobs || 0;
+      return false;
+    });
+    // 2. 同口径取和县图的江北中心，换算到宁马格网；权重按被替换部分等比缩放
+    const north = hxMap.data.centers.filter(c => !EAST_BANK.has(nearTown(c.x, c.y)));
+    let sumPop = 0, sumJobs = 0;
+    for (const c of north) { sumPop += c.pop || 0; sumJobs += c.jobs || 0; }
+    const kp = sumPop > 0 ? oldPop / sumPop : 1, kj = sumJobs > 0 ? oldJobs / sumJobs : 1;
+    hxCenters = north.map(c => ({
+      x: hxToNjX(c.x), y: hxToNjY(c.y), r: c.r || 0.09,
+      pop: Math.round((c.pop || 0) * kp), jobs: Math.round((c.jobs || 0) * kj)
+    })).filter(c => c.x >= 4 && c.x <= 536 && c.y >= 4 && c.y <= 626);
+  }
+  const centers = njCenters.concat(njExtraCenters, msKeep, hxCenters);
 
   // 4. 地标与重要设施
   const landmarks = (nj.landmarks || []).map(l => mapObjXY(cp(l), njX, njY))
