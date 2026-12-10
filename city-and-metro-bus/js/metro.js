@@ -1514,6 +1514,9 @@
   const usable = function (n, c, opts) {
     if (!okName(n, opts)) return false;
     if (railHubs().has(n)) return true;                  // 铁路客运站：最高优先级，直通
+    // v4.25：政府机关、标志性商业区、历史景点（亭台楼阁祠坊关渡书院）可以直接当站名，
+    // 不论它在地名库里被归到哪一类——这几类是乘客认路最常用的锚点。
+    if (GOV_FAC.test(n) || BIZ_LM.test(n) || SCENIC_LM.test(n)) return true;
     if (c === 9) return !!(opts && opts.tramHome);       // 类目 9 住宅楼盘：仅电车放宽时可用
     if (c === 1 || c === 5 || c === 6) return true;      // 路名、交通枢纽、确认过的公共开放空间
     return SETTLE.test(n) || STREET.test(n) || LANDMARK.test(n) || PLAIN_OK.has(n);
@@ -1525,6 +1528,15 @@
   // 街/巷/桥/渡/矶 的名字在规则里算「道路名称」而不是片区地名（黄梅巷、唐贤街这类），跟路名同档
   const STREET = /(街|巷|桥|渡|矶|大道|大街|路)$/;
   const LANDMARK = /(大学|学院)([\u4e00-\u9fa5]{0,4}校区)?$|大学城$|党校$|博物馆$|图书馆$|科技馆$|美术馆$|纪念馆$|展览馆$|文化馆$|艺术馆$|大剧院$|会展中心$|奥体中心$|体育中心$|体育馆$|体育场$|公园$|游园$|景区$|风景区$|寺$|庵$|庙$|教堂$|塔$|遗址$|古墓$|故居$|陵园$|动物园$|植物园$|车站$|机场$|码头$|港$|医院$|卫生院$|校区$/;
+  // v4.25 站名可用类型扩充（全地图通用）：这三类在 OSM/高德地名库里大量存在却原来全被挡在门外，
+  // 导致站点在城里找不到名字、只能退到「片区名 + 序号」。
+  //   GOV_FAC  政府机关：市政府、南谯区政府、行政服务中心、街道办、管委会——国内最常用的指位站名之一
+  //   BIZ_LM   标志性商业区：万达广场、苏宁广场、XX 商圈、商业街、步行街（只认「广场/商圈/街」这类地标词，
+  //            「大厦/中心/百货」仍按弱设施处理，避免一堆写字楼名顶掉地名）
+  //   SCENIC_LM 历史景点补充：亭、台、阁、楼、祠、坊、关、渡、书院、石刻——醉翁亭、太白楼这类原来进不了站名
+  const GOV_FAC = /(人民政府|政府|街道办|街道办事处|管委会|管理委员会|行政服务中心|政务服务中心|市民中心|市民广场|法院|检察院|公安局|车管所)$/;
+  const BIZ_LM = /(广场|商圈|商业街|步行街|天地|商厦|百货大楼)$/;
+  const SCENIC_LM = /(亭|台|阁|楼|祠|坊|关|渡|书院|石刻|碑园|古渡)$/;
   // 类别（决定「优先到哪一步就停」）与各自的搜索半径：
   //   1 片区地名（村镇）   —— 郊野 4.2 格、市区 2.4 格
   //   2 交通枢纽（火车站、汽车站、码头）—— 3.0 格
@@ -1539,6 +1551,9 @@
   const KIND_BON = [0.60, 0.55, 0.35, 0.30, 0.05, 0];
   const kindOf = function (t, c, n) {
     if (railHubs().has(n)) return -1;                            // 铁路客运站：单独的最高优先级
+    // v4.25：机关 / 标志性商业区 / 历史景点按「标志性公共场所」档参与打分（半径 1.9 格、加分 0.35），
+    // 与院校场馆公园同档——它们比普通路名更能指位，但也没有铁路站那样的权重。
+    if (GOV_FAC.test(n) || BIZ_LM.test(n) || SCENIC_LM.test(n)) return 3;
     if (c === 9) return 6;                                       // 住宅楼盘（仅电车放宽时进入候选）
     if (c === 1) return 4;                                       // 道路
     if (c === 2) return 5;                                       // 商业设施
@@ -1580,15 +1595,30 @@
     }
     cands.sort(function (a, b) { return (a.s - b.s) || (a.d - b.d); });
     for (const c of cands) { if (!used.has(c.n)) return c.n; }
-    // 兜底：最近的一个可用地名 + 方位词（规则里的「后缀方位词突出指位」）
-    // 兜底会加一个方位词，所以只能挑 6 字以内的名字，否则「南家甸湿地公园」+西 就 8 个字了
-    const c0 = all.filter(function (c) { return usable(c.n, c.c, opts) && c.n.length <= 6 && c.d < 6; }).sort(function (a, b) { return a.d - b.d; })[0];
-    if (c0) {      const dx = x - c0.x, dy = y - c0.y;
-      const dir = Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? '东' : '西') : (dy > 0 ? '南' : '北');
-      const nm = c0.n + dir;
-      if (!used.has(nm)) return nm;
+    // 兜底（v4.25）：宁可「地名 + 方位」，也不要用「片区名 + 序号」。
+    // 原来的兜底只看 6 格内、6 字以内的最近地名，且只试一个方位；城区站点加密后这些名字很快被占光，
+    // 于是掉进 base + 序号。现在按「最近地名 → 次近地名」逐个试四个主方位与四个斜方位，半径放到 14 格。
+    const anchors = all.filter(function (c) {
+      return usable(c.n, c.c, opts) && c.n.length <= 6 && c.d < 14;
+    }).sort(function (a, b) { return a.d - b.d; }).slice(0, 8);
+    for (const c0 of anchors) {
+      if (!used.has(c0.n)) return c0.n;
+      const dx = x - c0.x, dy = y - c0.y;
+      const pref = Math.abs(dx) > Math.abs(dy)
+        ? (dx > 0 ? ['东', '东南', '东北', '南', '北'] : ['西', '西南', '西北', '南', '北'])
+        : (dy > 0 ? ['南', '东南', '西南', '东', '西'] : ['北', '东北', '西北', '东', '西']);
+      for (const d of pref) {
+        const nm = c0.n + d;
+        if (nm.length <= 7 && !used.has(nm) && okName(nm, opts)) return nm;
+      }
     }
+    // 再退一步：片区名 + 方位（仍是地名，不是编号）
     const base = rg && !rg.empty ? rg.name.replace(/（.*）/, '') : '新区';
+    for (const d of ['', '东', '南', '西', '北', '东南', '西南', '东北', '西北']) {
+      const nm = base + d;
+      if (nm.length <= 7 && !used.has(nm) && okName(nm, opts)) return nm;
+    }
+    // 最后手段（只在极密集的新区出现）：片区名 + 序号
     for (let k = 1; k < 99; k++) { const nm = base + k + '站'; if (!used.has(nm)) return nm; }
     return '新站';
   };

@@ -269,7 +269,7 @@
   //   1) 本分支自己新增的剧本优先，按加入顺序排：教程 → 马鞍山 → 和县 → 马鞍山–和县 → 南京–马鞍山
   //      → 南京（含全域）→ 芜湖 → 芜湖–铜陵 → 滁州；
   //   2) 其余（原版 / 社区移植）按「中国内地 → 港澳台 → 外国」分组，组内按拼音（外国按英文名）排序。
-  const NEW_MAPS = ['tutorial', 'ms', 'ms27', 'ms30', 'hx', 'hx27', 'mshx', 'msnj', 'nj', 'njall', 'wu', 'wu27', 'wutl', 'cz', 'czc'];
+  const NEW_MAPS = ['tutorial', 'ms', 'ms27', 'ms30', 'hx', 'hx27', 'mshx', 'msnj', 'nj', 'njall', 'wu', 'wu27', 'wutl', 'cz', 'cz27', 'czc', 'czc27'];
   const CN_ORDER = ['bj', 'cd', 'cq', 'gz', 'gf', 'hz', 'nb', 'qd', 'sh', 'sz', 'su', 'tj', 'tj2004', 'wh', 'xa'];
   const HMT_ORDER = ['tp', 'hk'];
   const FOREIGN_ORDER = ['ld', 'mi', 'ny', 'ny1900', 'pa', 'sg', 'sg1980', 'sy', 'tk'];

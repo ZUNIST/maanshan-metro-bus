@@ -158,6 +158,7 @@
       tj: ['tj', 'tj2004'],
       ny: ['ny', 'ny1900'],
       sg: ['sg', 'sg1980'],
+      cz: ['cz', 'czc', 'cz27', 'czc27'],
     };
     const SCENARIO_TAG = {
       ms: '无地铁开局', ms27: '宁马初通', ms30: '扩网模拟',
@@ -167,6 +168,8 @@
       tj: '原作者剧本', tj2004: '社区剧本',
       ny: '社区剧本', ny1900: '原作者剧本',
       sg: '社区剧本', sg1980: '原作者剧本',
+      cz: '全域', czc: '市辖区',
+      cz27: '全域 · 宁滁', czc27: '市辖区 · 宁滁',
     };
     const cardOf = function (id) {
       for (const k in variants) if (variants[k].includes(id) && CM.MAPS[k]) return k;

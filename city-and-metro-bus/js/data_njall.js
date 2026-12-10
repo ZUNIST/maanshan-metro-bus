@@ -90,7 +90,13 @@
     { id: 'jurong_core', name: '镇江句容（华阳·崇明·宝华·黄梅）', streets: ['华阳街道', '崇明街道', '宝华镇', '黄梅街道'], open: 2010, plan: 'mix', note: '句容主城与仙林东宝华新城，宁句同城核心片区' },
     { id: 'jurong_outer', name: '镇江句容外围（郭庄·下蜀·边城·天王）', district: ['句容市'], streets: ['郭庄镇', '下蜀镇', '边城镇', '后白镇', '天王镇', '茅山镇'], open: 2014, plan: 'res', note: '句容空港郭庄、滨江下蜀与南部乡镇' },
     // 11 区级兜底片区：凡属于南京市 11 区境内但未被上方街道细分的区域均归入对应区可开发，避免误判为市外
-    { id: 'nj_fb_core', name: '南京主城片区', district: ['玄武区', '秦淮区', '建邺区', '鼓楼区', '雨花台区'], open: 2000, plan: 'mix' },
+    // v4.25：按宁马双城图（data_msnj.js）的南京部分拆成主城五区各自的兜底片区——
+    // 原来一个「南京主城片区」横跨玄武/秦淮/建邺/鼓楼/雨花台，区域经济图层没法按区分账（五区挤成一片）。
+    { id: 'nj_fb_xw', name: '南京玄武片区', district: ['玄武区'], open: 2000, plan: 'mix' },
+    { id: 'nj_fb_qh', name: '南京秦淮片区', district: ['秦淮区'], open: 2000, plan: 'mix' },
+    { id: 'nj_fb_jy', name: '南京建邺片区', district: ['建邺区'], open: 2000, plan: 'mix' },
+    { id: 'nj_fb_gl', name: '南京鼓楼片区', district: ['鼓楼区'], open: 2000, plan: 'mix' },
+    { id: 'nj_fb_yh', name: '南京雨花台片区', district: ['雨花台区'], open: 2000, plan: 'mix' },
     { id: 'nj_fb_qx', name: '栖霞外围片区', district: ['栖霞区'], open: 2008, plan: 'mix' },
     { id: 'nj_fb_pk', name: '浦口外围片区', district: ['浦口区'], open: 2010, plan: 'res' },
     { id: 'nj_fb_lh', name: '六合外围片区', district: ['六合区'], open: 2012, plan: 'res' },
@@ -219,6 +225,33 @@
     ['郭庄', llW(31.808, 119.031)],
     ['下蜀', llW(32.171, 119.180)],
   ];
+
+  // v4.25 区域经济图层两级（照宁马双城图 data_msnj.js 的南京部分）：
+  // 大区 = 南京 11 区 + 句容（图内可建设的市域），片区 = baseRegions + extraRegions 的各片。
+  // 缺 districtTier 时图层会退化成「按片区」一级，11 区无法分区统计。
+  data.districtTier = ['鼓楼', '玄武', '秦淮', '建邺', '雨花台', '栖霞', '江宁', '浦口', '六合', '溧水', '高淳', '句容'];
+  data.districtAt = {
+    鼓楼: llW(32.066, 118.769), 玄武: llW(32.049, 118.798), 秦淮: llW(32.020, 118.795),
+    建邺: llW(32.004, 118.732), 雨花台: llW(31.992, 118.779), 栖霞: llW(32.112, 118.908),
+    浦口: llW(32.055, 118.627), 江宁: llW(31.955, 118.835), 六合: llW(32.337, 118.832),
+    溧水: llW(31.662, 119.039), 高淳: llW(31.336, 118.881), 句容: llW(31.946, 119.163),
+  };
+  data.districtOf = {
+    // 主城细分片区（data_nj.js 原有）
+    xinjiekou: '鼓楼', gulou_n: '鼓楼', xiaguan: '鼓楼', nj_fb_gl: '鼓楼',
+    zhongshan: '玄武', xuanwu_e: '玄武', nj_fb_xw: '玄武',
+    minggugong: '秦淮', fuzimiao: '秦淮', qinhuai_e: '秦淮', qinhuai_s: '秦淮', nj_fb_qh: '秦淮',
+    hexi_cbd: '建邺', hexi_n: '建邺', hexi: '建邺', jiangxinzhou: '建邺', nj_fb_jy: '建邺',
+    yuhua: '雨花台', tiexinqiao: '雨花台', banqiao: '雨花台', nj_fb_yh: '雨花台',
+    maigaoqiao: '栖霞', xianlin: '栖霞', qixia: '栖霞', baguazhou: '栖霞', longtan: '栖霞', nj_fb_qx: '栖霞',
+    maqun: '栖霞', dongshan: '江宁', jiangning_kfq: '江宁', lukou: '江宁', airport: '江宁',
+    jiangning_w: '江宁', jiangning_e: '江宁', jiangning_s: '江宁', nj_fb_jn: '江宁',
+    jiangbei_xq: '浦口', qiaobei: '浦口', jiangpu: '浦口', pukou_w: '浦口', nj_fb_pk: '浦口',
+    dachang: '六合', luhe_core: '六合', luhe_outer: '六合', nj_fb_lh: '六合',
+    lishui_core: '溧水', lishui_s: '溧水', nj_fb_ls: '溧水',
+    gaochun_core: '高淳', gaochun_outer: '高淳', nj_fb_gc: '高淳',
+    jurong_core: '句容', jurong_outer: '句容',
+  };
 
   // 5. 平移阶段、历史任务、动态任务、策略挑战与补充全域市域线路任务
   data.eras = (nj.eras || []).map(function (e) {
