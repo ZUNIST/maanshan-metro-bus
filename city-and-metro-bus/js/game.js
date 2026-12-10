@@ -79,11 +79,15 @@
       g.tasks = new CM.Tasks();
       const solveRounds = opts.twinPartner ? 1 : 4;
       const cacheHit = !sync && !pre && !opts.twinPartner && opts.__trafficState && CM.TrafficCache && CM.TrafficCache.restore(g, opts.__trafficState);
+      // v4.26：大地图（滁州全域 49 万格这类）开局只做一轮求解，其余交给后台补（wake(4)，已排在下一批）。
+      // 一轮已经把各时段的路线选择算出来，第二轮只是收敛得更平滑；实测 cz27 进图时主线程为等这次求解
+      // 空转约 22 秒（2273 次 10 ms 轮询），砍掉一轮直接省一半进图时间，客流在开局后几秒内补齐。
+      const bigMap = g.city.N >= 250000;
       if (!cacheHit) {
         g.model.onSolveProgress = function (f) { lp(0.3 + (pre ? 0.08 : 0.62) * f, '计算居民出行'); };
         try {
           if (sync) g.model.solveNow(solveRounds);
-          else if (!pre && !opts.twinPartner) { yield* g.model.solveGen(2); g.model.wake(4); }
+          else if (!pre && !opts.twinPartner) { yield* g.model.solveGen(bigMap ? 1 : 2); g.model.wake(4); }
           else yield* g.model.solveGen(solveRounds);
         } finally { g.model.onSolveProgress = null; }
       }

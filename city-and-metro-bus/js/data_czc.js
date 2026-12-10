@@ -61,13 +61,26 @@
       { id: 'nj_wy', name: '乌衣（南谯区府）', streets: ['乌衣镇', '腰铺镇'], open: 2003, plan: 'resind', urban: true,
         note: '南谯区政府所在的乌衣镇，紧邻滁河南岸，与南京浦口隔河相望；京沪高铁滁州站在腰铺一侧。' },
 
-      // 四个县与两个县级市（区县兜底，镇域按所属区县归并）
-      { id: 'nj_r', name: '南谯区（其余）', district: ['南谯区'], open: 2005, plan: 'res', urban: true, note: '南谯区其余镇：沙河、珠龙、施集、章广、黄泥岗、大柳。' },
-      { id: 'la', name: '来安县', district: ['来安县'], open: 2000, plan: 'resind', note: '来安：新安镇县城，汊河、水口、半塔、施官等镇。' },
-      { id: 'qj', name: '全椒县', district: ['全椒县'], open: 2000, plan: 'resind', note: '全椒：襄河镇县城，古河、大墅、马厂等镇；吴敬梓故里。' },
+      // 图内几个县：与全域剧本同一套拆分粒度（县城 / 北部 / 东部），镇名对不上的由整县兜底接住。
+      { id: 'nj_w', name: '南谯西北（沙河·珠龙）', streets: ['沙河镇', '珠龙镇', '施集镇', '章广镇'], open: 2005, plan: 'res', urban: true,
+        note: '南谯区西北的丘陵与林场，沙河、珠龙、施集一带。' },
+      { id: 'nj_e', name: '南谯东北（黄泥岗·大柳）', streets: ['黄泥岗镇', '大柳镇'], open: 2005, plan: 'res', urban: true, note: '南谯区东北的黄泥岗、大柳。' },
+      { id: 'nj_r', name: '南谯区（其余）', district: ['南谯区'], open: 2005, plan: 'res', urban: true, note: '南谯区其余镇。' },
+
+      { id: 'la_e', name: '来安东部（汊河·水口）', streets: ['汊河镇', '水口镇'], open: 2000, plan: 'resind', note: '汊河与对岸的南京江北新区，水口在宁滁快速通道上。' },
+      { id: 'la_n', name: '来安北部（半塔·施官）', streets: ['半塔镇', '施官镇', '雷官镇', '大英镇'], open: 2000, plan: 'res', note: '来安北部丘陵，半塔是皖东抗日根据地旧址。' },
+      { id: 'la', name: '来安县城（新安）', district: ['来安县'], open: 2000, plan: 'resind', note: '来安县城新安镇与张山、独山、舜山、杨郢。' },
+
+      { id: 'qj_s', name: '全椒南部（古河·大墅）', streets: ['古河镇', '大墅镇', '二郎口镇', '武岗镇'], open: 2000, plan: 'res', note: '全椒南部的古河、大墅，滁河北岸的圩区。' },
+      { id: 'qj_w', name: '全椒西部（马厂·石沛）', streets: ['马厂镇', '石沛镇', '六镇镇', '西王镇'], open: 2000, plan: 'res', note: '全椒西部的丘陵与林场。' },
+      { id: 'qj', name: '全椒县城（襄河）', district: ['全椒县'], open: 2000, plan: 'resind', note: '全椒县城襄河镇与十字镇。' },
+
+      { id: 'tc_n', name: '天长北部（铜城·秦栏）', streets: ['铜城镇', '秦栏镇', '杨村镇', '永丰镇', '万寿镇'], open: 2000, plan: 'ind', note: '天长北部的铜城仪表与秦栏电子。' },
+      { id: 'tc_s', name: '天长南部（汊涧·金集）', streets: ['汊涧镇', '金集镇', '冶山镇', '仁和集镇', '石梁镇', '新街镇', '张铺镇', '大通镇'], open: 2000, plan: 'res', note: '天长南部乡镇，多数离扬州更近。' },
+      { id: 'tc', name: '天长市区（天长·千秋）', district: ['天长市'], open: 2000, plan: 'newtown', note: '天长街道与千秋街道。' },
+
       { id: 'dy', name: '定远县', district: ['定远县'], open: null, empty: true, passOnly: true, lockNote: '定远县不在本图范围内：线路可穿过，不能设站' },
       { id: 'fy', name: '凤阳县', district: ['凤阳县'], open: null, empty: true, passOnly: true, lockNote: '凤阳县不在本图范围内：线路可穿过，不能设站' },
-      { id: 'tc', name: '天长市', district: ['天长市'], open: 2000, plan: 'resind', note: '天长：伸进江苏的一块，秦栏的电子、铜城的仪表；距扬州比距滁州近。' },
       { id: 'mg', name: '明光市', district: ['明光市'], open: null, empty: true, passOnly: true, lockNote: '明光市不在本图范围内：线路可穿过，不能设站' },
 
       // 邻市（图幅内但不是滁州辖区，不能建设）
@@ -87,9 +100,10 @@
     districtOf: {
       ly_c: '琅琊', ly_n: '琅琊', cz_ly: '琅琊',
       nj_c: '南谯', nj_wy: '南谯', nj_r: '南谯', cz_hf: '南谯',
-      la: '来安',
-      qj: '全椒',
-      tc: '天长', cz_gy: '天长'
+      nj_w: '南谯', nj_e: '南谯',
+      la: '来安', la_e: '来安', la_n: '来安',
+      qj: '全椒', qj_s: '全椒', qj_w: '全椒',
+      tc: '天长', tc_n: '天长', tc_s: '天长', cz_gy: '天长'
     },
 
     // 缩略视野（看一个区一屏）的次级中心名：按 OSM 地名节点取位置，与放大后的地名同名去重
@@ -281,5 +295,8 @@
         struct: { trade: 0.34, fin: 0.26, ind: 0.95, tour: 0.38, prop: 0.45 },
       },
     },
+    // v4.26：原来没有 cam，默认取景落在图幅北部的来安、天长一带（主城在图幅南侧的中部）。
+    // 按老城与南谯新城之间取景，进图就能看到主城。
+    cam: { cx: 205, cy: 318, zoom: 24 },
   });
 })(window.CM);
