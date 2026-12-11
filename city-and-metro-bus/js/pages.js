@@ -267,7 +267,11 @@
     const topLv = T.LEVELS.length - 1;
     if (lv < topLv) showLv(lv + 1);
     b.appendChild(h('div', { class: 'st-arts' }, h('figure', null, h('div', { class: 'st-artbox', html: self.stationArt(s, lines) }), h('figcaption', null, '现在 · ' + T.LEVELS[lv].name)), lv < topLv ? h('figure', null, nextBox, nextCap) : null));
+    // v5：等级不再由玩家逐站投资决定——投入已经体现在车站周边的土地开发里，这里只读结果
+    const pot = CM.UrbanGrowth && CM.UrbanGrowth.todPotential ? CM.UrbanGrowth.todPotential(g, id) : null;
     b.appendChild(h('div', { class: 'note' }, '车站客流越大，广告与商铺租金越多' + (I.hub ? '；换乘站人流集中，收入 ×' + T.HUB : '') + '。日客流约 ' + U.fmtPeople(I.flow) + ' 人次。开发后每年有运营与维护成本，客流太少会亏损；商业街与站城一体的收入随经济周期涨落。'));
+    if (pot) b.appendChild(h('div', { class: 'note' }, ic('trend', 13) + ' 商业等级由车站周边的开发单元决定：当前建成度 ' + Math.round(pot.pot) +
+      '（二级 ' + CM.UrbanGrowth.TOD_L2 + '、三级 ' + CM.UrbanGrowth.TOD_L3 + '）。到「城市发展 → 开发单元」调整用途与容积率、推进建设，这里会随之升级。运营方按 ' + Math.round(T.SHARE * 100) + '% 分成，其余归商户与开发商。'));
     const list = h('div', { class: 'tod-levels' });
     T.LEVELS.forEach(function (L, l) {
       if (!l) return;
@@ -277,17 +281,10 @@
         h('div', { class: 'grow' }, h('b', null, l + ' · ' + L.name), h('small', null, L.desc),
           h('small', null, '每月收入约 ' + U.fmtMoney(inc) + '，成本约 ' + U.fmtMoney(I.cost(l))),
           h('small', { class: net < 0 ? 'bad' : '' }, net < 0 ? '按目前客流每月亏损约 ' + U.fmtMoney(-net) : '每月净收益约 ' + U.fmtMoney(net) + (on ? '' : ' · 投入 ' + U.fmtMoney(cost) + (isFinite(pay) ? ' · 约 ' + U.fmtNum(pay, pay < 10 ? 1 : 0) + ' 年回本' : ' · 难以回本')))),
-        on ? h('span', { class: 'tag good' }, l === lv ? '经营中' : '已含') : h('button', { class: 'btn sm' + (l === lv + 1 ? ' primary' : ''), disabled: l !== lv + 1 ? true : null, onclick: function () {
-          if (!free && !g.econ.canAffordBuild(cost)) { self.toast('资金不足：需要 ' + U.fmtMoney(cost), 'bad'); return; }
-          g.econ.spendBuild({ construction: cost }, '车站商业开发：' + s.name + ' → ' + L.name, { y: g.clock.y, m: g.clock.m, d: g.clock.d }, true);
-          patchDisplay(g, 'stations', id, { tod: l });
-          self.R._smC = null;
-          self.refreshStationLayers();
-          g.logEvent({ tag: '经营', title: '车站商业开发：' + s.name, desc: L.name + (cost > 0 ? '，投入 ' + U.fmtMoney(cost) : '') + '，预计每月收入约 ' + U.fmtMoney(inc) + '、净收益约 ' + U.fmtMoney(net) });
-          if (CM.Sound) CM.Sound.play('develop');
-          self.toast(s.name + ' 开始' + L.name + '：每月净收益约 ' + U.fmtMoney(net), net < 0 ? 'warn' : 'good');
-          self.markUnsaved(); self.scheduleAutosave(); if (after) after();
-        } }, '开发')));
+        on ? h('span', { class: 'tag good' }, l === lv ? '经营中' : '已含')
+          : h('span', { class: 'tiny muted' }, l === lv + 1
+            ? ('需周边建成度 ' + (l === 2 ? CM.UrbanGrowth.TOD_L2 : CM.UrbanGrowth.TOD_L3))
+            : '—')));
     });
     b.appendChild(list);
     // 地铁带动发展（v2.3）：开发等级同时提高车站对周边新增人口与岗位的吸引
@@ -330,6 +327,9 @@
     return q;
   };
   UI.prototype.applyBatchTod = function (q) {
+    // v5：车站商业等级改由周边开发单元自动决定，不再允许用建设资金逐站/批量购买。
+    // 保留入口只为给旧 UI 一个明确提示，避免玩家点了没反应。
+    return { error: '车站商业已改为随周边开发自动升级：请在「城市发展 → 开发单元」调整用途与容积率，并推进建设' };
     const g = this.g(), L = CM.TOD.LEVELS[q.level];
     const current = this.batchTodQuote(q.items.map(function (it) { return it.id; }), q.level);
     if (!L || current.items.length !== q.items.length || Math.abs(current.cost - q.cost) > 0.001) return { error: '开发报价已变化，请重新选择开发等级后确认' };

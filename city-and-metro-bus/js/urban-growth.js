@@ -1683,6 +1683,7 @@
       UG.settleUnitAuctions(g);
     }
     UG.advanceUnits(g);
+    UG.refreshTodLevels(g);
 
     // 3) 推进政府自持 TOD 并结算商业租金
     for (const t of s.todHoldings) {
@@ -1986,11 +1987,32 @@
     const capJ = old && old.capJ && old.capJ.length === N ? old.capJ : new Float32Array(N);
     capR.fill(0); capJ.fill(0);
     const list = UG.unitsOf(g);
+    // 独立地块建成三年仍没有 1.5 km 内车站时，岗位容量打八折（通勤成本是真实存在的）
+    const ym = typeof g.ym === 'function' ? g.ym() : 0;
+    let stations = null;
     for (let i = 0; i < list.length; i++) {
       const u = list[i], m = UG.farMul(u.use, u.far), cells = u.cells;
       // 规划即释放一半容量（规划本身会引导开发），建成后补齐：避免「改了容积率但没开工就毫无反应」
       const eff = 0.5 + 0.5 * (u.built || 0);
-      const r = 1 + (m.r - 1) * eff, j = 1 + (m.j - 1) * eff;
+      const r = 1 + (m.r - 1) * eff;
+      let j = 1 + (m.j - 1) * eff;
+      if (u.kind === 'standalone' && (u.built || 0) > 0.99) {
+        const st = s.unitState[u.id];
+        if (st && st.builtYm != null && ym - st.builtYm >= 36) {
+          if (!stations) {
+            stations = [];
+            for (const id in g.net.stations) {
+              const stx = g.net.stations[id];
+              if (stx && stx.x != null && !(CM.Metro && CM.Metro.isVirt && CM.Metro.isVirt(stx))) stations.push(stx);
+            }
+          }
+          let near = false;
+          for (let q = 0; q < stations.length; q++) {
+            if (Math.hypot(stations[q].x - u.x, stations[q].y - u.y) <= 6.0) { near = true; break; }
+          }
+          if (!near) j *= UG.STANDALONE_NO_STATION;
+        }
+      }
       for (let k = 0; k < cells.length; k++) { capR[cells[k]] = r; capJ[cells[k]] = j; }
     }
     s._unitMulCache = { key: key, capR: capR, capJ: capJ };
@@ -2022,7 +2044,9 @@
   UG.UNIT_DEV_BASE = 36;      // 基础建设期（月）：FAR 每 +1 加 12 个月，工业 -6、商业 +6
   UG.UNIT_STATE_COST = 0.9;   // 政府自持按地价的九折出资（省掉招拍挂的溢价）
   UG.UNIT_RENT = 0.007;       // 政府自持建成后的月租金率（占投入，约 8.4%/年）
-  UG.LAND_SHARE = 0.3;        // 出让金里给地铁公司的轨道溢价分成；其余进土地基金
+  UG.LAND_SHARE = 0.3;
+  UG.UNIT_CONTINUE_RATE = 0.004;   // 私铁每月续建费（占拿地价）
+  UG.STANDALONE_NO_STATION = 0.8;  // 独立地块建成 3 年仍无 1.5 km 内车站，岗位容量打折        // 出让金里给地铁公司的轨道溢价分成；其余进土地基金
 
   UG.unitStateOf = function (g, id) {
     const s = UG.ensure(g);
@@ -2190,6 +2214,20 @@
       let p = null;
       for (let i = 0; i < s.projects.length; i++) if (s.projects[i].id === st.projectId) { p = s.projects[i]; break; }
       if (!p) { st.status = 'built'; st.built = 1; changed = true; continue; }
+      // 私铁项目每月要付续建费；资金链断了就停工（烂尾），政府可纾困接管或收回
+      if (p.ownerType === 'private' && (p.monthsLeft || 0) > 0) {
+        const org = CM.Companies && CM.Companies.get ? CM.Companies.get(g, p.orgId) : null;
+        const need = Math.round((p.price || 0) * UG.UNIT_CONTINUE_RATE);
+        if (!org || !org.fin || (org.fin.cash || 0) < need) {
+          st.status = 'stalled'; st.stallReason = org ? '资金链断裂' : '公司已不存在';
+          p.stallReason = st.stallReason;
+          changed = true;
+          if (g.logEvent) g.logEvent({ tag: '规划', title: '开发停工：' + (p.name || id), desc: (org ? org.name : '开发方') + ' 无力支付续建费，工地停摆。可政府纾困接管或收回重挂。' });
+          continue;
+        }
+        org.fin.cash -= need;
+        org.fin.devSpent = (org.fin.devSpent || 0) + need;
+      }
       if ((p.monthsLeft || 0) > 0) {
         p.acc = (p.acc || 0) + step;
         while (p.acc >= 1 && p.monthsLeft > 0) { p.acc -= 1; p.monthsLeft--; }
@@ -2198,7 +2236,7 @@
       st.built = p.built;
       changed = true;
       if ((p.monthsLeft || 0) <= 0) {
-        st.status = 'built'; st.built = 1; p.built = 1;
+        st.status = 'built'; st.built = 1; p.built = 1; st.builtYm = typeof g.ym === 'function' ? g.ym() : 0;
         if (g.logEvent) g.logEvent({ tag: '规划', title: '开发单元建成：' + (p.name || id), desc: p.cellCount + ' 格 · ' + p.use + ' · 容积率 ' + p.far.toFixed(1) + '，容量开始释放。' });
       }
     }
@@ -2214,6 +2252,88 @@
       if (g.econ && !g.econ.isFree()) g.econ.income('commerce', rent, p.cityId);
     }
     if (changed) { s.unitVer = (s.unitVer || 0) + 1; s._unitMulCache = null; }
+  };
+
+  // 烂尾处置：政府纾困接管（付剩余续建费的 1.2 倍），或收回重挂（单元退回未实施）
+  UG.rescueUnit = function (g, unitId) {
+    const s = UG.ensure(g);
+    if (!s) return { ok: false, why: '城市发展未启用' };
+    const st = s.unitState[unitId];
+    if (!st || st.status !== 'stalled') return { ok: false, why: '这个单元没有停工' };
+    let p = null;
+    for (let i = 0; i < s.projects.length; i++) if (s.projects[i].id === st.projectId) { p = s.projects[i]; break; }
+    if (!p) return { ok: false, why: '找不到在建项目' };
+    const left = Math.max(0, p.monthsLeft || 0);
+    const cost = Math.round((p.price || 0) * UG.UNIT_CONTINUE_RATE * left * 1.2);
+    if (g.econ && !g.econ.isFree()) {
+      const chk = checkNegCash(g, cost, p.cityId);
+      if (!chk.ok) return chk;
+      g.econ.payFromFunds('todCost', cost, '烂尾纾困：' + (p.name || unitId), g.clock, false, chk.cityId);
+    }
+    p.ownerType = 'state';
+    p.orgName = '政府接管';
+    p.orgId = 0;
+    delete p.stallReason;
+    st.status = 'building';
+    delete st.stallReason;
+    s.unitVer = (s.unitVer || 0) + 1; s._unitCache = null; s._unitMulCache = null;
+    if (g.logEvent) g.logEvent({ tag: '规划', title: '政府纾困接管：' + (p.name || unitId), desc: '支付 ' + U.fmtMoney(cost) + ' 续建，剩余 ' + left + ' 个月。' });
+    return { ok: true, cost: cost, monthsLeft: left };
+  };
+
+  UG.abandonUnit = function (g, unitId) {
+    const s = UG.ensure(g);
+    if (!s) return { ok: false, why: '城市发展未启用' };
+    const st = s.unitState[unitId];
+    if (!st) return { ok: false, why: '单元没有实施记录' };
+    if (st.status === 'built') return { ok: false, why: '已建成的单元不能收回' };
+    const pid = st.projectId;
+    if (pid) s.projects = s.projects.filter(function (x) { return x.id !== pid; });
+    delete s.unitState[unitId];
+    s.unitVer = (s.unitVer || 0) + 1; s._unitCache = null; s._unitMulCache = null;
+    if (g.logEvent) g.logEvent({ tag: '规划', title: '收回开发单元：' + unitId, desc: '项目终止，地块退回未实施（此前投入不予退还）。' });
+    return { ok: true };
+  };
+
+  // ---------- 车站商业等级：由周边单元建成度自动决定 ----------
+  // 运营车站自带站内商业（1 级：广告与便利店）；周边开发单元建成后升到商业街、站城一体。
+  // 玩家不再逐站点击投资——投入已经体现在土地开发里，这里只读结果。
+  UG.TOD_BASE = 1;
+  UG.TOD_L2 = 12;      // 二级门槛：单元「格数 × 容积率 × 已建成 × 用途权重」合计
+  UG.TOD_L3 = 35;
+  UG.TOD_W = { jobs: 1.3, mixed: 1.15, housing: 1, industrial: 0.85 };
+
+  UG.todPotential = function (g, sid) {
+    const list = UG.unitsOf(g);
+    let pot = 0, hasWork = false;
+    for (let i = 0; i < list.length; i++) {
+      const u = list[i];
+      if (u.station !== sid) continue;
+      pot += u.cellCount * u.far * (u.built || 0) * (UG.TOD_W[u.use] || 1);
+      if (u.use === 'jobs' || u.use === 'mixed') hasWork = true;
+    }
+    return { pot: pot, hasWork: hasWork };
+  };
+
+  UG.todLevelFor = function (g, sid) {
+    const p = UG.todPotential(g, sid);
+    if (p.pot >= UG.TOD_L3 && p.hasWork) return 3;
+    if (p.pot >= UG.TOD_L2) return 2;
+    return UG.TOD_BASE;
+  };
+
+  // 每月调用：只升不降、且每月最多升一级（商业空间建成后不会凭空消失，衰退留给后续评估）
+  UG.refreshTodLevels = function (g) {
+    if (!g || !g.net || !g.net.stations) return 0;
+    let n = 0;
+    for (const id in g.net.stations) {
+      const st = g.net.stations[id];
+      if (!st || st.rail) continue;
+      const target = UG.todLevelFor(g, id), cur = st.tod || 0;
+      if (target > cur) { st.tod = Math.min(target, cur + 1); n++; }
+      else if (!cur) { st.tod = UG.TOD_BASE; n++; }
+    }
+    return n;
   };
 
   UG.unitFarCap = function (g, u) {
@@ -2311,7 +2431,7 @@
           ui.toast(okTxt, 'good');
           g.touch(); ui.markUnsaved(); ui.scheduleAutosave(); ui.rerenderPage();
         };
-        if (u.status === 'vacant' || u.status === 'stalled') {
+        if (u.status === 'vacant') {
           card.appendChild(h('div', { class: 'row', style: { gap: '4px', flexWrap: 'wrap', margin: '0 0 8px 2px' } },
             h('button', { class: 'btn xs primary', onclick: function () {
               const r = UG.startUnit(g, u.id, 'state');
@@ -2325,6 +2445,23 @@
               const r = UG.startUnit(g, u.id, 'private');
               done(r, r.org ? (r.org + ' 接手，出资 ' + U.fmtMoney(r.price)) : '私铁已接手');
             } }, '交给私铁')));
+        } else if (u.status === 'stalled') {
+          const s2 = UG.ensure(g);
+          let pj = null;
+          for (let i = 0; i < s2.projects.length; i++) if (s2.projects[i].id === u.project) { pj = s2.projects[i]; break; }
+          const left = pj ? Math.max(0, pj.monthsLeft || 0) : 0;
+          const cost = Math.round((pj ? pj.price : 0) * UG.UNIT_CONTINUE_RATE * left * 1.2);
+          card.appendChild(h('div', { class: 'tiny', style: { margin: '0 0 4px 2px', color: '#b45309' } },
+            '停工 · ' + ((s2.unitState[u.id] || {}).stallReason || '资金链断裂') + ' · 剩余 ' + left + ' 个月'));
+          card.appendChild(h('div', { class: 'row', style: { gap: '4px', flexWrap: 'wrap', margin: '0 0 8px 2px' } },
+            h('button', { class: 'btn xs primary', onclick: function () {
+              const r = UG.rescueUnit(g, u.id);
+              done(r, '已接管，支付 ' + U.fmtMoney(r.cost || 0));
+            } }, '政府纾困 · ' + U.fmtMoney(cost)),
+            h('button', { class: 'btn xs ghost', onclick: function () {
+              const r = UG.abandonUnit(g, u.id);
+              done(r, '已收回，地块退回未实施');
+            } }, '收回重挂')));
         } else if (u.status === 'listed') {
           card.appendChild(h('div', { class: 'tiny muted', style: { margin: '0 0 8px 2px' } },
             '已挂牌 · 报价 ' + U.fmtMoney(price) + ' · 每季度竞价一次，流拍三次退回'));

@@ -79,6 +79,9 @@
       { name: '站城一体开发', k: 0.3, cost: 0.075, upkeep: 0.035, cyc: 1, desc: '车站上盖与周边物业联合开发' },
     ],
     HUB: 1.25,   // 两条及以上线路的换乘站
+    // v5：车站商业等级改由周边开发单元自动决定（见 urban-growth.js 的 refreshTodLevels），
+    // 运营方不再为「升级」单独出资，改为只拿分成；其余归商户与开发商。
+    SHARE: 0.55,
     SIZE: { S: 0.7, M: 1, L: 1.5, XL: 2 },
     pi: function (y) { return U.priceIndex(y, CFG.cost.inflation, CFG.econBase || 1990); },
     cost: function (level, y, size, hub) { return TOD.LEVELS[level].cost * CFG.cost.station.underground.M * (TOD.SIZE[size] || 1) * (hub ? 1.3 : 1) * TOD.pi(y); },
@@ -89,7 +92,7 @@
       return 1 + (g._todCyc.com - 1) * TOD.LEVELS[level].cyc;
     },
     // 单站日收入（万元）：flow 为当天进出站 + 换乘人次（12 万人次以上逐渐饱和）；g 给出时计入经济周期
-    stationDaily: function (level, flow, hub, y, g) { return flow / (1 + flow / 120000) * CFG.fareDefault.flat * TOD.LEVELS[level].k * (CFG.economy.todK || 1) * (hub ? TOD.HUB : 1) * TOD.pi(y) / 10000 * (g ? TOD.cycle(g, level) : 1); },
+    stationDaily: function (level, flow, hub, y, g) { return flow / (1 + flow / 120000) * CFG.fareDefault.flat * TOD.LEVELS[level].k * (CFG.economy.todK || 1) * (hub ? TOD.HUB : 1) * TOD.pi(y) / 10000 * (g ? TOD.cycle(g, level) : 1) * TOD.SHARE; },
     // 单站日成本（万元）：累计投入（到该等级为止）× 年成本率 ÷ 365
     stationCost: function (level, y, size, hub) { return level ? TOD.cost(level, y, size, hub) * TOD.LEVELS[level].upkeep / 365 : 0; },
     // 全网当天的商业收入与成本（万元，仅含公营份额：私营线路独享站点不重复计入政府主账）
