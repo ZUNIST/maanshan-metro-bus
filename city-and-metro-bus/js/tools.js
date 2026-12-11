@@ -159,6 +159,54 @@
     const r = CM.UrbanGrowth.paintZoning(g, gx, gy, this.zoningRadius, this.zoningBrush);
     if (r && r.changed > 0) g.touch();
   };
+
+  // ---------- 规划范围（v5）：框选 + 画笔，只服务「规划层」 ----------
+  // planPick = { game, kind:'big'|'small', dir, farAdd, mode:'rect'|'brush', cells:[], set:Set, first:[x,y] }
+  Tools.prototype.startPlanPick = function (opt) {
+    const g = this.game();
+    if (!g) return null;
+    const pp = {
+      game: g, kind: (opt && opt.kind) || 'big', dir: (opt && opt.dir) || 'growth',
+      farAdd: opt && opt.farAdd != null ? opt.farAdd : 0.3,
+      mode: 'rect', cells: [], set: new Set(), first: null, radius: 1
+    };
+    this.planPick = pp;
+    this.setTool('select');
+    this.ui.setTooltip(null);
+    this.ui.renderToolOpts();
+    return pp;
+  };
+  Tools.prototype.planPickCells = function (pp, x0, y0, x1, y1) {
+    const g = this.game(), city = g && g.city, UG = CM.UrbanGrowth;
+    if (!city || !UG) return 0;
+    const W = city.W;
+    let add = 0;
+    for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
+      const c = y * W + x;
+      if (!UG.planCellOk(city, c)) continue;
+      if (pp.set.has(c)) continue;
+      pp.set.add(c); pp.cells.push(c); add++;
+    }
+    return add;
+  };
+  Tools.prototype.paintPlanAt = function (sx, sy) {
+    const pp = this.planPick;
+    if (!pp) return 0;
+    const w = this.world(sx, sy, 0);
+    const gx = Math.floor(w.x), gy = Math.floor(w.y), r = pp.radius || 1;
+    const add = this.planPickCells(pp, gx - r, gy - r, gx + r, gy + r);
+    if (add) this.ui.renderToolOpts();
+    return add;
+  };
+  Tools.prototype.planPickCount = function () {
+    const pp = this.planPick;
+    return pp ? pp.cells.length : 0;
+  };
+  Tools.prototype.cancelPlanPick = function () {
+    this.planPick = null;
+    this.ptr = null;
+    this.ui.renderToolOpts();
+  };
   Tools.prototype.onDown = function (e) {
     const g = this.game(); if (!g || this.ui.blocking()) return;
     if (this.ptr) return;
@@ -169,6 +217,11 @@
       this.ptr.paint = true;
       this.paintZoningAt(e.clientX, e.clientY);
       this.updateHover(e.clientX, e.clientY, false, false);
+      return;
+    }
+    if (e.button === 0 && this.planPick && this.planPick.mode === 'brush' && !g.jumping) {
+      this.ptr.planPaint = true;
+      this.paintPlanAt(e.clientX, e.clientY);
       return;
     }
     if (e.button === 0 && e.shiftKey && this.tool === 'demolish' && !g.jumping) { this.ptr.box = true; return; }   // 拆除工具：Shift + 拖动框选
@@ -194,6 +247,11 @@
         this.paintZoningAt(e.clientX, e.clientY);
         this.ptr.x = e.clientX; this.ptr.y = e.clientY;
         this.updateHover(e.clientX, e.clientY, false, false);
+        return;
+      }
+      else if (this.ptr.planPaint) {
+        this.paintPlanAt(e.clientX, e.clientY);
+        this.ptr.x = e.clientX; this.ptr.y = e.clientY;
         return;
       }
       else if (this.ptr.box) { if (this.ptr.moved) { this.boxSel = this.boxHits(this.ptr.sx, this.ptr.sy, e.clientX, e.clientY); this.hover = null; this.ui.setTooltip(null); this.ptr.x = e.clientX; this.ptr.y = e.clientY; return; } }
@@ -237,6 +295,7 @@
       return;
     }
     if (p.paint) { if (this.ui && this.ui.markUnsaved) this.ui.markUnsaved(); return; }
+    if (p.planPaint) { this.ui.renderToolOpts(); return; }
     if (p.box && p.moved) { const b = this.boxSel; this.boxSel = null; if (b && (b.stations.length || b.segs.length)) this.ui.addMulti(b.stations, b.segs); return; }
     if (p.pan && p.moved) { this.R.cv.style.cursor = 'var(--cur-default)'; return; }   // 平移结束：恢复默认光标（下次移动会重新判定悬停）
     if (p.orbit && p.moved) return;   // 拖动旋转结束，不当作点击
@@ -887,6 +946,28 @@
   Tools.prototype.onClick = function (sx, sy, mod, multiKey, bend) {
     const g = this.game(), R = this.R;
     if (g.jumping) return;
+    // 规划范围框选（v5）：两次点击定一个矩形，可累加；画笔模式在 onDown/onMove 里处理
+    const pp = this.planPick;
+    if (pp && pp.game === g && !mod && !bend) {
+      if (pp.mode === 'brush') return;
+      const wp = this.world(sx, sy, 0);
+      const cx = Math.floor(wp.x), cy = Math.floor(wp.y), city = g.city;
+      if (cx < 0 || cy < 0 || cx >= city.W || cy >= city.H) return;
+      if (!pp.first) {
+        pp.first = [cx, cy];
+        R.planPreview = { game: g, rects: [[cx, cy, cx, cy]] };
+        this.ui.toast('已定第一个角，再点对角完成框选（可重复框选累加，Esc 取消）', 'info');
+        this.ui.renderToolOpts();
+        return;
+      }
+      const ax = pp.first[0], ay = pp.first[1];
+      pp.first = null;
+      R.planPreview = { game: g, rects: [] };
+      const add = this.planPickCells(pp, Math.min(ax, cx), Math.min(ay, cy), Math.max(ax, cx), Math.max(ay, cy));
+      this.ui.toast('已加入 ' + add + ' 格，当前共 ' + pp.cells.length + ' 格', add > 0 ? 'good' : 'warn');
+      this.ui.renderToolOpts();
+      return;
+    }
     // 城市发展：选地模式（v3.81 补齐）。之前只把 developmentPick 标记挂上、没接点击，导致「在地图上选地」点了没反应。
     if (this.developmentPick && this.developmentPick.game === g && !mod && !bend) {
       const w0 = this.world(sx, sy, 0);
@@ -1376,6 +1457,12 @@
     if (Object.values(ui.timeOptions).some(function (opt) { return !opt.menu.classList.contains('off'); })) { ui.closeTimeOptions(); return; }
     // 2. 正在进行的操作：拖动控制点或框选、本次绘线、拆除多选、测距的点
     if (this.drag || this.boxSel || (g && g.draft && g.draft.liveSnap)) { this.cancelDrag(); return; }
+    if (this.planPick) {
+      if (this.planPick.first) { this.planPick.first = null; this.R.planPreview = { game: g, rects: [] }; this.ui.renderToolOpts(); return; }
+      this.cancelPlanPick();
+      this.ui.toast('已退出规划范围选择', 'info');
+      return;
+    }
     if (this.tool === 'line' && (this.chain || this.bends.length)) { this.endChain(); return; }
     if (this.tool === 'demolish' && ui.multi) { ui.clearMulti(); return; }
     if (this.tool === 'measure' && this.meas.pts.length) { this.clearMeasure(); return; }

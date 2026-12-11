@@ -198,7 +198,7 @@
       tb('line', 'route', '绘线', 'tool.line', function () { self.tools.setTool('line'); }),
       tb('edit', 'pencil', '修改', 'tool.edit', function () { self.tools.setTool('edit'); }),
       tb('demolish', 'bulldozer', '拆除', 'tool.demolish', function () { self.tools.setTool('demolish'); }, 'danger'),
-      tb('zoning', 'map', '控规', 'tool.zoning', function () { self.tools.setTool('zoning'); }),
+      tb('plan', 'map', '规划', 'tool.plan', function () { self.openPage('development', 'plan', { root: true }); }),
       tb('privPlan', 'train', '私铁规划', 'tool.privPlan', function () { self.togglePrivPlan(); }, 'priv-btn'));
     // 工具条上方：建设草案栏 + 当前工具的选项条（线路、建设方式、车站规模）
     this.draftbar = h('div', { id: 'draftbar', class: 'glass hidden' });
@@ -1146,7 +1146,7 @@
 
   UI.prototype.renderToolbar = function () {
     const g = this.g(), t = this.tools ? this.tools.tool : 'select';
-    for (const k of ['select', 'station', 'line', 'edit', 'demolish', 'zoning']) this.tbtns[k].classList.toggle('on', t === k);
+    for (const k of ['select', 'station', 'line', 'edit', 'demolish', 'plan']) this.tbtns[k].classList.toggle('on', t === k);
     // 当前工具的滑动高亮
     const ab = this.tbtns[t];
     if (ab && ab.offsetWidth) {
@@ -1338,6 +1338,34 @@
   UI.prototype.renderToolOpts = function () {
     const g = this.g(), T = this.tools, el = this.toolopts;
     if (!el) return;
+    // 规划范围选择（v5）：框选/画笔只服务规划层。这条操作条独立于工具，所以放在最前面。
+    const PP = T && T.planPick;
+    if (g && T && PP && PP.game === g) {
+      const S = this, UG = CM.UrbanGrowth;
+      const cap = UG ? UG.planCapCells(g, PP.kind) : 0;
+      const n = PP.cells.length;
+      const mk = function (label, cls, fn) { return h('button', { class: 'btn sm ' + (cls || ''), onclick: fn }, label); };
+      el.classList.remove('hidden');
+      el.dataset.tool = 'plan';
+      el.innerHTML = '';
+      el.appendChild(h('div', { class: 'to-grp' },
+        h('span', { class: 'to-k' }, PP.kind === 'big' ? '五年案范围' : '三年案范围'),
+        h('span', { class: 'tag' }, n + ' / ' + cap + ' 格'),
+        h('div', { class: 'seg-ctl sm' },
+          h('button', { class: PP.mode === 'rect' ? 'on' : '', 'data-silent': '1', title: '点两个角圈出矩形，可重复累加', onclick: function () { PP.mode = 'rect'; PP.first = null; S.renderToolOpts(); } }, '框选'),
+          h('button', { class: PP.mode === 'brush' ? 'on' : '', 'data-silent': '1', title: '按住拖动补格子（半径为 3×3 格）', onclick: function () { PP.mode = 'brush'; PP.first = null; S.renderToolOpts(); } }, '画笔')),
+        mk('清空', 'ghost', function () { PP.cells = []; PP.set = new Set(); PP.first = null; S.renderToolOpts(); }),
+        mk('提交', 'primary', function () {
+          const r = UG.compilePlan(g, PP.kind, { dir: PP.dir, farAdd: PP.farAdd, cells: PP.cells });
+          if (!r.ok) { S.toast(r.why, 'warn'); return; }
+          S.tools.cancelPlanPick();
+          g.touch(); S.markUnsaved(); S.scheduleAutosave();
+          S.toast((PP.kind === 'big' ? '五年案' : '三年案') + '已编制：' + r.cells + ' 格 · ' + r.months + ' 个月', 'good');
+          S.openPage('development', 'plan', { root: true });
+        }),
+        mk('取消', 'ghost', function () { S.tools.cancelPlanPick(); })));
+      return;
+    }
     if (!g || !T || T.tool === 'select') {
       el.classList.add('hidden'); this._replacingToolOpts = true;
       try { el.innerHTML = ''; } finally { this._replacingToolOpts = false; }

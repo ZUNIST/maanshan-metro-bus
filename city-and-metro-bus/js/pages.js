@@ -1526,29 +1526,29 @@
     return { title: f.name, el: el };
   };
 
-  // ======================== 页面：城市发展 2.0（控规画笔 + 土拍市场 + 枢纽与都市圈） ========================
+  // ======================== 页面：城市发展 2.0（规划主体 + 执行层） ========================
+  // v5 结构：规划（唯一框选/画笔处）→ 开发单元（执行）→ 土地市场（成交/在建/收租）→ 城市大势（只读）。
+  // 旧的 auction / hubs / zones / population 入口全部收敛，旧链接按 alias 落到新页。
   UI.prototype.page_development = function (id) {
     const g = this.g();
-    const alias = { land: 'auction', project: 'auction', property: 'auction', plan: 'hubs' };
+    const alias = { land: 'market', project: 'market', property: 'market', auction: 'market', hubs: 'city', zones: 'city' };
     const norm = alias[id] || id;
-    const valid = ['units', 'auction', 'hubs', 'zones', 'population'];
-    const tab = valid.indexOf(norm) >= 0 ? norm : 'units';
+    const valid = ['plan', 'units', 'market', 'city'];
+    const tab = valid.indexOf(norm) >= 0 ? norm : 'plan';
     const el = h('div');
     el.appendChild(this.pageTabs([
-      ['units', '开发单元', 'map'],
-      ['auction', '土地拍卖', 'coin'],
-      ['hubs', '枢纽与都市圈', 'flag'],
-      ['zones', '片区控规', 'building'],
-      ['population', '人口统计', 'people']
+      ['plan', '规划', 'map'],
+      ['units', '开发单元', 'building'],
+      ['market', '土地市场', 'coin'],
+      ['city', '城市大势', 'flag']
     ], tab, next => {
       this.openPage('development', next, { replaceTop: true });
       this.rBody.scrollTop = 0;
     }));
-    if (tab === 'population') el.appendChild(this.page_metric('pop').el);
-    else if (tab === 'units' && CM.UrbanGrowth) el.appendChild(CM.UrbanGrowth.renderUnitsTab(this, g));
-    else if (tab === 'hubs' && CM.UrbanGrowth) el.appendChild(CM.UrbanGrowth.renderHubsTab(this, g));
-    else if (tab === 'zones' && CM.UrbanGrowth) el.appendChild(CM.UrbanGrowth.renderZonesTab(this, g));
-    else if (tab === 'auction' && CM.UrbanGrowth) el.appendChild(CM.UrbanGrowth.renderAuctionTab(this, g));
+    if (tab === 'units' && CM.UrbanGrowth) el.appendChild(CM.UrbanGrowth.renderUnitsTab(this, g));
+    else if (tab === 'market' && CM.UrbanGrowth) el.appendChild(CM.UrbanGrowth.renderMarketTab(this, g));
+    else if (tab === 'city' && CM.UrbanGrowth) el.appendChild(CM.UrbanGrowth.renderCityTab(this, g));
+    else if (CM.UrbanGrowth) el.appendChild(CM.UrbanGrowth.renderPlanTab(this, g));
     else el.appendChild(h('div', { class: 'note' }, '城市发展功能在正式游玩中开放。'));
     return { title: '城市发展', el };
   };

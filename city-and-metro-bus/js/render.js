@@ -5605,10 +5605,111 @@
     }
     ctx.restore();
   };
+  // 规划地区（v5）：五年案/三年案圈出的重点地区。离屏画布按 planVer 缓存，
+  // 只在编制后重画一次，之后每帧只是一次 drawImage。
+  Renderer.prototype.drawPlanRegion = function (ctx, ui) {
+    const g = this.game, UG = CM.UrbanGrowth;
+    if (!g || g.preview || !UG || !UG.planMask || !g.city) return;
+    const s = g.urbanGrowth;
+    if (!s || !s.plans) return;
+    const panelDev = !!(ui && ui.topIs && ui.topIs(['development']));
+    const picking = !!(ui && ui.tools && ui.tools.planPick);
+    if (!panelDev && !picking) return;
+    const pm = UG.planMask(g);
+    if (!pm.big) return;
+    const W = g.city.W, H = g.city.H;
+    const key = W + ':' + H + ':' + (s.planVer || 0);
+    if (!this._planCv || this._planCv.width !== W || this._planCv.height !== H) {
+      this._planCv = document.createElement('canvas');
+      this._planCv.width = W; this._planCv.height = H;
+      this._planKey = '';
+    }
+    if (this._planKey !== key) {
+      this._planKey = key;
+      const pctx = this._planCv.getContext('2d');
+      pctx.clearRect(0, 0, W, H);
+      // 只铺底色：边界在主画布上画屏幕像素线，避免 1px 离屏边界放大后变成粗蓝框
+      for (let y = 0; y < H; y++) {
+        for (let x = 0; x < W; x++) {
+          const c = y * W + x;
+          const b = pm.big[c], sm = pm.small[c];
+          if (!b && !sm) continue;
+          pctx.fillStyle = sm ? 'rgba(16,145,105,0.34)' : 'rgba(37,99,235,0.24)';
+          pctx.fillRect(x, y, 1, 1);
+        }
+      }
+    }
+    ctx.save();
+    ctx.transform(this.M[0] * this.z, this.M[2] * this.z, this.M[1] * this.z, this.M[3] * this.z, this.ox, this.oy);
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(this._planCv, 0, 0, W, H);
+    ctx.restore();
+
+    // 地区轮廓：预先抽出「朝外的那几条边」，每帧只做投影 + 连线，线宽固定 1.8 屏幕像素
+    let sil = this._planSil;
+    if (!sil || sil.key !== key) {
+      const edges = [];
+      const inR = function (x, y) { return x >= 0 && y >= 0 && x < W && y < H && (pm.big[y * W + x] || pm.small[y * W + x]); };
+      for (let y = 0; y < H; y++) {
+        for (let x = 0; x < W; x++) {
+          if (!inR(x, y)) continue;
+          if (!inR(x, y - 1)) edges.push(x, y, x + 1, y);
+          if (!inR(x, y + 1)) edges.push(x, y + 1, x + 1, y + 1);
+          if (!inR(x - 1, y)) edges.push(x, y, x, y + 1);
+          if (!inR(x + 1, y)) edges.push(x + 1, y, x + 1, y + 1);
+        }
+      }
+      sil = this._planSil = { key: key, e: edges };
+    }
+    const e = sil.e;
+    if (e.length) {
+      const q = this._pA || (this._pA = {}), r = this._pB || (this._pB = {});
+      ctx.save();
+      ctx.strokeStyle = 'rgba(37,99,235,0.92)';
+      ctx.lineWidth = 1.8; ctx.lineJoin = 'round';
+      ctx.beginPath();
+      for (let i = 0; i < e.length; i += 4) {
+        this.P(e[i], e[i + 1], 0, q);
+        this.P(e[i + 2], e[i + 3], 0, r);
+        ctx.moveTo(q.x, q.y); ctx.lineTo(r.x, r.y);
+      }
+      ctx.stroke();
+      ctx.restore();
+    }
+  };
   // 城市发展选区（v3.82）：ui.R.developmentArea 之前只被赋值、没有任何绘制，玩家看不到自己圈的范围。
   // 现在画成半透明地块 + 流动虚线边框；只落了第一个角时画十字标记。
   Renderer.prototype.drawDevelopmentArea = function (ctx, ui) {
     this.drawZoningAndHubs(ctx, ui);
+    this.drawPlanRegion(ctx, ui);
+    const pv = this.planPreview;
+    if (pv && pv.rects && pv.rects.length && this.game && (!pv.game || pv.game === this.game)) {
+      // 规划范围框选中的实时预览：与已提交地区同色系，虚线表示「还没落定」
+      const time = this.time || 0;
+      ctx.save();
+      for (let i = 0; i < pv.rects.length; i++) {
+        const r = pv.rects[i];
+        const q0 = this.P(r[0], r[1], 0, this._pv0 || (this._pv0 = {}));
+        const q1 = this.P(r[2] + 1, r[3] + 1, 0, this._pv1 || (this._pv1 = {}));
+        const l = Math.min(q0.x, q1.x), t = Math.min(q0.y, q1.y);
+        const w = Math.abs(q1.x - q0.x), hh = Math.abs(q1.y - q0.y);
+        if (w < 1.5 || hh < 1.5) {
+          ctx.strokeStyle = '#3b82f6'; ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(q0.x - 9, q0.y); ctx.lineTo(q0.x + 9, q0.y);
+          ctx.moveTo(q0.x, q0.y - 9); ctx.lineTo(q0.x, q0.y + 9);
+          ctx.stroke();
+          continue;
+        }
+        ctx.fillStyle = 'rgba(59,130,246,0.16)';
+        ctx.fillRect(l, t, w, hh);
+        ctx.setLineDash([7, 5]); ctx.lineDashOffset = -time * 14;
+        ctx.strokeStyle = 'rgba(59,130,246,0.95)'; ctx.lineWidth = 2;
+        ctx.strokeRect(l + 1, t + 1, w - 2, hh - 2);
+        ctx.setLineDash([]);
+      }
+      ctx.restore();
+    }
     const a = ui && ui.R && ui.R.developmentArea;
     if (!a || !a.bounds || !this.game || (a.game && a.game !== this.game)) return;
     const b = a.bounds, p0 = this.P(b[0], b[1], 0, this._dva0 || (this._dva0 = {})), p1 = this.P(b[2] + 1, b[3] + 1, 0, this._dva1 || (this._dva1 = {}));
