@@ -486,7 +486,9 @@
     if (!lvl) return;
     const k = LEVELS.indexOf(lvl), cam = this.cam, vw = b.x1 - b.x0, vh = b.y1 - b.y0, keep = this.frame - 1, cap = this.cacheLimit();
     const plan = [], todo = [];
-    if (k + 1 < LEVELS.length) plan.push([LEVELS[k + 1], -0.2, 100]);   // 视野中部约 1/3 面积（放大一档后的画面）
+    // v4.27：放大一档的预绘覆盖整个视野（原来看不到画面边缘的 20%，一滚轮放大就要现画边缘几块，
+    // 于是「放大＝重新加载」）。预绘仍然只在空闲帧里按预算排队、缓存超限时先淘汰旧块，不会挤掉当前画面。
+    if (k + 1 < LEVELS.length) plan.push([LEVELS[k + 1], 0, 100]);
     plan.push([lvl, 0.3, 200]);
     if (k > 0) plan.push([LEVELS[k - 1], 0.8, 300]);
     for (const p of plan) {
@@ -4186,7 +4188,10 @@
       if (Math.abs(k - 1) < 1e-6) redo = Math.abs(ox - L.ox) > mx || Math.abs(oy - L.oy) > my;
       else {
         const x0 = ox - k * (L.ox + mx), y0 = oy - k * (L.oy + my), zooming = Math.abs(cam.tz - cam.zoom) > cam.zoom * 0.002 || !!cam.fly || !!cam.tween;
-        redo = !zooming || now - L.at > 120 || x0 > 0 || y0 > 0 || x0 + k * (w + 2 * mx) < w || y0 + k * (h + 2 * my) < h;
+        // 缩放中按间隔重画，但别把每 120 ms 一次的整层重描当成动画帧：近景下一座城的线网重描要十几毫秒，
+        // 缩放手感会一顿一顿的。缩放期间临时拉伸不超过 1/4 看不出差别；停稳后（zooming 为假）立刻按当前比例重画。
+        const stretch = Math.abs(k - 1) > 0.25;
+        redo = !zooming || stretch || now - L.at > 260 || x0 > 0 || y0 > 0 || x0 + k * (w + 2 * mx) < w || y0 + k * (h + 2 * my) < h;
       }
     }
     if (redo) {
@@ -4251,7 +4256,13 @@
     }
     this.segPx.begin(C, ix, under, lw);
     this.updateStationPx(C, rs, under);
-    if (!draft && under === 0 && t === 0 && C.segs.size >= 150) this.blitMetroLayer(ctx, C, ix, rs, lw, LS, hlLine, lyrDim);
+    // 走缓存层还是逐帧重描：看屏幕上的折线总长，而不是区段条数（v4.27）。
+    // 以前只有 150 段以上才缓存，可一条穿城而过的市域线（宁滁线 10 站、近 50 km）在近景下有上千个顶点，
+    // 每帧要描桥面、道床、栏杆、阴影十几遍，主体一帧就要 20–30 ms；贴一张缓存图只要一次 drawImage。
+    let segPts = 0;
+    if (C.segs.size >= 150) segPts = 1e9;
+    else for (const cs of this.segPx.visible()) segPts += cs.g.pts.length;
+    if (!draft && under === 0 && t === 0 && segPts >= 900) this.blitMetroLayer(ctx, C, ix, rs, lw, LS, hlLine, lyrDim);
     else this.paintMetro(ctx, C, ix, rs, v, under, t, lw, LS, hlLine, lyrDim, draft);
     this.drawTransferLinks(ctx, C, under, lyrDim);
     // 选中的区段

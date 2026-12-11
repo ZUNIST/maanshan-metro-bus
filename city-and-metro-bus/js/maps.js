@@ -5,7 +5,7 @@
   const CFG = CM.CFG, U = CM.U;
   // 随地图切换的配置项：格网、起始日期、人口增长、货币与价格基年、建设与运营成本、票价、财政、城市经济、出行选择与道路参数
   // fareDist：里程计价的起步里程与加价规则（各城市不同，如南京地铁 2 元/10 km、每 10 km 加 1 元）
-  const CFG_KEYS = ['W', 'H', 'ZONE', 'CELL_M', 'START', 'growth', 'money', 'econBase', 'cost', 'ops', 'fareDefault', 'fareRange', 'fareDist', 'economy', 'macro', 'choice', 'road', 'workWeek'];
+  const CFG_KEYS = ['W', 'H', 'ZONE', 'streetZone', 'CELL_M', 'START', 'growth', 'money', 'econBase', 'cost', 'ops', 'fareDefault', 'fareRange', 'fareDist', 'economy', 'macro', 'choice', 'road', 'workWeek'];
   const GZ_CFG = {}; for (const k of CFG_KEYS) GZ_CFG[k] = k === 'START' ? Object.assign({}, CFG.START) : CFG[k];
   // 制式表（v3.97）：全局默认（地铁 / 电车 / 公交）打底，各图可以在 cfg.systems 里加自己的制式——
   // 重庆的跨座式单轨（mono）、天津的市域快轨（rapid）。list 决定这张图能建哪几种，def 是默认制式。

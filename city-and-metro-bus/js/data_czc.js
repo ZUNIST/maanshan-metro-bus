@@ -269,7 +269,8 @@
     geo: G, data: data,
     econ: { devOffset: -6, money: 0.8 },
     cfg: {
-      W: 550, H: 509, CELL_M: 250, START: { y: 2000, m: 1, d: 1, minute: 360 },
+      // 交通小区边长（v4.27）：市辖区图 138 km × 127 km，1.5 km 小区（约 7600 个）兼顾主城细节与开局求解速度
+      W: 550, H: 509, CELL_M: 250, ZONE: 6, streetZone: 4, START: { y: 2000, m: 1, d: 1, minute: 360 },
       growth: Object.assign({}, CM.CFG.growth, {
         // 地图范围内的常住人口：滁州 2000 年约 400 万，2020 年七普 398.7 万（县域人口外流，总量基本持平）
         popCurve: [[2000, 2.14e6], [2010, 2.10e6], [2020, 2.16e6], [2030, 2.22e6], [2050, 2.28e6], [2300, 2.4e6]],

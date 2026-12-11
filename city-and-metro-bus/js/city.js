@@ -1648,7 +1648,9 @@
 
   // 根据街区开发情况生成支路与次干道（系统建设）
   City.prototype.updateStreets = function () {
-    const W = this.W, H = this.H, Z = CFG.ZONE, st = this.street;
+    // 次干道间距（v4.27）：默认与交通小区边长一致，但大地图（滁州 2 km 小区）可以用 cfg.streetZone 单独给 1 km，
+    // 免得「小区划大了」把主城的支路网也变粗——小区边长是为了求解速度，街道肌理不该跟着变。
+    const W = this.W, H = this.H, Z = Math.min(CFG.streetZone || CFG.ZONE, CFG.ZONE), st = this.street;
     const cls = this.eCls;
     cls.set(this.eArt);
     const hasSt = function (i, j) { return i >= 0 && j >= 0 && i < W && j < H && st[j * W + i] === 1; };
