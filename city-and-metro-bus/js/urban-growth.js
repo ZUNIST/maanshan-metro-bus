@@ -1859,14 +1859,11 @@
       cells += u.cellCount; cut += u.cut || 0; byUse[u.use] = (byUse[u.use] || 0) + u.cellCount;
       if (u.ring === 'core') core++;
     }
-    // 覆盖率：单元格数 ÷ 全图可开发格数（不含水域、山地、公园、机场、地标）
+    // 覆盖率口径用「已建成区」（urbanYear > 0）而不是全图：滁州这类图幅有 3 万平方公里，
+    // 拿全图当分母永远显示 0.1%，玩家看不出这套单元到底覆盖了多少城市。
     let open = 0;
-    if (city && city.lu) {
-      for (let c = 0; c < city.N; c++) {
-        const L = city.lu[c];
-        if (L === 7 || L === 8 || L === 5 || L === 9 || L === 10) continue;
-        open++;
-      }
+    if (city && city.urbanYear) {
+      for (let c = 0; c < city.N; c++) if (city.urbanYear[c] > 0) open++;
     }
     return {
       units: units.length, stations: new Set(units.map(function (u) { return u.station; })).size,
@@ -1893,7 +1890,7 @@
         h('span', { class: 'ug-tag' }, sum.units + ' 个单元 · ' + sum.cells + ' 格')),
       h('div', { class: 'pv-stat-grid' },
         h('div', { class: 'pv-stat' }, h('small', null, '覆盖车站'), h('b', null, sum.stations + ' 座')),
-        h('div', { class: 'pv-stat' }, h('small', null, '占可开发用地'), h('b', null, (sum.share * 100).toFixed(1) + '%')),
+        h('div', { class: 'pv-stat' }, h('small', null, '覆盖建成区'), h('b', null, (sum.share * 100).toFixed(1) + '%')),
         h('div', { class: 'pv-stat' }, h('small', null, '核心环 / 外围环'), h('b', null, sum.core + ' / ' + (sum.units - sum.core)))),
       h('div', { class: 'tiny muted', style: { marginTop: '6px' } },
         '每个已运营车站在 800 米内自动划定开发单元（400 米内为核心环，其余为外围环），用途按现有用地判定。' +
