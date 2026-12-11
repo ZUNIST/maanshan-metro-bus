@@ -1573,7 +1573,9 @@
     // 3 秒的 ping 探测；probed 为真说明 worker 真的回了 pong，这时并行算需求是纯赚（cz27 3.0 s → 0.5 s）。
     // 探测没通过（脚本错误 / blob 被拦）就照旧走主线程，绝不会出现「等超时卡在 5%」那种反复。
     const loadingNow = !!(CM.isLoading && CM.isLoading());
-    if (!this.syncSolve && act.length >= 64 && (!loadingNow || DemandPool.probed) && DemandPool.ready()) {
+    // CM.__quietSolve：进图后的后台补算（main.js beginSolveJob）。那种场景下不启线程池——
+    // 八个 worker 一起抢核，玩家拖动就卡；主线程分片慢一点无所谓，反正画面已经能操作了。
+    if (!this.syncSolve && act.length >= 64 && !CM.__quietSolve && (!loadingNow || DemandPool.probed) && DemandPool.ready()) {
       const epoch = this.epoch;
       const req = DemandPool.submit(structuredClone(basis), per, () => !this.retired && this.epoch === epoch);
       try {

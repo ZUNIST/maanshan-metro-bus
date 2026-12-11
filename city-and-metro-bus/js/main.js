@@ -245,13 +245,14 @@
   function beginSolveJob(g) {
     const pend = g.simPending;
     if (!pend) return;
-    // 需求表线程池在这里才起（不放在载入前：那八个 worker 会和「生成城市」抢 CPU，首帧反而慢一秒）。
-    // 起不来的话 DemandPool 自己会在 3 秒后回退主线程，这 3 秒在后台，画面照常可以拖动。
-    try { if (CM.DemandPool && CM.DemandPool.ready) CM.DemandPool.ready(); } catch (e) { }
+    // v4.29：后台这一轮**不启需求线程池**。8 个 blob worker 一起编译、一起跑，会把八个逻辑核心坐满，
+    // 主线程一抢不到时间片，拖动就一顿一顿的（玩家反馈「比之前更卡」）。这里只用主线程分片，
+    // 每片 8 ms、拖动/缩放期间直接让路，代价是后台多花两三秒，但手感不跟着掉。
     g.simPending = pend;
     const bg = { timer: null };
     const netVer0 = g.netVersion;   // 后台算的这 4 秒里玩家可能已经建了站/线：算完再让模型按新线网补一轮
     let done = false, waitAt = 0;
+    CM.__quietSolve = true;
     const gen = (function* () {
       g.model.onSolveProgress = function (f) { solveHint('正在推算客流与班次 ' + Math.round(CM.U.clamp(f, 0, 1) * 100) + '%'); };
       try {
@@ -265,6 +266,7 @@
     };
     const finish = function (failed) {
       if (done) return; done = true; stop();
+      CM.__quietSolve = false;
       g.simPending = null; solveHint(null);
       if (!failed) {
         if (pend.key && CM.TrafficCache) { try { CM.TrafficCache.track(g, pend.key); } catch (e) { console.warn(e); } }
@@ -283,7 +285,10 @@
     };
     const tick = function () {
       if (done) return;
-      if (CM.game !== g) { try { gen.return(); } catch (e) { } stop(); g.simPending = null; solveHint(null); return; }
+      if (CM.game !== g) { try { gen.return(); } catch (e) { } CM.__quietSolve = false; stop(); g.simPending = null; solveHint(null); return; }
+      // 玩家正在拖动或连续缩放：后台完全停手，松手 120 ms 后再继续（比「每帧抢 8 ms」更不打扰）
+      const R = CM.R;
+      if (R && (R.interacting || R._zoomingFast)) { bg.timer = setTimeout(tick, 120); return; }
       const t0 = performance.now();
       try {
         for (;;) {
@@ -297,7 +302,7 @@
             return;
           }
           waitAt = 0;
-          if (performance.now() - t0 >= 24) { scheduleLoadTick(bg, tick); return; }
+          if (performance.now() - t0 >= 8) { scheduleLoadTick(bg, tick); return; }
         }
       } catch (e) { console.error('后台客流推算失败', e); try { gen.return(); } catch (x) { } finish(true); }
     };

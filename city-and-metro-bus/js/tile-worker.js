@@ -26,7 +26,14 @@ self.matchMedia = function () { return {matches:false}; };
       }
     }
     CM.mapId = m.geoId;
-    CM.GEO = m.geoFile ? (CM.GEOS[m.geoId] || CM.GEOS[m.geoKey] || null) : m.geo;
+    // 单文件版：内嵌的 geo 文本在这里执行，得到与主线程同一份几何（以前靠 postMessage 传 CM.GEO，
+    // 但主线程释放几何后那个对象是空壳，线程整块退回主线程绘制）
+    if (m.geoText) {
+      try { (0, eval)(m.geoText); } catch (err) { throw new Error('地理数据执行失败：' + (err && err.message || err)); }
+    }
+    CM.GEO = (m.geoFile || m.geoText)
+      ? (CM.GEOS[m.geoId] || CM.GEOS[m.geoKey] || CM.GEO || null)
+      : m.geo;
     if (!CM.GEO) throw new Error('地理数据缺失：' + (m.geoFile || m.geoId));
     for (const k of Object.keys(CM.DATA)) delete CM.DATA[k];
     Object.assign(CM.DATA, m.data);

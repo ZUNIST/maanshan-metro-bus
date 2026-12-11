@@ -156,9 +156,23 @@
       const expanded = !!(CM.GEO_OUTER && CM.GEO_OUTER[id]);
       const geoFile = (CM.SINGLE_FILE || expanded) ? null
         : (mp && mp.geo && mp.geo.file ? CM.geoAssetPath(mp.geo).split('/').pop().split('?')[0] : null);
+      // v4.29：单文件版没有 geo_*.js 可取，而 CM.GEO 里的几何在 releaseGeo 之后已经被删空（只剩地名、投影参数），
+      // 以前直接把 CM.GEO 传过去，worker 里 Geo.init 报「G.water is not iterable」，地面块整块退回主线程——
+      // 单文件版因此一直靠主线程画地面，拖动、缩放、建成一段线要重画时都卡。这里改为把内嵌的 geo 文本交给 worker 自己执行。
+      let geoText = null;
+      if (CM.SINGLE_FILE && !expanded && mp && mp.geo && mp.geo.file) {
+        const base = String(mp.geo.file).split('/').pop().split('?')[0].split('#')[0].replace(/\.js$/, '');
+        const node = document.getElementById('geo-inline-' + base);
+        if (node) geoText = node.textContent;
+      }
       // 派生剧本共用基剧本的地理文件（geo_ms.js → GEOS.ms），线程按文件名回填真实键，见 tile-worker.js
-      const geoKey = geoFile ? ((/^geo_([A-Za-z0-9_]+)\.js$/.exec(geoFile) || [])[1] || null) : null;
-      const msg = { type: 'map', regionalRailYears: regionalRailYears, data: data, cfg: { W: CFG.W, H: CFG.H, START: CFG.START }, region: mp ? mp.region : null, geoId: id, geoKey: geoKey, geoFile: geoFile, geo: geoFile ? null : CM.GEO };
+      let geoKey = geoFile ? ((/^geo_([A-Za-z0-9_]+)\.js$/.exec(geoFile) || [])[1] || null) : null;
+      // 单文件版没有 geoFile，但内嵌文本里写的键来自同一个文件名（geo_cz.js → cz）：
+      // 地理文件只设 CM.GEOS[key]，不设 CM.GEO，线程得按这个键取，否则拿到 undefined。
+      if (!geoKey && geoText && mp && mp.geo && mp.geo.file) {
+        geoKey = String(mp.geo.file).split('/').pop().split('?')[0].replace(/\.js$/, '').replace(/^geo_/, '') || null;
+      }
+      const msg = { type: 'map', regionalRailYears: regionalRailYears, data: data, cfg: { W: CFG.W, H: CFG.H, START: CFG.START }, region: mp ? mp.region : null, geoId: id, geoKey: geoKey, geoFile: geoFile, geoText: geoText, geo: (geoFile || geoText) ? null : CM.GEO };
       this.list = [];
       const wUrl = this.workerUrl();
       for (let i = 0; i < n; i++) {
