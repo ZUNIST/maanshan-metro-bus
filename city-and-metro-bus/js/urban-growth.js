@@ -2579,10 +2579,17 @@
 
     const ym = ymOf(g);
     const months = kind === 'big' ? UG.PLAN_BIG_MONTHS : UG.PLAN_SMALL_MONTHS;
+    // 结算基线：编制时的地区人口/岗位快照，到期结算时对比出「规划期内的增量」。
+    let basePop = 0, baseJobs = 0;
+    for (let i = 0; i < cells.length; i++) {
+      basePop += city.pop[cells[i]] || 0;
+      baseJobs += city.jobs[cells[i]] || 0;
+    }
     const plan = {
       kind: kind, dir: (opt && opt.dir) || 'growth', sub: (opt && opt.sub) || '',
       farAdd: tier.farAdd, indic: tier.indic,
       cells: UG.packCells(cells, W), cellCount: cells.length,
+      basePop: Math.round(basePop), baseJobs: Math.round(baseJobs),
       startYm: ym, endYm: ym + months, settled: false
     };
     p[kind] = plan;
@@ -2658,18 +2665,77 @@
     };
   };
 
-  // 到期检查：入历史但不删对象（加成要按月衰减），只标记一次。
+  // 到期结算：按「规划期内地区新增人口/岗位 + 建成单元」评级，给财政奖励与满意度。
+  // 评的是相对量（增量占全市人口比例），大图小图同一把尺。
+  UG.PLAN_REWARD_PER_STAR = 20000;   // 万元：1 星 2 亿 … 5 星 10 亿
+  UG.settlePlan = function (g, plan, ym) {
+    const s = UG.ensure(g);
+    const city = g && g.city;
+    if (!plan || !s || !city) return { stars: 0, reward: 0, popDelta: 0, jobDelta: 0, built: 0 };
+    const W = CFG.W;
+    const cells = UG.unpackCells(plan.cells, W, city.N);
+    let nowPop = 0, nowJobs = 0;
+    for (let i = 0; i < cells.length; i++) {
+      nowPop += city.pop[cells[i]] || 0;
+      nowJobs += city.jobs[cells[i]] || 0;
+    }
+    const popDelta = Math.round(nowPop - (plan.basePop || 0));
+    const jobDelta = Math.round(nowJobs - (plan.baseJobs || 0));
+    // 规划期内落地的开发项目（政府/市场/私铁都算），数「已建成」的
+    let built = 0;
+    const mask = UG.planMask(g);
+    const inPlan = mask && (plan.kind === 'big' ? mask.big : mask.small);
+    if (inPlan && s.projects) {
+      for (let i = 0; i < s.projects.length; i++) {
+        const p = s.projects[i];
+        if (!p.v5 || !p.cells || !p.cells.length || !(p.built >= 1)) continue;
+        if (inPlan[p.cells[0]] === 1) built++;
+      }
+    }
+    const tot = (city.totals && city.totals().pop) || 0;
+    const equiv = popDelta + jobDelta * 1.5;
+    const ratio = tot > 0 ? equiv / tot : 0;
+    let stars = 0;
+    if (ratio >= 0.035) stars = 5;
+    else if (ratio >= 0.022) stars = 4;
+    else if (ratio >= 0.012) stars = 3;
+    else if (ratio >= 0.005) stars = 2;
+    else if (ratio > 0) stars = 1;
+    if (built >= 3) stars = Math.min(5, stars + 1);
+    else if (built === 0 && stars > 0) stars = stars - 1;   // 画了地一块没建，降一星
+    const reward = stars > 0 ? stars * UG.PLAN_REWARD_PER_STAR : 0;
+    const D = UG.PLAN_DIRS[plan.dir] || UG.PLAN_DIRS.growth;
+    const econ = g.econ;
+    if (econ && reward > 0) {
+      econ.income('reward', reward);
+      if (econ.log) econ.log('reward', reward, 'gen',
+        '规划结算（' + (plan.kind === 'big' ? '五年案' : '三年案') + '·' + D.name + '，' + stars + ' 星）',
+        { y: Math.floor(ym / 12), m: (ym % 12) + 1, d: 1 });
+    }
+    if (econ && econ.mods && stars !== 2) {
+      econ.mods.push({
+        kind: 'sat', delta: stars - 2, until: ym + 23,
+        reason: '规划结算「' + D.name + '」获 ' + stars + ' 星'
+      });
+    }
+    return { stars: stars, reward: reward, popDelta: popDelta, jobDelta: jobDelta, built: built };
+  };
+
+  // 到期检查：先结算再入历史；plan 对象保留（加成要按月衰减），只标记一次。
   UG.planMonthly = function (g) {
     const p = UG.planState(g);
     if (!p) return;
     const ym = ymOf(g);
     const close = function (plan) {
       if (!plan || plan.settled || ym < plan.endYm) return;
+      const res = UG.settlePlan(g, plan, ym);
       plan.settled = true;
       p.hist.unshift({
         kind: plan.kind, dir: plan.dir, sub: plan.sub || '',
         startYm: plan.startYm, endYm: plan.endYm,
-        cells: plan.cellCount, farAdd: plan.farAdd, indic: plan.indic
+        cells: plan.cellCount, farAdd: plan.farAdd, indic: plan.indic,
+        stars: res.stars, reward: res.reward,
+        popDelta: res.popDelta, jobDelta: res.jobDelta, built: res.built
       });
       if (p.hist.length > 12) p.hist.pop();
     };
@@ -2818,11 +2884,16 @@
       hc.appendChild(h('b', null, '编制历史'));
       for (const it of p.hist.slice(0, 6)) {
         const D = UG.PLAN_DIRS[it.dir] || UG.PLAN_DIRS.growth;
+        const verdict = it.stars != null
+          ? (it.reward > 0 ? it.stars + ' 星 · 奖 ' + (it.reward >= 10000 ? (it.reward / 10000) + ' 亿' : it.reward + ' 万') : it.stars + ' 星 · 无奖励')
+          : '已结';
         hc.appendChild(h('div', { class: 'ug-row' },
           h('div', null,
             h('b', { class: 'tiny' }, (it.kind === 'big' ? '五年案' : '三年案') + ' · ' + D.name),
-            h('div', { class: 'tiny muted' }, Math.floor(it.startYm / 12) + '–' + Math.floor(it.endYm / 12) + ' · ' + it.cells + ' 格 · 容积率 +' + (it.farAdd || 0).toFixed(1))),
-          h('span', { class: 'ug-tag' }, '已结')));
+            h('div', { class: 'tiny muted' }, Math.floor(it.startYm / 12) + '–' + Math.floor(it.endYm / 12) + ' · ' + it.cells + ' 格 · 容积率 +' + (it.farAdd || 0).toFixed(1)),
+            it.stars != null ? h('div', { class: 'tiny muted' },
+              '新增人口 ' + U.fmtPeople(Math.max(0, it.popDelta || 0)) + ' · 岗位 ' + U.fmtPeople(Math.max(0, it.jobDelta || 0)) + ' · 建成 ' + (it.built || 0) + ' 个项目') : null),
+          h('span', { class: 'ug-tag' }, verdict)));
       }
       wrap.appendChild(hc);
     }

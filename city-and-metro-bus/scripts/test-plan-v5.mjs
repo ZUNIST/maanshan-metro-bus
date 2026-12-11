@@ -24,13 +24,15 @@ CM.useMap('gz');
 const city = new CM.City();
 city.generate(19800101, 2020);
 
+const rewards = [];
+const satMods = [];
 const g = {
   city,
   net: { lines: {}, stations: {}, segments: {} },
   netVersion: 1,
   clock: { y: 2020, m: 1 },
   urbanGrowth: null,
-  econ: { isFree: () => true, log() {}, income() {} },
+  econ: { isFree: () => true, mods: satMods, log() {}, income(kind, amt) { if (kind === 'reward') rewards.push(amt); } },
   ym() { return this.clock.y * 12 + this.clock.m - 1; },
   touch() {}
 };
@@ -108,15 +110,27 @@ assert.equal(sum2.big.cells, 70);
 assert.equal(sum2.small.cells, 24);
 assert.equal(UG.planBonusAt(g2, probe % W + 0.5, Math.floor(probe / W) + 0.5).farAdd, 0.5);
 
-// 到期：硬锁解开、加成衰减、入历史
+// 到期：先结算（评级/奖励/满意度），再硬锁解开、加成衰减、入历史
+for (const c of cells.slice(0, 70)) city.pop[c] *= 2;   // 模拟规划期增长：地区人口翻倍
 g2.clock.y = 2025;
 g2.clock.m = 8;
 const info2 = UG.compileInfo(g2);
 assert.equal(info2.big.canCompile, true, '五年案到期后可以重编');
 const decay = info2.big.decay;
 assert.ok(decay < 1 && decay >= 0.5, '五年案过期应按月衰减，实际 ' + decay);
+const rewardCount0 = rewards.length;
 UG.planMonthly(g2);
-assert.ok(UG.planState(g2).hist.length >= 1, '到期应写入规划历史');
+const hist = UG.planState(g2).hist;
+assert.ok(hist.length >= 1, '到期应写入规划历史');
+const it0 = hist[0];
+assert.ok(it0.stars != null, '历史应带结算星级');
+assert.ok(it0.popDelta > 0, '地区人口翻倍后增量应大于 0，实际 ' + it0.popDelta);
+assert.equal(it0.reward, it0.stars * UG.PLAN_REWARD_PER_STAR, '奖励应等于星级 × 单星金额');
+if (it0.stars > 0) {
+  assert.ok(rewards.length > rewardCount0, '有星应有财政奖励入账');
+  assert.ok(it0.stars !== 2 || satMods.length === 0, '2 星不调满意度');
+}
+assert.ok(hist[0].stars != null && hist.every(function (x) { return x.stars != null; }), '两条规划都应有结算');
 
 // 三年案过期衰减更快，直到归零
 g2.clock.y = 2027;
