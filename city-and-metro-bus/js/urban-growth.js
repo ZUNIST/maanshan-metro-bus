@@ -2103,7 +2103,8 @@
   };
 
   const unitProject = function (g, s, u, mode, price, cityId, org) {
-    const months = UG.unitMonths(g, u);
+    // 政府自持走内部划拨与统筹，前期手续省 6 个月（FAR1.5 约 36 月建成，原 42 偏长）
+    const months = UG.unitMonths(g, u) - (mode === 'state' ? 6 : 0);
     const proj = {
       id: 'pj' + (s.nextId++), v5: true, unit: u.id,
       name: u.stationName + (u.ring === 'core' ? '·核心环' : (u.ring === 'outer' ? '·外围环' : '·独立地块')),
@@ -2334,7 +2335,7 @@
   // 玩家不再逐站点击投资——投入已经体现在土地开发里，这里只读结果。
   UG.TOD_BASE = 1;
   UG.TOD_L2 = 12;      // 二级门槛：单元「格数 × 容积率 × 已建成 × 用途权重」合计
-  UG.TOD_L3 = 35;
+  UG.TOD_L3 = 45;      // 实测 35 太松（两环全建成 + FAR4 就到顶），提到 45：三级要真正的大站城一体
   UG.TOD_W = { jobs: 1.3, mixed: 1.15, housing: 1, industrial: 0.85 };
 
   UG.todPotential = function (g, sid) {
