@@ -2107,7 +2107,7 @@
     const months = UG.unitMonths(g, u) - (mode === 'state' ? 6 : 0);
     const proj = {
       id: 'pj' + (s.nextId++), v5: true, unit: u.id,
-      name: u.stationName + (u.ring === 'core' ? '·核心环' : (u.ring === 'outer' ? '·外围环' : '·独立地块')),
+      name: u.stationName + (u.kind !== 'station' ? '' : (u.ring === 'core' ? '·核心环' : (u.ring === 'outer' ? '·外围环' : ''))),
       cells: u.cells.slice(), cellCount: u.cellCount, use: u.use, far: u.far,
       totalMonths: months, monthsLeft: months, built: 0, acc: 0,
       ownerType: mode, orgId: org ? org.id : 0, orgName: org ? org.name : (mode === 'state' ? '政府自持' : '市场开发商'),
@@ -3046,40 +3046,10 @@
     return wrap;
   };
 
-  UG.renderAuctionTab = function (ui, g) {
+  // 存量（旧版）季度挂牌卡片：旧存档的 s.auctions 仍按 legacy 规则落槌/自持/捂地。
+  // 旧拍卖页与「土地市场」页共用，不让旧档玩家失去落槌入口。
+  UG.legacyAuctionCards = function (ui, g, s, wrap) {
     const h = U.h;
-    const wrap = h('div', { class: 'ug-wrap' });
-    if (!UG.enabled(g)) {
-      wrap.appendChild(h('div', { class: 'note' }, '当前模式未启用土地拍卖市场。'));
-      return wrap;
-    }
-    const s = UG.ensure(g);
-    const ym = typeof g.ym === 'function' ? g.ym() : 0;
-    const nextQ = Math.max(0, UG.AUCTION_PERIOD - (ym - (s.lastAuctionYm || ym)));
-
-    // 1) 顶栏总览与快捷工具入口
-    const hero = h('div', { class: 'ug-hero' },
-      h('div', { class: 'row between', style: { gap: '6px', flexWrap: 'wrap' } },
-        h('b', null, '季度土地拍卖市场'),
-        h('span', { class: 'ug-tag' }, s.auctions.length ? ('本季挂牌 ' + s.auctions.length + ' 宗') : ('距下季挂牌 ' + nextQ + ' 月'))),
-      h('div', { class: 'pv-stat-grid' },
-        h('div', { class: 'pv-stat' }, h('small', null, '累计出让收入'), h('b', { style: { color: '#0f7f5c' } }, U.fmtMoney(s.stats.landRevenue || 0))),
-        h('div', { class: 'pv-stat' }, h('small', null, '自持 TOD 月租累计'), h('b', { style: { color: '#1d4ed8' } }, U.fmtMoney(s.stats.todRentTotal || 0)))),
-      h('div', { class: 'row', style: { gap: '6px', flexWrap: 'wrap', marginTop: '8px' } },
-        h('button', { class: 'btn sm primary', onclick: function () { ui.openPage('development', 'plan', { root: true }); } }, CM.icon('map', 14), '去编制规划'),
-        h('button', { class: 'btn sm', title: '仅对公营线路车站周边自动控规，默认跳过私铁线路（由私铁自主开发）', onclick: function () {
-          const r = UG.autoZoneAroundRail(g);
-          g.touch(); ui.markUnsaved(); ui.rerenderPage();
-          const skipTxt = r.skippedPrivate ? ('，已默认跳过 ' + r.skippedPrivate + ' 座私铁车站') : '';
-          ui.toast(r.changed ? ('已在公营轨交周边自动控规 ' + r.changed + ' 格，新增挂牌 ' + r.auctions + ' 宗' + skipTxt) : ('公营轨交周边已控规完成' + skipTxt), 'info');
-        } }, '轨道周边自动控规'),
-        s.auctions.length > 1 ? h('button', { class: 'btn sm good', onclick: function () {
-          const r = UG.acceptAllAuctions(g);
-          if (r.ok) { g.touch(); ui.markUnsaved(); ui.rerenderPage(); ui.toast('已全部落槌成交 ' + r.count + ' 宗，入账 ' + U.fmtMoney(r.total), 'good'); }
-        } }, '全部成交') : null));
-    wrap.appendChild(hero);
-
-    // 2) 当季待拍地块卡片
     if (s.auctions.length) {
       for (const a of s.auctions) {
         const isPriv = a.bidderType === 'private';
@@ -3125,8 +3095,45 @@
       wrap.appendChild(h('div', { class: 'ug-card' },
         h('b', null, '当前暂无挂牌地块'),
         h('div', { class: 'tiny muted', style: { marginTop: '4px' } },
-          '使用底部工具栏的「控规」画笔在车站或空地上涂抹居住（蓝）、商业（红）或产城混合（紫）用地，每季度会自动聚合热门地块挂牌拍卖；也可以直接点击上方「轨道周边自动控规」快速生成。')));
+          '新挂牌统一在「开发单元」页发起（选「挂牌出让」）；这里只结算旧存档遗留的季度挂牌。')));
     }
+  };
+
+  UG.renderAuctionTab = function (ui, g) {
+    const h = U.h;
+    const wrap = h('div', { class: 'ug-wrap' });
+    if (!UG.enabled(g)) {
+      wrap.appendChild(h('div', { class: 'note' }, '当前模式未启用土地拍卖市场。'));
+      return wrap;
+    }
+    const s = UG.ensure(g);
+    const ym = typeof g.ym === 'function' ? g.ym() : 0;
+    const nextQ = Math.max(0, UG.AUCTION_PERIOD - (ym - (s.lastAuctionYm || ym)));
+
+    // 1) 顶栏总览与快捷工具入口
+    const hero = h('div', { class: 'ug-hero' },
+      h('div', { class: 'row between', style: { gap: '6px', flexWrap: 'wrap' } },
+        h('b', null, '季度土地拍卖市场'),
+        h('span', { class: 'ug-tag' }, s.auctions.length ? ('本季挂牌 ' + s.auctions.length + ' 宗') : ('距下季挂牌 ' + nextQ + ' 月'))),
+      h('div', { class: 'pv-stat-grid' },
+        h('div', { class: 'pv-stat' }, h('small', null, '累计出让收入'), h('b', { style: { color: '#0f7f5c' } }, U.fmtMoney(s.stats.landRevenue || 0))),
+        h('div', { class: 'pv-stat' }, h('small', null, '自持 TOD 月租累计'), h('b', { style: { color: '#1d4ed8' } }, U.fmtMoney(s.stats.todRentTotal || 0)))),
+      h('div', { class: 'row', style: { gap: '6px', flexWrap: 'wrap', marginTop: '8px' } },
+        h('button', { class: 'btn sm primary', onclick: function () { ui.openPage('development', 'plan', { root: true }); } }, CM.icon('map', 14), '去编制规划'),
+        h('button', { class: 'btn sm', title: '仅对公营线路车站周边自动控规，默认跳过私铁线路（由私铁自主开发）', onclick: function () {
+          const r = UG.autoZoneAroundRail(g);
+          g.touch(); ui.markUnsaved(); ui.rerenderPage();
+          const skipTxt = r.skippedPrivate ? ('，已默认跳过 ' + r.skippedPrivate + ' 座私铁车站') : '';
+          ui.toast(r.changed ? ('已在公营轨交周边自动控规 ' + r.changed + ' 格，新增挂牌 ' + r.auctions + ' 宗' + skipTxt) : ('公营轨交周边已控规完成' + skipTxt), 'info');
+        } }, '轨道周边自动控规'),
+        s.auctions.length > 1 ? h('button', { class: 'btn sm good', onclick: function () {
+          const r = UG.acceptAllAuctions(g);
+          if (r.ok) { g.touch(); ui.markUnsaved(); ui.rerenderPage(); ui.toast('已全部落槌成交 ' + r.count + ' 宗，入账 ' + U.fmtMoney(r.total), 'good'); }
+        } }, '全部成交') : null));
+    wrap.appendChild(hero);
+
+    // 2) 当季待拍地块卡片（存量旧挂牌）
+    UG.legacyAuctionCards(ui, g, s, wrap);
 
     // 3) 开发中项目 & 自持 TOD 台账
     const activeProj = s.projects.filter(function (p) { return p.monthsLeft > 0 || p.ownerType === 'private'; });
@@ -3296,7 +3303,115 @@
     return wrap;
   };
 
+  // 土地市场（v5）：一条地只有一个来源——开发单元。这一页只做账：挂牌竞价、在建与收租、存量旧合同。
+  UG.UNIT_USE_NAME = { housing: '居住', jobs: '商业办公', mixed: '产城混合', industrial: '工业' };
+  UG.renderMarketTab = function (ui, g) {
+    const h = U.h;
+    const wrap = h('div', { class: 'ug-wrap' });
+    if (!UG.enabled(g)) {
+      wrap.appendChild(h('div', { class: 'note' }, '当前模式未启用土地市场。'));
+      return wrap;
+    }
+    const s = UG.ensure(g);
+    const ym = typeof g.ym === 'function' ? g.ym() : 0;
+    const since = ym - (s.lastUnitAuctYm == null ? ym : s.lastUnitAuctYm);
+    const toAuct = Math.max(1, UG.AUCTION_PERIOD - since);
+    const list = UG.unitsOf(g);
+    const byId = new Map();
+    for (let i = 0; i < list.length; i++) byId.set(list[i].id, list[i]);
+    const listed = [];
+    for (const id in s.unitState) {
+      const st = s.unitState[id];
+      if (st && st.status === 'listed' && byId.get(id)) listed.push({ u: byId.get(id), st: st });
+    }
+    const v5 = s.projects.filter(function (p) { return p.v5; });
+    const legacyProjects = s.projects.length - v5.length;
+    const legacyHold = s.todHoldings ? s.todHoldings.length : 0;
+
+    // 1) 总览
+    wrap.appendChild(h('div', { class: 'ug-hero' },
+      h('div', { class: 'row between', style: { gap: '6px', flexWrap: 'wrap' } },
+        h('b', null, '土地市场'),
+        h('span', { class: 'ug-tag' }, listed.length ? ('挂牌中 ' + listed.length + ' 个单元') : ('距下次竞价 ' + toAuct + ' 月'))),
+      h('div', { class: 'pv-stat-grid' },
+        h('div', { class: 'pv-stat' }, h('small', null, '土地基金'), h('b', { style: { color: '#0f7f5c' } }, U.fmtMoney(s.landFund || 0))),
+        h('div', { class: 'pv-stat' }, h('small', null, '累计出让收入'), h('b', null, U.fmtMoney((s.stats && s.stats.landRevenue) || 0))),
+        h('div', { class: 'pv-stat' }, h('small', null, '自持物业累计租金'), h('b', { style: { color: '#1d4ed8' } }, U.fmtMoney((s.stats && s.stats.todRentTotal) || 0)))),
+      h('div', { class: 'tiny muted', style: { marginTop: '6px' } },
+        '出让金 ' + Math.round(UG.LAND_SHARE * 100) + '% 归地铁公司（轨道溢价分成），' + Math.round((1 - UG.LAND_SHARE) * 100) + '% 进土地基金。挂牌单元每季度竞价一次（私铁优先，其次市场按景气成交），流拍三次退回未实施。'),
+      h('div', { class: 'row', style: { gap: '6px', flexWrap: 'wrap', marginTop: '8px' } },
+        h('button', { class: 'btn sm primary', onclick: function () { ui.openPage('development', 'units', { root: true }); } }, CM.icon('building', 14), '去开发单元发起挂牌'))));
+
+    // 2) 挂牌竞价中的单元
+    if (listed.length) {
+      const box = h('div', { class: 'ug-card' });
+      box.appendChild(h('div', { class: 'row between' }, h('b', null, '挂牌竞价中'), h('span', { class: 'ug-tag' }, '每季度一次')));
+      for (const it of listed) {
+        const u = it.u, st = it.st;
+        const ask = st.ask || UG.unitPrice(g, u);
+        box.appendChild(h('div', { class: 'ug-row' },
+          h('div', null,
+            h('b', { class: 'tiny' }, u.stationName + (u.kind !== 'station' ? '' : (u.ring === 'core' ? ' · 核心环' : (u.ring === 'outer' ? ' · 外围环' : '')))),
+            h('div', { class: 'tiny muted' },
+              u.cellCount + ' 格 · ' + (UG.UNIT_USE_NAME[u.use] || u.use) + ' · 容积率 ' + u.far + (st.drops ? (' · 已流拍 ' + st.drops + '/3 次') : ''))),
+          h('div', { class: 'row', style: { gap: '6px' } },
+            h('b', { class: 'tiny', style: { color: '#0f7f5c' } }, U.fmtMoney(ask)),
+            h('button', { class: 'btn xs ghost', title: '在地图定位该单元', onclick: function () {
+              ui.flyTo(u.x, u.y, Math.max((ui.R.cam && ui.R.cam.zoom) || 18, 20));
+            } }, '定位'))));
+      }
+      wrap.appendChild(box);
+    } else {
+      wrap.appendChild(h('div', { class: 'ug-card' },
+        h('b', null, '当前没有挂牌中的单元'),
+        h('div', { class: 'tiny muted', style: { marginTop: '4px' } }, '在「开发单元」页给单元选「挂牌出让」，就会进入这里的季度竞价。')));
+    }
+
+    // 3) 在建与收租（v5 项目）
+    if (v5.length) {
+      const box = h('div', { class: 'ug-card' });
+      box.appendChild(h('div', { class: 'row between' }, h('b', null, '在建与收租'), h('span', { class: 'ug-tag' }, v5.length + ' 个项目')));
+      for (const p of v5.slice(-12).reverse()) {
+        const st = p.unit ? s.unitState[p.unit] : null;
+        const stalled = !!(st && st.status === 'stalled');
+        const pct = Math.round(Math.min(1, p.built || 0) * 100);
+        const owner = p.ownerType === 'state' ? '政府自持' : (p.ownerType === 'private' ? (p.orgName || '私铁') : '市场开发商');
+        let right, sub, color = '';
+        if (stalled) { right = '停工'; sub = (st.stallReason || '资金链断裂') + ' · 去「开发单元」页纾困或收回'; color = '#b91c1c'; }
+        else if ((p.monthsLeft || 0) > 0) { right = pct + '%'; sub = '建设中 · 剩 ' + p.monthsLeft + ' 月 · 成交 ' + U.fmtMoney(p.price || 0); }
+        else { right = '+' + U.fmtMoney(p.lastRent || p.baseRentM || 0) + '/月'; sub = '已建成 · 累计物业 ' + U.fmtMoney(p.rentTotal || 0); color = '#0f7f5c'; }
+        box.appendChild(h('div', { class: 'ug-row' },
+          h('div', null,
+            h('b', { class: 'tiny' }, p.name + ' · ' + owner),
+            h('div', { class: 'tiny muted' }, sub),
+            h('div', { class: 'pv-bar', style: { marginTop: '4px' } },
+              h('div', { style: { width: Math.max(6, pct) + '%', background: stalled ? '#b91c1c' : '#0f7f5c' } }))),
+          h('span', { class: 'ug-tag', style: color ? { color: color } : null }, right)));
+      }
+      wrap.appendChild(box);
+    }
+
+    // 4) 存量合同（旧版）：旧存档遗留的季度挂牌与开发/物业合同，仍按原规则结算
+    if (s.auctions.length || legacyProjects || legacyHold) {
+      wrap.appendChild(h('div', { class: 'ug-card' },
+        h('b', null, '存量合同（旧版）'),
+        h('div', { class: 'tiny muted', style: { marginTop: '4px' } },
+          '旧存档遗留：' + (s.auctions.length ? (s.auctions.length + ' 宗待落槌挂牌') : '') +
+          (s.auctions.length && (legacyProjects || legacyHold) ? '、' : '') +
+          (legacyProjects ? (legacyProjects + ' 个旧开发项目') : '') +
+          (legacyProjects && legacyHold ? '、' : '') +
+          (legacyHold ? (legacyHold + ' 份自持物业合同') : '') + '。仍按原规则结算，新挂牌不再走这里。')));
+      if (s.auctions.length) UG.legacyAuctionCards(ui, g, s, wrap);
+    }
+    const hasLegacyDev = !!(g.development && g.development.active);
+    const legacyProps = Array.isArray(g.propertyContracts) ? g.propertyContracts.length : 0;
+    if (hasLegacyDev || legacyProps > 0) {
+      wrap.appendChild(h('div', { class: 'note tiny' },
+        '旧存档兼容：另有 ' + (hasLegacyDev ? '1 个旧版片区发展项目' : '') + (hasLegacyDev && legacyProps ? '与 ' : '') + (legacyProps ? (legacyProps + ' 份旧版站城物业合同') : '') + ' 仍在后台按月正常结算中。'));
+    }
+    return wrap;
+  };
+
   // 兼容旧页面调用（重定向到新版渲染器）
-  UG.renderMarketTab = UG.renderAuctionTab;
   UG.renderLandTab = UG.renderAuctionTab;
 })(window.CM);
