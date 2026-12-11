@@ -2417,8 +2417,8 @@
               u.cellCount + ' 格 · ' + USE[u.use] + ' · 容积率 ' + u.far.toFixed(1) +
               ' · 容量上限约 ' + U.fmtPeople(pop) + ' 人 / ' + U.fmtPeople(jobs) + ' 岗位' +
               (u.cut ? ' · 边缘 ' + u.cut + ' 格未纳入' : ''))),
-          h('button', { class: 'btn xs ghost', onclick: function () {
-            if (ui.R && ui.R.focus) ui.R.focus(u.x, u.y, Math.max(ui.R.cam.zoom || 18, 20));
+          h('button', { class: 'btn xs ghost', title: '在地图定位该单元', onclick: function () {
+            ui.flyTo(u.x, u.y, Math.max((ui.R.cam && ui.R.cam.zoom) || 18, 20));
           } }, '定位')));
         const apply = function (patch) {
           const r = UG.planUnit(g, u.id, patch);
@@ -2539,7 +2539,7 @@
               h('span', { class: 'ug-dot', style: { background: modeCol } }),
               h('b', null, a.name)),
             h('button', { class: 'btn xs ghost', title: '在地图定位该宗地', onclick: function () {
-              if (ui.R && ui.R.focus) ui.R.focus(a.cx, a.cy, Math.max(ui.R.cam.zoom || 18, 20));
+              ui.flyTo(a.cx, a.cy, Math.max((ui.R.cam && ui.R.cam.zoom) || 18, 20));
             } }, '定位')),
           h('div', { class: 'tiny muted', style: { marginTop: '4px' } },
             '面积 ' + a.cellCount + ' 格 · 轨道溢价 ×' + a.avgRailMul.toFixed(2) + (a.hubLv >= 2 ? (' · 依托 Lv.' + a.hubLv + ' 枢纽「' + a.hubName + '」') : ' · 无高能级枢纽加成')),
@@ -2656,8 +2656,8 @@
               h('span', { class: 'ug-lv-badge', style: { background: tier.color } }, 'Lv.' + hb.lv),
               h('b', { class: 'tiny' }, hb.name),
               h('span', { class: 'tiny muted' }, tier.name)),
-            h('button', { class: 'btn xs ghost', onclick: function () {
-              if (ui.R && ui.R.focus) ui.R.focus(hb.x, hb.y, Math.max(ui.R.cam.zoom || 18, 22));
+            h('button', { class: 'btn xs ghost', title: '在地图定位该枢纽', onclick: function () {
+              ui.flyTo(hb.x, hb.y, Math.max((ui.R.cam && ui.R.cam.zoom) || 18, 22));
             } }, '定位')),
           h('div', { class: 'tiny muted' },
             hb.lineN + ' 线接驳 · 日客流 ' + U.fmtPeople(hb.flow) + (hb.lv >= 2 ? (' · 地价 ×' + hb.landMul.toFixed(2) + ' · 提前开放 ' + hb.earlyYears + ' 年') : '')),
