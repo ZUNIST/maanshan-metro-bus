@@ -245,16 +245,19 @@
   function beginSolveJob(g) {
     const pend = g.simPending;
     if (!pend) return;
-    // v4.29：后台这一轮**不启需求线程池**。8 个 blob worker 一起编译、一起跑，会把八个逻辑核心坐满，
-    // 主线程一抢不到时间片，拖动就一顿一顿的（玩家反馈「比之前更卡」）。这里只用主线程分片，
-    // 每片 8 ms、拖动/缩放期间直接让路，代价是后台多花两三秒，但手感不跟着掉。
+    // v4.30：后台补算要快，但不能把所有核坐满。这里只借两个需求线程 + 两个额外道路线程（CarPool.extra），
+    // 八核机器上留出四核给渲染与交互；拖动/缩放期间后台整段停手（见 tick），所以手感不受影响。
     g.simPending = pend;
     const bg = { timer: null };
     const netVer0 = g.netVersion;   // 后台算的这 4 秒里玩家可能已经建了站/线：算完再让模型按新线网补一轮
     let done = false, waitAt = 0;
     CM.__quietSolve = true;
+    try {
+      if (CM.DemandPool) { CM.DemandPool.cap = 3; CM.DemandPool.probeMs = 1500; if (CM.DemandPool.ready) CM.DemandPool.ready(); }
+      if (CM.CarPool) CM.CarPool.extra = 4;
+    } catch (e) { }
     const gen = (function* () {
-      g.model.onSolveProgress = function (f) { solveHint('正在推算客流与班次 ' + Math.round(CM.U.clamp(f, 0, 1) * 100) + '%'); };
+      g.model.onSolveProgress = function (f) { solveHint('正在推算客流与班次 ' + Math.round(CM.U.clamp(f, 0, 1) * 100) + '%（可以先拖动、排线路）'); };
       try {
         yield* g.model.solveGen(pend.rounds);
         if (pend.wake) g.model.wake(pend.wake);
@@ -267,6 +270,10 @@
     const finish = function (failed) {
       if (done) return; done = true; stop();
       CM.__quietSolve = false;
+      try {
+        if (CM.CarPool) { CM.CarPool.extra = 0; CM.CarPool.ready(); }
+        if (CM.DemandPool) { CM.DemandPool.cap = 8; CM.DemandPool.release(); }
+      } catch (e) { }
       g.simPending = null; solveHint(null);
       if (!failed) {
         if (pend.key && CM.TrafficCache) { try { CM.TrafficCache.track(g, pend.key); } catch (e) { console.warn(e); } }

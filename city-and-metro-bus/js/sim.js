@@ -192,7 +192,7 @@
       const plan = workerPlan(), game = CM.game;
       const fast = game && game.jumping && !this.extraUnavailable;
       const metro = game && game.model && game.model.net && game.model.net.N < 48 ? 0 : plan.metro;
-      const size = fast ? Math.max(plan.road, plan.fastTotal - plan.mode - metro) : plan.road;
+      const size = (fast ? Math.max(plan.road, plan.fastTotal - plan.mode - metro) : plan.road) + (this.extra || 0);
       if (!(game && game.jumping)) while (this.list && this.list.length > size) {
         const slot = this.list[this.list.length - 1];
         if (!slot.fastOnly || slot.n) break;
@@ -924,7 +924,7 @@
     tight: true, probed: false, probeTimer: 0,
     ready: function () {
       const plan = workerPlan();
-      const count = Math.min(8, (CM.game && CM.game.jumping) || (CM.isLoading && CM.isLoading()) ? plan.fastTotal : plan.road + plan.mode + plan.metro);
+      const count = Math.min(this.cap || 8, (CM.game && CM.game.jumping) || (CM.isLoading && CM.isLoading()) ? plan.fastTotal : plan.road + plan.mode + plan.metro);
       if (this.off || count < 2 || typeof Worker === 'undefined' || typeof structuredClone !== 'function') return false;
       this.cancelInactive();
       if (this.list) return true;
@@ -943,7 +943,7 @@
         this.idleTimer = setTimeout(() => this.release(), DEMAND_IDLE_MS);
         // 启动探测：3 秒内没有 pong 就说明线程没能正常工作，直接回退主线程（否则要等满 30 秒）
         clearTimeout(this.probeTimer); this.probed = false;
-        this.probeTimer = setTimeout(() => { if (!this.probed && !this.off) this.fail('工作线程启动超时'); }, 3000);
+        this.probeTimer = setTimeout(() => { if (!this.probed && !this.off) this.fail('工作线程启动超时'); }, this.probeMs || 3000);
         try { this.list[0].worker.postMessage({ type: 'ping' }); } catch (e) { this.fail('工作线程无法接收消息'); }
         return true;
       } catch (e) { this.fail(e && e.message || String(e)); return false; }
@@ -1573,9 +1573,10 @@
     // 3 秒的 ping 探测；probed 为真说明 worker 真的回了 pong，这时并行算需求是纯赚（cz27 3.0 s → 0.5 s）。
     // 探测没通过（脚本错误 / blob 被拦）就照旧走主线程，绝不会出现「等超时卡在 5%」那种反复。
     const loadingNow = !!(CM.isLoading && CM.isLoading());
-    // CM.__quietSolve：进图后的后台补算（main.js beginSolveJob）。那种场景下不启线程池——
-    // 八个 worker 一起抢核，玩家拖动就卡；主线程分片慢一点无所谓，反正画面已经能操作了。
-    if (!this.syncSolve && act.length >= 64 && !CM.__quietSolve && (!loadingNow || DemandPool.probed) && DemandPool.ready()) {
+    // CM.__quietSolve：进图后的后台补算（main.js beginSolveJob）。这里只借两个核（cap=2），
+    // 而且必须先等到 ping 回来（probed）才提交——否则失败要白等一个探测超时，反而更慢。
+    const needProbe = loadingNow || !!CM.__quietSolve;
+    if (!this.syncSolve && act.length >= 64 && (!needProbe || DemandPool.probed) && DemandPool.ready()) {
       const epoch = this.epoch;
       const req = DemandPool.submit(structuredClone(basis), per, () => !this.retired && this.epoch === epoch);
       try {
