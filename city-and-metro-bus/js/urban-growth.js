@@ -2396,13 +2396,16 @@
       grp.units.push(u);
     }
     const order = Array.from(groups.values()).sort(function (a, b) { return b.units.length - a.units.length; });
+    const showAll = ui._unitsShowAll === true;      // 每组默认 5 个，点开看全部（面板太长不好翻）
     for (const grp of order) {
       const L = g.net.lines[grp.lid];
       const card = h('div', { class: 'ug-card' });
       card.appendChild(h('div', { class: 'row between' },
         h('b', null, (L ? L.name : '独立地块') + ' · ' + grp.units.length + ' 个单元'),
-        grp.units.length > 10 ? h('span', { class: 'ug-tag' }, '只列前 10') : null));
-      for (const u of grp.units.slice(0, 10)) {
+        grp.units.length > 5 ? h('button', { class: 'btn xs ghost', onclick: function () {
+          ui._unitsShowAll = !showAll; ui.rerenderPage();
+        } }, showAll ? '收起' : ('显示全部 ' + grp.units.length)) : null));
+      for (const u of grp.units.slice(0, showAll ? 999 : 5)) {
         const m = UG.farMul(u.use, u.far);
         const pop = Math.round(u.cellCount * UNIT_CAP[u.use].pop * m.r);
         const jobs = Math.round(u.cellCount * UNIT_CAP[u.use].jobs * m.j);
