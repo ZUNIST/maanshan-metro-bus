@@ -68,8 +68,13 @@
     this.isPark = new Uint8Array(N);
     this.landmarkOn = new Uint8Array(D.landmarks.length);
     this.terrainYear = startYear;   // 历史海岸线：此年份之后才形成的填海土地仍按水域处理
+    // v4.28：把「生成城市」这一段按子步骤报进度（地形/用地/人口/路网/图），载入进度条不再在一个数目上停三秒。
+    // 外面 game.js 把这一段映射到 6%–70%，与真实耗时大致成正比。
+    const cp = function (f) { if (CM.loadProgress) CM.loadProgress(0.06 + 0.64 * (f < 0 ? 0 : f > 1 ? 1 : f), '生成城市与道路'); };
+    cp(0.02);
     this.buildTerrain();
     yield;
+    cp(0.22);
 
     // 规划用地
     const airportK = this.regions.findIndex(function (r) { return r.id === 'airport'; });
@@ -85,6 +90,7 @@
     }
     this.activateLandmarks(startYear);
     yield;
+    cp(0.30);
 
     // 开局人口与就业（估算）
     const hills = this.hillLimits();
@@ -104,7 +110,7 @@
       }
     }
     for (let c = 0; c < N; c++) {
-      if ((c & 4095) === 4095) yield;
+      if ((c & 4095) === 4095) { cp(0.31 + 0.27 * c / N); yield; }
       const L = this.lu[c];
       if (L === LU.WATER || L === LU.HILL || L === LU.PARK || L === LU.AIRPORT) continue;
       if (this.regions[this.region[c]].empty) continue;   // empty（v2.8）：境外土地和不开放的管制用地，没有人口和岗位，也不吸引出行
@@ -156,6 +162,7 @@
     for (let c = 0; c < N; c++) { this.pop[c] *= tP / sumP; this.jobs[c] *= tJ / sumJ; }
     for (let c = 0; c < N; c++) this.bh[c] = this.heightFor(c, startYear);
     yield;
+    cp(0.60);
 
     // 道路格网顶点（规则方格；真实道路在其上近似通行，绘制使用真实线形）
     this.vx = new Float32Array(this.V); this.vy = new Float32Array(this.V);
@@ -170,13 +177,16 @@
     this.eName = new Uint16Array(nTot);
     this.eCls = new Uint8Array(nTot);   // 最终等级
     this.eBlock = new Uint8Array(nTot); // 跨水
-    for (let e = 0; e < nTot; e++) { this.eBlock[e] = this.edgeBlock(e); if ((e & 16383) === 16383) yield; }
+    for (let e = 0; e < nTot; e++) { this.eBlock[e] = this.edgeBlock(e); if ((e & 16383) === 16383) { cp(0.60 + 0.10 * e / nTot); yield; } }
     this.buildRoadGroups();
     yield;
+    cp(0.72);
     yield* this.applyRoadsGen(startYear);
+    cp(0.88);
     this.updateStreets();
     yield;
     if(!opts||!opts.deferGraphs)yield* this.buildGraphsGen();
+    cp(1);
     this.version++; this.geoVer++;
   };
 

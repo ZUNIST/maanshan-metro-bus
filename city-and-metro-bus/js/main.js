@@ -223,6 +223,88 @@
     if (loadCh) { loadCb = fn; loadCh.port2.postMessage(0); }
     else job.timer = setTimeout(fn, 0);
   }
+  // ---- v4.28：进图后的后台求解 ----
+  // 开局/读档的「居民出行」不再挡在遮罩后面（见 game.js 的 deferSolve）。城市与既有线网一生成就把画面交给玩家，
+  // 这一轮求解用与载入相同的分片/让出策略在后台跑：主线程每次只占 24 ms，拖动、缩放、量距离都不受影响；
+  // 算完把 OD 挂上、写交通缓存，再恢复玩家此前点的 ▶。这样进图时间只跟几何有关，与线程池这一版起不起得来无关。
+  let solveHintEl = null;
+  function solveHint(text) {
+    if (!text) { if (solveHintEl) { solveHintEl.remove(); solveHintEl = null; } return; }
+    if (!solveHintEl) {
+      solveHintEl = document.createElement('div');
+      solveHintEl.setAttribute('aria-live', 'polite');
+      solveHintEl.style.cssText = 'position:fixed;left:50%;bottom:88px;transform:translateX(-50%);z-index:70;'
+        + 'padding:7px 15px;border-radius:999px;background:rgba(18,22,30,.86);color:#fff;'
+        + 'font:12px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif;letter-spacing:.02em;'
+        + 'pointer-events:none;box-shadow:0 4px 18px rgba(0,0,0,.22)';
+      document.body.appendChild(solveHintEl);
+    }
+    solveHintEl.textContent = text;
+  }
+  CM.solveHint = solveHint;
+  function beginSolveJob(g) {
+    const pend = g.simPending;
+    if (!pend) return;
+    // 需求表线程池在这里才起（不放在载入前：那八个 worker 会和「生成城市」抢 CPU，首帧反而慢一秒）。
+    // 起不来的话 DemandPool 自己会在 3 秒后回退主线程，这 3 秒在后台，画面照常可以拖动。
+    try { if (CM.DemandPool && CM.DemandPool.ready) CM.DemandPool.ready(); } catch (e) { }
+    g.simPending = pend;
+    const bg = { timer: null };
+    const netVer0 = g.netVersion;   // 后台算的这 4 秒里玩家可能已经建了站/线：算完再让模型按新线网补一轮
+    let done = false, waitAt = 0;
+    const gen = (function* () {
+      g.model.onSolveProgress = function (f) { solveHint('正在推算客流与班次 ' + Math.round(CM.U.clamp(f, 0, 1) * 100) + '%'); };
+      try {
+        yield* g.model.solveGen(pend.rounds);
+        if (pend.wake) g.model.wake(pend.wake);
+      } finally { g.model.onSolveProgress = null; }
+    })();
+    const stop = function () {
+      if (bg.timer) { clearTimeout(bg.timer); bg.timer = null; }
+      if (CM.CarPool && CM.CarPool.onReq === resume) CM.CarPool.onReq = null;
+    };
+    const finish = function (failed) {
+      if (done) return; done = true; stop();
+      g.simPending = null; solveHint(null);
+      if (!failed) {
+        if (pend.key && CM.TrafficCache) { try { CM.TrafficCache.track(g, pend.key); } catch (e) { console.warn(e); } }
+        if (g.netVersion !== netVer0) { try { g.model.wake(2); } catch (e) { } }
+        if (CM.game === g) { ui.renderToolbar(); if (CM.R && CM.R.invalidate) CM.R.invalidate(); }
+        if (g.speedWanted && CM.game === g) g.setSpeed(g.speedWanted);
+        if (CM.game === g) ui.toast('客流与班次已就绪，可以开始运行了', 'info');
+      } else if (CM.game === g) {
+        ui.toast('客流推算未完成，可以继续规划；开始运行时会重试', 'warn');
+      }
+    };
+    const resume = function () {
+      if (done) return;
+      if (bg.timer) { clearTimeout(bg.timer); bg.timer = null; }
+      scheduleLoadTick(bg, tick);
+    };
+    const tick = function () {
+      if (done) return;
+      if (CM.game !== g) { try { gen.return(); } catch (e) { } stop(); g.simPending = null; solveHint(null); return; }
+      const t0 = performance.now();
+      try {
+        for (;;) {
+          const r = gen.next();
+          if (r.done) { finish(false); return; }
+          if (r.value === CM.SIM_WAIT) {
+            if (!waitAt) waitAt = performance.now();
+            if (performance.now() - waitAt >= 60000) { solveHint(null); try { gen.return(); } catch (e) { } finish(true); return; }
+            if (CM.CarPool) CM.CarPool.onReq = resume;
+            bg.timer = setTimeout(tick, 10);
+            return;
+          }
+          waitAt = 0;
+          if (performance.now() - t0 >= 24) { scheduleLoadTick(bg, tick); return; }
+        }
+      } catch (e) { console.error('后台客流推算失败', e); try { gen.return(); } catch (x) { } finish(true); }
+    };
+    solveHint('正在推算客流与班次…');
+    tick();
+  }
+  CM.beginSolveJob = beginSolveJob;
   function cancelLoad() {
     const job = loading;
     if (!job) return;
@@ -237,7 +319,11 @@
     if (loading) return;   // 包括尚未开始的延时任务，防止快速重复点击启动两次载入
     mapId = CM.MAPS[mapId] ? mapId : 'gz';
     // 提前预热交通求解 Worker 池（与地图下载/栅格化并行，消除首次进图冷启动停顿）
-    try { if (CM.CarPool && CM.CarPool.ready) CM.CarPool.ready(); if (CM.OdPool && CM.OdPool.ready) CM.OdPool.ready(); if (CM.SkimPool && CM.SkimPool.ready) CM.SkimPool.ready(); } catch (e) {}
+    try {
+      if (CM.CarPool && CM.CarPool.ready) CM.CarPool.ready();
+      if (CM.OdPool && CM.OdPool.ready) CM.OdPool.ready();
+      if (CM.SkimPool && CM.SkimPool.ready) CM.SkimPool.ready();
+    } catch (e) {}
     const prev = CM.game;
     const job = loading = { gen: null, timer: null, waitAt: null, reported: -1, reportedLabel: null, mapId: CM.mapId, prevRetired: prev && prev.model && prev.model.retired };
     if (prev && prev.model) prev.model.retired = true;
@@ -267,7 +353,14 @@
           if (r.done) {
             job.gen = null;
             if (CM.CarPool && CM.CarPool.onReq === job.resume) CM.CarPool.onReq = null;
-            ui.finishLoading(function () { if (loading !== job) { if (r.value.model) r.value.model.retired = true; return; } end(); start(r.value, isNew); });
+            ui.finishLoading(function () {
+              if (loading !== job) { if (r.value.model) r.value.model.retired = true; return; }
+              end();
+              start(r.value, isNew);
+              // v4.28：居民出行不再挡在遮罩后面（game.js 的 deferSolve）。进城后在这里补算——
+              // 玩家这段时间可以拖动地图、量距离、排线路，不必盯着进度条；算完自动挂上并把 ▶ 放开。
+              if (r.value && r.value.simPending) beginSolveJob(r.value);
+            });
             return;
           }
           if (r.value === CM.SIM_WAIT) {
@@ -326,6 +419,9 @@
     const seed = o.seed || (mp.cfg.START.y * 10000 + 101);
     const key = 'new:' + mp.id + ':' + (o.mode || '') + ':' + seed + ':' + (o.startYear || 0) + ':' + (o.unlockAll ? 1 : 0) + ':' + (o.tutorial ? 1 : 0);
     o.__trafficKey = key;
+    // v4.28：默认「先出图、后算账」——居民出行不挡进图（见 Game.createGen 的 deferSolve）。
+    // 只有从起始年往前推演的剧本（prehistoryGen 要反复求解）和教程不走这条路。
+    if (o.deferSolve === undefined) o.deferSolve = !o.tutorial && !(o.startYear > mp.cfg.START.y);
     const prefetch = (!o.tutorial && !(o.startYear > mp.cfg.START.y) && CM.TrafficCache && CM.TrafficCache.get)
       ? CM.TrafficCache.get(key).then(function (snap) { if (snap) o.__trafficState = snap; }).catch(function () {})
       : null;

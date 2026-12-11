@@ -1569,8 +1569,11 @@
     const buildMs = (CFG.perf && CFG.perf.trafficBuildMs) || 12;
     let sliceAt = performance.now(), pooled = false;
     // v4.05：开局/读档期间不走线程池——主线程已经算好了这份需求表，池只会再算一遍还占着进度条。
-    // 而且首次加载时线程池可能起不来（脚本错误 / blob 编译失败），等它超时会把开局卡在 5% 几十秒。
-    if (!this.syncSolve && act.length >= 64 && !(CM.isLoading && CM.isLoading()) && DemandPool.ready()) {
+    // v4.28：改成「确认线程活着才用」。载入一开始就预热了池（main.js runLoad），城市生成那三秒同步做完了
+    // 3 秒的 ping 探测；probed 为真说明 worker 真的回了 pong，这时并行算需求是纯赚（cz27 3.0 s → 0.5 s）。
+    // 探测没通过（脚本错误 / blob 被拦）就照旧走主线程，绝不会出现「等超时卡在 5%」那种反复。
+    const loadingNow = !!(CM.isLoading && CM.isLoading());
+    if (!this.syncSolve && act.length >= 64 && (!loadingNow || DemandPool.probed) && DemandPool.ready()) {
       const epoch = this.epoch;
       const req = DemandPool.submit(structuredClone(basis), per, () => !this.retired && this.epoch === epoch);
       try {

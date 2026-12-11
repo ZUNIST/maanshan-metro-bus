@@ -58,9 +58,17 @@
       const pre = mayAdvance && opts.startYear && Math.round(opts.startYear) > CFG.START.y;
       lp(0.06, '准备地图');
       yield* g.city.generateGen(g.seed, g.clock.y);
-      lp(0.2, '生成城市与道路');
-      lp(0.22, '准备交通模型');
-      g.model = new CM.Model(g.city);
+      lp(0.70, '生成城市与道路');
+      lp(0.72, '准备交通模型');
+      // v4.28：模型构造里原本同步跑一遍需求表（cz27 实测 3.45 s，手机上是这个数的两三倍）——
+      // 它是「客流」不是「画面」，所以先跳过（deferDemand），交给进城后的后台作业分片补（solveGen 见 demandDirty 会自己重建）。
+      // 只有下过交通缓存（__trafficState）的局例外：缓存恢复要用到设施表与 OD，这两样必须先有。
+      const deferIntent = !sync && !pre && !opts.twinPartner && !twin && !!opts.deferSolve;
+      g.model = new CM.Model(g.city, deferIntent ? { deferDemand: true } : undefined);
+      if (deferIntent) {
+        g.model.buildZones();
+        if (opts.__trafficState) g.model.buildDemand(); else g.model.demandDirty = true;
+      }
       g.model.habitAge = Game.habitAge(g);
       g.model.setYear(g.clock.y);
       g.model.setDayType(CM.Model.dayType(g.clock.y, g.clock.m, g.clock.d));
@@ -70,7 +78,7 @@
       g.mapInit = buildInitialNetwork(g);   // 开局既有地铁（东京 1950 年等），只在新建时生成一次，随存档保存
       g.compiled = CM.RailConcessions.compile(g.net, g);
       g.model.setNetwork(g.compiled);
-      lp(0.3, '建立交通模型');
+      lp(0.74, '建立交通模型');
       g.econ = new CM.Economy(g.mode, g.clock.y, g.clock.m);
       if (CM.Guangfo) CM.Guangfo.seed(g.econ);
       g.model.fare = g.econ.fare; g.model.crossFee = g.econ.cross;
@@ -83,15 +91,21 @@
       // 一轮已经把各时段的路线选择算出来，第二轮只是收敛得更平滑；实测 cz27 进图时主线程为等这次求解
       // 空转约 22 秒（2273 次 10 ms 轮询），砍掉一轮直接省一半进图时间，客流在开局后几秒内补齐。
       const bigMap = g.city.N >= 250000;
-      if (!cacheHit) {
-        g.model.onSolveProgress = function (f) { lp(0.3 + (pre ? 0.08 : 0.62) * f, '计算居民出行'); };
+      // v4.28：把「出图」和「算账」拆开。求解居民出行是进图最贵的一段（大图三秒上下），但它产出的
+      // 只是客流统计，不是画面 —— 先让玩家看到城市与既有线网（可以立刻拖动、量距离、规划线路），
+      // 求解交给载入结束后的后台作业补完再挂上（见 main.js beginSolveJob）。这样进图时间只与几何相关，
+      // 不再押在「线程池这一版起不起得来」上，也就不会出现好了又差。
+      const deferSolve = !sync && !pre && !cacheHit && !opts.twinPartner && !twin && !!opts.deferSolve;
+      if (!cacheHit && !deferSolve) {
+        g.model.onSolveProgress = function (f) { lp(0.74 + (pre ? 0.08 : 0.22) * f, '计算居民出行'); };
         try {
           if (sync) g.model.solveNow(solveRounds);
           else if (!pre && !opts.twinPartner) { yield* g.model.solveGen(bigMap ? 1 : 2); g.model.wake(4); }
           else yield* g.model.solveGen(solveRounds);
         } finally { g.model.onSolveProgress = null; }
       }
-      if (!sync && !pre && !cacheHit && opts.__trafficKey && CM.TrafficCache) CM.TrafficCache.track(g, opts.__trafficKey);
+      if (deferSolve) { g.simPending = { rounds: bigMap ? 1 : 2, wake: 4, key: opts.__trafficKey || null }; lp(0.96, '先交出画面，客流后台推算'); }
+      if (!sync && !pre && !cacheHit && !deferSolve && opts.__trafficKey && CM.TrafficCache) CM.TrafficCache.track(g, opts.__trafficKey);
       g.econ.startMonth(g.clock.y, g.clock.m);
       const e0 = D.events && D.events[0];
       if (e0) g.logEvent({ tag: e0.tag || '史实', title: e0.title, desc: e0.desc });
@@ -279,7 +293,13 @@
   };
 
   // ---------------- 时钟 ----------------
-  Game.prototype.setSpeed = function (s) { this.speed = this.settlementError ? 0 : s; this.emit('speed', this.speed); };
+  Game.prototype.setSpeed = function (s) {
+    // v4.28：后台还在推算客流时不让时钟走起来（模型没有 OD，结算会算成空月）。
+    // 玩家这时点的 ▶ 先记下，后台求解完成后自动补上（见 main.js beginSolveJob 的 finish）。
+    if (s > 0 && this.simPending) { this.speedWanted = s; s = 0; if (CM.solveHint) CM.solveHint('正在推算客流与班次…'); }
+    else if (s > 0) this.speedWanted = 0;
+    this.speed = this.settlementError ? 0 : s; this.emit('speed', this.speed);
+  };
   // 重试保留快进的原目标与收支报告起点，避免从中途又多跳一整段。
   Game.prototype.failSettlement = function (error) {
     const jump = this.jumping;

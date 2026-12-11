@@ -47,7 +47,7 @@
       return;
     }
     const self = this;
-    const stops = kind === 'load' ? [[0.3, '城市'], [0.42, '交通'], [0.95, '出行']] : kind === 'pre' ? [[0.2, '城市'], [0.83, '推演'], [0.96, '出行']] : [[0.2, '城市'], [0.3, '交通'], [0.92, '出行']];
+    const stops = kind === 'load' ? [[0.3, '城市'], [0.42, '交通'], [0.95, '出行']] : kind === 'pre' ? [[0.2, '城市'], [0.83, '推演'], [0.96, '出行']] : [[0.70, '城市'], [0.74, '交通'], [0.96, '出行']];
     this._loadNote = h('div', { class: 'ld-note' }, text);
     const fill = h('i', { class: 'ld-fill' }), head = h('span', { class: 'ld-head' }), pct = h('b', { class: 'ld-pct' }, '0%'), stage = h('span', { class: 'ld-stage' }, '准备');
     const track = h('div', { class: 'ld-track' }, h('i', { class: 'ld-rail' }), fill,
