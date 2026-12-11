@@ -1531,10 +1531,11 @@
     const g = this.g();
     const alias = { land: 'auction', project: 'auction', property: 'auction', plan: 'hubs' };
     const norm = alias[id] || id;
-    const valid = ['auction', 'hubs', 'zones', 'population'];
-    const tab = valid.indexOf(norm) >= 0 ? norm : 'auction';
+    const valid = ['units', 'auction', 'hubs', 'zones', 'population'];
+    const tab = valid.indexOf(norm) >= 0 ? norm : 'units';
     const el = h('div');
     el.appendChild(this.pageTabs([
+      ['units', '开发单元', 'map'],
       ['auction', '土地拍卖', 'coin'],
       ['hubs', '枢纽与都市圈', 'flag'],
       ['zones', '片区控规', 'building'],
@@ -1544,6 +1545,7 @@
       this.rBody.scrollTop = 0;
     }));
     if (tab === 'population') el.appendChild(this.page_metric('pop').el);
+    else if (tab === 'units' && CM.UrbanGrowth) el.appendChild(CM.UrbanGrowth.renderUnitsTab(this, g));
     else if (tab === 'hubs' && CM.UrbanGrowth) el.appendChild(CM.UrbanGrowth.renderHubsTab(this, g));
     else if (tab === 'zones' && CM.UrbanGrowth) el.appendChild(CM.UrbanGrowth.renderZonesTab(this, g));
     else if (tab === 'auction' && CM.UrbanGrowth) el.appendChild(CM.UrbanGrowth.renderAuctionTab(this, g));

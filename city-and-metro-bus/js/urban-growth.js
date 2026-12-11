@@ -75,6 +75,9 @@
     if (!g.urbanGrowth || typeof g.urbanGrowth !== 'object') g.urbanGrowth = {};
     const s = g.urbanGrowth;
     if (s.nextId == null) s.nextId = 1;
+    // v5 开发单元：unitMeta 只存玩家改过的字段（用途、容积率、实施方式），单元本体由线网派生、不入存档
+    if (s.v == null) s.v = 5;
+    if (!s.unitMeta || typeof s.unitMeta !== 'object') s.unitMeta = {};
     if (s.zoningVer == null) s.zoningVer = 1;
     if (s.hubVer == null) s.hubVer = 1;
     if (!s.hubs || typeof s.hubs !== 'object') s.hubs = {};
@@ -137,7 +140,7 @@
       const s = g.urbanGrowth;
       const copy = {};
       for (const k in s) {
-        if (k === 'zoning' || k === 'hubs' || k === 'hubList' || k === '_stCache') continue;
+        if (k === 'zoning' || k === 'hubs' || k === 'hubList' || k === '_stCache' || k === '_unitCache') continue;
         copy[k] = s[k];
       }
       const out = JSON.parse(JSON.stringify(copy));
@@ -1728,7 +1731,214 @@
     }
   };
 
+  // ================== 开发单元（v5，P0：数据骨架 + 只读面板） ==================
+  // 一件事：把「能不能开发」从「玩家随手涂格」改成「有依据的单元」。
+  // A 类（站点单元）由车站自动划定，800 m 环带内切核心/外围两环；B 类（独立单元）P2 再接圈选。
+  // P0 只生成与展示，不碰人口、账目与车站商业，所以可以随时回退、也不会影响存档。
+  UG.UNIT_R = 3.2;              // 800 m 环带（格）
+  UG.UNIT_CORE = 1.6;           // 400 m 核心环
+  UG.UNIT_MAX = 96;             // 单个单元格数上限（与旧开发项目的面积上限一致）
+  UG.UNIT_FAR0 = 1.5;           // 默认容积率
+  UG.UNIT_FAR_CAP = { 1: 2.5, 2: 3.0, 3: 3.6, 4: 4.2 };   // 按枢纽能级封顶
+  const UNIT_BAD = [5, 7, 8, 9, 10];      // 公园、水域、山地、机场、地标：不可开发
+  const UNIT_SZ = { S: 0, M: 1, L: 2, XL: 3 };
+  // 每格满容（人 / 岗位）：与 city.js 的 resCap / jobCap 同源，用于面板上的「规划容量」
+  const UNIT_CAP = {
+    housing: { pop: 3000, jobs: 450 },
+    jobs: { pop: 600, jobs: 8000 },
+    mixed: { pop: 2200, jobs: 3500 },
+    industrial: { pop: 160, jobs: 1900 }
+  };
+
+  const unitCellOK = function (city, c) {
+    if (!(c >= 0 && c < city.N)) return false;
+    const L = city.lu[c];
+    for (let i = 0; i < UNIT_BAD.length; i++) if (L === UNIT_BAD[i]) return false;
+    if (city.landFrac && city.landFrac[c] < 0.35) return false;
+    const rk = city.region ? city.region[c] : -1;
+    if (rk >= 0 && city.regionOpen && !city.regionOpen[rk]) return false;
+    if (city.cellLocked && city.cellLocked(c)) return false;
+    return true;
+  };
+
+  // 默认用途取单元内现有用地的多数派：工业占四成以上算工业，商业/机构占四成算就业，住宅占四成算居住，其余混合
+  const unitUseOf = function (city, cells) {
+    let r = 0, j = 0, n = 0, m = 0;
+    for (let i = 0; i < cells.length; i++) {
+      const L = city.lu[cells[i]];
+      if (L === 1) r++; else if (L === 2 || L === 6) j++; else if (L === 3) n++; else m++;
+    }
+    const tot = cells.length || 1;
+    if (n / tot > 0.45) return 'industrial';
+    if (j / tot > 0.40) return 'jobs';
+    if (r / tot > 0.40) return 'housing';
+    return 'mixed';
+  };
+
+  // 容积率 → 容量倍率：直接对应 city.growMonth 里 zCapR / zCapJ 的口径，P1 接进去即可生效
+  UG.farMul = function (use, far) {
+    const f = Math.max(1, Math.min(4, far || 1));
+    const r = 1 + 0.40 * (f - 1), j = 1 + 0.45 * (f - 1);
+    if (use === 'housing') return { r: r, j: r * 0.85 };
+    if (use === 'jobs') return { r: j * 0.80, j: j };
+    if (use === 'industrial') return { r: j * 0.45, j: j };
+    return { r: r * 0.95, j: j * 0.95 };
+  };
+
+  // 生成 A 类单元。大站优先占地，避免小站先把核心区吃光。
+  UG.buildUnits = function (g) {
+    const city = g && g.city;
+    if (!city || !g.net || !g.net.stations) return [];
+    const W = city.W, H = city.H, R = UG.UNIT_R, RC = UG.UNIT_CORE;
+    const sts = [];
+    for (const id in g.net.stations) {
+      const st = g.net.stations[id];
+      if (!st || st.x == null || st.y == null) continue;
+      if (CM.Metro && CM.Metro.isVirt && CM.Metro.isVirt(st)) continue;
+      if (st.rail) continue;                       // 国铁车站暂不划单元（P3 再接接管逻辑）
+      sts.push(st);
+    }
+    sts.sort(function (a, b) {
+      const la = stationLineCount(g, a.id), lb = stationLineCount(g, b.id);
+      return (lb - la) || ((UNIT_SZ[b.size] || 1) - (UNIT_SZ[a.size] || 1)) || (a.y - b.y) || (a.x - b.x);
+    });
+    const owner = new Map();
+    const units = [];
+    for (const st of sts) {
+      const core = [], outer = [];
+      const x0 = Math.max(0, Math.floor(st.x - R)), x1 = Math.min(W - 1, Math.ceil(st.x + R));
+      const y0 = Math.max(0, Math.floor(st.y - R)), y1 = Math.min(H - 1, Math.ceil(st.y + R));
+      for (let y = y0; y <= y1; y++) {
+        for (let x = x0; x <= x1; x++) {
+          const dx = x + 0.5 - st.x, dy = y + 0.5 - st.y, d2 = dx * dx + dy * dy;
+          if (d2 > R * R) continue;
+          const c = y * W + x;
+          if (owner.has(c) || !unitCellOK(city, c)) continue;
+          (d2 <= RC * RC ? core : outer).push({ c: c, d2: d2 });
+        }
+      }
+      const rings = [['core', core], ['outer', outer]];
+      for (const [ring, list] of rings) {
+        if (list.length < 4) continue;
+        list.sort(function (a, b) { return a.d2 - b.d2; });
+        const cut = Math.max(0, list.length - UG.UNIT_MAX);
+        const picked = list.slice(0, UG.UNIT_MAX);
+        const cells = [];
+        for (const it of picked) { cells.push(it.c); owner.set(it.c, 1); }
+        const use = unitUseOf(city, cells);
+        units.push({
+          id: 'u' + st.id + (ring === 'core' ? '.c' : '.o'),
+          kind: 'station', station: st.id, stationName: st.name,
+          x: st.x, y: st.y, ring: ring, cells: cells, cellCount: cells.length, cut: cut,
+          use: use, far: UG.UNIT_FAR0,
+          status: 'vacant', project: null, built: 0, todGap: 0
+        });
+      }
+    }
+    return units;
+  };
+
+  // 惰性构建 + 缓存：线网、城市地形、控规任一变化就重算（一次几十毫秒，只在线网变动时发生）
+  UG.unitsOf = function (g) {
+    if (!g || !g.city) return [];
+    const s = UG.ensure(g);
+    if (!s) return [];
+    const key = (g.netVersion || 0) + '|' + (g.city.geoVer || 0) + '|' + (s.zoningVer || 0) + '|' + (g.city.N || 0);
+    if (s._unitCache && s._unitCache.key === key) return s._unitCache.list;
+    const list = UG.buildUnits(g);
+    s._unitCache = { key: key, list: list };
+    return list;
+  };
+
+  UG.unitSummary = function (g, list) {
+    const units = list || UG.unitsOf(g);
+    const city = g && g.city;
+    let cells = 0, core = 0, cut = 0;
+    const byUse = { housing: 0, jobs: 0, mixed: 0, industrial: 0 };
+    for (const u of units) {
+      cells += u.cellCount; cut += u.cut || 0; byUse[u.use] = (byUse[u.use] || 0) + u.cellCount;
+      if (u.ring === 'core') core++;
+    }
+    // 覆盖率：单元格数 ÷ 全图可开发格数（不含水域、山地、公园、机场、地标）
+    let open = 0;
+    if (city && city.lu) {
+      for (let c = 0; c < city.N; c++) {
+        const L = city.lu[c];
+        if (L === 7 || L === 8 || L === 5 || L === 9 || L === 10) continue;
+        open++;
+      }
+    }
+    return {
+      units: units.length, stations: new Set(units.map(function (u) { return u.station; })).size,
+      cells: cells, core: core, cut: cut, byUse: byUse, open: open,
+      share: open ? cells / open : 0
+    };
+  };
+
   // ---------------- UI 渲染：三大全新页签 ----------------
+  // P0 只读面板：按线路分组列出站点单元，说明用途、容积率与规划容量上限。不做任何写操作。
+  UG.renderUnitsTab = function (ui, g) {
+    const h = U.h;
+    const wrap = h('div', { class: 'ug-wrap' });
+    if (!UG.enabled(g)) {
+      wrap.appendChild(h('div', { class: 'note' }, '当前模式未启用城市发展功能。'));
+      return wrap;
+    }
+    const list = UG.unitsOf(g);
+    const sum = UG.unitSummary(g, list);
+    const USE = { housing: '居住', jobs: '就业', mixed: '混合', industrial: '工业' };
+    wrap.appendChild(h('div', { class: 'ug-hero' },
+      h('div', { class: 'row between', style: { gap: '6px', flexWrap: 'wrap' } },
+        h('b', null, '开发单元（骨架版）'),
+        h('span', { class: 'ug-tag' }, sum.units + ' 个单元 · ' + sum.cells + ' 格')),
+      h('div', { class: 'pv-stat-grid' },
+        h('div', { class: 'pv-stat' }, h('small', null, '覆盖车站'), h('b', null, sum.stations + ' 座')),
+        h('div', { class: 'pv-stat' }, h('small', null, '占可开发用地'), h('b', null, (sum.share * 100).toFixed(1) + '%')),
+        h('div', { class: 'pv-stat' }, h('small', null, '核心环 / 外围环'), h('b', null, sum.core + ' / ' + (sum.units - sum.core)))),
+      h('div', { class: 'tiny muted', style: { marginTop: '6px' } },
+        '每个已运营车站在 800 米内自动划定开发单元（400 米内为核心环，其余为外围环），用途按现有用地判定。' +
+        '骨架版只读：还没有接入用途与容积率调整，也暂不影响人口、土地出让与车站商业。')));
+    const lm = buildStationLineMap(g);
+    const groups = new Map();
+    for (const u of list) {
+      const lids = lm.get(u.station) || [];
+      const key = lids.length ? lids[0] : '';
+      let grp = groups.get(key);
+      if (!grp) { grp = { lid: key, units: [] }; groups.set(key, grp); }
+      grp.units.push(u);
+    }
+    const order = Array.from(groups.values()).sort(function (a, b) { return b.units.length - a.units.length; });
+    for (const grp of order) {
+      const L = g.net.lines[grp.lid];
+      const card = h('div', { class: 'ug-card' });
+      card.appendChild(h('div', { class: 'row between' },
+        h('b', null, (L ? L.name : '其他车站') + ' · ' + grp.units.length + ' 个单元'),
+        grp.units.length > 10 ? h('span', { class: 'ug-tag' }, '只列前 10') : null));
+      for (const u of grp.units.slice(0, 10)) {
+        const m = UG.farMul(u.use, u.far);
+        const pop = Math.round(u.cellCount * UNIT_CAP[u.use].pop * m.r);
+        const jobs = Math.round(u.cellCount * UNIT_CAP[u.use].jobs * m.j);
+        card.appendChild(h('div', { class: 'ug-row' },
+          h('div', null,
+            h('b', { class: 'tiny' }, u.stationName + ' · ' + (u.ring === 'core' ? '核心环' : '外围环')),
+            h('div', { class: 'tiny muted' },
+              u.cellCount + ' 格 · ' + USE[u.use] + ' · 容积率 ' + u.far.toFixed(1) +
+              ' · 容量上限约 ' + U.fmtPeople(pop) + ' 人 / ' + U.fmtPeople(jobs) + ' 岗位' +
+              (u.cut ? ' · 边缘 ' + u.cut + ' 格未纳入' : ''))),
+          h('button', { class: 'btn xs ghost', onclick: function () {
+            if (ui.R && ui.R.focus) ui.R.focus(u.x, u.y, Math.max(ui.R.cam.zoom || 18, 20));
+          } }, '定位')));
+      }
+      wrap.appendChild(card);
+    }
+    if (!list.length) {
+      wrap.appendChild(h('div', { class: 'ug-card' },
+        h('b', null, '还没有开发单元'),
+        h('div', { class: 'tiny muted', style: { marginTop: '4px' } }, '先建车站并接入运营线路，车站周边会自动划定开发单元。')));
+    }
+    return wrap;
+  };
+
   UG.renderAuctionTab = function (ui, g) {
     const h = U.h;
     const wrap = h('div', { class: 'ug-wrap' });
