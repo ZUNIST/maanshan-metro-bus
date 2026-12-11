@@ -296,6 +296,10 @@
   UG.paintZoning = function (g, cx, cy, radius, mode) {
     if (!g || !g.city) return { changed: 0, skipped: 0 };
     const s = UG.ensure(g);
+    // v5：控规画笔只用于「单元内的用途微调」。单元外的空地要先圈成开发单元（B 类）才有规划依据，
+    // 否则新旧两套（散涂挂牌 vs 单元开发）会同时跑起来。
+    if (!s._unitCache) UG.unitsOf(g);
+    const unitCells = s._unitCache && s._unitCache.cells ? s._unitCache.cells : null;
     const zArr = ensureZoning(g, s);
     if (!zArr) return { changed: 0, skipped: 0 };
     const city = g.city, W = city.W, H = city.H;
@@ -313,6 +317,7 @@
         const c = ny * W + nx;
         const chk = cellPaintable(city, c);
         if (!chk.ok) { skipped++; continue; }
+        if (unitCells && !unitCells.has(c)) { skipped++; continue; }
         if (zArr[c] !== val) {
           zArr[c] = val;
           changed++;
@@ -1944,7 +1949,10 @@
     const blocked = new Set();
     for (let i = 0; i < stands.length; i++) for (let k = 0; k < stands[i].cells.length; k++) blocked.add(stands[i].cells[k]);
     const list = UG.buildUnits(g, blocked).concat(stands);
-    s._unitCache = { key: key, list: list };
+    // 顺带缓存「哪些格属于单元」：控规画笔要用它把涂改限制在单元内，避免新旧两套并行
+    const cellSet = new Set();
+    for (let i = 0; i < list.length; i++) for (let k = 0; k < list[i].cells.length; k++) cellSet.add(list[i].cells[k]);
+    s._unitCache = { key: key, list: list, cells: cellSet };
     return list;
   };
 
@@ -2673,6 +2681,10 @@
       return wrap;
     }
     const s = UG.ensure(g);
+    // v5：画笔只能改「开发单元内」的用途，空地要先在「开发单元」页圈地；这里先把这事说清楚，
+    // 免得玩家在单元外涂半天发现涂不上。
+    wrap.appendChild(h('div', { class: 'note', style: { marginBottom: '6px' } },
+      '控规画笔现在只用于单元内的用途微调：空地请先在「开发单元」页圈地（每 12 格耗 1 点年度指标），再回来调整用途。'));
     const stats = UG.regionStats(g);
     const openRegs = stats.filter(function (r) { return r.open; }).sort(function (a, b) { return (b.pop + b.jobs) - (a.pop + a.jobs); });
     const lockedRegs = stats.filter(function (r) { return !r.open && r.openYear != null; }).sort(function (a, b) { return a.openYear - b.openYear; });
