@@ -924,7 +924,9 @@
     tight: true, probed: false, probeTimer: 0,
     ready: function () {
       const plan = workerPlan();
-      const count = Math.min(this.cap || 8, (CM.game && CM.game.jumping) || (CM.isLoading && CM.isLoading()) ? plan.fastTotal : plan.road + plan.mode + plan.metro);
+      // v4.31：默认只起 3 个需求线程。原来按 fastTotal 起 8 个，月度刷新时和渲染抢核，
+      // 帧率会掉到个位数（玩家反馈「玩着的时候更新交通数据非常卡」）。3 个线程算需求约 1.2 s，够用且不扰民。
+      const count = Math.min(this.cap || 3, (CM.game && CM.game.jumping) || (CM.isLoading && CM.isLoading()) ? plan.fastTotal : plan.road + plan.mode + plan.metro);
       if (this.off || count < 2 || typeof Worker === 'undefined' || typeof structuredClone !== 'function') return false;
       this.cancelInactive();
       if (this.list) return true;
@@ -1566,7 +1568,7 @@
     const basis = { Z: Z, F: F, A: A, Ls: Ls, lut: lut, act: act, corr: corr, RN: RN, zReg: this.zReg, fA: fA, fL: fL, rate: rate, rw: rate.map(function (r) { return r / rsum; }),
       zPop: this.zPop, zCx: this.zCx, zCy: this.zCy, nx: fn.nx, ny: fn.ny, hostZ: fn.hostZ, kmPerCell: kmPerCell, hubs: hubs, hubTours: hubTours };
     const D = demandWork(basis, ob), start = new Int32Array(Z + 1);
-    const buildMs = (CFG.perf && CFG.perf.trafficBuildMs) || 12;
+    const buildMs = CM.__gentle ? 6 : (CFG.perf && CFG.perf.trafficBuildMs) || 12;
     let sliceAt = performance.now(), pooled = false;
     // v4.05：开局/读档期间不走线程池——主线程已经算好了这份需求表，池只会再算一遍还占着进度条。
     // v4.28：改成「确认线程活着才用」。载入一开始就预热了池（main.js runLoad），城市生成那三秒同步做完了
@@ -1623,6 +1625,10 @@
   Model.prototype.refreshCityGen = function* (C) {
     this.refreshing = true;
     this.cancelPredict();
+    // v4.31：游戏进行中的城市刷新（线网变动后的月度、平时的季度/半年）也按「谦让」节奏跑：
+    // 需求表分片预算从 12 ms 收到 6 ms，需求线程上限 3 —— 刷新期间帧率不再掉到个位数。
+    const wasGentle = CM.__gentle;
+    CM.__gentle = true;
     try {
       this.buildZones();
       yield* this.buildDemandGen();
@@ -1631,6 +1637,7 @@
       this.gen = null;
     } finally {
       this.refreshing = false;
+      CM.__gentle = wasGentle;
     }
   };
 

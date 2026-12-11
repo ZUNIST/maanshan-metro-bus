@@ -733,7 +733,9 @@
       const reuseWeekend = !!(jump && ready && !bigChange && !deadline && !last && !this.tasks.active.length &&
         !activeContract && previousRoad === model.road && previousCompiled === C && model.fn.key === oldFacKey);
       if (jump) jump.weekendModel = reuseWeekend ? model : null;
-      yield* model.solveGen(reuseWeekend ? 1 : majorTrafficChange ? (this.jumping ? 2 : 4) : 1, reuseWeekend ? ['wd'] : undefined);
+      // v4.31：改线后的首月原来算四轮（16 个时段 × 4 = 64 个求解任务，玩家这边就是好几秒的卡顿）。
+      // 一轮已经给出各时段的路线选择，第二轮只是把拥挤反馈揉平；之后每个月还会继续收敛，没必要一次算满。
+      yield* model.solveGen(reuseWeekend ? 1 : majorTrafficChange ? 2 : 1, reuseWeekend ? ['wd'] : undefined);
       yield* this.ensureSettlementTraffic();
       if (jump) { jump.lastRefresh = ym; jump.deferred = false; }
       model = this.model;   // 交通重建会换掉模型，后续按新模型记录背景交通基准
