@@ -140,7 +140,7 @@
       const s = g.urbanGrowth;
       const copy = {};
       for (const k in s) {
-        if (k === 'zoning' || k === 'hubs' || k === 'hubList' || k === '_stCache' || k === '_unitCache') continue;
+        if (k === 'zoning' || k === 'hubs' || k === 'hubList' || k === '_stCache' || k === '_unitCache' || k === '_unitMulCache') continue;
         copy[k] = s[k];
       }
       const out = JSON.parse(JSON.stringify(copy));
@@ -1360,6 +1360,9 @@
 
     return {
       zoning: s.zoning,
+      // v5：开发单元的容量倍率查表（0 = 不在单元内）。city.growMonth 优先用它，
+      // 没有单元才退回控规编码的旧倍率，未迁移的老存档行为不变。
+      unitMul: UG.unitMul(g),
       hubCapMap: hubCapMap,
       regionMulPop: mulPop,
       regionMulJobs: mulJobs,
@@ -1789,6 +1792,7 @@
   UG.buildUnits = function (g) {
     const city = g && g.city;
     if (!city || !g.net || !g.net.stations) return [];
+    const s = UG.ensure(g) || { unitMeta: {} };
     const W = city.W, H = city.H, R = UG.UNIT_R, RC = UG.UNIT_CORE;
     const sts = [];
     for (const id in g.net.stations) {
@@ -1825,12 +1829,15 @@
         const picked = list.slice(0, UG.UNIT_MAX);
         const cells = [];
         for (const it of picked) { cells.push(it.c); owner.set(it.c, 1); }
-        const use = unitUseOf(city, cells);
+        const id = 'u' + st.id + (ring === 'core' ? '.c' : '.o');
+        const mv = s.unitMeta[id] || null;
+        const use = mv && UNIT_CAP[mv.use] ? mv.use : unitUseOf(city, cells);
+        const far0 = mv && mv.far ? Math.max(1, Math.min(4, mv.far)) : UG.UNIT_FAR0;
         units.push({
-          id: 'u' + st.id + (ring === 'core' ? '.c' : '.o'),
+          id: id,
           kind: 'station', station: st.id, stationName: st.name,
           x: st.x, y: st.y, ring: ring, cells: cells, cellCount: cells.length, cut: cut,
-          use: use, far: UG.UNIT_FAR0,
+          use: use, far: far0,
           status: 'vacant', project: null, built: 0, todGap: 0
         });
       }
@@ -1843,7 +1850,7 @@
     if (!g || !g.city) return [];
     const s = UG.ensure(g);
     if (!s) return [];
-    const key = (g.netVersion || 0) + '|' + (g.city.geoVer || 0) + '|' + (s.zoningVer || 0) + '|' + (g.city.N || 0);
+    const key = (g.netVersion || 0) + '|' + (g.city.geoVer || 0) + '|' + (s.zoningVer || 0) + '|' + (s.unitVer || 0) + '|' + (g.city.N || 0);
     if (s._unitCache && s._unitCache.key === key) return s._unitCache.list;
     const list = UG.buildUnits(g);
     s._unitCache = { key: key, list: list };
@@ -1872,8 +1879,59 @@
     };
   };
 
-  // ---------------- UI 渲染：三大全新页签 ----------------
-  // P0 只读面板：按线路分组列出站点单元，说明用途、容积率与规划容量上限。不做任何写操作。
+  // 单元容量倍率查表：给 city.growMonth 逐格用。0 表示该格不在任何单元内（回退旧控规逻辑）。
+  // 表按线网/地形/单元版本缓存，命中时 O(1)。
+  UG.unitMul = function (g) {
+    const city = g && g.city;
+    if (!city) return null;
+    const s = UG.ensure(g);
+    if (!s) return null;
+    const N = city.N;
+    const key = (g.netVersion || 0) + '|' + (city.geoVer || 0) + '|' + (s.unitVer || 0) + '|' + N;
+    const old = s._unitMulCache;
+    if (old && old.key === key) return old;
+    const capR = old && old.capR && old.capR.length === N ? old.capR : new Float32Array(N);
+    const capJ = old && old.capJ && old.capJ.length === N ? old.capJ : new Float32Array(N);
+    capR.fill(0); capJ.fill(0);
+    const list = UG.unitsOf(g);
+    for (let i = 0; i < list.length; i++) {
+      const u = list[i], m = UG.farMul(u.use, u.far), cells = u.cells;
+      for (let k = 0; k < cells.length; k++) { capR[cells[k]] = m.r; capJ[cells[k]] = m.j; }
+    }
+    s._unitMulCache = { key: key, capR: capR, capJ: capJ };
+    return s._unitMulCache;
+  };
+
+  // 规划条件：改用途与容积率。容积率上限由枢纽能级决定（Lv1 2.5 → Lv4 4.2）。
+  // P1 先允许自由调整（便于验证），P2 再接「每年一次免费、超出付编制费」。
+  UG.planUnit = function (g, unitId, patch) {
+    const s = UG.ensure(g);
+    if (!s) return { ok: false, why: '城市发展未启用' };
+    const list = UG.unitsOf(g);
+    let u = null;
+    for (let i = 0; i < list.length; i++) if (list[i].id === unitId) { u = list[i]; break; }
+    if (!u) return { ok: false, why: '单元不存在' };
+    const use = patch && patch.use ? patch.use : u.use;
+    if (!UNIT_CAP[use]) return { ok: false, why: '用途无效' };
+    const hub = UG.hubBonusAt(g, u.x, u.y) || { lv: 1 };
+    const cap = UG.UNIT_FAR_CAP[hub.lv] || UG.UNIT_FAR_CAP[1];
+    const raw = patch && patch.far != null ? +patch.far : u.far;
+    const far = Math.round(Math.max(1, Math.min(cap, isFinite(raw) ? raw : 1)) * 10) / 10;
+    s.unitMeta[unitId] = { use: use, far: far };
+    s.unitVer = (s.unitVer || 0) + 1;
+    s._unitCache = null; s._unitMulCache = null;
+    return { ok: true, use: use, far: far, cap: cap };
+  };
+
+  UG.unitFarCap = function (g, u) {
+    const hub = UG.hubBonusAt(g, u.x, u.y) || { lv: 1 };
+    return UG.UNIT_FAR_CAP[hub.lv] || UG.UNIT_FAR_CAP[1];
+  };
+
+
+  // ---------------- UI 渲染 ----------------
+  // 开发单元面板：按线路分组列出站点单元，可改用途与容积率（P1）。
+  // 调整只改容量上限与增长权重，人口总量仍走全市曲线，不额外加人。
   UG.renderUnitsTab = function (ui, g) {
     const h = U.h;
     const wrap = h('div', { class: 'ug-wrap' });
@@ -1886,7 +1944,7 @@
     const USE = { housing: '居住', jobs: '就业', mixed: '混合', industrial: '工业' };
     wrap.appendChild(h('div', { class: 'ug-hero' },
       h('div', { class: 'row between', style: { gap: '6px', flexWrap: 'wrap' } },
-        h('b', null, '开发单元（骨架版）'),
+        h('b', null, '开发单元'),
         h('span', { class: 'ug-tag' }, sum.units + ' 个单元 · ' + sum.cells + ' 格')),
       h('div', { class: 'pv-stat-grid' },
         h('div', { class: 'pv-stat' }, h('small', null, '覆盖车站'), h('b', null, sum.stations + ' 座')),
@@ -1894,7 +1952,8 @@
         h('div', { class: 'pv-stat' }, h('small', null, '核心环 / 外围环'), h('b', null, sum.core + ' / ' + (sum.units - sum.core)))),
       h('div', { class: 'tiny muted', style: { marginTop: '6px' } },
         '每个已运营车站在 800 米内自动划定开发单元（400 米内为核心环，其余为外围环），用途按现有用地判定。' +
-        '骨架版只读：还没有接入用途与容积率调整，也暂不影响人口、土地出让与车站商业。')));
+        '调整用途与容积率会改变这片地能容纳的人口与岗位；全市人口总量仍按曲线增长，只是增长更愿意落在容量还有余量的地方。' +
+        '容积率上限随枢纽能级提高（社区站 2.5 → 超级枢纽 4.2）。')));
     const lm = buildStationLineMap(g);
     const groups = new Map();
     for (const u of list) {
@@ -1915,6 +1974,7 @@
         const m = UG.farMul(u.use, u.far);
         const pop = Math.round(u.cellCount * UNIT_CAP[u.use].pop * m.r);
         const jobs = Math.round(u.cellCount * UNIT_CAP[u.use].jobs * m.j);
+        const cap = UG.unitFarCap(g, u);
         card.appendChild(h('div', { class: 'ug-row' },
           h('div', null,
             h('b', { class: 'tiny' }, u.stationName + ' · ' + (u.ring === 'core' ? '核心环' : '外围环')),
@@ -1925,6 +1985,21 @@
           h('button', { class: 'btn xs ghost', onclick: function () {
             if (ui.R && ui.R.focus) ui.R.focus(u.x, u.y, Math.max(ui.R.cam.zoom || 18, 20));
           } }, '定位')));
+        const apply = function (patch) {
+          const r = UG.planUnit(g, u.id, patch);
+          if (!r.ok) { ui.toast(r.why, 'warn'); return; }
+          if (patch.far != null && Math.abs(r.far - patch.far) > 1e-6) ui.toast('容积率上限 ' + r.cap.toFixed(1), 'info');
+          g.touch(); ui.markUnsaved(); ui.scheduleAutosave(); ui.rerenderPage();
+        };
+        card.appendChild(h('div', { class: 'row', style: { gap: '4px', flexWrap: 'wrap', margin: '0 0 6px 2px' } },
+          Object.keys(USE).map(function (k) {
+            return h('button', { class: 'btn xs' + (u.use === k ? ' primary' : ' ghost'), onclick: function () { apply({ use: k }); } }, USE[k]);
+          }),
+          h('span', { class: 'tiny muted', style: { marginLeft: '6px' } }, '容积率'),
+          h('button', { class: 'btn xs ghost', onclick: function () { apply({ far: u.far - 0.5 }); } }, '−'),
+          h('b', { class: 'tiny', style: { minWidth: '22px', textAlign: 'center' } }, u.far.toFixed(1)),
+          h('button', { class: 'btn xs ghost', onclick: function () { apply({ far: u.far + 0.5 }); } }, '+'),
+          h('span', { class: 'tiny muted' }, '上限 ' + cap.toFixed(1))));
       }
       wrap.appendChild(card);
     }

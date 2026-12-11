@@ -2061,6 +2061,7 @@
     let sR = 0, sJ = 0;
     const mi = ctx.monthIndex, hills = this.hillLimits();
     const ug = ctx.urbanGrowth || null;
+    const um = ug && ug.unitMul ? ug.unitMul : null;   // v5 开发单元容量倍率
     for (let c = 0; c < N; c++) {
       const L = this.lu[c];
       if (L === LU.WATER || L === LU.HILL || L === LU.PARK || L === LU.AIRPORT || L === LU.LANDMARK) continue;
@@ -2074,8 +2075,11 @@
       const zCode = ug && ug.zoning ? (ug.zoning[c] | 0) : 0;
       if (zCode === 4 && (!this.street[c] || this.pop[c] + this.jobs[c] < 180)) continue;   // 捂地留白：冻结自然低密度蔓延
       const hubCap = (ug && ug.hubCapMap && ug.hubCapMap.get(c)) || 1;
-      const zCapR = zCode === 1 ? 1.25 : (zCode === 3 ? 1.18 : (zCode === 5 ? 0.45 : 1));
-      const zCapJ = zCode === 2 ? 1.35 : (zCode === 3 ? 1.18 : (zCode === 5 ? 1.48 : 1));
+      // v5：格子落在开发单元内时，容量倍率由单元「用途 × 容积率」给出（单元倍率本身已含用途差异）；
+      // 不在单元内的格子仍按控规编码的旧倍率，保证旧存档与未划单元的地方行为不变。
+      const umR = um ? um.capR[c] : 0, umJ = um ? um.capJ[c] : 0;
+      const zCapR = umR > 0 ? umR : (zCode === 1 ? 1.25 : (zCode === 3 ? 1.18 : (zCode === 5 ? 0.45 : 1)));
+      const zCapJ = umJ > 0 ? umJ : (zCode === 2 ? 1.35 : (zCode === 3 ? 1.18 : (zCode === 5 ? 1.48 : 1)));
       const cr = resCap(P) * eraMul * lf * hills.homes[c] * ugCap * hubCap * zCapR * (1 + GL.capR * pw * Math.min(1.5, pf));
       const cj = jobCap(P, this.regions[rk].plan) * eraMul * lf * hills.jobs[c] * ugCap * hubCap * zCapJ * (1 + GL.capJ * pw * Math.min(2, pf));
       capR[c] = cr; capJ[c] = cj;
