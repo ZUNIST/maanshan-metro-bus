@@ -908,6 +908,20 @@
       if (y1 - y0 > maxH) y1 = y0 + maxH;
       this.developmentPick = null;
       R.developmentArea = { game: g, bounds: [x0, y0, x1, y1] };
+      // v5：圈地新建独立开发单元（B 类），消耗年度新增建设用地指标
+      if (dp.mode === 'unit' && CM.UrbanGrowth) {
+        const r = CM.UrbanGrowth.addStandalone(g, [x0, y0, x1, y1]);
+        if (r.ok) {
+          g.touch(); this.ui.markUnsaved(); this.ui.scheduleAutosave();
+          this.ui.toast('已划入开发单元：' + r.cells + ' 格，消耗指标 ' + r.cost + ' 点（今年还剩 ' + r.left + ' 点）', 'good');
+          sfx('place');
+        } else {
+          R.developmentArea = null;
+          this.ui.toast(r.why, 'warn');
+        }
+        this.ui.openPage('development', 'units', { root: true });
+        return;
+      }
       this.ui.developmentDraft = { game: g, bounds: [x0, y0, x1, y1], type: 'mixed' };
       this.ui.openPage('development', 'project', { root: true });
       sfx('place');

@@ -78,6 +78,8 @@
     // v5 开发单元：unitMeta 只存玩家改过的字段（用途、容积率、实施方式），单元本体由线网派生、不入存档
     if (s.v == null) s.v = 5;
     if (!s.unitMeta || typeof s.unitMeta !== 'object') s.unitMeta = {};
+    if (!Array.isArray(s.standalone)) s.standalone = [];     // B 类独立单元（不依附车站，格表要入档）
+    if (!s.indic || typeof s.indic !== 'object') s.indic = { year: -1, quota: 0, used: 0 };
     if (s.zoningVer == null) s.zoningVer = 1;
     if (s.hubVer == null) s.hubVer = 1;
     if (!s.hubs || typeof s.hubs !== 'object') s.hubs = {};
@@ -1789,7 +1791,7 @@
   };
 
   // 生成 A 类单元。大站优先占地，避免小站先把核心区吃光。
-  UG.buildUnits = function (g) {
+  UG.buildUnits = function (g, blocked) {
     const city = g && g.city;
     if (!city || !g.net || !g.net.stations) return [];
     const s = UG.ensure(g) || { unitMeta: {} };
@@ -1817,7 +1819,7 @@
           const dx = x + 0.5 - st.x, dy = y + 0.5 - st.y, d2 = dx * dx + dy * dy;
           if (d2 > R * R) continue;
           const c = y * W + x;
-          if (owner.has(c) || !unitCellOK(city, c)) continue;
+          if (owner.has(c) || (blocked && blocked.has(c)) || !unitCellOK(city, c)) continue;
           (d2 <= RC * RC ? core : outer).push({ c: c, d2: d2 });
         }
       }
@@ -1845,14 +1847,89 @@
     return units;
   };
 
+  // B 类独立单元：不依附车站，格表随存档走。坐标取质心，用于定位与枢纽溢价判定。
+  // 每次读取都按当前用地重新过滤（水域、已封地、未开放片区），被工程占掉的格子自动退出。
+  const standaloneList = function (g) {
+    const s = UG.ensure(g);
+    const city = g && g.city;
+    if (!s || !city || !s.standalone || !s.standalone.length) return [];
+    const meta = s.unitMeta, out = [];
+    for (let i = 0; i < s.standalone.length; i++) {
+      const it = s.standalone[i];
+      if (!it || !Array.isArray(it.cells)) continue;
+      const cells = [];
+      let sx = 0, sy = 0;
+      for (let k = 0; k < it.cells.length; k++) {
+        const c = it.cells[k];
+        if (!(c >= 0 && c < city.N) || !unitCellOK(city, c)) continue;
+        cells.push(c);
+        const x = c % city.W;
+        sx += x + 0.5; sy += ((c - x) / city.W) + 0.5;
+      }
+      if (cells.length < 9) continue;
+      const mv = meta[it.id] || null;
+      const use = mv && UNIT_CAP[mv.use] ? mv.use : (UNIT_CAP[it.use] ? it.use : 'mixed');
+      const far = mv && mv.far ? Math.max(1, Math.min(4, mv.far)) : (it.far || UG.UNIT_FAR0);
+      out.push({
+        id: it.id, kind: 'standalone', station: null, stationName: it.name || '独立地块',
+        x: sx / cells.length, y: sy / cells.length, ring: null,
+        cells: cells, cellCount: cells.length, cut: 0,
+        use: use, far: far, status: it.status || 'vacant', project: null, built: 0, todGap: 0
+      });
+    }
+    return out;
+  };
+
+  // 年度新增建设用地指标：按城市人口给额度（每 8 万人 1 点，2–24 点），每年 1 月重置。
+  // A 类站点单元不占指标——集约用地/TOD 优先是政策导向，不靠限制玩家表达。
+  UG.indicInfo = function (g) {
+    const s = UG.ensure(g);
+    const city = g && g.city;
+    if (!s || !city) return { year: 0, quota: 0, used: 0, left: 0 };
+    const y = g.clock.y;
+    if (!s.indic || s.indic.year !== y) {
+      const pop = city.totals ? city.totals().pop : 0;
+      s.indic = { year: y, quota: Math.max(2, Math.min(24, Math.round(pop / 80000))), used: 0 };
+    }
+    return { year: s.indic.year, quota: s.indic.quota, used: s.indic.used, left: Math.max(0, s.indic.quota - s.indic.used) };
+  };
+
+  // 圈地生成 B 类单元：每 12 格耗 1 点指标，至少 9 格，每边最多 12 格（复用 Development.parcel 的可用地判定）
+  UG.addStandalone = function (g, bounds) {
+    const s = UG.ensure(g);
+    const city = g && g.city;
+    if (!s || !city) return { ok: false, why: '城市数据未就绪' };
+    if (!CM.Development || !CM.Development.parcel) return { ok: false, why: '地块判定不可用' };
+    const raw = CM.Development.parcel(city, bounds) || [];
+    if (raw.length < 9) return { ok: false, why: '至少需要 9 格可用用地（每边最多 12 格、总计最多 96 格）' };
+    const used = new Set();
+    const all = UG.unitsOf(g);
+    for (let i = 0; i < all.length; i++) for (let k = 0; k < all[i].cells.length; k++) used.add(all[i].cells[k]);
+    const cells = raw.filter(function (c) { return !used.has(c); });
+    if (cells.length < 9) return { ok: false, why: '与已有单元重叠过多，换一块地试试' };
+    const ind = UG.indicInfo(g);
+    const cost = Math.ceil(cells.length / 12);
+    if (ind.left < cost) return { ok: false, why: '年度新增建设用地指标不足：需 ' + cost + ' 点，还剩 ' + ind.left + ' 点' };
+    s.indic.used = ind.used + cost;
+    const id = 's' + (s.nextId++);
+    s.standalone.push({ id: id, cells: cells, use: 'mixed', far: UG.UNIT_FAR0, name: '', since: g.ym(), status: 'vacant' });
+    s.unitVer = (s.unitVer || 0) + 1;
+    s._unitCache = null; s._unitMulCache = null;
+    return { ok: true, id: id, cells: cells.length, cost: cost, left: ind.left - cost };
+  };
+
   // 惰性构建 + 缓存：线网、城市地形、控规任一变化就重算（一次几十毫秒，只在线网变动时发生）
   UG.unitsOf = function (g) {
     if (!g || !g.city) return [];
     const s = UG.ensure(g);
     if (!s) return [];
-    const key = (g.netVersion || 0) + '|' + (g.city.geoVer || 0) + '|' + (s.zoningVer || 0) + '|' + (s.unitVer || 0) + '|' + (g.city.N || 0);
+    const key = (g.netVersion || 0) + '|' + (g.city.geoVer || 0) + '|' + (s.zoningVer || 0) + '|' + (s.unitVer || 0) + '|' +
+      (s.standalone ? s.standalone.length : 0) + '|' + (g.city.N || 0);
     if (s._unitCache && s._unitCache.key === key) return s._unitCache.list;
-    const list = UG.buildUnits(g);
+    const stands = standaloneList(g);
+    const blocked = new Set();
+    for (let i = 0; i < stands.length; i++) for (let k = 0; k < stands[i].cells.length; k++) blocked.add(stands[i].cells[k]);
+    const list = UG.buildUnits(g, blocked).concat(stands);
     s._unitCache = { key: key, list: list };
     return list;
   };
@@ -1873,7 +1950,9 @@
       for (let c = 0; c < city.N; c++) if (city.urbanYear[c] > 0) open++;
     }
     return {
-      units: units.length, stations: new Set(units.map(function (u) { return u.station; })).size,
+      units: units.length,
+      stations: new Set(units.map(function (u) { return u.station; }).filter(function (x) { return x; })).size,
+      standalone: units.filter(function (u) { return u.kind === 'standalone'; }).length,
       cells: cells, core: core, cut: cut, byUse: byUse, open: open,
       share: open ? cells / open : 0
     };
@@ -1941,6 +2020,7 @@
     }
     const list = UG.unitsOf(g);
     const sum = UG.unitSummary(g, list);
+    const ind = UG.indicInfo(g);
     const USE = { housing: '居住', jobs: '就业', mixed: '混合', industrial: '工业' };
     wrap.appendChild(h('div', { class: 'ug-hero' },
       h('div', { class: 'row between', style: { gap: '6px', flexWrap: 'wrap' } },
@@ -1949,7 +2029,16 @@
       h('div', { class: 'pv-stat-grid' },
         h('div', { class: 'pv-stat' }, h('small', null, '覆盖车站'), h('b', null, sum.stations + ' 座')),
         h('div', { class: 'pv-stat' }, h('small', null, '覆盖建成区'), h('b', null, (sum.share * 100).toFixed(1) + '%')),
-        h('div', { class: 'pv-stat' }, h('small', null, '核心环 / 外围环'), h('b', null, sum.core + ' / ' + (sum.units - sum.core)))),
+        h('div', { class: 'pv-stat' }, h('small', null, '独立地块'), h('b', null, sum.standalone + ' 个'))),
+      h('div', { class: 'row between', style: { gap: '6px', flexWrap: 'wrap', marginTop: '8px' } },
+        h('span', { class: 'ug-tag' }, '今年新增建设用地 ' + ind.used + ' / ' + ind.quota + ' 点'),
+        h('button', { class: 'btn sm primary', disabled: ind.left <= 0 ? true : null, onclick: function () {
+          if (ind.left <= 0) { ui.toast('今年新增建设用地指标已用完，明年 1 月重置', 'warn'); return; }
+          ui.closePanel();
+          ui.tools.setTool('select');
+          ui.tools.developmentPick = { game: g, first: null, mode: 'unit' };
+          ui.toast('点击第一个角，再点对角完成圈地（至少 9 格、每边最多 12 格；每 12 格耗 1 点指标）', 'info');
+        } }, '圈地新建单元')),
       h('div', { class: 'tiny muted', style: { marginTop: '6px' } },
         '每个已运营车站在 800 米内自动划定开发单元（400 米内为核心环，其余为外围环），用途按现有用地判定。' +
         '调整用途与容积率会改变这片地能容纳的人口与岗位；全市人口总量仍按曲线增长，只是增长更愿意落在容量还有余量的地方。' +
@@ -1968,7 +2057,7 @@
       const L = g.net.lines[grp.lid];
       const card = h('div', { class: 'ug-card' });
       card.appendChild(h('div', { class: 'row between' },
-        h('b', null, (L ? L.name : '其他车站') + ' · ' + grp.units.length + ' 个单元'),
+        h('b', null, (L ? L.name : '独立地块') + ' · ' + grp.units.length + ' 个单元'),
         grp.units.length > 10 ? h('span', { class: 'ug-tag' }, '只列前 10') : null));
       for (const u of grp.units.slice(0, 10)) {
         const m = UG.farMul(u.use, u.far);
@@ -1977,7 +2066,7 @@
         const cap = UG.unitFarCap(g, u);
         card.appendChild(h('div', { class: 'ug-row' },
           h('div', null,
-            h('b', { class: 'tiny' }, u.stationName + ' · ' + (u.ring === 'core' ? '核心环' : '外围环')),
+            h('b', { class: 'tiny' }, u.stationName + (u.ring ? (' · ' + (u.ring === 'core' ? '核心环' : '外围环')) : '')),
             h('div', { class: 'tiny muted' },
               u.cellCount + ' 格 · ' + USE[u.use] + ' · 容积率 ' + u.far.toFixed(1) +
               ' · 容量上限约 ' + U.fmtPeople(pop) + ' 人 / ' + U.fmtPeople(jobs) + ' 岗位' +
