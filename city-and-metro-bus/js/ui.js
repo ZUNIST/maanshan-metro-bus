@@ -2186,57 +2186,104 @@
     this.renderModeCard();
     if (this.layerPanelOpen()) this.renderLayerPanel();
   };
-  // 卡片内容：标题 + 制式分段按钮 + 「其他制式站点」开关 + 一句说明。
-  // 与「区域经济」图例同结构（seg-ctl 两行 + 说明），玩家不用重新学一套控件。
+  // 制式统计：线路数与车站数按 netVersion 缓存（stationLines 每站要查一次线段，不能每帧算）。
+  UI.prototype.modeStat = function (g, cur) {
+    if (!g || !g.net || !g.net.lines) return null;
+    const key = (g.netVersion || 0) + '|' + (cur || '');
+    if (this._modeStat && this._modeStat.key === key) return this._modeStat.v;
+    const net = g.net, M = CM.Metro;
+    const sysOf = function (L) { return (M && M.sysOf) ? M.sysOf(L) : (L && L.sys); };
+    const lineSys = {};
+    let allLines = 0, lines = 0;
+    for (const id in net.lines) {
+      const L = net.lines[id]; if (!L) continue;
+      const sy = sysOf(L) || 'metro';
+      lineSys[id] = sy; allLines++;
+      if (!cur || sy === cur) lines++;
+    }
+    let allStations = 0, stations = 0;
+    for (const sid in net.stations) {
+      const st = net.stations[sid];
+      if (!st || st.x == null) continue;
+      if (M && M.isVirt && M.isVirt(st)) continue;
+      allStations++;
+      if (!cur) { stations++; continue; }
+      const ls = (st.lines && st.lines.length) ? st.lines : ((M && M.stationLines) ? M.stationLines(net, sid) : []);
+      for (let i = 0; i < ls.length; i++) { if (lineSys[ls[i]] === cur) { stations++; break; } }
+    }
+    const v = { lines: lines, allLines: allLines, stations: stations, allStations: allStations };
+    this._modeStat = { key: key, v: v };
+    return v;
+  };
+  // 卡片内容（v5.1.1）：头与内容完全复用图例卡的结构与样式（badge + p-title + lc-body > legend）。
+  // 两张卡在同一角落上下叠着，长得不一样就会像两个不相干的东西——用户要求「做成乘地铁比例那样」。
   UI.prototype.renderModeCard = function () {
     const self = this, c = this.modeCard;
     if (!c) return;
     const cfgSys = CM.CFG.systems || {}, list = this.modeSystems();
     const cur = this.modeFilter && list.indexOf(this.modeFilter) >= 0 ? this.modeFilter : null;
     const meta = function (id) {
-      if (!id) return { name: '全部', color: '#64748b', icon: 'layers' };
+      if (!id) return { name: '全部', color: '#5d6c82', icon: 'layers' };
       const m = cfgSys[id] || {};
       return { name: m.short || m.name || id, color: m.color || '#64748b', icon: id === 'bus' ? 'car' : 'train' };
     };
     const M = meta(cur);
     c.innerHTML = '';
-    c.appendChild(h('div', { class: 'mc-head' },
-      h('span', { class: 'lc-badge', style: { background: M.color } }, ic(M.icon)),
-      h('div', { class: 'mc-title' },
-        h('b', null, '轨道制式'),
-        h('small', null, cur ? ('只看' + M.name) : '显示所有制式')),
+    c.appendChild(h('div', { class: 'lc-head' },
+      h('span', { class: 'badge lc-badge', style: { background: M.color } }, ic(M.icon)),
+      h('div', { class: 'p-title' }, '轨道制式'),
       h('button', { class: 'iconbtn', 'data-tip': '收起', 'aria-label': '收起轨道制式', onclick: function () { self.toggleModeCard(false); } }, ic('close'))));
-    const body = h('div', { class: 'mc-body' });
+    const box = h('div', { class: 'legend' });
 
-    const seg = h('div', { class: 'seg-ctl sm' });
+    // 制式按钮：两列排（一行四个会被压成窄条，字挤在一起；两列每项还能带色点与全名）
+    const seg = h('div', { class: 'seg-ctl sm mode-seg', style: { margin: '2px 0 8px' } });
     const chip = function (id) {
       const mm = meta(id), on = (cur || null) === (id || null);
-      const b = h('button', { class: on ? 'on' : '', 'data-silent': '1', 'aria-pressed': on ? 'true' : 'false',
+      return h('button', {
+        class: on ? 'on' : '', 'data-silent': '1', 'aria-pressed': on ? 'true' : 'false',
         'data-tip': id ? ('只看「' + mm.name + '」的线路与站点') : '显示所有制式的线路与站点',
-        onclick: function () { self.setModeFilter(id); } },
-        id ? h('span', { class: 'dot', style: { background: mm.color } }) : null, mm.name);
-      if (on && id) b.style.setProperty('--lc', mm.color);
-      return b;
+        onclick: function () { self.setModeFilter(id); }
+      }, id ? h('span', { class: 'dot', style: { background: mm.color } }) : ic('layers'), mm.name);
     };
-    seg.appendChild(chip(null));
+    const allBtn = chip(null);
+    allBtn.style.flex = '1 1 100%';                // 「全部」独占一行，下面各项两列，排布是规则的
+    seg.appendChild(allBtn);
     for (const id of list) seg.appendChild(chip(id));
-    body.appendChild(seg);
+    box.appendChild(seg);
 
+    // 选了制式之后才有意义：其它制式的站点是保留（方便规划换乘）还是一并藏掉
     const otherOn = this.R.modeOtherSt !== false;
     if (cur) {
-      // 选了制式之后才有意义：其它制式的站点是保留（方便规划换乘）还是一并藏掉
-      const seg2 = h('div', { class: 'seg-ctl sm' });
-      seg2.appendChild(h('button', { class: !otherOn ? 'on' : '', 'data-silent': '1',
+      const seg2 = h('div', { class: 'seg-ctl sm', style: { margin: '0 0 8px', display: 'flex' } });
+      seg2.appendChild(h('button', { class: !otherOn ? 'on' : '', 'data-silent': '1', style: { flex: '1 1 0' },
         'data-tip': '只显示所选制式的站点，其它制式整条收起', onclick: function () { self.setModeOtherSt(false); } }, '只看本制式'));
-      seg2.appendChild(h('button', { class: otherOn ? 'on' : '', 'data-silent': '1',
+      seg2.appendChild(h('button', { class: otherOn ? 'on' : '', 'data-silent': '1', style: { flex: '1 1 0' },
         'data-tip': '其它制式的车站仍以圆点标出，方便规划换乘', onclick: function () { self.setModeOtherSt(true); } }, '保留其它站点'));
-      body.appendChild(seg2);
+      box.appendChild(seg2);
     }
 
-    body.appendChild(h('div', { class: 'tiny muted', style: { marginTop: '2px' } },
-      cur ? (otherOn ? '其它制式的车站仍以圆点标出，方便规划换乘。' : '其它制式的车站与站名一并隐藏。')
-        : '选一种制式，地图上只画它的线路与车站。'));
-    c.appendChild(body);
+    // 统计条：当前制式的线路 / 车站，占全部的比例（与图例里的「线网成熟度」「接驳车站」同一个控件）
+    const st = this.modeStat(this.g(), cur);
+    if (st && st.allStations > 0) {
+      if (cur) {
+        const pct = Math.round(st.stations / Math.max(1, st.allStations) * 100);
+        box.appendChild(h('div', { class: 'lg-habit', 'data-tip': '本图共 ' + st.allLines + ' 条线路、' + st.allStations + ' 座车站；「' + M.name + '」占其中的线路与车站' },
+          h('span', null, M.name + '车站'),
+          h('i', null, h('em', { style: { width: pct + '%', background: M.color } })),
+          h('b', null, st.stations + ' / ' + st.allStations)));
+        box.appendChild(h('div', { class: 'tiny muted', style: { marginTop: '4px' } },
+          st.lines + ' 条线路 · ' + st.stations + ' 座车站（本图共 ' + st.allLines + ' 条 / ' + st.allStations + ' 站）'));
+      } else {
+        // 未筛选时 100% 的进度条没有比较意义，只报数量
+        box.appendChild(h('div', { class: 'tiny muted' },
+          '本图共 ' + st.allLines + ' 条线路 · ' + st.allStations + ' 座车站'));
+      }
+    }
+
+    box.appendChild(h('div', { class: 'tiny muted', style: { marginTop: '6px' } },
+      cur ? (otherOn ? '地图上只画「' + M.name + '」的线路；其它制式的车站仍以圆点标出，方便规划换乘。' : '地图上只画「' + M.name + '」的线路与车站。')
+        : '选一种制式，地图上只画它的线路与车站；适合多种制式并存的城市。'));
+    c.appendChild(h('div', { class: 'lc-body' }, box));   // 与图例卡同一个容器：padding / 滚动条行为都一致
     // 内容高度变了，图例卡要重新让位（首帧高度为 0，下一帧再摆一次）
     const self2 = this;
     this.layoutLeftCards();

@@ -234,13 +234,14 @@ kbd { font-family: inherit; font-size: 10px; padding: 0 5px; border-radius: 5px;
 /* 轨道制式卡（v5.1）：与图例卡同款，独立浮层；制式卡打开时图例卡自动下移（JS 设 top） */
 #modeCard { top: 76px; left: 78px; width: 268px; max-height: calc((100vh - 190px) / var(--uiz, 1)); display: flex; flex-direction: column; overflow: hidden; transform-origin: left top; }
 #modeCard.hidden { transform: translateX(-12px) scale(.98); }
-#modeCard .mc-head { display: flex; align-items: center; gap: 10px; padding: 12px 12px 8px 14px; }
-#modeCard .mc-title { display: flex; flex-direction: column; flex: 1; min-width: 0; line-height: 1.3; }
-#modeCard .mc-title b { font-size: 13px; }
-#modeCard .mc-title small { color: var(--muted); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-#modeCard .mc-body { padding: 0 14px 12px; overflow-y: auto; }
-#modeCard .seg-ctl { flex-wrap: wrap; row-gap: 4px; margin: 2px 0 8px; }
-#modeCard .seg-ctl button { flex: 1 1 auto; }
+/* 头与内容直接套图例卡的 .lc-head / .badge / .p-title / .lc-body：两张卡同款 */
+#modeCard .lc-head { display: flex; align-items: center; gap: 10px; padding: 12px 12px 8px 14px; }
+#modeCard .lc-badge { color: #fff; box-shadow: 0 4px 12px rgba(0, 0, 0, 0.18); }
+#modeCard .lc-body { overflow-y: auto; padding: 0 14px 14px; }
+/* 制式按钮两列排：一行四个会被压成窄条，字挤在一起看不清 */
+#modeCard .seg-ctl.mode-seg { display: flex; flex-wrap: wrap; }
+#modeCard .seg-ctl.mode-seg button { flex: 1 1 calc(50% - 3px); min-width: 0; padding: 5px 8px; white-space: nowrap; }
+#modeCard .seg-ctl.mode-seg button .ico { width: 14px; height: 14px; }
 .legend .bar { height: 10px; border-radius: 5px; margin: 6px 0 3px; }
 .legend .li { display: flex; align-items: center; gap: 8px; font-size: 12px; margin: 5px 0; }
 /* 右下：缩放 */
