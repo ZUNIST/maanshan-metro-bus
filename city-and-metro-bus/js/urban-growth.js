@@ -3322,7 +3322,7 @@
       h('div', { class: 'row between', style: { gap: '6px', flexWrap: 'wrap' } },
         h('b', null, '五年大方案'),
         h('span', { class: 'ug-tag' }, q.tier ? q.tier.name : '—')),
-      h('div', { class: 'pv-stat-grid' },
+      h('div', { class: 'pv-stat-grid ug-stat3' },
         h('div', { class: 'pv-stat' }, h('small', null, '片区'), h('b', null, q.used + ' / ' + q.total)),
         h('div', { class: 'pv-stat' }, h('small', null, '其中重点'), h('b', null, q.usedKey + ' / ' + q.key)),
         h('div', { class: 'pv-stat' }, h('small', null, '片区总规模'), h('b', null, q.cells + ' / ' + q.cellCap + ' 格'))),
@@ -3467,6 +3467,329 @@
 
   // 开发单元面板：按线路分组列出站点单元，可改用途与容积率（P1）。
   // 调整只改容量上限与增长权重，人口总量仍走全市曲线，不额外加人。
+  // 单个单元卡片（用途 / 容积率 / 三种实施 / 进度）。开发单元页与合页后的城市开发页共用：
+  // 返回一个块，由外层决定放在哪张卡里，「片区卡内嵌单元」与「其他单元分组」只差一层容器。
+  UG.unitCard = function (ui, g, u) {
+    const h = U.h;
+    const USE = { housing: '居住', jobs: '就业', mixed: '混合', industrial: '工业' };
+    const box = h('div', { class: 'ug-unit' });
+        const m = UG.farMul(u.use, u.far);
+        const pop = Math.round(u.cellCount * UNIT_CAP[u.use].pop * m.r);
+        const jobs = Math.round(u.cellCount * UNIT_CAP[u.use].jobs * m.j);
+        const cap = UG.unitFarCap(g, u);
+      box.appendChild(h('div', { class: 'ug-row' },
+          h('div', null,
+            h('b', { class: 'tiny' }, u.stationName + (u.ring ? (' · ' + (u.ring === 'core' ? '核心环' : '外围环')) : '')),
+            h('div', { class: 'tiny muted' },
+              u.cellCount + ' 格 · ' + USE[u.use] + ' · 容积率 ' + u.far.toFixed(1) +
+              ' · 容量上限约 ' + U.fmtPeople(pop) + ' 人 / ' + U.fmtPeople(jobs) + ' 岗位' +
+              (u.cut ? ' · 边缘 ' + u.cut + ' 格未纳入' : ''))),
+          h('div', { class: 'row', style: { gap: '3px', flexShrink: '0' } },
+            h('button', { class: 'btn xs ghost', title: '在地图定位该单元', onclick: function () {
+              ui.flyTo(u.x, u.y, Math.max((ui.R.cam && ui.R.cam.zoom) || 18, 20));
+            } }, '定位'),
+            h('button', {
+              class: 'btn xs ghost', title: '用画笔增减这个单元的格子（只记增量，不影响其他单元）',
+              disabled: (u.status === 'building' || u.status === 'built' || u.status === 'listed') ? true : null,
+              onclick: function () { ui.tools.startUnitPaint(u.id, 'add'); }
+            }, '微调边界'))));
+        const apply = function (patch) {
+          const r = UG.planUnit(g, u.id, patch);
+          if (!r.ok) { ui.toast(r.why, 'warn'); return; }
+          if (patch.far != null && Math.abs(r.far - patch.far) > 1e-6) ui.toast('容积率上限 ' + r.cap.toFixed(1), 'info');
+          g.touch(); ui.markUnsaved(); ui.scheduleAutosave(); ui.rerenderPage();
+        };
+      box.appendChild(h('div', { class: 'row', style: { gap: '4px', flexWrap: 'wrap', margin: '0 0 6px 2px' } },
+          Object.keys(USE).map(function (k) {
+            return h('button', { class: 'btn xs' + (u.use === k ? ' primary' : ' ghost'), onclick: function () { apply({ use: k }); } }, USE[k]);
+          }),
+          h('span', { class: 'tiny muted', style: { marginLeft: '6px' } }, '容积率'),
+          h('button', { class: 'btn xs ghost', onclick: function () { apply({ far: u.far - 0.5 }); } }, '−'),
+          h('b', { class: 'tiny', style: { minWidth: '22px', textAlign: 'center' } }, u.far.toFixed(1)),
+          h('button', { class: 'btn xs ghost', onclick: function () { apply({ far: u.far + 0.5 }); } }, '+'),
+          h('span', { class: 'tiny muted' }, '上限 ' + cap.toFixed(1))));
+        // 实施：政府自持 / 挂牌出让 / 交给私铁
+        const price = UG.unitPrice(g, u);
+        const done = function (r, okTxt) {
+          if (!r.ok) { ui.toast(r.why, 'warn'); return; }
+          ui.toast(okTxt, 'good');
+          g.touch(); ui.markUnsaved(); ui.scheduleAutosave(); ui.rerenderPage();
+        };
+        if (u.status === 'vacant') {
+        box.appendChild(h('div', { class: 'row', style: { gap: '4px', flexWrap: 'wrap', margin: '0 0 8px 2px' } },
+            h('button', { class: 'btn xs primary', onclick: function () {
+              const r = UG.startUnit(g, u.id, 'state');
+              done(r, '政府自持已开工，约 ' + (r.months || 0) + ' 个月建成');
+            } }, '政府自持 · ' + U.fmtMoney(Math.round(price * UG.UNIT_STATE_COST))),
+            h('button', { class: 'btn xs', onclick: function () {
+              const r = UG.startUnit(g, u.id, 'auction');
+              done(r, '已挂牌，下季度竞价');
+            } }, '挂牌出让 · ' + U.fmtMoney(price)),
+            h('button', { class: 'btn xs ghost', onclick: function () {
+              const r = UG.startUnit(g, u.id, 'private');
+              done(r, r.org ? (r.org + ' 接手，出资 ' + U.fmtMoney(r.price)) : '私铁已接手');
+            } }, '交给私铁')));
+        } else if (u.status === 'stalled') {
+          const s2 = UG.ensure(g);
+          let pj = null;
+          for (let i = 0; i < s2.projects.length; i++) if (s2.projects[i].id === u.project) { pj = s2.projects[i]; break; }
+          const left = pj ? Math.max(0, pj.monthsLeft || 0) : 0;
+          const cost = Math.round((pj ? pj.price : 0) * UG.UNIT_CONTINUE_RATE * left * 1.2);
+        box.appendChild(h('div', { class: 'tiny', style: { margin: '0 0 4px 2px', color: '#b45309' } },
+            '停工 · ' + ((s2.unitState[u.id] || {}).stallReason || '资金链断裂') + ' · 剩余 ' + left + ' 个月'));
+        box.appendChild(h('div', { class: 'row', style: { gap: '4px', flexWrap: 'wrap', margin: '0 0 8px 2px' } },
+            h('button', { class: 'btn xs primary', onclick: function () {
+              const r = UG.rescueUnit(g, u.id);
+              done(r, '已接管，支付 ' + U.fmtMoney(r.cost || 0));
+            } }, '政府纾困 · ' + U.fmtMoney(cost)),
+            h('button', { class: 'btn xs ghost', onclick: function () {
+              const r = UG.abandonUnit(g, u.id);
+              done(r, '已收回，地块退回未实施');
+            } }, '收回重挂')));
+        } else if (u.status === 'listed') {
+        box.appendChild(h('div', { class: 'tiny muted', style: { margin: '0 0 8px 2px' } },
+            '已挂牌 · 报价 ' + U.fmtMoney(price) + ' · 每季度竞价一次，流拍三次退回'));
+        } else if (u.status === 'building') {
+        box.appendChild(h('div', { class: 'tiny', style: { margin: '0 0 8px 2px' } },
+            '建设中 ' + Math.round((u.built || 0) * 100) + '% · 建成后容量补齐'));
+        } else if (u.status === 'built') {
+        box.appendChild(h('div', { class: 'tiny', style: { margin: '0 0 8px 2px', color: '#0f7f5c' } },
+            '已建成 · 容量已释放'));
+        }    return box;
+  };
+
+  // ================== 城市开发（P5 合页） ==================
+  // 规划与开发单元合成一页：片区是主轴，每张片区卡下面直接挂这片地上的单元。
+  // 玩家要一眼看完的是这条链：划定片区 → 片区内有单元 → 单元有容量 → 建成区长出来。
+  // 数据层完全不变（片区 / 单元 / 实施规则都是原来那套），旧存档不用迁移。
+  UG.renderDevTab = function (ui, g) {
+    const h = U.h;
+    const wrap = h('div', { class: 'ug-wrap' });
+    if (!UG.enabled(g)) {
+      wrap.appendChild(h('div', { class: 'note' }, '当前模式未启用城市发展功能。'));
+      return wrap;
+    }
+    const city = g.city;
+    const pv = UG.planV2(g);
+    const q = UG.regionQuota(g);
+    const ind = UG.indicInfo(g);
+    const ym = g.ym();
+    const built = UG.builtCells(city);
+    const list = UG.unitsOf(g);
+    const sum = UG.unitSummary(g, list);
+    const rm = UG.regionMask(g);
+    const sel = ui._planSel || (ui._planSel = { dir: 'growth', key: false, name: '' });
+    if (!UG.PLAN_DIRS[sel.dir]) sel.dir = 'growth';
+    const money = function (v) { return U.fmtMoney(v || 0); };
+
+    // ---------- 顶部：本轮方案 + 单元汇总 ----------
+    wrap.appendChild(h('div', { class: 'ug-hero' },
+      h('div', { class: 'row between', style: { gap: '6px', flexWrap: 'wrap' } },
+        h('b', null, '城市开发'),
+        h('span', { class: 'ug-tag' }, (q.tier ? q.tier.name : '—') + ' · 第 ' + (pv.cycle || 1) + ' 轮')),
+      h('div', { class: 'pv-stat-grid ug-stat3' },
+        h('div', { class: 'pv-stat' }, h('small', null, '片区'), h('b', null, q.used + ' / ' + q.total)),
+        h('div', { class: 'pv-stat' }, h('small', null, '其中重点'), h('b', null, q.usedKey + ' / ' + q.key)),
+        h('div', { class: 'pv-stat', title: '片区总规模上限 ' + q.cellCap + ' 格' }, h('small', null, '片区规模'), h('b', null, q.cells + ' 格')),
+        h('div', { class: 'pv-stat', title: '共 ' + sum.cells + ' 格' }, h('small', null, '开发单元'), h('b', null, sum.units + ' 个')),
+        h('div', { class: 'pv-stat' }, h('small', null, '覆盖建成区'), h('b', null, (sum.share * 100).toFixed(1) + '%'))),
+      h('div', { class: 'row', style: { gap: '6px', flexWrap: 'wrap', marginTop: '8px' } },
+        h('span', { class: 'ug-tag' }, '今年建设用地指标 ' + ind.used + ' / ' + ind.quota + ' 点'),
+        h('span', { class: 'ug-tag' }, '土地基金 ' + money(UG.ensure(g).landFund)),
+        h('button', { class: 'btn sm primary', disabled: ind.left <= 0 ? true : null, onclick: function () {
+          if (ind.left <= 0) { ui.toast('今年新增建设用地指标已用完，明年 1 月重置', 'warn'); return; }
+          ui.closePanel();
+          ui.tools.setTool('select');
+          ui.tools.developmentPick = { game: g, first: null, mode: 'unit' };
+          ui.toast('点击第一个角，再点对角完成圈地（至少 9 格、每边最多 12 格；每 12 格耗 1 点指标，片区内打折）', 'info');
+        } }, '圈地新建单元')),
+      devShowBar(ui, h),
+      h('div', { class: 'tiny muted', style: { marginTop: '6px' } },
+        '按城区人口分档（' + (q.tier ? q.tier.name : '—') + '，' + U.fmtPeople(q.tier ? q.tier.pop : 0) + '）：本轮可设 ' + q.total +
+        ' 个片区、其中重点 ' + q.key + ' 个；单片区上限约 ' + q.regionCap + ' 格、本轮片区总规模上限 ' + q.cellCap + ' 格。重点片区每 ' + UG.REGION_REVIEW_MONTHS +
+        ' 个月评审一次，不取消就自动续期，加成逐次 ×' + UG.REGION_RENEW_MUL + '（保底 ' + Math.round(UG.REGION_RENEW_FLOOR * 100) + '%）。' +
+        '片区里没有车站的成片空地会自动划成「储备地块」，这样规划过的地真的会长出城区。')));
+
+    // ---------- 划定新片区 ----------
+    const newCard = h('div', { class: 'ug-card' });
+    newCard.appendChild(h('div', { class: 'row between' },
+      h('b', null, '划定新片区'),
+      h('span', { class: 'ug-tag ' + (q.left > 0 ? 'good' : 'warn') }, q.left > 0 ? ('还可设 ' + q.left + ' 个') : '名额已满')));
+    const dirRow = h('div', { class: 'row', style: { gap: '4px', flexWrap: 'wrap', marginTop: '6px' } });
+    for (const k of UG.PLAN_DIR_KEYS) {
+      const D = UG.PLAN_DIRS[k];
+      dirRow.appendChild(h('button', {
+        class: 'btn xs' + (sel.dir === k ? ' primary' : ' ghost'), 'data-silent': '1',
+        title: D.tag + ' · 地价 ×' + D.landMul.toFixed(2) + (k === 'renewal' ? ' · 老城更新：加成减半' : ''),
+        onclick: function () { sel.dir = k; ui.rerenderPage(); }
+      }, D.name));
+    }
+    newCard.appendChild(h('div', { class: 'tiny muted', style: { marginTop: '8px' } }, '方向（决定片区内默认用途与地价）'));
+    newCard.appendChild(dirRow);
+    newCard.appendChild(h('div', { class: 'row', style: { gap: '6px', marginTop: '6px', flexWrap: 'wrap' } },
+      h('button', { class: 'btn xs' + (sel.key ? ' primary' : ' ghost'), 'data-silent': '1',
+        disabled: q.leftKey <= 0 ? true : null,
+        title: '重点片区：容积率上限 +0.6、地价 ×1.35、工期更短',
+        onclick: function () { sel.key = !sel.key; ui.rerenderPage(); }
+      }, (sel.key ? '✓ ' : '') + '设为重点片区（还剩 ' + q.leftKey + '）'),
+      h('span', { class: 'ug-tag' }, sel.dir === 'renewal' ? '老城更新 · 加成减半' : '新城建设')));
+    const start = function (mode) {
+      if (q.left <= 0) { ui.toast('本轮片区名额已满，先取消一个片区才能新增', 'warn'); return; }
+      ui.closePanel();
+      const pp = ui.tools.startPlanPick({ kind: 'region', dir: sel.dir, key: sel.key });
+      pp.mode = mode;
+      ui.toast(mode === 'rect' ? '点两个角框出片区（可重复框选累加），完成后点底部「提交」'
+        : '按住拖动补格子，完成后点底部「提交」', 'info');
+    };
+    newCard.appendChild(h('div', { class: 'row', style: { gap: '6px', flexWrap: 'wrap', marginTop: '8px' } },
+      h('button', { class: 'btn sm primary', onclick: function () { start('rect'); } }, '框选范围'),
+      h('button', { class: 'btn sm', onclick: function () { start('brush'); } }, '画笔补充')));
+    wrap.appendChild(newCard);
+
+    // ---------- 片区卡：每张卡里直接列这片地的单元 ----------
+    for (let ri = 0; ri < pv.regions.length; ri++) {
+      const r = pv.regions[ri];
+      const D = UG.PLAN_DIRS[r.dir] || UG.PLAN_DIRS.growth;
+      const left = Math.max(0, (r.nextReviewYm || 0) - ym);
+      const boost = Math.round(Math.max(UG.REGION_RENEW_FLOOR, r.boost || 1) * 100);
+      const regCells = r.cells ? UG.unpackCells(r.cells, city.W, city.N) : [];
+      let streetIn = 0;
+      for (let k = 0; k < regCells.length; k++) if (city.street[regCells[k]]) streetIn++;
+      const mine = [];
+      for (let k = 0; k < list.length; k++) if (list[k].inRegion && list[k].regionId === ri) mine.push(list[k]);
+      let unitCells = 0, builtCellsIn = 0;
+      for (let k = 0; k < mine.length; k++) {
+        unitCells += mine[k].cellCount;
+        builtCellsIn += Math.round(mine[k].cellCount * (mine[k].built || 0));
+      }
+      const card = h('div', { class: 'ug-card' });
+      card.appendChild(h('div', { class: 'row between', style: { gap: '6px', flexWrap: 'wrap' } },
+        h('div', { class: 'row', style: { gap: '5px' } },
+          h('span', { class: 'ug-dot', style: { background: r.key ? '#b45309' : (D.color || '#1d4ed8') } }),
+          h('b', null, r.name || '未命名片区'),
+          r.key ? h('span', { class: 'ug-tag good' }, '重点') : null,
+          h('span', { class: 'ug-tag' }, D.name)),
+        h('span', { class: 'ug-tag ' + (left > 0 ? '' : 'warn') }, left > 0 ? ('评审 ' + left + ' 月后') : '待评审')));
+      card.appendChild(h('div', { class: 'tiny muted', style: { marginTop: '4px' } },
+        r.cellCount + ' 格 · 加成 ' + boost + '% · ' + (r.key ? '容积率 +0.6 · 地价 ×1.35' : '容积率 +0.3 · 地价 ×1.15') +
+        (r.renewal || r.dir === 'renewal' ? ' · 老城更新减半' : '') +
+        ' ｜ 已建成 ' + streetIn + ' 格 · ' + (r.cellCount ? Math.round(streetIn / r.cellCount * 100) : 0) + '%'));
+      card.appendChild(h('div', { class: 'tiny muted' },
+        '单元 ' + mine.length + ' 个 · ' + unitCells + ' 格' + (builtCellsIn ? ' · 在建/建成约 ' + builtCellsIn + ' 格' : '') +
+        (mine.length ? '' : ' · 这片地暂时没有可开发单元（可能已全部建成，或都是水域与受保护用地）')));
+
+      // 片区操作条
+      const renaming = ui._regionRename === r.id;
+      if (renaming) {
+        const inp = h('input', { type: 'text', maxlength: '12', value: r.name || '', placeholder: '给片区起个名（留空则不显示名称）',
+          style: { width: '100%', marginTop: '6px', padding: '4px 6px', fontSize: '12px' } });
+        card.appendChild(inp);
+        card.appendChild(h('div', { class: 'row', style: { gap: '4px', marginTop: '4px' } },
+          h('button', { class: 'btn xs primary', onclick: function () {
+            const v = String(inp.value || '').trim().slice(0, 12);
+            const res = UG.renameRegion(g, r.id, v);
+            if (!res.ok) return ui.toast(res.why, 'warn');
+            ui._regionRename = null; g.touch(); ui.markUnsaved(); ui.scheduleAutosave(); ui.rerenderPage();
+          } }, '保存'),
+          h('button', { class: 'btn xs ghost', onclick: function () { ui._regionRename = null; ui.rerenderPage(); } }, '取消')));
+      } else {
+        card.appendChild(h('div', { class: 'row', style: { gap: '4px', flexWrap: 'wrap', marginTop: '5px' } },
+          h('button', { class: 'btn xs ghost', onclick: function () { ui._regionRename = r.id; ui.rerenderPage(); } }, '命名'),
+          h('button', { class: 'btn xs ghost', title: '在地图定位该片区', onclick: function () {
+            let x = 0, y = 0;
+            for (const c of regCells) { x += c % city.W; y += (c / city.W) | 0; }
+            const n = regCells.length || 1;
+            ui.flyTo(x / n, y / n, Math.max((ui.R.cam && ui.R.cam.zoom) || 12, 15));
+          } }, '定位'),
+          r.key ? h('button', { class: 'btn xs ghost', onclick: function () {
+            const res = UG.setRegionKey(g, r.id, false);
+            if (!res.ok) return ui.toast(res.why, 'warn');
+            g.touch(); ui.markUnsaved(); ui.scheduleAutosave(); ui.rerenderPage();
+          } }, '取消重点') : h('button', { class: 'btn xs ghost', disabled: q.leftKey <= 0 ? true : null, onclick: function () {
+            const res = UG.setRegionKey(g, r.id, true);
+            if (!res.ok) return ui.toast(res.why, 'warn');
+            g.touch(); ui.markUnsaved(); ui.scheduleAutosave(); ui.rerenderPage();
+          } }, '设为重点'),
+          h('button', { class: 'btn xs ghost', onclick: function () {
+            const res = UG.cancelRegion(g, r.id);
+            if (!res.ok) return ui.toast(res.why, 'warn');
+            g.touch(); ui.markUnsaved(); ui.scheduleAutosave(); ui.rerenderPage();
+            ui.toast('已取消片区（腾出名额，已建单元保留）', 'info');
+          } }, '取消片区')));
+      }
+
+      // 这片地上的单元
+      if (mine.length) {
+        card.appendChild(h('div', { class: 'ug-sub', style: { marginTop: '8px', borderTop: '1px dashed var(--line)', paddingTop: '8px' } },
+          h('div', { class: 'tiny muted', style: { marginBottom: '6px' } }, '片区内单元')));
+        const cap = 6;
+        const showAllR = ui._unitsShowAll === true;
+        for (const u of mine.slice(0, showAllR ? 999 : cap)) card.appendChild(UG.unitCard(ui, g, u));
+        if (mine.length > cap && !showAllR) {
+          card.appendChild(h('button', { class: 'btn xs ghost', onclick: function () { ui._unitsShowAll = true; ui.rerenderPage(); } },
+            '显示其余 ' + (mine.length - cap) + ' 个单元'));
+        }
+      }
+      wrap.appendChild(card);
+    }
+    if (!pv.regions.length) {
+      wrap.appendChild(h('div', { class: 'ug-card' },
+        h('b', null, '还没有片区'),
+        h('div', { class: 'tiny muted', style: { marginTop: '4px' } },
+          '框一块地作为新城重点开发区：片区内的单元容积率上限更高、地价更高、工期更短，圈地指标打折，' +
+          '片区里没有车站的空地也会自动划成储备地块——城区会朝这里长。')));
+    }
+
+    // ---------- 其他单元（不属任何片区）：站点周边与独立地块 ----------
+    const rest = [];
+    for (let k = 0; k < list.length; k++) if (!(list[k].inRegion && pv.regions[list[k].regionId])) rest.push(list[k]);
+    if (rest.length) {
+      const open = ui._unitsShowAll === true || ui._unitsRestOpen === true;
+      const rc = h('div', { class: 'ug-card' });
+      rc.appendChild(h('div', { class: 'row between' },
+        h('b', null, '其他单元 · ' + rest.length + ' 个'),
+        h('button', { class: 'btn xs ghost', onclick: function () { ui._unitsRestOpen = !open; ui.rerenderPage(); } },
+          open ? '收起' : '展开')));
+      rc.appendChild(h('div', { class: 'tiny muted', style: { marginTop: '2px' } }, '不在片区内的车站周边单元与独立地块。'));
+      if (open) {
+        const lm2 = buildStationLineMap(g);
+        const groups2 = new Map();
+        for (const u of rest) {
+          const lids = lm2.get(u.station) || [];
+          const key = lids.length ? lids[0] : '';
+          let grp = groups2.get(key);
+          if (!grp) { grp = { lid: key, units: [] }; groups2.set(key, grp); }
+          grp.units.push(u);
+        }
+        const order2 = Array.from(groups2.values()).sort(function (a, b) { return b.units.length - a.units.length; });
+        for (const grp of order2) {
+          const L = g.net.lines[grp.lid];
+          rc.appendChild(h('div', { class: 'tiny', style: { margin: '8px 0 4px', fontWeight: 600 } },
+            (L ? L.name : '独立地块') + ' · ' + grp.units.length + ' 个'));
+          for (const u of grp.units.slice(0, 4)) rc.appendChild(UG.unitCard(ui, g, u));
+          if (grp.units.length > 4) rc.appendChild(h('div', { class: 'tiny muted' }, '还有 ' + (grp.units.length - 4) + ' 个未列出'));
+        }
+      }
+      wrap.appendChild(rc);
+    }
+
+    // ---------- 片区历史 ----------
+    if (pv.hist && pv.hist.length) {
+      const hc = h('div', { class: 'ug-card' });
+      hc.appendChild(h('b', null, '片区历史'));
+      for (const it of pv.hist.slice(0, 8)) {
+        const D2 = UG.PLAN_DIRS[it.dir] || UG.PLAN_DIRS.growth;
+        hc.appendChild(h('div', { class: 'ug-row' },
+          h('div', null,
+            h('b', { class: 'tiny' }, (it.name || '未命名片区') + ' · ' + D2.name),
+            h('div', { class: 'tiny muted' }, Math.floor(it.startYm / 12) + '–' + Math.floor(it.endYm / 12) + ' · ' + it.cells + ' 格' + (it.key ? ' · 重点' : ''))),
+          h('span', { class: 'ug-tag' }, (it.action === 'cancel' ? '取消' : '续期') + (it.boost ? ' ' + Math.round(it.boost * 100) + '%' : ''))));
+      }
+      wrap.appendChild(hc);
+    }
+    return wrap;
+  };
+
   UG.renderUnitsTab = function (ui, g) {
     const h = U.h;
     const wrap = h('div', { class: 'ug-wrap' });
@@ -3533,92 +3856,7 @@
         grp.units.length > 5 ? h('button', { class: 'btn xs ghost', onclick: function () {
           ui._unitsShowAll = !showAll; ui.rerenderPage();
         } }, showAll ? '收起' : ('显示全部 ' + grp.units.length)) : null));
-      for (const u of grp.units.slice(0, showAll ? 999 : 5)) {
-        const m = UG.farMul(u.use, u.far);
-        const pop = Math.round(u.cellCount * UNIT_CAP[u.use].pop * m.r);
-        const jobs = Math.round(u.cellCount * UNIT_CAP[u.use].jobs * m.j);
-        const cap = UG.unitFarCap(g, u);
-        card.appendChild(h('div', { class: 'ug-row' },
-          h('div', null,
-            h('b', { class: 'tiny' }, u.stationName + (u.ring ? (' · ' + (u.ring === 'core' ? '核心环' : '外围环')) : '')),
-            h('div', { class: 'tiny muted' },
-              u.cellCount + ' 格 · ' + USE[u.use] + ' · 容积率 ' + u.far.toFixed(1) +
-              ' · 容量上限约 ' + U.fmtPeople(pop) + ' 人 / ' + U.fmtPeople(jobs) + ' 岗位' +
-              (u.cut ? ' · 边缘 ' + u.cut + ' 格未纳入' : ''))),
-          h('div', { class: 'row', style: { gap: '3px', flexShrink: '0' } },
-            h('button', { class: 'btn xs ghost', title: '在地图定位该单元', onclick: function () {
-              ui.flyTo(u.x, u.y, Math.max((ui.R.cam && ui.R.cam.zoom) || 18, 20));
-            } }, '定位'),
-            h('button', {
-              class: 'btn xs ghost', title: '用画笔增减这个单元的格子（只记增量，不影响其他单元）',
-              disabled: (u.status === 'building' || u.status === 'built' || u.status === 'listed') ? true : null,
-              onclick: function () { ui.tools.startUnitPaint(u.id, 'add'); }
-            }, '微调边界'))));
-        const apply = function (patch) {
-          const r = UG.planUnit(g, u.id, patch);
-          if (!r.ok) { ui.toast(r.why, 'warn'); return; }
-          if (patch.far != null && Math.abs(r.far - patch.far) > 1e-6) ui.toast('容积率上限 ' + r.cap.toFixed(1), 'info');
-          g.touch(); ui.markUnsaved(); ui.scheduleAutosave(); ui.rerenderPage();
-        };
-        card.appendChild(h('div', { class: 'row', style: { gap: '4px', flexWrap: 'wrap', margin: '0 0 6px 2px' } },
-          Object.keys(USE).map(function (k) {
-            return h('button', { class: 'btn xs' + (u.use === k ? ' primary' : ' ghost'), onclick: function () { apply({ use: k }); } }, USE[k]);
-          }),
-          h('span', { class: 'tiny muted', style: { marginLeft: '6px' } }, '容积率'),
-          h('button', { class: 'btn xs ghost', onclick: function () { apply({ far: u.far - 0.5 }); } }, '−'),
-          h('b', { class: 'tiny', style: { minWidth: '22px', textAlign: 'center' } }, u.far.toFixed(1)),
-          h('button', { class: 'btn xs ghost', onclick: function () { apply({ far: u.far + 0.5 }); } }, '+'),
-          h('span', { class: 'tiny muted' }, '上限 ' + cap.toFixed(1))));
-        // 实施：政府自持 / 挂牌出让 / 交给私铁
-        const price = UG.unitPrice(g, u);
-        const done = function (r, okTxt) {
-          if (!r.ok) { ui.toast(r.why, 'warn'); return; }
-          ui.toast(okTxt, 'good');
-          g.touch(); ui.markUnsaved(); ui.scheduleAutosave(); ui.rerenderPage();
-        };
-        if (u.status === 'vacant') {
-          card.appendChild(h('div', { class: 'row', style: { gap: '4px', flexWrap: 'wrap', margin: '0 0 8px 2px' } },
-            h('button', { class: 'btn xs primary', onclick: function () {
-              const r = UG.startUnit(g, u.id, 'state');
-              done(r, '政府自持已开工，约 ' + (r.months || 0) + ' 个月建成');
-            } }, '政府自持 · ' + U.fmtMoney(Math.round(price * UG.UNIT_STATE_COST))),
-            h('button', { class: 'btn xs', onclick: function () {
-              const r = UG.startUnit(g, u.id, 'auction');
-              done(r, '已挂牌，下季度竞价');
-            } }, '挂牌出让 · ' + U.fmtMoney(price)),
-            h('button', { class: 'btn xs ghost', onclick: function () {
-              const r = UG.startUnit(g, u.id, 'private');
-              done(r, r.org ? (r.org + ' 接手，出资 ' + U.fmtMoney(r.price)) : '私铁已接手');
-            } }, '交给私铁')));
-        } else if (u.status === 'stalled') {
-          const s2 = UG.ensure(g);
-          let pj = null;
-          for (let i = 0; i < s2.projects.length; i++) if (s2.projects[i].id === u.project) { pj = s2.projects[i]; break; }
-          const left = pj ? Math.max(0, pj.monthsLeft || 0) : 0;
-          const cost = Math.round((pj ? pj.price : 0) * UG.UNIT_CONTINUE_RATE * left * 1.2);
-          card.appendChild(h('div', { class: 'tiny', style: { margin: '0 0 4px 2px', color: '#b45309' } },
-            '停工 · ' + ((s2.unitState[u.id] || {}).stallReason || '资金链断裂') + ' · 剩余 ' + left + ' 个月'));
-          card.appendChild(h('div', { class: 'row', style: { gap: '4px', flexWrap: 'wrap', margin: '0 0 8px 2px' } },
-            h('button', { class: 'btn xs primary', onclick: function () {
-              const r = UG.rescueUnit(g, u.id);
-              done(r, '已接管，支付 ' + U.fmtMoney(r.cost || 0));
-            } }, '政府纾困 · ' + U.fmtMoney(cost)),
-            h('button', { class: 'btn xs ghost', onclick: function () {
-              const r = UG.abandonUnit(g, u.id);
-              done(r, '已收回，地块退回未实施');
-            } }, '收回重挂')));
-        } else if (u.status === 'listed') {
-          card.appendChild(h('div', { class: 'tiny muted', style: { margin: '0 0 8px 2px' } },
-            '已挂牌 · 报价 ' + U.fmtMoney(price) + ' · 每季度竞价一次，流拍三次退回'));
-        } else if (u.status === 'building') {
-          card.appendChild(h('div', { class: 'tiny', style: { margin: '0 0 8px 2px' } },
-            '建设中 ' + Math.round((u.built || 0) * 100) + '% · 建成后容量补齐'));
-        } else if (u.status === 'built') {
-          card.appendChild(h('div', { class: 'tiny', style: { margin: '0 0 8px 2px', color: '#0f7f5c' } },
-            '已建成 · 容量已释放'));
-        }
-      }
-      wrap.appendChild(card);
+      for (const u of grp.units.slice(0, showAll ? 999 : 5)) card.appendChild(UG.unitCard(ui, g, u));
     }
     if (!list.length) {
       wrap.appendChild(h('div', { class: 'ug-card' },

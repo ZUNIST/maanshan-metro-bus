@@ -1529,28 +1529,30 @@
   };
 
   // ======================== 页面：城市发展 2.0（规划主体 + 执行层） ========================
-  // v5 结构：规划（唯一框选/画笔处）→ 开发单元（执行）→ 土地市场（成交/在建/收租）→ 城市大势（只读）。
-  // 旧的 auction / hubs / zones / population 入口全部收敛，旧链接按 alias 落到新页。
+  // v5.1 合页：规划与开发单元合成一页（片区是主轴，片区卡下面直接挂单元），
+  // 再往下只剩土地市场（成交/在建/收租）与城市大势（只读）。旧入口全部按 alias 落到新页。
   UI.prototype.page_development = function (id) {
     const g = this.g();
-    const alias = { land: 'market', project: 'market', property: 'market', auction: 'market', hubs: 'city', zones: 'city' };
+    const alias = {
+      land: 'market', project: 'market', property: 'market', auction: 'market',
+      hubs: 'city', zones: 'city',
+      plan: 'dev', units: 'dev', region: 'dev'
+    };
     const norm = alias[id] || id;
-    const valid = ['plan', 'units', 'market', 'city'];
-    const tab = valid.indexOf(norm) >= 0 ? norm : 'plan';
+    const valid = ['dev', 'market', 'city'];
+    const tab = valid.indexOf(norm) >= 0 ? norm : 'dev';
     const el = h('div');
     el.appendChild(this.pageTabs([
-      ['plan', '规划', 'map'],
-      ['units', '开发单元', 'building'],
+      ['dev', '城市开发', 'map'],
       ['market', '土地市场', 'coin'],
       ['city', '城市大势', 'flag']
     ], tab, next => {
       this.openPage('development', next, { replaceTop: true });
       this.rBody.scrollTop = 0;
     }));
-    if (tab === 'units' && CM.UrbanGrowth) el.appendChild(CM.UrbanGrowth.renderUnitsTab(this, g));
-    else if (tab === 'market' && CM.UrbanGrowth) el.appendChild(CM.UrbanGrowth.renderMarketTab(this, g));
+    if (tab === 'market' && CM.UrbanGrowth) el.appendChild(CM.UrbanGrowth.renderMarketTab(this, g));
     else if (tab === 'city' && CM.UrbanGrowth) el.appendChild(CM.UrbanGrowth.renderCityTab(this, g));
-    else if (CM.UrbanGrowth) el.appendChild(CM.UrbanGrowth.renderPlanTab(this, g));
+    else if (CM.UrbanGrowth) el.appendChild(CM.UrbanGrowth.renderDevTab(this, g));
     else el.appendChild(h('div', { class: 'note' }, '城市发展功能在正式游玩中开放。'));
     return { title: '城市发展', el };
   };

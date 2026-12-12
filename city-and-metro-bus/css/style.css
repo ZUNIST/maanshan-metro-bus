@@ -4773,3 +4773,7 @@ input[type=range][disabled]::-webkit-slider-thumb { transform: none; box-shadow:
 #toolopts .seg-ctl .dot {
   display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 4px; vertical-align: middle;
 }
+/* 城市开发合页（v5.1）：五个汇总指标用三列，避免最后一个块独占一行、标签被挤断 */
+.ug-stat3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.ug-unit { padding: 6px 0 2px; }
+.ug-unit + .ug-unit { border-top: 1px dashed var(--line); }
