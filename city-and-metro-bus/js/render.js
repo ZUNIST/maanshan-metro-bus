@@ -5631,11 +5631,11 @@
     if (!g || g.preview || !UG || !g.city) return;
     const s = g.urbanGrowth;
     if (!s) return;
-    const panelDev = !!(ui && ui.topIs && ui.topIs(['development']));
     const picking = !!(ui && ui.tools && ui.tools.planPick);
-    if (!panelDev && !picking) return;
     const show = ui && ui._devShow;
-    if (!picking && show && show.region === false) return;   // 开发页的「片区范围」开关
+    // 只在「打开过城市开发页」之后才画：没进过那页的玩家不该被这层叠图打扰。
+    // 不能只看 topIs(['development'])——玩家关掉面板专心看地图时，片区框整片消失过一次。
+    if (!picking && (!show || show.region === false)) return;
     const W = g.city.W, H = g.city.H;
     // v5.1：五年大方案（多片区）。有片区就按片区掩膜画（主片区蓝、重点片区橙），
     // 没有片区时回退旧的单一五年/三年案掩膜。
@@ -5900,16 +5900,16 @@
     const g = this.game, UG = CM.UrbanGrowth;
     if (!g || g.preview || !UG || !g.city) return;
     const show = ui && ui._devShow;
-    if (show && show.unit === false) return;
-    const panelDev = !!(ui && ui.topIs && ui.topIs(['development']));
-    if (!panelDev) return;
+    if (!show || show.unit === false) return;           // 与片区框同一条规则：进过开发页、开关没关就画
     if ((this.z || 0) < 11) return;                     // 远景看不清，省掉这几千条线
     const s = g.urbanGrowth;
     const pv = UG.planV2 ? UG.planV2(g, false) : null;
     const key = 'U' + (g.netVersion || 0) + ':' + (s ? (s.unitVer || 0) : 0) + ':' + (g.city.N || 0) + ':' + (pv ? (pv.ver || 1) : 0);
     if (!this._unitOut || this._unitOut.key !== key) {
-      const list = UG.unitsOf(g), W = g.city.W;
-      const cols = { housing: 'rgba(37,99,235,0.82)', jobs: 'rgba(180,83,9,0.82)', mixed: 'rgba(124,58,237,0.82)', industrial: 'rgba(87,83,78,0.82)' };
+      const list = UG.unitsOf(g), W = g.city.W, H = g.city.H;
+      // 线色避开地铁线路的常用色（紫、蓝、橙），混合用地改青绿，否则和 3 号线叠在一起看不出哪条是单元边界
+      const cols = { housing: 'rgba(37,99,235,0.95)', jobs: 'rgba(180,83,9,0.95)', mixed: 'rgba(13,148,136,0.92)', industrial: 'rgba(68,64,60,0.92)' };
+      const fills = { housing: 'rgba(37,99,235,0.15)', jobs: 'rgba(180,83,9,0.15)', mixed: 'rgba(13,148,136,0.14)', industrial: 'rgba(68,64,60,0.12)' };
       const groups = {};
       for (let i = 0; i < list.length; i++) {
         const u = list[i], arr = groups[u.use] || (groups[u.use] = { e: [], cells: [] });
@@ -5924,13 +5924,29 @@
           if (!has(x + 1, y)) arr.e.push(x + 1, y, x + 1, y + 1);
         }
       }
-      this._unitOut = { key: key, groups: groups, cols: cols };
+      // 底色按用途铺一层极淡的色块：离屏只画一次，之后每帧一次 drawImage。
+      // 这样不放大也能看出「这片是居住、那片是就业」，比只画轮廓好读。
+      const fc = document.createElement('canvas');
+      fc.width = W; fc.height = H;
+      const fx = fc.getContext('2d');
+      for (const use in groups) {
+        fx.fillStyle = fills[use] || 'rgba(100,116,139,0.13)';
+        const cs = groups[use].cells;
+        for (let k = 0; k < cs.length; k++) fx.fillRect(cs[k] % W, (cs[k] / W) | 0, 1, 1);
+      }
+      this._unitOut = { key: key, groups: groups, cols: cols, fillCv: fc, W: W, H: H };
     }
     const o = this._unitOut;
+    ctx.save();
+    ctx.transform(this.M[0] * this.z, this.M[2] * this.z, this.M[1] * this.z, this.M[3] * this.z, this.ox, this.oy);
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(o.fillCv, 0, 0, o.W, o.H);
+    ctx.restore();
+
     const q = this._pA || (this._pA = {}), r = this._pB || (this._pB = {});
     const w = this.w || 1e9, h = this.h || 1e9;
     ctx.save();
-    ctx.lineWidth = 1.15; ctx.lineJoin = 'round';
+    ctx.lineWidth = this.z >= 16 ? 1.8 : 1.3; ctx.lineJoin = 'round';
     for (const use in o.groups) {
       const arr = o.groups[use].e;
       if (!arr.length) continue;

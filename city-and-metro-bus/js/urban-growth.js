@@ -2046,17 +2046,24 @@
         sx += x + 0.5; sy += ((c - x) / city.W) + 0.5;
       }
       if (cells.length < 9) continue;
+      // 独立地块也支持边界微调（P4）：玩家圈完地还想补两格时不用重新圈。
+      city._ugAdjust = s.unitAdjust || null;
+      const adj = applyAdjust(city, it.id, cells, null);
+      if (adj.length < 9) continue;
+      let ax = 0, ay = 0;
+      for (let k = 0; k < adj.length; k++) { const x2 = adj[k] % city.W; ax += x2 + 0.5; ay += ((adj[k] - x2) / city.W) + 0.5; }
       const mv = meta[it.id] || null;
       const use = mv && UNIT_CAP[mv.use] ? mv.use : (UNIT_CAP[it.use] ? it.use : 'mixed');
       const far = mv && mv.far ? Math.max(1, Math.min(4, mv.far)) : (it.far || UG.UNIT_FAR0);
       out.push({
         id: it.id, kind: 'standalone', station: null, stationName: it.name || '独立地块',
-        x: sx / cells.length, y: sy / cells.length, ring: null,
-        cells: cells, cellCount: cells.length, cut: 0,
+        x: ax / adj.length, y: ay / adj.length, ring: null,
+        cells: adj, cellCount: adj.length, cut: 0,
         use: use, far: far,
         status: (s.unitState[it.id] || {}).status || 'vacant',
         project: (s.unitState[it.id] || {}).projectId || null,
-        built: (s.unitState[it.id] || {}).built || 0, todGap: 0
+        built: (s.unitState[it.id] || {}).built || 0, todGap: 0,
+        inRegion: false, regionId: -1
       });
     }
     return out;
