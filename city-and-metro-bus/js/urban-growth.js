@@ -1673,6 +1673,9 @@
     return { started: startedProjects.length, projects: startedProjects };
   };
 
+  // v5 旧档兼容策略（有意不做强制迁移）：旧 s.auctions / s.projects / todHoldings /
+  // landBank / privDev 继续按 legacy 规则结算到自然结清；新挂牌一律走开发单元状态机。
+  // 强迁移会打断旧合同、造成两套价格与工期并行，反而损伤旧档；这些存量已在「土地市场 → 存量合同」集中展示。
   // ---------------- 月度总结算（O(N) 轻量刷新，无卡顿） ----------------
   UG.monthly = function (g) {
     if (!UG.enabled(g)) return;
@@ -3301,6 +3304,23 @@
     const diagEl = UG.renderZonesTab(ui, g);
     while (diagEl.firstChild) wrap.appendChild(diagEl.firstChild);
     return wrap;
+  };
+
+  // 车站页提示：周边还有没有可圈的建设用地（用 B 类单元的最小框 9×9 判定）。
+  // 让玩家明白「为什么这站商业等级上不去」，而不是只看到建成度数字。
+  UG.stationLandHint = function (g, sid) {
+    if (!g || !g.city || !g.net || !CM.Development || !CM.Development.parcel) return null;
+    const st = g.net.stations[sid];
+    if (!st) return null;
+    const city = g.city, W = city.W, x = Math.floor(st.x), y = Math.floor(st.y);
+    if (x < 5 || y < 5 || x >= W - 5 || y >= city.H - 5) return '本站靠近地图边缘，周边可用建设用地有限，商业等级提升空间较小。';
+    const raw = CM.Development.parcel(city, [x - 4, y - 4, x + 4, y + 4]) || [];
+    if (raw.length >= 9) return null;
+    const units = UG.unitsOf(g);
+    let near = 0;
+    for (let i = 0; i < units.length; i++) if (units[i].kind === 'station' && units[i].station === sid) near += units[i].cellCount;
+    if (near > 0) return '车站周边的单元已基本划完，商业等级只能靠现有单元提高容积率与建成度：到「城市发展 → 开发单元」调整。';
+    return '车站周边约 1 km 内没有可圈的建设用地（水域/山地/公园、片区未开放或土地已占满），暂时无法靠新开发提升商业等级。';
   };
 
   // 土地市场（v5）：一条地只有一个来源——开发单元。这一页只做账：挂牌竞价、在建与收租、存量旧合同。

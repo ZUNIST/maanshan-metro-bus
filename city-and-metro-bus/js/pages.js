@@ -272,6 +272,8 @@
     b.appendChild(h('div', { class: 'note' }, '车站客流越大，广告与商铺租金越多' + (I.hub ? '；换乘站人流集中，收入 ×' + T.HUB : '') + '。日客流约 ' + U.fmtPeople(I.flow) + ' 人次。开发后每年有运营与维护成本，客流太少会亏损；商业街与站城一体的收入随经济周期涨落。'));
     if (pot) b.appendChild(h('div', { class: 'note' }, ic('trend', 13) + ' 商业等级由车站周边的开发单元决定：当前建成度 ' + Math.round(pot.pot) +
       '（二级 ' + CM.UrbanGrowth.TOD_L2 + '、三级 ' + CM.UrbanGrowth.TOD_L3 + '）。到「城市发展 → 开发单元」调整用途与容积率、推进建设，这里会随之升级。运营方按 ' + Math.round(T.SHARE * 100) + '% 分成，其余归商户与开发商。'));
+    const landHint = CM.UrbanGrowth && CM.UrbanGrowth.stationLandHint ? CM.UrbanGrowth.stationLandHint(g, id) : null;
+    if (landHint) b.appendChild(h('div', { class: 'note tiny', style: { color: 'var(--warn, #b45309)' } }, ic('info', 13) + ' ' + landHint));
     const list = h('div', { class: 'tod-levels' });
     T.LEVELS.forEach(function (L, l) {
       if (!l) return;
