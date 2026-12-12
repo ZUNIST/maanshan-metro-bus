@@ -182,6 +182,9 @@
     const g = this.game(), city = g && g.city, UG = CM.UrbanGrowth;
     if (!city || !UG) return 0;
     const W = city.W;
+    // 先夹到地图内：画笔/框选跑到边界外时，y*W+x 会跨行错位，把格子悄悄写到地图另一端去。
+    x0 = Math.max(0, x0 | 0); y0 = Math.max(0, y0 | 0);
+    x1 = Math.min(city.W - 1, x1 | 0); y1 = Math.min(city.H - 1, y1 | 0);
     let add = 0;
     for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
       const c = y * W + x;
@@ -241,6 +244,14 @@
     if (this.ui.blocking()) { if (this.ptr) this.cancelDrag(); return; }
     const R = this.R;
     this.mouse = { x: e.clientX, y: e.clientY };
+    // 规划框选：第一个角落定之后矩形跟着鼠标走。之前只在落点画个十字，
+    // 玩家看不出自己要框多大，也看不出框完的结果（累计选区由 renderer.drawPlanPick 画）。
+    if (this.planPick && this.planPick.game === g && this.planPick.mode === 'rect' && this.planPick.first && !this.ptr) {
+      const w0 = this.world(e.clientX, e.clientY, 0);
+      const cx = Math.floor(w0.x), cy = Math.floor(w0.y);
+      const f = this.planPick.first;
+      R.planPreview = { game: g, rects: [[f[0], f[1], cx, cy]] };
+    }
     if (this.ptr) {
       const dx = e.clientX - this.ptr.x, dy = e.clientY - this.ptr.y;
       if (!this.ptr.moved && Math.hypot(e.clientX - this.ptr.sx, e.clientY - this.ptr.sy) > (e.pointerType === 'touch' ? 10 : 4)) this.ptr.moved = true;

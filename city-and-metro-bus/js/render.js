@@ -5683,11 +5683,110 @@
       ctx.restore();
     }
   };
+  // 规划选格预览（v5）：框选/画笔在「提交编制」之前也必须看得见。
+  // 之前是 planPreview 只在落第一个角时画个十字、第二次点击就清空，画笔更是只往 pp.cells 里塞格子不画，
+  // 玩家根本不知道圈了多少地。现在把累计选区铺成半透明色块 + 虚线轮廓 + 角标计数。
+  // 选区只增不减（清空是换 planPick 对象），所以离屏画布按「新增格子」增量补画，画笔涂抹时不整屏重绘。
+  Renderer.prototype.drawPlanPick = function (ctx, ui) {
+    const g = this.game, T = ui && ui.tools, pp = T && T.planPick;
+    if (!g || !pp || pp.game !== g || g.preview || !g.city || !pp.cells || !pp.cells.length) return;
+    const city = g.city, W = city.W, H = city.H;
+    if (!this._pickCv || this._pickCv.width !== W || this._pickCv.height !== H) {
+      this._pickCv = document.createElement('canvas');
+      this._pickCv.width = W; this._pickCv.height = H;
+      this._pickRef = null; this._pickDrawn = 0;
+    }
+    const green = pp.kind === 'small';
+    if (this._pickRef !== pp || this._pickDrawn > pp.cells.length) {
+      this._pickRef = pp; this._pickDrawn = 0;
+      this._pickCv.getContext('2d').clearRect(0, 0, W, H);
+    }
+    if (this._pickDrawn < pp.cells.length) {
+      const pctx = this._pickCv.getContext('2d');
+      pctx.fillStyle = green ? 'rgba(16,145,105,0.36)' : 'rgba(37,99,235,0.28)';
+      for (let i = this._pickDrawn; i < pp.cells.length; i++) {
+        const c = pp.cells[i];
+        pctx.fillRect(c % W, (c / W) | 0, 1, 1);
+      }
+      this._pickDrawn = pp.cells.length;
+    }
+    ctx.save();
+    ctx.transform(this.M[0] * this.z, this.M[2] * this.z, this.M[1] * this.z, this.M[3] * this.z, this.ox, this.oy);
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(this._pickCv, 0, 0, W, H);
+    ctx.restore();
+
+    // 轮廓：只留朝外的边，虚线表示「还没提交」；格数变了才重算
+    let sil = this._pickSil;
+    if (!sil || sil.len !== this._pickDrawn) {
+      const set = pp.set, e = [];
+      const has = function (x, y) { return x >= 0 && y >= 0 && x < W && y < H && set.has(y * W + x); };
+      let mnx = W, mny = H, mxx = 0, mxy = 0;
+      for (let i = 0; i < pp.cells.length; i++) {
+        const c = pp.cells[i], x = c % W, y = (c / W) | 0;
+        if (x < mnx) mnx = x; if (x > mxx) mxx = x;
+        if (y < mny) mny = y; if (y > mxy) mxy = y;
+        if (!has(x, y - 1)) e.push(x, y, x + 1, y);
+        if (!has(x, y + 1)) e.push(x, y + 1, x + 1, y + 1);
+        if (!has(x - 1, y)) e.push(x, y, x, y + 1);
+        if (!has(x + 1, y)) e.push(x + 1, y, x + 1, y + 1);
+      }
+      sil = this._pickSil = { len: this._pickDrawn, e: e, box: [mnx, mny, mxx, mxy] };
+    }
+    if (sil.e.length) {
+      const q = this._pA || (this._pA = {}), r = this._pB || (this._pB = {});
+      ctx.save();
+      ctx.setLineDash([6, 4]);
+      ctx.strokeStyle = green ? 'rgba(12,120,86,0.95)' : 'rgba(37,99,235,0.95)';
+      ctx.lineWidth = 1.8; ctx.lineJoin = 'round';
+      ctx.beginPath();
+      for (let i = 0; i < sil.e.length; i += 4) {
+        this.P(sil.e[i], sil.e[i + 1], 0, q); this.P(sil.e[i + 2], sil.e[i + 3], 0, r);
+        ctx.moveTo(q.x, q.y); ctx.lineTo(r.x, r.y);
+      }
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // 角标：已选格数 / 规模上限（超限转红）
+    const n = pp.cells.length;
+    const cap = (CM.UrbanGrowth && CM.UrbanGrowth.planCapCells) ? CM.UrbanGrowth.planCapCells(g, pp.kind) : 0;
+    const over = cap > 0 && n > cap;
+    const text = '已选 ' + n + (cap ? ' / ' + cap : '') + ' 格' + (over ? ' · 已超上限' : '');
+    const b = sil.box, p0 = this.P(b[0], b[1], 0, this._pv2 || (this._pv2 = {}));
+    ctx.save();
+    ctx.font = '600 12px system-ui, -apple-system, "Segoe UI", sans-serif';
+    ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+    const tw = ctx.measureText(text).width + 14;
+    const lx = Math.max(4, Math.min(p0.x, (this.w || 1e9) - tw - 8));
+    const ly = Math.max(20, p0.y - 22);
+    ctx.fillStyle = 'rgba(17,24,39,0.84)';
+    ctx.beginPath(); ctx.roundRect(lx, ly - 10, tw, 20, 10); ctx.fill();
+    ctx.fillStyle = over ? '#fca5a5' : (green ? '#a7f3d0' : '#bfdbfe');
+    ctx.fillText(text, lx + 7, ly + 0.5);
+    ctx.restore();
+
+    // 画笔：跟着鼠标画 3×3 笔刷外框（不然不知道笔尖在哪、涂到哪算一格）
+    if (pp.mode === 'brush' && T.mouse && T.world) {
+      const w0 = T.world(T.mouse.x, T.mouse.y, 0);
+      const gx = Math.floor(w0.x), gy = Math.floor(w0.y), rr = pp.radius || 1;
+      if (gx >= -rr && gy >= -rr && gx < W + rr && gy < H + rr) {
+        const a = this.P(gx - rr, gy - rr, 0, this._pv2 || (this._pv2 = {})), c2 = this.P(gx + rr + 1, gy + rr + 1, 0, this._pv1 || (this._pv1 = {}));
+        ctx.save();
+        ctx.setLineDash([4, 3]);
+        ctx.strokeStyle = green ? 'rgba(12,120,86,0.85)' : 'rgba(37,99,235,0.85)';
+        ctx.lineWidth = 1.4;
+        ctx.strokeRect(Math.min(a.x, c2.x) + 0.5, Math.min(a.y, c2.y) + 0.5, Math.abs(c2.x - a.x) - 1, Math.abs(c2.y - a.y) - 1);
+        ctx.restore();
+      }
+    }
+  };
   // 城市发展选区（v3.82）：ui.R.developmentArea 之前只被赋值、没有任何绘制，玩家看不到自己圈的范围。
   // 现在画成半透明地块 + 流动虚线边框；只落了第一个角时画十字标记。
   Renderer.prototype.drawDevelopmentArea = function (ctx, ui) {
     this.drawZoningAndHubs(ctx, ui);
     this.drawPlanRegion(ctx, ui);
+    this.drawPlanPick(ctx, ui);
     const pv = this.planPreview;
     if (pv && pv.rects && pv.rects.length && this.game && (!pv.game || pv.game === this.game)) {
       // 规划范围框选中的实时预览：与已提交地区同色系，虚线表示「还没落定」
