@@ -59,7 +59,7 @@
   function UI(R) {
     this.R = R;
     this.selection = null; this.layer = 'none'; this.highlightLine = null; this.hoverConflict = null;
-    this.modeFilter = null;   // 地图类型（第二行）：按制式只显示选中的轨道线路，null = 全部
+    this.modeFilter = null; this._modeOpen = false;   // 地图类型：当前筛选制式 + 选项窗是否展开
     this.stack = []; this.open = {}; this.live = [];
     this.save = { state: 'none', at: null, msg: '' };
     this._manualSaves = new Set();
@@ -2135,7 +2135,7 @@
     p.classList.toggle('hidden', !on); p.inert = !on;
     document.body.classList.toggle('layer-panel-open', on);
     this.layerBtn.classList.toggle('open', on); this.layerBtn.setAttribute('aria-expanded', on ? 'true' : 'false');
-    if (!on) { this.dockBtns = {}; this._lpKey = null; this.queueLayout(); return; }
+    if (!on) { this.dockBtns = {}; this._lpKey = null; this._modeOpen = false; this.queueLayout(); return; }
     snd('open');
     this.closeTimeOptions();
     this.measureLayout();
@@ -2157,20 +2157,22 @@
         color: meta.color || SYS_COLORS[id] || '#64748b'
       };
     };
-    // 制式筛选（v5）：从「第二行五个按钮」收成一个——点一下在 全部 → 各制式 之间循环，
-    // 图标与配色跟着当前制式变，和「背景交通」这类单按钮图层放在同一行。
+    // 制式筛选（v5.01）：不再「点一次切一个」，改成点开后在图层面板里选——
+    // 面板里列出全部制式与「是否显示其他制式站点」，和别的图层一样点开就有选项窗。
     const mkModeBtn = function () {
       const cur = self.modeFilter && sysList.indexOf(self.modeFilter) >= 0 ? self.modeFilter : null;
       const M = sysMeta(cur);
-      const next = function () {
-        const idx = cur ? sysList.indexOf(cur) : -1;
-        return idx + 1 >= sysList.length ? null : sysList[idx + 1];
-      };
-      const nx = sysMeta(next());
       const b = h('button', {
-        class: 'lp-btn' + (cur ? ' on' : ''), role: 'switch', 'aria-checked': cur ? 'true' : 'false',
-        'data-tip': '地图类型：' + M.name + ' · 点击切换到「' + nx.name + '」（全部制式 → 各地铁制式循环）',
-        'aria-label': '地图类型 ' + M.name, onclick: function () { self.setModeFilter(next()); }
+        class: 'lp-btn' + (cur ? ' on' : '') + (self._modeOpen ? ' open' : ''), role: 'switch',
+        'aria-checked': cur ? 'true' : 'false',
+        'data-tip': '地图类型：' + M.name + ' · 点击展开，在面板里选制式与站点显示',
+        'aria-label': '地图类型 ' + M.name,
+        onclick: function () {
+          self._modeOpen = !self._modeOpen;
+          if (self._modeOpen && !self.layerPanelOpen()) self.toggleLayerPanel(true);
+          else self.renderLayerPanel();
+          return false;
+        }
       }, ic(M.icon));
       b.style.setProperty('--lc', M.color);
       self.dockBtns['mode'] = b;
@@ -2202,6 +2204,47 @@
       opt('lineTag', '线路标注', '在地图的线路上标出线路编号', !!S.get('lineTags'), null, flip('lineTags')),
       opt('flag', '任务标记', '在地图上标出进行中任务的地点，点击查看任务', !!S.get('taskPins'), null, flip('taskPins'))));
     rows.forEach(function (row, i) { if (i) p.appendChild(h('i', { class: 'lp-sep' })); p.appendChild(row); });
+    // 制式选项窗（点「地图类型」按钮展开）：制式单选 + 其他制式站点开关
+    if (this._modeOpen) {
+      const cur = this.modeFilter && sysList.indexOf(this.modeFilter) >= 0 ? this.modeFilter : null;
+      const box = h('div', { class: 'lp-mode', style: {
+        margin: '6px 0 0', padding: '7px 8px 8px', borderRadius: '10px',
+        background: 'rgba(127,127,127,0.12)', border: '1px solid rgba(127,127,127,0.18)'
+      } });
+      box.appendChild(h('div', { class: 'row between', style: { gap: '6px' } },
+        h('b', { style: { fontSize: '11px', letterSpacing: '0.02em' } }, '地图类型'),
+        h('button', { class: 'iconbtn', 'data-tip': '收起', 'aria-label': '收起地图类型选项',
+          onclick: function () { self._modeOpen = false; self.renderLayerPanel(); } }, ic('close'))));
+      const chips = h('div', { class: 'row', style: { gap: '4px', flexWrap: 'wrap', marginTop: '6px' } });
+      const chip = function (id, name, color) {
+        const on = (cur || null) === (id || null);
+        const b = h('button', {
+          class: 'btn xs' + (on ? ' primary' : ' ghost'), 'data-silent': '1', 'aria-pressed': on ? 'true' : 'false',
+          'data-tip': id ? ('只看「' + name + '」的线路与站点') : '显示所有制式',
+          onclick: function () { self.setModeFilter(id); }
+        }, name);
+        if (on && color) b.style.background = color;
+        return b;
+      };
+      chips.appendChild(chip(null, '全部', null));
+      for (const id of sysList) chips.appendChild(chip(id, sysMeta(id).name, sysMeta(id).color));
+      box.appendChild(chips);
+      const otherOn = this.R.modeOtherSt !== false;
+      box.appendChild(h('div', { class: 'row', style: { marginTop: '6px' } },
+        h('button', {
+          class: 'btn xs' + (otherOn ? ' primary' : ' ghost'), 'data-silent': '1',
+          disabled: cur ? null : true,
+          'data-tip': cur ? (otherOn ? '已显示：筛选后，其它制式的车站圆点与站名照常显示' : '已隐藏：只显示所选制式的站点')
+            : '先选一个制式，才谈得上「其他制式站点」',
+          onclick: function () {
+            self.R.modeOtherSt = !otherOn;
+            if (self.R._mLayer) self.R._mLayer.key = '';
+            snd('toggle');
+            self.renderLayerPanel();
+          }
+        }, (otherOn ? '✓ ' : '') + '显示其他制式站点')));
+      p.appendChild(box);
+    }
     this.placeLayerPanel();
   };
   // 双城切换按钮（v4.04）：顶栏使用与其它指标一致的 badge + 双行文字排版

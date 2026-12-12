@@ -103,7 +103,7 @@
     this.ground = new Map(); this.iso = new Map(); this.cachePx = 0;
     this.overview = null; this.overviewStale = true; this.overviewAt = 0;
     this.frame = 0; this.time = 0;
-    this.layer = 'none'; this.modeFilter = null; this.layerOpt = { shareDt: 'wd', cong: 'now', flow: 'all', station: 'all', stView: 'flow', stDt: 'avg', cover: 'time', facP: 'all', facDt: 'wd', gapDt: 'wd', devK: 'pop', devB: 'era', bgK: 'rail', bgDt: 'avg', econK: 'gdp', econLines: 0 };
+    this.layer = 'none'; this.modeFilter = null; this.modeOtherSt = true; this.layerOpt = { shareDt: 'wd', cong: 'now', flow: 'all', station: 'all', stView: 'flow', stDt: 'avg', cover: 'time', facP: 'all', facDt: 'wd', gapDt: 'wd', devK: 'pop', devB: 'era', bgK: 'rail', bgDt: 'avg', econK: 'gdp', econLines: 0 };
     this.heat = null; this.heatKey = '';
     this.bFade = 0; this.roadVer = -1;
     this.labelsOn = true;
@@ -4038,6 +4038,18 @@
       out[i] = o;
     }
   };
+  // 线路制式：绝大多数地图数据不写 line.sys（缺省就是地铁），所以判断必须走 Metro.sysOf，
+  // 之前直接比 line.sys 会让「选地铁」把整张图的线路全过滤掉。
+  const sysOfLine = function (L) { return (CM.Metro && CM.Metro.sysOf) ? CM.Metro.sysOf(L) : ((L && L.sys) || 'metro'); };
+  // 只显示所选制式的站点（modeOtherSt=false 时）：只属于其它制式的站，圆点与站名一起跳过。
+  Renderer.prototype.stationHidden = function (C, i) {
+    const mf = this.modeFilter;
+    if (!mf || this.modeOtherSt !== false) return false;
+    const ls = C.stationLines && C.stationLines[i];
+    if (!ls || !ls.size) return false;
+    for (const lid of ls) { const L = C.net.lines[lid]; if (L && sysOfLine(L) === mf) return false; }
+    return true;
+  };
   // 轨道与车站（不含选中与草案标记）。v：参与绘制的世界范围（缓存图比屏幕大一圈）
   Renderer.prototype.paintMetro = function (ctx, C, ix, rs, v, under, t, lw, LS, hlLine, lyrDim, draft) {
     const g = this.game, z = this.z, list = CM.Geo.query(ix.grid, v.x0 - 6, v.y0 - 6, v.x1 + 6, v.y1 + 6).sort(function (a, b) { return a - b; }), order = ix.order;
@@ -4052,7 +4064,7 @@
       for (const q of list) {
         const cs = order[q].cs, s = cs.seg, bb = order[q].bbox;
         if (!C.net.lines[s.line] || (hlLine && hlLine !== s.line)) continue;
-        if (mf && C.net.lines[s.line].sys !== mf) continue;
+        if (mf && sysOfLine(C.net.lines[s.line]) !== mf) continue;
         if (bb[2] < v.x0 - 6 || bb[0] > v.x1 + 6 || bb[3] < v.y0 - 6 || bb[1] > v.y1 + 6) continue;
         const d = this.segDeco(cs);
         if (!d.water.length) continue;
@@ -4083,7 +4095,7 @@
     for (const q of list) {
       const cs = order[q].cs, s = cs.seg, line = C.net.lines[s.line];
       if (!line) continue;
-      if (mf && line.sys !== mf) continue;
+      if (mf && sysOfLine(line) !== mf) continue;
       const bb = order[q].bbox;   // 粗略裁剪
       if (bb[2] < v.x0 - 6 || bb[0] > v.x1 + 6 || bb[3] < v.y0 - 6 || bb[1] > v.y1 + 6) continue;
       let col = AX.line(line);
@@ -4130,6 +4142,7 @@
     for (let i = 0; i < C.stations.length; i++) {
       const s = C.stations[i];
       if (s.x < v.x0 - 1 || s.x > v.x1 + 1 || s.y < v.y0 - 1 || s.y > v.y1 + 1) continue;
+      if (this.stationHidden(C, i)) continue;
       const h = stH(s), p = this.P(s.x, s.y, h, tmp), lines = C.stationLines[i], inter = rs.inter[i] === 1;
       const r = R0 * (s.size === 'S' ? 0.8 : s.size === 'L' ? 1.3 : s.size === 'XL' ? 1.55 : 1) * (inter ? 1.4 : 1), serviced = C.serviced[i];
       let alpha = 1;
@@ -4198,7 +4211,7 @@
   };
   Renderer.prototype.blitMetroLayer = function (ctx, C, ix, rs, lw, LS, hlLine, lyrDim) {
     const w = this.w, h = this.h, dpr = this.dpr, mx = Math.round(w * 0.18), my = Math.round(h * 0.18), z = this.z, ox = this.ox, oy = this.oy, cam = this.cam, now = performance.now();
-    const key = ix.seq + '|' + rs.sig + '|' + (hlLine || '') + '|' + (this.modeFilter || '') + '|' + Math.round(lyrDim * 40) + '|' + this.detail.tier + '|' + this.game.netVersion + '|' + (this.game.city.terrainVer || 0) + '|' + w + '|' + h + '|' + (rs.mnet ? rs.xLinks.length : -1);
+    const key = ix.seq + '|' + rs.sig + '|' + (hlLine || '') + '|' + (this.modeFilter || '') + '|' + (this.modeOtherSt === false ? 0 : 1) + '|' + Math.round(lyrDim * 40) + '|' + this.detail.tier + '|' + this.game.netVersion + '|' + (this.game.city.terrainVer || 0) + '|' + w + '|' + h + '|' + (rs.mnet ? rs.xLinks.length : -1);
     let L = this._mLayer, redo = !L || L.key !== key;
     if (!redo) {
       const k = z / L.z;
@@ -4246,7 +4259,7 @@
       g.compiled.segs.forEach((cs, id) => {
         if (draft.segs.has(id)) return;
         const dl = g.compiled.net.lines[cs.seg.line];
-        if (dmf && dl && dl.sys !== dmf) return;
+        if (dmf && dl && sysOfLine(dl) !== dmf) return;
         let inBase = false;
         draft.segs.forEach(function (d) { if (d.seg.base && d.seg.base.indexOf(id) >= 0) inBase = true; });
         if (inBase) return;
@@ -6693,6 +6706,7 @@
       }
       for (const i of ord) {
         const p = this.stPx[i]; if (!p) continue;
+        if (this.stationHidden(C, i)) continue;
         const s = C.stations[i];
         if (pst.set.has(s.id) || (s.portal && CM.Fac && CM.Fac.isPortalStation(s))) continue;   // 接驳口车站的名称由接驳口名称牌显示
         if (named && named.has(s.id)) continue;
