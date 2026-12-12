@@ -2063,6 +2063,10 @@
     const ug = ctx.urbanGrowth || null;
     const um = ug && ug.unitMul ? ug.unitMul : null;   // v5 开发单元容量倍率
     const ugPlan = ug && ug.planSeed ? ug.planSeed : null;   // v5.1 五年片区（1 = 在片区内的格子）
+    const ugPlanK = ug && ug.planK ? ug.planK : null;        // 片区内每格的引力倍率（核附近高，向外衰减）
+    const ugPlanGate = ug && ug.planGate ? ug.planGate : null;   // 片区内每格的铺街门槛（整备会压低）
+    const ugPlanOpen = ug && ug.planOpen ? ug.planOpen : null;   // 1 = 本月允许在这格开新街区
+    const ugInd = ug && ug.indRing ? ug.indRing : null;      // 工业单元外圈：低密度蔓延圈
     for (let c = 0; c < N; c++) {
       const L = this.lu[c];
       if (L === LU.WATER || L === LU.HILL || L === LU.PARK || L === LU.AIRPORT || L === LU.LANDMARK) continue;
@@ -2070,6 +2074,8 @@
       if (!this.regionOpen[rk]) continue;
       const lf = this.landFrac[c] * (1 - this.taken[c]);
       if (lf <= 0.05) continue;
+      // 片区自然生长：不在本月开放前沿里的空地先不落人（否则全市新增会一次性灌满整片）
+      if (!this.street[c] && ugPlanOpen && ugPlan && ugPlan[c] === 1 && ugPlanOpen[c] !== 1) continue;
       const P = L === LU.RURAL ? this.plan[c] : L;
       const pf = PL ? PL.field[c] : 0;
       const ugCap = ug && ug.regionCapMul ? (ug.regionCapMul[rk] || 1) : 1;
@@ -2101,8 +2107,10 @@
         // 五年片区（v5.1）：片区内的空地由政府先铺基础设施，允许从零起势——
         // 没有街区邻居、也没有轨道可达也照样可以开发；否则"画了片区却什么都不长"。
         const planned = ugPlan ? ugPlan[c] === 1 : false;
-        if (nb < 0.2 && st === 0 && !this.nearArt[c] && !planned) continue;
-        seed = (planned ? 0.9 : 0.35) + (this.nearArt[c] ? 0.3 : 0);
+        // 工业区外圈：厂房、仓库、宿舍往外铺，同样允许从零起势，但起点比片区低（低密度、慢一些）
+        const indZone = !planned && ugInd ? ugInd[c] === 1 : false;
+        if (nb < 0.2 && st === 0 && !this.nearArt[c] && !planned && !indZone) continue;
+        seed = (planned ? 0.9 : (indZone ? 0.72 : 0.35)) + (this.nearArt[c] ? 0.3 : 0);
         // 边缘空地：有街区邻居（或地铁步行可达）才算可开发，扩张时权重更高
         fringe = nb >= 0.2 ? 1 : 0.5;
         if (EXP && fringe) seed = Math.min(1, seed + 0.45 * EXP);
@@ -2113,8 +2121,15 @@
       const rgk = this.regions[rk].growK;
       if (rgk) { kR *= rgk[0]; kJ *= rgk[1] != null ? rgk[1] : rgk[0]; }
       if (ug) {
-        // 片区内的空地给一点"引力"：政府推动的新城，增长会优先考虑这里（仍受全城总量约束）
-        if (ugPlan && ugPlan[c] === 1) { kR *= 3.0; kJ *= 3.0; }
+        // 片区内的空地给一点"引力"：政府推动的新城，增长会优先考虑这里（仍受全城总量约束）。
+        // 倍率来自 ug.planK（基础 3，片区整备每级 +2），所以「投了整备费，增长真的往这边来」。
+        if (ugPlan && ugPlan[c] === 1) {
+          const pm = ugPlanK ? (ugPlanK[c] > 0 ? ugPlanK[c] : 1) : 1;
+          kR *= pm; kJ *= pm;
+        } else if (ugInd && ugInd[c] === 1) {
+          // 工业外圈：岗位引力更强（厂子招工、宿舍跟着建），人口略弱
+          kR *= 1.9; kJ *= 2.4;
+        }
         if (ug.regionMulPop) kR *= (ug.regionMulPop[rk] || 1);
         if (ug.regionMulJobs) kJ *= (ug.regionMulJobs[rk] || 1);
         if (ug.feederCells && ug.feederCells.has(c)) kR *= 1.6;
@@ -2263,7 +2278,9 @@
             this.jobs[c] += dJobC;
             this.dirty.add(c);
             changed.push(c);
-            if ((this.pop[c] + this.jobs[c] >= 40) && (this.lu[c] === LU.RURAL || !this.street[c])) {
+            const inGate = inj.gate || 40;
+            // 注入只负责进人进岗，铺不铺街区由片区「每月名额」统一决定（inj.noStreet）
+            if (!inj.noStreet && (this.pop[c] + this.jobs[c] >= inGate) && (this.lu[c] === LU.RURAL || !this.street[c])) {
               if (this.lu[c] === LU.RURAL) this.lu[c] = this.plan[c] = targetLu;
               if (!this.street[c]) { this.street[c] = 1; this.urbanYear[c] = Math.floor(year); projUrban++; }
             }
@@ -2289,7 +2306,13 @@
     for (const c of changed) {
       if (seen.has(c)) continue; seen.add(c);
       // 片区内的新街区门槛更低（政府先铺道路与管网，允许低密度起步），否则人口只会往老城加高
-      const stGate = (ugPlan && ugPlan[c] === 1) ? 60 : (EXP ? 100 : 160);
+      // 片区内的铺街门槛：基础 45（政府先铺路、地已整平，比自然蔓延的 160 低得多），
+      // 整备每级再降 6——投了钱，管线与场平都做了，形成街区更快。
+      const stGate = (ugPlan && ugPlan[c] === 1)
+        ? (ugPlanGate ? (ugPlanGate[c] || 45) : 45)
+        : (ugInd && ugInd[c] === 1 ? 80 : (EXP ? 100 : 160));
+      // 片区自然生长：未在本月开放前沿里的空地，即使人口被注入到门槛之上也先不铺街区
+      if (ugPlanOpen && ugPlan && ugPlan[c] === 1 && ugPlanOpen[c] !== 1) continue;
       if (!this.street[c] && this.pop[c] + this.jobs[c] > stGate) {
         this.street[c] = 1; this.urbanYear[c] = Math.floor(year);
         if (this.lu[c] === LU.RURAL) this.lu[c] = this.plan[c] === LU.PARK ? LU.RES : this.plan[c];

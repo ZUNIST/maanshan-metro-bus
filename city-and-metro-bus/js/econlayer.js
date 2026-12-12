@@ -60,19 +60,32 @@
       const key = [city.uid || 0, city.version, g.clock.y, g.clock.m, mv, D.city || ''].join('|');
       if (this._cache && this._cache.key === key) return this._cache.data;
       const regions = city.regions, N = city.N, W = city.W;
-      // 逐格累加到片区
-      const rpop = new Float64Array(regions.length), rjobs = new Float64Array(regions.length);
-      let tpop = 0, tjobs = 0;
+      // 逐格累加到片区。岗位按「工资当量」加权：工业岗位人多、人便宜（工资低），
+      // 商业办公岗位少、工资高。这样工业区 GDP 与人均 GDP 都偏低，和现实里的产业区一致，
+      // 也把「工业和就业是两种东西」落到经济数字上，而不只是容量不同。
+      const LUc = CM.LU || {};
+      const wageW = function (lu2) {
+        if (lu2 === LUc.IND) return 0.55;      // 工业仓储：岗位多、工资低
+        if (lu2 === LUc.COM) return 1.00;      // 商业办公：高薪
+        if (lu2 === LUc.MIX) return 0.92;
+        if (lu2 === LUc.INST) return 0.90;
+        if (lu2 === LUc.RES) return 0.62;
+        return 0.80;
+      };
+      const rpop = new Float64Array(regions.length), rjobs = new Float64Array(regions.length), rprod = new Float64Array(regions.length);
+      let tpop = 0, tjobs = 0, tprod = 0;
       for (let c = 0; c < N; c++) {
         const p = city.pop[c] || 0, j = city.jobs[c] || 0;
         if (!p && !j) continue;
-        rpop[city.region[c]] += p; rjobs[city.region[c]] += j; tpop += p; tjobs += j;
+        const wj = j * wageW(city.lu[c]);
+        rpop[city.region[c]] += p; rjobs[city.region[c]] += j; rprod[city.region[c]] += wj;
+        tpop += p; tjobs += j; tprod += wj;
       }
-      const gdp = cityGDP(g), rate = tjobs > 0 ? gdp / tjobs : (tpop > 0 ? gdp / tpop : 0);
+      const gdp = cityGDP(g), rate = tprod > 0 ? gdp / tprod : (tpop > 0 ? gdp / tpop : 0);
       const list = regions.map(function (r, k) {
         // outside：境外 / 地图边缘的兜底片区（id 'outer'）。它们照常计入区县总量，但本身不是真正的片区，
         // 放大后不单独标出来（那种地方的「人均」没有意义，标上去反而像错数）
-        return { k: k, id: r.id, name: r.name, x: r.cx, y: r.cy, pop: rpop[k], jobs: rjobs[k], gdp: rjobs[k] * rate, scenic: !!r.scenic, cells: r.cells, outside: !!r.empty || r.id === 'outer' };
+        return { k: k, id: r.id, name: r.name, x: r.cx, y: r.cy, pop: rpop[k], jobs: rjobs[k], gdp: rprod[k] * rate, scenic: !!r.scenic, cells: r.cells, outside: !!r.empty || r.id === 'outer' };
       }).filter(function (r) { return r.pop > 0 || r.jobs > 0; });
       // 大区聚合：D.districtOf 给了显式归属的按表走，没给的按质心归到最近的区名锚点
       const anchors = districtAnchors(city);
@@ -210,7 +223,7 @@
         }
         for (let i = 0; i < nd; i++) districts[i].colorIdx = col[i] >= 0 ? col[i] : (i % 4);
       }
-      const data = { list: list, districts: districts, cellD: cellD, total: { pop: tpop, jobs: tjobs, gdp: gdp }, err: tjobs > 0 ? 'jobs' : 'pop', key: key };
+      const data = { list: list, districts: districts, cellD: cellD, total: { pop: tpop, jobs: tjobs, gdp: gdp, prod: tprod }, err: tprod > 0 ? 'jobs' : 'pop', key: key };
       this._cache = { key: key, data: data };
       return data;
     },

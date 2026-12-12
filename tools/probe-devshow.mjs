@@ -46,9 +46,25 @@ try {
   await sleep(1500);
   await ev("CM.ui.closePanel()"); await sleep(1200);
   await shot('2-inregion');
-  // 再开制式卡
-  await ev("CM.ui.toggleModeCard(true)"); await sleep(1200);
+  // 再开制式卡 + 打开「乘地铁比例」图例，同框对比两张卡是否同款
+  await ev("CM.ui.setLayer('mshare')"); await sleep(1200);
+  await ev("CM.ui.toggleModeCard(true)"); await sleep(1500);
   await shot('3-modecard');
+  console.log('CARDS', JSON.stringify((await ev(`(function(){
+    var m=document.getElementById('modeCard'), l=document.getElementById('legendCard');
+    var mr=m.getBoundingClientRect(), lr=l.getBoundingClientRect();
+    var btn=m.querySelector('.mode-seg button');
+    var seg=m.querySelector('.mode-seg');
+    return {mode:[Math.round(mr.left),Math.round(mr.top),Math.round(mr.width),Math.round(mr.height)],
+      legend:[Math.round(lr.left),Math.round(lr.top),Math.round(lr.width)],
+      btn:btn?[Math.round(btn.getBoundingClientRect().width),Math.round(btn.getBoundingClientRect().height),btn.textContent]:'none',
+      segOverflow: seg? seg.scrollWidth-seg.clientWidth : -1,
+      title:m.querySelector('.p-title')?m.querySelector('.p-title').textContent:'no-title',
+      hasBadge:!!m.querySelector('.lc-badge')};})()`)).value));
+  // 选中地铁制式，验证筛选与「其他制式站点」第二行
+  await ev("CM.ui.setModeFilter('metro')"); await sleep(1200);
+  await shot('4-metro');
+  console.log('AFTER', JSON.stringify((await ev("(function(){var m=document.getElementById('modeCard');return {h:Math.round(m.getBoundingClientRect().height), btns:[...m.querySelectorAll('button')].map(function(b){return b.textContent;})};})()")).value));
   console.log('DONE');
 } catch (e) { console.log('FAIL', e.message); }
 finally { try { child.kill(); } catch { } }

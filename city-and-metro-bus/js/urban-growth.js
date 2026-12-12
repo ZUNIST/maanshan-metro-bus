@@ -1375,19 +1375,192 @@
     // 五年大方案（多片区）：片区内空地允许从零起势 + 增长引力；片区所在的行政片区整体抬容量。
     // 没有片区时这些字段为空，city.growMonth 完全走原逻辑。
     const rm = UG.regionMask(g);
+    const pvI = UG.planV2(g, false);
+    let planK = null, planGate = null, planOpen = null, indRing = null;
     if (rm) {
+      // 片区内每格的引力倍率（浮点）：核附近高、边缘回落到基础值。
+      // 以前整片都是同一个倍率（3.0，整备再 +2/级），结果是一投钱整片同时起势、几个月填满。
+      // 现在按「到最近增长核的距离」做指数衰减，新区从几个中心一圈圈往外推。
+      planK = new Float32Array(city.N);
+      planGate = new Uint16Array(city.N);
+      planOpen = new Uint8Array(city.N);   // 1 = 本月允许在这格开新街区（自然生长的前沿）
+      const dist = new Float32Array(city.N);
+      const W2 = city.W, H2 = city.H;
+      // 一次扫描整理出每个片区的格与站点（后面每个片区都要用）
+      const cellsByReg = new Map(), stByReg = new Map();
       for (let c = 0; c < city.N; c++) {
         if (!rm.big[c]) continue;
+        const rid = rm.rid[c]; if (rid < 0) continue;
+        let arr = cellsByReg.get(rid); if (!arr) cellsByReg.set(rid, arr = []);
+        arr.push(c);
         const rk = city.region[c];
-        if (rk < 0) continue;
-        const mul = rm.key[c] ? UG.REGION_CAP_MUL.key : UG.REGION_CAP_MUL.main;
-        if (mul > (capMul[rk] || 1)) capMul[rk] = mul;
+        if (rk >= 0) {
+          const mul2 = rm.key[c] ? UG.REGION_CAP_MUL.key : UG.REGION_CAP_MUL.main;
+          if (mul2 > (capMul[rk] || 1)) capMul[rk] = mul2;
+        }
+      }
+      for (const sid in g.net.stations) {
+        const st = g.net.stations[sid];
+        if (!st || st.x == null) continue;
+        if (CM.Metro && CM.Metro.isVirt && CM.Metro.isVirt(st)) continue;
+        const cx = Math.max(0, Math.min(W2 - 1, Math.round(st.x))), cy = Math.max(0, Math.min(H2 - 1, Math.round(st.y)));
+        const rid = rm.rid[cy * W2 + cx];
+        if (rid < 0) continue;
+        let arr = stByReg.get(rid); if (!arr) stByReg.set(rid, arr = []);
+        arr.push([st.x, st.y]);
+      }
+      for (const [rid, cells] of cellsByReg) {
+        const reg = pvI && pvI.regions ? pvI.regions[rid] : null;
+        const inv = reg ? UG.invOf(g, reg) : null;
+        const lv = inv ? (inv.lv | 0) : 0;
+        // 增长核：车站优先，其次已有建成区（抽样几处），都没有就以形心为核
+        const cores = [];
+        const ss = stByReg.get(rid);
+        if (ss) for (let i = 0; i < ss.length && cores.length < UG.REGION_CORE_MAX; i++) cores.push(ss[i]);
+        let sx = 0, sy = 0;
+        for (const c of cells) { sx += (c % W2) + 0.5; sy += ((c / W2) | 0) + 0.5; }
+        sx /= cells.length; sy /= cells.length;
+        let built = 0;
+        for (const c of cells) if (city.street[c]) built++;
+        if (cores.length < UG.REGION_CORE_MAX && built) {
+          // 已有建成区：抽几处沿边界当核——新区是从老城边缘长出去的
+          const step = Math.max(1, Math.floor(built / UG.REGION_CORE_MAX));
+          let k2 = 0;
+          for (const c of cells) {
+            if (!city.street[c]) continue;
+            if (k2++ % step || cores.length >= UG.REGION_CORE_MAX) continue;
+            cores.push([(c % W2) + 0.5, ((c / W2) | 0) + 0.5]);
+          }
+        }
+        // 没有车站、也没什么建成区的成片空地：沿最长轴分三条带，取每带的形心当核。
+        // 这样新区是「几个组团各自长成一片、再连起来」，而不是从一个点摊大饼。
+        if (cores.length < UG.REGION_CORE_MIN && cells.length >= 60) {
+          let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+          for (const c of cells) {
+            const x = (c % W2) + 0.5, y = ((c / W2) | 0) + 0.5;
+            if (x < x0) x0 = x; if (x > x1) x1 = x;
+            if (y < y0) y0 = y; if (y > y1) y1 = y;
+          }
+          const alongX = (x1 - x0) >= (y1 - y0);
+          const span = Math.max(1, alongX ? (x1 - x0) : (y1 - y0));
+          const K2 = UG.REGION_CORE_MIN;
+          const acc = [];
+          for (let i = 0; i < K2; i++) acc.push([0, 0, 0]);
+          for (const c of cells) {
+            const x = (c % W2) + 0.5, y = ((c / W2) | 0) + 0.5;
+            const t = ((alongX ? x - x0 : y - y0)) / span;
+            const gi = Math.max(0, Math.min(K2 - 1, Math.floor(t * K2)));
+            acc[gi][0] += x; acc[gi][1] += y; acc[gi][2]++;
+          }
+          for (const a of acc) if (a[2] >= 4) cores.push([a[0] / a[2], a[1] / a[2]]);
+        }
+        if (!cores.length) cores.push([sx, sy]);
+        const R = UG.REGION_CORE_R;
+        const peak = UG.REGION_CORE_PEAK + 0.55 * lv;    // 整备让核更大更强
+        const base = UG.REGION_BASE_K;
+        const g0 = UG.REGION_GATE_BASE - lv * UG.INV_GATE;
+        const ridge = [];                                 // 核附近（整备注入只在这里）
+        for (const c of cells) {
+          const x = (c % W2) + 0.5, y = ((c / W2) | 0) + 0.5;
+          let d2 = 1e9;
+          for (let i = 0; i < cores.length; i++) {
+            const dx = x - cores[i][0], dy = y - cores[i][1], dd = dx * dx + dy * dy;
+            if (dd < d2) d2 = dd;
+          }
+          const f = Math.exp(-d2 / (R * R)), d = Math.sqrt(d2);
+          dist[c] = d;
+          planK[c] = base + peak * f;
+          // 门槛随「离核的距离」抬升：越往外越难成为街区，这就是「从几个中心一圈圈往外长」。
+          // 没有这一项时，片区里所有格的门槛都一样，全市新增会一次性灌满整片（实测 12 个月 50%）。
+          planGate[c] = Math.max(24, Math.min(220, Math.round(g0 + UG.REGION_GATE_SLOPE * d)));
+          if (f > 0.30) ridge.push(c);
+        }
+        // ---- 自然生长：每月只开一小片前沿 ----
+        // 以前片区里「有容量就能盖」，全市新增会一次性灌满整片（实测 12 个月 94%）。
+        // 现在每月每个片区只开放 quota 格，且必须紧邻已建成区（片区还空着时从核附近起势），
+        // 按离核的距离从近到远开放——新区是一圈圈往外推的，不是一次填满。
+        // 整备等级越高每月名额越多（Lv1 ×1.3、Lv3 ×1.9），这就是「投钱让城长快些」。
+        // 已建成比例越高，每月新开的前沿越少（剩下的地越来越零散、拆迁成本越高），
+        // 到片区基本成形就停下——不会出现「整片 100% 填满」。
+        let builtN = 0;
+        for (const c of cells) if (city.street[c]) builtN++;
+        const sat = builtN / Math.max(1, cells.length);
+        const push = Math.max(0, Math.min(1, (UG.REGION_COVER_CAP - sat) / 0.20));
+        const quota = sat >= UG.REGION_COVER_CAP ? 0
+          : Math.max(2, Math.round(cells.length / 32 * (1 + 0.2 * lv) * push * (1 - 0.35 * sat)));
+        const fr = [];
+        for (const c of cells) {
+          if (city.street[c]) continue;
+          const lu2 = city.lu[c];
+          if (lu2 === 5 || lu2 === 7 || lu2 === 8 || lu2 === 9 || lu2 === 10) continue;   // 水域/山/公园/机场/地标
+          if (city.landFrac[c] < 0.35) continue;
+          const x = c % W2, y = (c / W2) | 0;
+          let adj = false;
+          for (let dy = -1; dy <= 1 && !adj; dy++) {
+            for (let dx = -1; dx <= 1; dx++) {
+              if (!dx && !dy) continue;
+              const xx = x + dx, yy = y + dy;
+              if (xx < 0 || yy < 0 || xx >= W2 || yy >= H2) continue;
+              if (city.street[yy * W2 + xx]) { adj = true; break; }
+            }
+          }
+          if (!adj && dist[c] > 2.4) continue;      // 片区还空着时，只从核附近起势
+          fr.push(c);
+        }
+        fr.sort(function (a, b) { return dist[a] - dist[b]; });
+        for (let i = 0; i < fr.length && i < quota; i++) {
+          const c = fr[i];
+          planOpen[c] = 1;
+          planK[c] *= 2.8;        // 当月的前沿格优先吸人：新区是从核往外一圈圈推，不是遍地开花
+        }
+        // 整备投资：本月平场、招商的名额给了这批前沿格——注入只进这些格，
+        // 不直接铺街区（铺街区统一由 city.growMonth 按门槛判定），所以不会一夜之间把整片抬过门槛。
+        if (inv) {
+          const near = ridge.filter(function (c) { return planOpen[c] === 1; });
+          const tgt = near.length ? near : ridge.filter(function (c) { return !city.street[c]; }).slice(0, quota);
+          if (tgt.length) {
+            injections.push({
+              cells: tgt, type: 'mixed', noStreet: true, gate: Math.max(24, Math.round(g0)),
+              popInc: tgt.length * UG.INV_POP * lv,
+              jobsInc: tgt.length * UG.INV_JOBS * lv
+            });
+          }
+        }
+      }
+    }
+    // 工业单元外圈（3 格）：低密度蔓延圈。工业区不是靠容积率长高，是靠厂房、仓库、宿舍往外铺，
+    // 所以这里给的是「允许从零起势 + 中等引力」，而不是片区那种高强度。不依附片区，独立生效。
+    {
+      const listI = UG.unitsOf(g);
+      let hasInd = false;
+      for (let i = 0; i < listI.length && !hasInd; i++) if (listI[i].use === 'industrial') hasInd = true;
+      if (hasInd) {
+        indRing = new Uint8Array(city.N);
+        const R = UG.IND_RING;
+        for (let i = 0; i < listI.length; i++) {
+          const u = listI[i];
+          if (u.use !== 'industrial') continue;
+          for (let k = 0; k < u.cells.length; k++) {
+            const x0 = u.cells[k] % city.W, y0 = (u.cells[k] / city.W) | 0;
+            for (let dy = -R; dy <= R; dy++) for (let dx = -R; dx <= R; dx++) {
+              if (dx * dx + dy * dy > R * R) continue;
+              const xx = x0 + dx, yy = y0 + dy;
+              if (xx < 0 || yy < 0 || xx >= city.W || yy >= city.H) continue;
+              const c2 = yy * city.W + xx;
+              if (!indRing[c2]) indRing[c2] = 1;
+            }
+          }
+        }
       }
     }
     return {
       zoning: s.zoning,
       planSeed: rm ? rm.big : null,
       planKey: rm ? rm.key : null,
+      planK: planK,
+      planGate: planGate,
+      planOpen: planOpen,
+      indRing: indRing,
       // v5：开发单元的容量倍率查表（0 = 不在单元内）。city.growMonth 优先用它，
       // 没有单元才退回控规编码的旧倍率，未迁移的老存档行为不变。
       unitMul: UG.unitMul(g),
@@ -1786,11 +1959,14 @@
   const UNIT_BAD = [5, 7, 8, 9, 10];      // 公园、水域、山地、机场、地标：不可开发
   const UNIT_SZ = { S: 0, M: 1, L: 2, XL: 3 };
   // 每格满容（人 / 岗位）：与 city.js 的 resCap / jobCap 同源，用于面板上的「规划容量」
+  // 每格满容（人 / 岗位）。工业与就业是两件事，别做成「弱化版商业」：
+  //   就业（商业办公）——容积率高、岗位密度大、工资高，靠塔楼长高；
+  //   工业仓储——容积率低、铺得开、岗位总量大但工资低，靠厂房与仓库往外摊，工期也最短。
   const UNIT_CAP = {
     housing: { pop: 3000, jobs: 450 },
     jobs: { pop: 600, jobs: 8000 },
     mixed: { pop: 2200, jobs: 3500 },
-    industrial: { pop: 160, jobs: 1900 }
+    industrial: { pop: 120, jobs: 3200 }
   };
 
   const unitCellOK = function (city, c) {
@@ -1824,7 +2000,7 @@
     const r = 1 + 0.40 * (f - 1), j = 1 + 0.45 * (f - 1);
     if (use === 'housing') return { r: r, j: r * 0.85 };
     if (use === 'jobs') return { r: j * 0.80, j: j };
-    if (use === 'industrial') return { r: j * 0.45, j: j };
+    if (use === 'industrial') return { r: j * 0.30, j: j };   // 工业：岗位为主，常住人口很少（低密度厂房）
     return { r: r * 0.95, j: j * 0.95 };
   };
 
@@ -2322,6 +2498,7 @@
   // ---------- 实施：招拍挂 / 政府自持 / 私铁自建 ----------
   UG.UNIT_DEV_BASE = 36;      // 基础建设期（月）：FAR 每 +1 加 12 个月，工业 -6、商业 +6
   UG.UNIT_STATE_COST = 0.9;   // 政府自持按地价的九折出资（省掉招拍挂的溢价）
+  UG.UNIT_IND_SPEED = 0.62;   // 工业单元工期系数：快，是工业区能把建成区迅速摊开的原因
   UG.UNIT_RENT = 0.007;       // 政府自持建成后的月租金率（占投入，约 8.4%/年）
   UG.LAND_SHARE = 0.3;
   UG.UNIT_CONTINUE_RATE = 0.004;   // 私铁每月续建费（占拿地价）
@@ -2344,7 +2521,8 @@
 
   UG.unitMonths = function (g, u) {
     let m = UG.UNIT_DEV_BASE + 12 * (Math.max(1, u.far) - 1);
-    if (u.use === 'industrial') m -= 6;
+    // 工业：钢构厂房、仓库，四个月就能出地面，整个工期比商业办公快得多——建成区扩张也主要靠它
+    if (u.use === 'industrial') m = Math.round(m * UG.UNIT_IND_SPEED);
     if (u.use === 'jobs') m += 6;
     const pb = g ? UG.planBonusAt(g, u.x, u.y) : null;
     if (pb) m -= pb.speed;                                  // 重点地区审批与配套跟着规划走，工期更短
@@ -3089,6 +3267,71 @@
     main: { farAdd: 0.3, landMul: 1.15, popMul: 1.05, jobMul: 1.05, speed: 3, indicMul: 0.8 },
     key: { farAdd: 0.6, landMul: 1.35, popMul: 1.10, jobMul: 1.10, speed: 6, indicMul: 0.6 }
   };
+  // ---------------- 片区整备投资（v5.1） ----------------
+  // 规划画完只是「允许开发」，整备投资才是「真的开始平场、铺路、通水」。
+  // 以前只靠片区加成抬引力——但全市人口总量是按曲线走的，引力再高也只是空间再分配，
+  // 玩家投了钱也看不出城区变大。所以整备投资直接向片区导入人口与岗位（相当于外来投资带来的新增人口），
+  // 每月每格几个人，几个月就跨过铺街门槛，建成区一片片长出来——这才是玩家看得到的反馈。
+  UG.INV_MONTHS = 36;              // 一次投资的有效期（可续投、可叠加到 Lv3）
+  UG.INV_MAX_LV = 3;
+  UG.INV_COST_PER_CELL = 20;       // 万元/格 × 目标等级 × 成本指数
+  UG.INV_POP = 5;                  // 每级每月每格导入常住人口（只作用在当月的增长前沿，不是全片区均摊）
+  UG.INV_JOBS = 2;                 // 每级每月每格导入岗位
+  UG.INV_GATE = 6;                 // 每级把片区内的铺街门槛压低 6（基准 45）
+  // 片区不是整片同时起势，而是从几个「增长核」向外长——车站、已有建成区、形心兜底。
+  // 核附近引力高、门槛低，离开核引力迅速回落到基础值，于是新区是一圈圈往外推的。
+  UG.REGION_GATE_BASE = 45;        // 片区内核附近的铺街门槛（自然蔓延是 160）
+  UG.REGION_GATE_SLOPE = 5;        // 离核每远 1 格，门槛 +5（越往外越难成形）
+  UG.REGION_CORE_R = 9;            // 增长核影响半径（格，约 2 km）
+  UG.REGION_CORE_MAX = 5;          // 每个片区最多几个核
+  UG.REGION_CORE_MIN = 3;          // 大片空地（无车站无建成区）至少分几个组团中心
+  UG.REGION_COVER_CAP = 0.86;      // 片区建到多少比例就停：剩下的地零散、拆迁难，不会被填满
+  UG.REGION_BASE_K = 1.6;          // 核外的片区基础引力（只比全市平均略高）
+  UG.REGION_CORE_PEAK = 2.6;       // 核附近的额外引力（每级整备再 +0.55）
+  UG.INV_FAR = 0.1;                // 每级容积率上限
+  UG.INV_SPEED = 2;                // 每级单元工期 −2 月
+  UG.IND_RING = 3;                 // 工业单元外圈半径（格）：低密度蔓延圈
+  UG.invOf = function (g, reg) {
+    const inv = reg && reg.inv;
+    if (!inv || !(inv.lv > 0)) return null;
+    const ym = ymOf(g);
+    if (inv.untilYm != null && ym >= inv.untilYm) return null;
+    return inv;
+  };
+  UG.invCost = function (g, reg, lv) {
+    const n = Math.max(1, (reg && (reg.cellCount || (reg.cells ? 0 : 1))) || 1);
+    const ci = (g && g.econ && g.econ.costIndex) ? g.econ.costIndex(g.clock.y) : 1;
+    return Math.round(n * UG.INV_COST_PER_CELL * Math.max(1, lv) * ci);
+  };
+  UG.investRegion = function (g, id) {
+    const pv = UG.planV2(g, false);
+    if (!pv) return { ok: false, why: '还没有片区' };
+    const reg = pv.regions.find(function (r) { return r.id === id; });
+    if (!reg) return { ok: false, why: '找不到该片区' };
+    const cur = UG.invOf(g, reg);
+    const lv0 = cur ? (cur.lv | 0) : 0;
+    if (lv0 >= UG.INV_MAX_LV) return { ok: false, why: '整备等级已到 Lv' + UG.INV_MAX_LV + '，等这一期到期再续投' };
+    const lv = lv0 + 1;
+    const cost = UG.invCost(g, reg, lv);
+    if (g.econ && !g.econ.isFree()) {
+      const chk = checkNegCash(g, cost, null);
+      if (!chk.ok) return { ok: false, why: '整备投资需 ' + U.fmtMoney(cost) + '：' + chk.why };
+      g.econ.payFromFunds('planCost', cost, '片区整备投资：' + (reg.name || '未命名片区') + ' Lv' + lv, g.clock, false, chk.cityId);
+    }
+    const ym = ymOf(g);
+    reg.inv = { lv: lv, untilYm: ym + UG.INV_MONTHS, cost: (cur ? (cur.cost || 0) : 0) + cost };
+    pv.ver = (pv.ver || 1) + 1;
+    // 引力与工期变了，单元缓存要失效（farAdd / speed 走 planBonusAt，但单元列表缓存里带的是版本号）
+    const s2 = UG.ensure(g);
+    if (s2) { s2.unitVer = (s2.unitVer || 0) + 1; s2._unitCache = null; s2._unitMulCache = null; s2._unitMulCache = null; }
+    if (g.logEvent) {
+      g.logEvent({ tag: '规划', title: '片区整备投资：' + (reg.name || '未命名片区') + ' Lv' + lv,
+        desc: '投入 ' + U.fmtMoney(cost) + '，' + UG.INV_MONTHS + ' 个月内片区增长引力 ×' + (1 + 0.5 * lv).toFixed(1) +
+          '，每月向片区导入人口与岗位，建成区会明显往外扩。' });
+    }
+    return { ok: true, lv: lv, cost: cost, untilYm: reg.inv.untilYm, cap: UG.INV_MAX_LV };
+  };
+
   UG.regionBonusAt = function (g, x, y) {
     const city = g && g.city, pv = UG.planV2(g, false);
     if (!city || !pv || !pv.regions.length) return null;
@@ -3104,13 +3347,16 @@
     const dir = UG.PLAN_DIRS[reg.dir] || UG.PLAN_DIRS.growth;
     const bk = Math.max(UG.REGION_RENEW_FLOOR, reg.boost || 1);
     const half = reg.renewal ? 0.5 : 1;   // 老城更新方向：加成减半
+    // 整备投资：每级再抬容积率上限、缩短工期、抬容量（钱花在平场与管网上，审批也跟着快）
+    const inv = UG.invOf(g, reg), ilv = inv ? (inv.lv | 0) : 0;
     return {
       tier: m.key[c] ? 'key' : 'main',
-      farAdd: Math.round(B.farAdd * bk * half * 100) / 100,   // 保留两位，续期衰减（×0.92）才看得出来
-      landMul: 1 + (B.landMul - 1) * bk * half * (dir.landMul || 1),
-      popMul: 1 + ((B.popMul - 1) * bk * half) + ((dir.popMul || 1) - 1),
-      jobMul: 1 + ((B.jobMul - 1) * bk * half) + ((dir.jobMul || 1) - 1),
-      speed: Math.round(B.speed * bk * half),
+      farAdd: Math.round((B.farAdd * bk * half + UG.INV_FAR * ilv) * 100) / 100,   // 保留两位，续期衰减（×0.92）才看得出来
+      landMul: 1 + ((B.landMul - 1) * bk * half) * (dir.landMul || 1),
+      popMul: (1 + ((B.popMul - 1) * bk * half) + ((dir.popMul || 1) - 1)) * (1 + 0.10 * ilv),
+      jobMul: (1 + ((B.jobMul - 1) * bk * half) + ((dir.jobMul || 1) - 1)) * (1 + 0.10 * ilv),
+      speed: Math.round(B.speed * bk * half) + UG.INV_SPEED * ilv,
+      invLv: ilv,
       indicMul: B.indicMul, decay: bk, dir: dir, favUse: dir.favUse,
       region: reg, regionId: reg.id
     };
@@ -3351,6 +3597,10 @@
         '按城区人口分档（' + (q.tier ? q.tier.name : '—') + '，' + U.fmtPeople(q.tier ? q.tier.pop : 0) + '）：本轮可设 ' + q.total +
         ' 个片区、其中重点 ' + q.key + ' 个；单片区上限 ' + Math.round((q.tier ? q.tier.regionShare : 0) * 100) + '% 建成区（约 ' + q.regionCap + ' 格）。' +
         '重点片区每 30 个月评审一次，不取消就自动续期，加成逐次 ×' + UG.REGION_RENEW_MUL + '（保底 ' + Math.round(UG.REGION_RENEW_FLOOR * 100) + '%）。取消片区会腾出名额。'),
+      h('div', { class: 'tiny muted', style: { marginTop: '4px' } },
+        '新区不是一次铺满：每个片区只有几个增长核（车站、已有街区、组团中心），每月只开一小片紧邻已建成的前沿，' +
+        '从核往外一圈圈长，两年左右成一片；建到 ' + Math.round(UG.REGION_COVER_CAP * 100) + '% 左右就停下（剩下的地零散、拆迁难）。' +
+        '整备投资的作用是每月多开几格前沿，而不是把整片一夜抬成城区。'),
       devShowBar(ui, h));
     wrap.appendChild(hero);
 
@@ -3737,6 +3987,50 @@
             g.touch(); ui.markUnsaved(); ui.scheduleAutosave(); ui.rerenderPage();
             ui.toast('已取消片区（腾出名额，已建单元保留）', 'info');
           } }, '取消片区')));
+      }
+
+      // 整备投资（v5.1）：规划只是「允许开发」，投钱整备才是真的开始建设。
+      // 这一块是片区页上最容易见效的操作：投完几个月，片区里的空地就一片片变成建成区。
+      {
+        const inv = UG.invOf(g, r);
+        const ilv = inv ? (inv.lv | 0) : 0;
+        const nextLv = Math.min(UG.INV_MAX_LV, ilv + 1);
+        const cost = UG.invCost(g, r, nextLv);
+        const leftInv = inv ? Math.max(0, (inv.untilYm || 0) - ym) : 0;
+        const cellN = r.cellCount || 0;
+        // 纵向排：窄面板里「标题 + 宽按钮」挤在一行会把按钮压成两行、金额被截断（v5.1.1 修）。
+        // 状态行只放等级与剩余月数，效果说明整行铺开，按钮独占一行、金额不折行。
+        const invBtn = ilv >= UG.INV_MAX_LV ? null : h('button', {
+          class: 'btn sm block' + (ilv ? ' ghost' : ' primary'), style: { whiteSpace: 'nowrap' },
+          title: '一次性投入，' + UG.INV_MONTHS + ' 个月内生效；可叠加到 Lv' + UG.INV_MAX_LV,
+          onclick: function () {
+            const res = UG.investRegion(g, r.id);
+            if (!res.ok) return ui.toast(res.why, 'warn');
+            g.touch(); ui.markUnsaved(); ui.scheduleAutosave();
+            ui.toast('整备投资 Lv' + res.lv + ' 已投入 ' + U.fmtMoney(res.cost) + '，' + UG.INV_MONTHS + ' 个月内建成区会明显外扩', 'good');
+            ui.rerenderPage();
+          }
+        }, '整备 Lv' + nextLv + ' · ' + U.fmtMoney(cost));
+        card.appendChild(h('div', {
+          style: {
+            marginTop: '6px', padding: '7px 9px 8px', borderRadius: '8px',
+            background: ilv ? 'rgba(16,145,105,0.10)' : 'rgba(127,127,127,0.10)'
+          }
+        },
+          h('div', { class: 'row between', style: { gap: '6px' } },
+            h('b', { class: 'tiny' }, '整备投资'),
+            h('span', {
+              class: 'tiny', style: {
+                flex: 'none', padding: '1px 6px', borderRadius: '999px',
+                background: ilv ? 'rgba(16,145,105,0.16)' : 'rgba(127,127,127,0.14)',
+                color: ilv ? '#0f7f5c' : 'var(--muted)', fontVariantNumeric: 'tabular-nums'
+              }
+            }, ilv ? ('Lv' + ilv + ' · 剩 ' + leftInv + ' 月') : '未投资')),
+          h('div', { class: 'tiny muted', style: { margin: '4px 0 7px', lineHeight: '1.5' } },
+            ilv
+              ? ('每月前沿名额 ×' + (1 + 0.2 * ilv).toFixed(1) + ' · 每个前沿格每月进 ' + U.fmtNum(UG.INV_POP * ilv, 1) + ' 人 / ' + U.fmtNum(UG.INV_JOBS * ilv, 1) + ' 岗 · 工期 −' + (UG.INV_SPEED * ilv) + ' 月')
+              : '平场、招商：把每月的开发前沿往前推，新区从几个中心往外长（两年左右成形）'),
+          invBtn || h('div', { class: 'tiny muted', style: { textAlign: 'center' } }, '已满级 · ' + leftInv + ' 个月后到期')));
       }
 
       // 这片地上的单元
