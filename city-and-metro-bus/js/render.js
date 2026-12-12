@@ -103,7 +103,7 @@
     this.ground = new Map(); this.iso = new Map(); this.cachePx = 0;
     this.overview = null; this.overviewStale = true; this.overviewAt = 0;
     this.frame = 0; this.time = 0;
-    this.layer = 'none'; this.layerOpt = { shareDt: 'wd', cong: 'now', flow: 'all', station: 'all', stView: 'flow', stDt: 'avg', cover: 'time', facP: 'all', facDt: 'wd', gapDt: 'wd', devK: 'pop', devB: 'era', bgK: 'rail', bgDt: 'avg', econK: 'gdp', econLines: 0 };
+    this.layer = 'none'; this.modeFilter = null; this.layerOpt = { shareDt: 'wd', cong: 'now', flow: 'all', station: 'all', stView: 'flow', stDt: 'avg', cover: 'time', facP: 'all', facDt: 'wd', gapDt: 'wd', devK: 'pop', devB: 'era', bgK: 'rail', bgDt: 'avg', econK: 'gdp', econLines: 0 };
     this.heat = null; this.heatKey = '';
     this.bFade = 0; this.roadVer = -1;
     this.labelsOn = true;
@@ -4041,6 +4041,7 @@
   // 轨道与车站（不含选中与草案标记）。v：参与绘制的世界范围（缓存图比屏幕大一圈）
   Renderer.prototype.paintMetro = function (ctx, C, ix, rs, v, under, t, lw, LS, hlLine, lyrDim, draft) {
     const g = this.game, z = this.z, list = CM.Geo.query(ix.grid, v.x0 - 6, v.y0 - 6, v.x1 + 6, v.y1 + 6).sort(function (a, b) { return a - b; }), order = ix.order;
+    const mf = this.modeFilter && ((CM.CFG.systems && CM.CFG.systems.list) || ['metro', 'tram', 'bus']).indexOf(this.modeFilter) >= 0 ? this.modeFilter : null;
     ctx.lineJoin = 'round'; ctx.lineCap = 'round';
     // 越江隧道：所有可见区段合成一条路径、每帧只描一次（大型线网不随区段数增加描边次数）；
     // 被高亮线路淡化的区段仍在各自绘制时单独描边
@@ -4051,6 +4052,7 @@
       for (const q of list) {
         const cs = order[q].cs, s = cs.seg, bb = order[q].bbox;
         if (!C.net.lines[s.line] || (hlLine && hlLine !== s.line)) continue;
+        if (mf && C.net.lines[s.line].sys !== mf) continue;
         if (bb[2] < v.x0 - 6 || bb[0] > v.x1 + 6 || bb[3] < v.y0 - 6 || bb[1] > v.y1 + 6) continue;
         const d = this.segDeco(cs);
         if (!d.water.length) continue;
@@ -4081,6 +4083,7 @@
     for (const q of list) {
       const cs = order[q].cs, s = cs.seg, line = C.net.lines[s.line];
       if (!line) continue;
+      if (mf && line.sys !== mf) continue;
       const bb = order[q].bbox;   // 粗略裁剪
       if (bb[2] < v.x0 - 6 || bb[0] > v.x1 + 6 || bb[3] < v.y0 - 6 || bb[1] > v.y1 + 6) continue;
       let col = AX.line(line);
@@ -4195,7 +4198,7 @@
   };
   Renderer.prototype.blitMetroLayer = function (ctx, C, ix, rs, lw, LS, hlLine, lyrDim) {
     const w = this.w, h = this.h, dpr = this.dpr, mx = Math.round(w * 0.18), my = Math.round(h * 0.18), z = this.z, ox = this.ox, oy = this.oy, cam = this.cam, now = performance.now();
-    const key = ix.seq + '|' + rs.sig + '|' + (hlLine || '') + '|' + Math.round(lyrDim * 40) + '|' + this.detail.tier + '|' + this.game.netVersion + '|' + (this.game.city.terrainVer || 0) + '|' + w + '|' + h + '|' + (rs.mnet ? rs.xLinks.length : -1);
+    const key = ix.seq + '|' + rs.sig + '|' + (hlLine || '') + '|' + (this.modeFilter || '') + '|' + Math.round(lyrDim * 40) + '|' + this.detail.tier + '|' + this.game.netVersion + '|' + (this.game.city.terrainVer || 0) + '|' + w + '|' + h + '|' + (rs.mnet ? rs.xLinks.length : -1);
     let L = this._mLayer, redo = !L || L.key !== key;
     if (!redo) {
       const k = z / L.z;
@@ -4225,6 +4228,7 @@
   };
   Renderer.prototype.drawMetro = function (ctx, ui) {
     const g = this.game;
+    const dmf = this.modeFilter && ((CM.CFG.systems && CM.CFG.systems.list) || ['metro', 'tram', 'bus']).indexOf(this.modeFilter) >= 0 ? this.modeFilter : null;
     const draft = g.draft ? g.draftCompiled() : null;
     const C = draft || g.compiled;
     const under = U.smooth(this.cam.under), t = this.tEase;
@@ -4241,6 +4245,8 @@
     if (draft) {
       g.compiled.segs.forEach((cs, id) => {
         if (draft.segs.has(id)) return;
+        const dl = g.compiled.net.lines[cs.seg.line];
+        if (dmf && dl && dl.sys !== dmf) return;
         let inBase = false;
         draft.segs.forEach(function (d) { if (d.seg.base && d.seg.base.indexOf(id) >= 0) inBase = true; });
         if (inBase) return;

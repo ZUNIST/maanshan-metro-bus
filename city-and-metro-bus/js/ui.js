@@ -59,6 +59,7 @@
   function UI(R) {
     this.R = R;
     this.selection = null; this.layer = 'none'; this.highlightLine = null; this.hoverConflict = null;
+    this.modeFilter = null;   // 地图类型（第二行）：按制式只显示选中的轨道线路，null = 全部
     this.stack = []; this.open = {}; this.live = [];
     this.save = { state: 'none', at: null, msg: '' };
     this._manualSaves = new Set();
@@ -2102,6 +2103,30 @@
     this.layer = id; this.R.layer = id; this.R.heatKey = ''; this.renderDock();
     if (changed && this.topIs(['metric']) && !this.right.classList.contains('closed')) this.rerenderPage();
   };
+  // 当前地图可选的制式：配置表 + 线网里实际用到的（兼容旧档的特殊线路），去重。
+  UI.prototype.modeSystems = function () {
+    const cfg = CM.CFG.systems || {}, ids = (cfg.list || ['metro', 'tram', 'bus']).slice();
+    const g = this.g();
+    if (g && g.net && g.net.lines) {
+      for (const id in g.net.lines) {
+        const L = g.net.lines[id], s = (CM.Metro && CM.Metro.sysOf) ? CM.Metro.sysOf(L) : L.sys;
+        if (s && ids.indexOf(s) < 0) ids.push(s);
+      }
+    }
+    return ids;
+  };
+  // 地图类型（图层面板第二行）：互斥选择制式，只绘制该制式的线路；null = 全部。
+  UI.prototype.setModeFilter = function (sys) {
+    if (sys && this.modeSystems().indexOf(sys) < 0) return;
+    this.modeFilter = sys || null;
+    this.R.modeFilter = this.modeFilter;
+    if (this.R._mLayer) this.R._mLayer.key = '';
+    snd(sys ? 'toggle' : 'soft');
+    this.renderLayerPanel();
+    const cfg = CM.CFG.systems || {};
+    const name = sys ? ((cfg[sys] || {}).short || (cfg[sys] || {}).name || sys) : '全部制式';
+    this.toast('地图类型：' + name + (sys ? ' · 仅显示该制式线路' : ' · 显示所有制式'), 'info');
+  };
   UI.prototype.layerPanelOpen = function () { return !!this.layerPanel && !this.layerPanel.classList.contains('hidden'); };
   UI.prototype.toggleLayerPanel = function (open) {
     const p = this.layerPanel, on = open == null ? !this.layerPanelOpen() : !!open;
@@ -2134,6 +2159,26 @@
       }
       rows.push(row);
     }
+    // 第二行：地图类型（制式筛选）。互斥选项，与分析图层分开。
+    const cfgSys = CM.CFG.systems || {}, sysList = this.modeSystems();
+    if (this.modeFilter && sysList.indexOf(this.modeFilter) < 0) { this.modeFilter = null; this.R.modeFilter = null; }
+    const modeRow = h('div', { class: 'lp-row', role: 'group', 'aria-label': '地图类型' });
+    const SYS_COLORS = { metro: '#1d4ed8', tram: '#7c3aed', bus: '#d97706', mono: '#0891b2', lrt: '#059669', rapid: '#be123c' };
+    const mkSys = function (id, name, icon, color) {
+      const on = self.modeFilter === id;
+      const b = h('button', { class: 'lp-btn' + (on ? ' on' : ''), 'data-tip': name + ' · ' + (id ? '只显示该制式的轨道线路' : '显示所有制式的轨道线路'),
+        'aria-label': name, 'aria-pressed': on ? 'true' : 'false', onclick: function () { self.setModeFilter(id); } }, ic(icon));
+      b.style.setProperty('--lc', color);
+      modeRow.appendChild(b);
+      return b;
+    };
+    mkSys(null, '全部制式', 'layers', '#64748b');
+    for (const id of sysList) {
+      const meta = cfgSys[id] || {};
+      mkSys(id, meta.short || meta.name || id, id === 'bus' ? 'car' : (id === 'metro' ? 'metro' : 'train'),
+        (meta && meta.color) || SYS_COLORS[id] || '#64748b');
+    }
+    rows.splice(1, 0, modeRow);
     // 小工具：网格（建站与绘线时可吸附到交叉点）、测距、线路标注、任务标记
     const S = CM.Settings, T = this.tools;
     const opt = function (icon, name, desc, on, act, fn) {
