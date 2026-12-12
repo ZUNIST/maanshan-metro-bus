@@ -688,6 +688,22 @@
         "kx": 361.66,
         "ky": 442.3
       }
+    },
+    {
+      "id": "os",
+      "mapVersion": 1,
+      "displayRevision": 1,
+      "terrainRevision": 1,
+      "width": 384,
+      "height": 444,
+      "cellMeters": 250,
+      "fingerprint": "8aa0de41",
+      "projection": {
+        "lon0": 134.95,
+        "lat0": 35.15,
+        "kx": 365.71,
+        "ky": 444
+      }
     }
   ],
   "hashes": {
@@ -703,7 +719,7 @@
     "img/menu-bg-light.webp": "eb6816102104ca2af81c3396529d7d21f3b08025ad85e49207025b191c0ba8be",
     "img/menu-bg-nj-dark.webp": "a9ef3e7485e6e71b54b86221e62a23b3495bf507ebb6aef535717e5f9c7c2a00",
     "img/menu-bg-nj-light.webp": "65ad869de37a311032278d55d2d08955e2b84efc9a78b53c66b9bb22974b9e49",
-    "index.html": "eb7ce8acccdc3c69c70a8048218df98df906f1bd75ec9c1374811cc99e525bd2",
+    "index.html": "7fcca146f61c1885ff990e1fe79d1864658801f4e81c340c03c5e6cbc71e0470",
     "js/accessibility.js": "e4e0aeb55eae7371a18a847394b80d40583b36e28fb3ec1d9205f1619ee87443",
     "js/agents.js": "a6f00ea0e32f0df2ec826ddfe7e37b8114faed5a7e73d27e4f019ea1a9e858fd",
     "js/airoute.js": "b9fe8d5d4f1b4ef000a3939e4bd9ca5924647d072a06415e709e9acb0b5f3712",
@@ -745,6 +761,9 @@
     "js/data_njall.js": "2d5b5f035153c2e181db91fc48190071733267da33d815ec2e288ed3c574faf5",
     "js/data_ny.js": "a051f0242ea410bdf658641bb1da3261fc46feb778a318d9b8d1efeca634e10d",
     "js/data_ny1900.js": "9b7c2811cd53f57fa51eff3c25cef0a92e9f84f9163a0a328db90b1031b4bdf0",
+    "js/data_os.js": "fe9c2fb53172634b7410fc9de163020eb830a9da5813bb15d777bbd2e81c723f",
+    "js/data_os_centers.js": "7e3a10d019318a6ad8da7c3566883bbda728d31a54d4babb4b299afea72c0a63",
+    "js/data_os_lines.js": "885b03f4f2747f55158c4f2860ac5e0a140e0c178e711510891857f660155b02",
     "js/data_pa.js": "13d3cb6f53418223f7bcac033eafbf714ea6817453f9dec7b4c6d3ddf97d27b7",
     "js/data_qd.js": "8f4ad166e023a38335a081394dce54b34f6f2f0c146f29acea1e29ad07227692",
     "js/data_sg.js": "b56024f6d048db35abddaf7532871cedab93898f2fb6d508d50f918b9a8f4c3e",
@@ -771,8 +790,8 @@
     "js/fleet.js": "fda248fb0d74af52607cc5709de5d4dabf58ecdc68d89032b4625de2dde09709",
     "js/folks.js": "38aac89f384d019e699fb1c96f2529676b1122014159d19d42e84732377ba420",
     "js/follow.js": "6c9190bb8c5ac8cfd81b0c73d0278ef73c416fab841c677523d5c18a9702009e",
-    "js/game.js": "0aacbff1cf96675b023d71a17949eead33d2bcbd8025589fe4d64df4e2aae227",
-    "js/geo-index.js": "0807cddb9f03c95f976f241b8eb9f4a5ee92672f333830bbaf694c6cbbd56f90",
+    "js/game.js": "8bd482cf962c198fdca5d962c6d045bdce2a7e28dd6e47e145ff6e6c6c8408bb",
+    "js/geo-index.js": "6ed9f95fa32fc9d5d735c3a41ea52070f1b9d8fd7c5ad9ac4f06d038f8387760",
     "js/geo.js": "bf9ebb8e3bb1c3097b68bcf02b8da28e11268c6115de0dd2ac74058e4fda8c2e",
     "js/geo_bj.js": "823c4b5a92f2c3035385ef74d4fd4053a2ba2ef12c9d3b8acc8dc985acf2f326",
     "js/geo_cd.js": "3470d1618c7ecfb5a8e8d34f304985376beba3ca2f1d72d848b56aa282a8fd50",
@@ -794,6 +813,7 @@
     "js/geo_njall.js": "be8a9a4f36476a3767ad8df1ed9cfaa4c042eaceed74155c0becda7104c06d76",
     "js/geo_ny.js": "e9705d271d1c84f5a066dee4aaf7fa7d511d98f951b945df2f31fb6bef1f7b78",
     "js/geo_ny1900.js": "7ecdf735480171c1ec5b39b7ba19aeb86df4d663e1e520be6a36318e7380947e",
+    "js/geo_os.js": "099a5f9bca808836ee39daacd05e363548303bef33575f3eb35cbcee8447fd69",
     "js/geo_pa.js": "763bc3a6b7f252fb69298be3f911358706053f0731b02a41af3b922fe293e3b3",
     "js/geo_qd.js": "4a7726217ae2f1fe9bb42437940b36fb6f3dde4a85991928c3a9d8173e8ebf35",
     "js/geo_sg.js": "59b3e6a553db92573e012edfcdd3ec963876890798f05284ba7aed3d29623c08",
@@ -826,6 +846,7 @@
     "js/menubg.js": "8264aa9be6c6c5092e9da5da0fc4e64b851762040093ac3b0d3536975494e02b",
     "js/metro.js": "ced3afa9f1ba8c09004a21f4f51ee12ab2b90098312515e0015b6bf85e50220e",
     "js/milestones.js": "083f3f017db5cc693a215715cad57f79f14fa69a549d59847cfd54609cb41e13",
+    "js/multicity.js": "8f5ab396932c19f099891836264da7f7df416b039f0ea9dede62fcfd4ae1b6a9",
     "js/netlayout.js": "9d5666fff850e20115c54a7e7b5c2f6b70901c4d1fa2266f47bfda63e0f19a8b",
     "js/netmap.js": "fa30a27b3324f990c7939fe3bb4af225771ebdb5885b876f1b7439acbc19c306",
     "js/netreplay.js": "8c981143d2fff0a80b57c9a807140ddadeee43d31cc9bf5d80128a3d9e3f87c7",
@@ -846,7 +867,7 @@
     "js/screens.js": "ae5431bdcf28e2d60f6a213bca17bf62555587f3ed0c16cc1023feefe5f44129",
     "js/serve-hb.js": "831abc757f383dcf28698aade43e06fe08e0e2e8e9aed545daa4592317bd201f",
     "js/settings.js": "6bc0b3dd988e6381bdc92e3147a696791f1a796cf44154dbf315da533eedd533",
-    "js/sim-stamp.js": "eabfaab8e3806365d9cca35101ffbadf46d360b150462a1152fb7dce987f0f30",
+    "js/sim-stamp.js": "eccf8d2659429ae1b7a96e87ab4077fb707874759d2cd2e9c58c3ee1345b4fcd",
     "js/sim.js": "7b0f246081690b6dbdb0f818447cd0ad42af742a7cdf9e897fd79a6f654cc5e3",
     "js/sites.js": "ae777e84b9b7a6ee6f441cc335511efa51c768e5f9529626e89a3c8d45aaba1e",
     "js/sketch.js": "1ba883772cc0e9876a438fffe356f7919af186dab3c40d6c08ccb0fddd6b6679",

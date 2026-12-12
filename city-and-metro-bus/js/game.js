@@ -140,20 +140,47 @@
   function buildInitialNetwork(g) {
     const IN = D.initialNetwork; if (!IN) return null;
     const net = g.net, city = g.city, desc = [], byName = {};
+    // 多公司（v5.2，京阪神）：剧本声明若干运营主体，线路用 co 键归属。真实同站换乘靠「同名 + 同址」共用一座车站，
+    // 跨公司换乘的时间代价由公司对四档协议决定（直通 0 / 一票 2.5 / 出站 8 / 不通 18 分钟，见 companies.js）。
+    const coId = {};
+    if (IN.companies && IN.companies.length && CM.Companies) {
+      g.companies = IN.companies.map(function (c, i) { return { id: i, name: c.name, color: c.color }; });
+      IN.companies.forEach(function (c, i) { coId[c.key] = i; });
+      if (!g.coRule) g.coRule = { xfer: 1, fareShare: 0, boardWeight: 0.3 };
+      if (IN.coRule) Object.assign(g.coRule, IN.coRule);
+      if (IN.coTier) {
+        g.coRule.pairs = {};
+        for (const t of IN.coTier) {
+          const a = coId[t[0]], b = coId[t[1]];
+          if (a != null && b != null) g.coRule.pairs[CM.Companies.pairKey(a, b)] = t[2];
+        }
+      }
+      CM.Companies.ensure(g);
+    }
     for (const L of IN.lines) {
       const lid = M.newLine(net, L.name || undefined, L.sys || undefined);
       if (L.color) net.lines[lid].color = L.color;
       if (L.name) net.lines[lid].name = L.name;
       if (L.speed) net.lines[lid].speed = L.speed;
       if (L.model) net.lines[lid].model0 = L.model;   // 开局列车的车型
+      if (L.co != null && coId[L.co] != null) {       // 归属到现实里的运营主体（私铁 / 市营 / JR）
+        net.lines[lid].coId = coId[L.co];
+        net.lines[lid].coHist = [[0, coId[L.co]]];
+      }
       let prev = null, first = null, count = 0;
       // st[5]：这一站与到这一站的区间的建设方式
-      const stationOf = function (st) {        // 同名车站为换乘站（北京 1 号线与环线在复兴门换乘，v2.4）：共用同一座车站
-        let sid = byName[st[0]];
+      // 同名且同址（0.6 格 ≈ 150 m 内）才算同一座车站：京都的「九条」与大阪的「九条」、阪急「吹田」与 JR「吹田」
+      // 是两座不同的车站，只有真的共站（大阪难波 阪神/近铁、天神桥筋六丁目 地铁/阪急、京都 JR/近铁/地铁）才合并。
+      const sameSite = function (sid, x, y) { const s = net.stations[sid]; return !!(s && U.dist(s.x, s.y, x, y) <= 0.6); };
+      const stationOf = function (st) {
+        let sid = 0;
+        const list = byName[st[0]];
+        if (list) for (const id of list) if (sameSite(id, st[1], st[2])) { sid = id; break; }
         if (!sid) {
           sid = M.addStation(net, st[1], st[2], { size: st[3] || L.size || 'M', type: st[5] || L.type || 'underground' }, city);
           const s = net.stations[sid]; s.name = st[0]; s.built = [st[4] || L.year || CFG.START.y, 1]; s.site = [s.x, s.y]; s.inherited = true;
-          byName[st[0]] = sid; count++;
+          if (list) list.push(sid); else byName[st[0]] = [sid];
+          count++;
         }
         return sid;
       };
@@ -169,7 +196,7 @@
       if (L.loop && prev && first && prev !== first) M.addSegment(net, lid, prev, first, [], L.type || 'underground');   // 环线：首尾相连
       // 支线（v2.6）：从本线的某座车站分出去
       for (const b of L.branches || []) {
-        let p = byName[b.from];
+        const pl0 = byName[b.from]; let p = pl0 && pl0[0];
         for (const st of b.stations) { const sid = stationOf(st); if (p) M.addSegment(net, lid, p, sid, [], st[5] || L.type || 'underground'); p = sid; }
       }
       const nSt = L.stations.length + (L.branches || []).reduce(function (s, b) { return s + b.stations.length; }, 0);
