@@ -170,6 +170,7 @@
       farAdd: opt && opt.farAdd != null ? opt.farAdd : 0.3,
       indic: opt && opt.indic != null ? opt.indic : null,
       sub: (opt && opt.sub) || '',
+      key: !!(opt && opt.key), name: (opt && opt.name) || '',
       mode: 'rect', cells: [], set: new Set(), first: null, radius: 1
     };
     this.planPick = pp;

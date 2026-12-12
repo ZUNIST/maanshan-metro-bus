@@ -152,7 +152,7 @@
       const s = g.urbanGrowth;
       const copy = {};
       for (const k in s) {
-        if (k === 'zoning' || k === 'hubs' || k === 'hubList' || k === '_stCache' || k === '_unitCache' || k === '_unitMulCache' || k === '_planMask') continue;
+        if (k === 'zoning' || k === 'hubs' || k === 'hubList' || k === '_stCache' || k === '_unitCache' || k === '_unitMulCache' || k === '_planMask' || k === '_regionMask') continue;
         copy[k] = s[k];
       }
       const out = JSON.parse(JSON.stringify(copy));
@@ -1372,8 +1372,22 @@
       }
     }
 
+    // 五年大方案（多片区）：片区内空地允许从零起势 + 增长引力；片区所在的行政片区整体抬容量。
+    // 没有片区时这些字段为空，city.growMonth 完全走原逻辑。
+    const rm = UG.regionMask(g);
+    if (rm) {
+      for (let c = 0; c < city.N; c++) {
+        if (!rm.big[c]) continue;
+        const rk = city.region[c];
+        if (rk < 0) continue;
+        const mul = rm.key[c] ? UG.REGION_CAP_MUL.key : UG.REGION_CAP_MUL.main;
+        if (mul > (capMul[rk] || 1)) capMul[rk] = mul;
+      }
+    }
     return {
       zoning: s.zoning,
+      planSeed: rm ? rm.big : null,
+      planKey: rm ? rm.key : null,
       // v5：开发单元的容量倍率查表（0 = 不在单元内）。city.growMonth 优先用它，
       // 没有单元才退回控规编码的旧倍率，未迁移的老存档行为不变。
       unitMul: UG.unitMul(g),
@@ -1943,7 +1957,7 @@
     let sx = 0, sy = 0;
     for (let i = 0; i < cells.length; i++) { sx += cells[i] % CFG.W; sy += (cells[i] / CFG.W) | 0; }
     const pb = UG.planBonusAt(g, sx / cells.length, sy / cells.length);
-    const cost = Math.max(1, Math.ceil(cells.length / 12 * (pb ? UG.PLAN_STANDALONE_COST : 1)));
+    const cost = Math.max(1, Math.ceil(cells.length / 12 * (pb ? (pb.indicMul != null ? pb.indicMul : UG.PLAN_STANDALONE_COST) : 1)));
     if (ind.left < cost) return { ok: false, why: '年度新增建设用地指标不足：需 ' + cost + ' 点，还剩 ' + ind.left + ' 点' };
     s.indic.used = ind.used + cost;
     const id = 's' + (s.nextId++);
@@ -2419,6 +2433,7 @@
   UG.REGION_RENEW_MUL = 0.92;      // 每次续期加成 ×0.92，保底 0.40
   UG.REGION_RENEW_FLOOR = 0.40;
   UG.REGION_CAP_MUL = { main: 1.10, key: 1.20 };   // 片区整体容量倍率（保证不划单元也往片区长）
+  UG.REGION_INDIC = { main: 4, key: 8 };           // 片区每年带来的新增建设用地指标点
   UG.CITY_TIER_OF = function (city) {
     const pop = city && city.totals ? city.totals().pop : 0;
     let t = UG.CITY_TIERS[0];
@@ -2454,7 +2469,7 @@
     const tier = city ? UG.CITY_TIER_OF(city) : { id: 'small', name: '小城市', regions: 1, key: 1, regionShare: 0.18, totalShare: 0.18 };
     const ym = g && g.ym ? g.ym() : 0;
     const pv = {
-      cycle: 1, startYm: ym, tierId: tier.id, tierName: tier.name, popAtCompile: tier.pop || 0,
+      ver: 1, cycle: 1, startYm: ym, tierId: tier.id, tierName: tier.name, popAtCompile: tier.pop || 0,
       quota: { total: tier.regions, key: tier.key }, regions: [], hist: [], base: null
     };
     const old = s.plans && s.plans.big;
@@ -2504,13 +2519,15 @@
     if (wantKey && q.leftKey <= 0) return { ok: false, why: '重点片区名额已用完（' + q.usedKey + ' / ' + q.key + '）' };
     const ym = g.ym ? g.ym() : 0;
     const id = 'r' + ((pv.regions.reduce(function (m, r) { return Math.max(m, parseInt(String(r.id).slice(1), 10) || 0); }, 0)) + 1);
+    const dirId = (opt && opt.dir) || 'growth';
     const reg = {
-      id: id, name: (opt && opt.name) || '', dir: (opt && opt.dir) || 'growth',
+      id: id, name: (opt && opt.name) || '', dir: dirId, renewal: dirId === 'renewal',
       key: wantKey, cells: UG.packCells(cells, city.W), cellCount: cells.length,
       startYm: ym, nextReviewYm: ym + UG.REGION_REVIEW_MONTHS, boost: 1,
-      farAdd: (opt && opt.farAdd) || 0, indic: (opt && opt.indic) || 0
+      farAdd: (opt && opt.farAdd) || 0,
+      indic: (opt && opt.indic) || (wantKey ? UG.REGION_INDIC.key : UG.REGION_INDIC.main)
     };
-    pv.regions.push(reg);
+    pv.regions.push(reg); pv.ver = (pv.ver || 1) + 1;
     return { ok: true, region: reg, quota: UG.regionQuota(g) };
   };
   UG.cancelRegion = function (g, id) {
@@ -2521,7 +2538,29 @@
     pv.hist.unshift({ id: reg.id, name: reg.name, dir: reg.dir, key: reg.key, cells: reg.cellCount,
       startYm: reg.startYm, endYm: g.ym ? g.ym() : 0, action: 'cancel' });
     if (pv.hist.length > 24) pv.hist.pop();
+    pv.ver = (pv.ver || 1) + 1;
     return { ok: true, quota: UG.regionQuota(g) };
+  };
+  UG.renameRegion = function (g, id, name) {
+    const pv = UG.planV2(g); if (!pv) return { ok: false, why: '未编制' };
+    const reg = pv.regions.find(function (r) { return r.id === id; });
+    if (!reg) return { ok: false, why: '找不到该片区' };
+    reg.name = String(name || '').trim().slice(0, 12);
+    pv.ver = (pv.ver || 1) + 1;
+    return { ok: true, name: reg.name };
+  };
+  UG.setRegionKey = function (g, id, on) {
+    const pv = UG.planV2(g); if (!pv) return { ok: false, why: '未编制' };
+    const reg = pv.regions.find(function (r) { return r.id === id; });
+    if (!reg) return { ok: false, why: '找不到该片区' };
+    if (!!on === !!reg.key) return { ok: true, region: reg };
+    if (on) {
+      const q = UG.regionQuota(g);
+      if (q.leftKey <= 0) return { ok: false, why: '重点片区名额已用完（' + q.usedKey + ' / ' + q.key + '）' };
+      reg.key = true;
+    } else reg.key = false;
+    pv.ver = (pv.ver || 1) + 1;
+    return { ok: true, region: reg, quota: UG.regionQuota(g) };
   };
   UG.renewRegion = function (g, id, opt) {
     const pv = UG.planV2(g); if (!pv) return { ok: false, why: '未编制' };
@@ -2534,6 +2573,7 @@
     pv.hist.unshift({ id: reg.id, name: reg.name, dir: reg.dir, key: reg.key, cells: reg.cellCount,
       startYm: reg.startYm, endYm: ym, action: 'renew', boost: reg.boost });
     if (pv.hist.length > 24) pv.hist.pop();
+    pv.ver = (pv.ver || 1) + 1;
     return { ok: true, region: reg, boost: reg.boost };
   };
   // 30 月评审：到点默认自动续（不靠玩家点），加成 ×0.92 累乘
@@ -2778,8 +2818,59 @@
     return { ok: true, kind: kind, plan: plan, months: months, cells: cells.length, tier: tier };
   };
 
+  // 五年大方案 v2 的逐格掩膜：big=任意片区、key=重点片区、rid=所属片区下标（0 起，-1 无）
+  // 缓存按 pv.ver 失效，只在地图或片区变动时重建。
+  UG.regionMask = function (g) {
+    const s = g && g.urbanGrowth, city = g && g.city;
+    const pv = UG.planV2(g, false);
+    if (!s || !city || !pv || !pv.regions.length) return null;
+    const W = city.W, N = city.N, key = (pv.ver || 1) + ':' + W + ':' + N;
+    if (s._regionMask && s._regionMask.key === key) return s._regionMask;
+    const big = new Uint8Array(N), isKey = new Uint8Array(N), rid = new Int16Array(N).fill(-1);
+    for (let i = 0; i < pv.regions.length; i++) {
+      const r = pv.regions[i], cells = r.cells ? UG.unpackCells(r.cells, W, N) : [];
+      for (const c of cells) { big[c] = 1; rid[c] = i; if (r.key) isKey[c] = 1; }
+    }
+    s._regionMask = { key: key, big: big, key: isKey, rid: rid, W: W };
+    return s._regionMask;
+  };
+  // 片区加成（P1）：主片区 / 重点片区两档，乘方向倍率与续期衰减 boost
+  UG.REGION_BONUS = {
+    main: { farAdd: 0.3, landMul: 1.15, popMul: 1.05, jobMul: 1.05, speed: 3, indicMul: 0.8 },
+    key: { farAdd: 0.6, landMul: 1.35, popMul: 1.10, jobMul: 1.10, speed: 6, indicMul: 0.6 }
+  };
+  UG.regionBonusAt = function (g, x, y) {
+    const city = g && g.city, pv = UG.planV2(g, false);
+    if (!city || !pv || !pv.regions.length) return null;
+    const m = UG.regionMask(g);
+    if (!m) return null;
+    const gx = Math.floor(x), gy = Math.floor(y);
+    if (gx < 0 || gy < 0 || gx >= m.W) return null;
+    const c = gy * m.W + gx;
+    if (c < 0 || c >= city.N || !m.big[c]) return null;
+    const reg = pv.regions[m.rid[c]];
+    if (!reg) return null;
+    const B = m.key[c] ? UG.REGION_BONUS.key : UG.REGION_BONUS.main;
+    const dir = UG.PLAN_DIRS[reg.dir] || UG.PLAN_DIRS.growth;
+    const bk = Math.max(UG.REGION_RENEW_FLOOR, reg.boost || 1);
+    const half = reg.renewal ? 0.5 : 1;   // 老城更新方向：加成减半
+    return {
+      tier: m.key[c] ? 'key' : 'main',
+      farAdd: Math.round(B.farAdd * bk * half * 100) / 100,   // 保留两位，续期衰减（×0.92）才看得出来
+      landMul: 1 + (B.landMul - 1) * bk * half * (dir.landMul || 1),
+      popMul: 1 + ((B.popMul - 1) * bk * half) + ((dir.popMul || 1) - 1),
+      jobMul: 1 + ((B.jobMul - 1) * bk * half) + ((dir.jobMul || 1) - 1),
+      speed: Math.round(B.speed * bk * half),
+      indicMul: B.indicMul, decay: bk, dir: dir, favUse: dir.favUse,
+      region: reg, regionId: reg.id
+    };
+  };
+
   // 逐格查询规划加成：unitFarCap / unitPrice / unitMul / unitMonths 都走这里。
   UG.planBonusAt = function (g, x, y) {
+    // P1 起以五年大方案（多片区）为准；没有片区时回退旧的单一五年/三年案
+    const pv = UG.planV2(g, false);
+    if (pv && pv.regions && pv.regions.length) return UG.regionBonusAt(g, x, y);
     const city = g && g.city;
     const s = g && g.urbanGrowth;
     if (!city || !s || !s.plans) return null;
@@ -2811,6 +2902,13 @@
 
   // 年度指标包：只在有效期内发（过期衰减不带指标，避免「画一次吃十年」）。
   UG.planIndicBonus = function (g) {
+    // 五年大方案（多片区）：每个片区每年给一份指标包（重点更多）
+    const pv = UG.planV2(g, false);
+    if (pv && pv.regions && pv.regions.length) {
+      let n = 0;
+      for (const r of pv.regions) n += r.indic || 0;
+      return n;
+    }
     const p = UG.planState(g);
     if (!p) return 0;
     const ym = ymOf(g);
@@ -2944,6 +3042,8 @@
   // ---------------- UI 渲染 ----------------
   // 规划页（v5）：五年案定方向、三年案做延伸。这一页是城市开发的主体，
   // 也是唯一能启动「框选 / 画笔」的地方；开发单元与土地市场都是执行层，不再画图。
+  // 规划页（v5.1）：五年大方案 = 多个片区 + 重点片区，30 月评审默认续期。
+  // 画笔只服务这里；开发单元与土地市场都是执行层，不再画图。
   UG.renderPlanTab = function (ui, g) {
     const h = U.h;
     const wrap = h('div', { class: 'ug-wrap' });
@@ -2951,115 +3051,59 @@
       wrap.appendChild(h('div', { class: 'note' }, '当前模式未启用城市发展功能。'));
       return wrap;
     }
-    const p = UG.planState(g);
-    const info = UG.compileInfo(g);
-    const sum = UG.planSummary(g);
+    const city = g.city;
+    const pv = UG.planV2(g);
+    const q = UG.regionQuota(g);
     const ind = UG.indicInfo(g);
-    const sel = ui._planSel || (ui._planSel = { big: { dir: 'growth', farAdd: 0.3, indic: 6 }, small: { dir: 'growth', farAdd: 0.2, indic: 3, sub: '' } });
-    const hasPlan = !!(sum.big || sum.small);
+    const ym = g.ym();
+    const built = UG.builtCells(city);
+    const sel = ui._planSel || (ui._planSel = { dir: 'growth', key: false, name: '' });
+    if (!UG.PLAN_DIRS[sel.dir]) sel.dir = 'growth';
 
     const hero = h('div', { class: 'ug-hero' },
       h('div', { class: 'row between', style: { gap: '6px', flexWrap: 'wrap' } },
-        h('b', null, '城市总体规划'),
-        h('span', { class: 'ug-tag' }, hasPlan ? ('重点地区 ' + sum.cells + ' 格') : '尚未编制')),
+        h('b', null, '五年大方案'),
+        h('span', { class: 'ug-tag' }, q.tier ? q.tier.name : '—')),
       h('div', { class: 'pv-stat-grid' },
-        h('div', { class: 'pv-stat' }, h('small', null, '容积率上限'), h('b', null, sum.big ? ('+' + sum.big.farAdd.toFixed(1)) : '—')),
-        h('div', { class: 'pv-stat' }, h('small', null, '年度指标包'), h('b', null, ind.bonus ? ('+' + ind.bonus + ' 点/年') : '—')),
-        h('div', { class: 'pv-stat' }, h('small', null, '规划加成'), h('b', null, hasPlan ? (Math.round(sum.decay * 100) + '%') : '—'))),
+        h('div', { class: 'pv-stat' }, h('small', null, '片区'), h('b', null, q.used + ' / ' + q.total)),
+        h('div', { class: 'pv-stat' }, h('small', null, '其中重点'), h('b', null, q.usedKey + ' / ' + q.key)),
+        h('div', { class: 'pv-stat' }, h('small', null, '片区总规模'), h('b', null, q.cells + ' / ' + q.cellCap + ' 格'))),
       h('div', { class: 'tiny muted', style: { marginTop: '6px' } },
-        '规划只改土地条件与容量分布：地区内单元容积率上限更高、地价更高、工期更短、圈地指标六折；' +
-        '全市人口总量仍按曲线走，只是增长更愿意落在有余量的地方。规划是硬约束，任期到了才能重编。'));
+        '按城区人口分档（' + (q.tier ? q.tier.name : '—') + '，' + U.fmtPeople(q.tier ? q.tier.pop : 0) + '）：本轮可设 ' + q.total +
+        ' 个片区、其中重点 ' + q.key + ' 个；单片区上限 ' + Math.round((q.tier ? q.tier.regionShare : 0) * 100) + '% 建成区（约 ' + q.regionCap + ' 格）。' +
+        '重点片区每 30 个月评审一次，不取消就自动续期，加成逐次 ×' + UG.REGION_RENEW_MUL + '（保底 ' + Math.round(UG.REGION_RENEW_FLOOR * 100) + '%）。取消片区会腾出名额。'));
     wrap.appendChild(hero);
 
-    const planCard = function (b, kind) {
-      const label = kind === 'big' ? '五年案' : '三年案';
+    // 新建片区：方向 + 是否重点 + 圈范围
+    const mk = function () {
       const box = h('div', { class: 'ug-card' });
-      if (!b) {
-        box.appendChild(h('div', { class: 'row between' },
-          h('b', null, label),
-          h('span', { class: 'ug-tag' }, kind === 'small' ? '需先在五年案内延伸' : '未编制')));
-        return box;
-      }
-      const pct = Math.max(4, Math.round(Math.min(1, b.decay) * 100));
-      const title = h('div', { class: 'row between' },
-        h('div', null,
-          h('b', null, label + ' · ' + b.dir.name),
-          h('div', { class: 'tiny muted' },
-            b.dir.tag + ' · ' + b.startYear + '–' + b.endYear + ' · ' + b.cells + ' 格' +
-            (b.sub ? (' · ' + b.sub) : '') + (b.active ? '' : ' · 已到期'))),
-        h('span', { class: 'ug-tag ' + (b.active ? 'good' : 'warn') }, b.active ? ('剩 ' + b.left + ' 月') : ('加成 ' + pct + '%')));
-      box.appendChild(title);
-      box.appendChild(h('div', { class: 'pv-bar', style: { marginTop: '6px' } },
-        h('div', { style: { width: pct + '%', background: b.active ? (b.dir.color || '#1d4ed8') : '#b45309' } })));
-      box.appendChild(h('div', { class: 'tiny muted', style: { marginTop: '4px' } },
-        '容积率上限 +' + b.farAdd.toFixed(1) + ' · 指标 +' + b.indic + ' 点/年 · 地价 ×' + b.dir.landMul.toFixed(2) +
-        (b.active ? '' : ' · 到期未续编，加成按月衰减')));
-      return box;
-    };
-    wrap.appendChild(planCard(sum.big, 'big'));
-    if (sum.small || info.small.canCompile) wrap.appendChild(planCard(sum.small, 'small'));
-
-    // 编制：方向 + 强度 + 圈范围
-    const editor = function (kind) {
-      const st = info[kind];
-      const label = kind === 'big' ? '五年案' : '三年案';
-      const box = h('div', { class: 'ug-card' });
-      if (kind === 'small' && st.needBig) {
-        box.appendChild(h('div', { class: 'row between' }, h('b', null, label + '编制'), h('span', { class: 'ug-tag' }, '待五年案')));
-        box.appendChild(h('div', { class: 'tiny muted', style: { marginTop: '4px' } },
-          '三年案只能在五年方向内延伸：先编一个未到期的五年案。'));
-        return box;
-      }
-      if (!st.canCompile) {
-        box.appendChild(h('div', { class: 'row between' },
-          h('b', null, label + '编制'),
-          h('span', { class: 'ug-tag' }, '锁定 · 还有 ' + st.opensIn + ' 个月')));
-        box.appendChild(h('div', { class: 'tiny muted', style: { marginTop: '4px' } },
-          '本任期到期后才能重编。到期不续编会自动衰减，别让规划烂尾。'));
-        return box;
-      }
-      const my = sel[kind];
       box.appendChild(h('div', { class: 'row between' },
-        h('b', null, label + '编制'),
-        h('span', { class: 'ug-tag good' }, '可编制')));
+        h('b', null, '划定新片区'),
+        h('span', { class: 'ug-tag ' + (q.left > 0 ? 'good' : 'warn') }, q.left > 0 ? ('还可设 ' + q.left + ' 个') : '名额已满')));
       const dirRow = h('div', { class: 'row', style: { gap: '4px', flexWrap: 'wrap', marginTop: '6px' } });
       for (const k of UG.PLAN_DIR_KEYS) {
         const D = UG.PLAN_DIRS[k];
         dirRow.appendChild(h('button', {
-          class: 'btn xs' + (my.dir === k ? ' primary' : ' ghost'), 'data-silent': '1',
-          title: D.tag + ' · 地价 ×' + D.landMul.toFixed(2),
-          onclick: function () { my.dir = k; if (kind === 'small') my.farAdd = 0.2; ui.rerenderPage(); }
+          class: 'btn xs' + (sel.dir === k ? ' primary' : ' ghost'), 'data-silent': '1',
+          title: D.tag + ' · 地价 ×' + D.landMul.toFixed(2) + (k === 'renewal' ? ' · 老城更新：加成减半' : ''),
+          onclick: function () { sel.dir = k; ui.rerenderPage(); }
         }, D.name));
       }
       box.appendChild(h('div', { class: 'tiny muted', style: { marginTop: '8px' } }, '方向'));
       box.appendChild(dirRow);
-      box.appendChild(h('div', { class: 'tiny muted', style: { marginTop: '8px' } }, '强度'));
-      const capNow = UG.planCapCells(g, kind);
-      const tierRow = h('div', { class: 'row', style: { gap: '4px', flexWrap: 'wrap', marginTop: '4px' } });
-      for (const t of UG.PLAN_TIERS[kind]) {
-        tierRow.appendChild(h('button', {
-          class: 'btn xs' + (Math.abs((my.farAdd || 0) - t.farAdd) < 1e-6 && (my.indic == null || my.indic === t.indic) ? ' primary' : ' ghost'), 'data-silent': '1',
-          title: '一次性财政投入约 ' + U.fmtMoney(Math.round(capNow * UG.PLAN_INVEST_PER_CELL * (t.investMul || 1))),
-          onclick: function () { my.farAdd = t.farAdd; my.indic = t.indic; ui.rerenderPage(); }
-        }, '容积率 +' + t.farAdd.toFixed(1) + ' · 指标 +' + t.indic));
-      }
-      box.appendChild(tierRow);
-      if (kind === 'small') {
-        const subInput = h('input', { type: 'text', maxlength: '16', placeholder: '可选子方向，如「产业+宿舍配套」',
-          value: my.sub || '', style: { width: '100%', marginTop: '6px', padding: '4px 6px', fontSize: '12px' },
-          oninput: function () { my.sub = this.value; } });
-        box.appendChild(h('div', { class: 'tiny muted', style: { marginTop: '8px' } }, '子方向（继承五年大方向）'));
-        box.appendChild(subInput);
-      }
-      box.appendChild(h('div', { class: 'tiny muted', style: { marginTop: '8px' } },
-        '规模上限 ' + capNow + ' 格' + (kind === 'small' ? '（五年地区的 ' + Math.round(UG.PLAN_SMALL_SHARE * 100) + '%，且必须落在五年地区内）' : '（已建成区的 ' + Math.round(UG.PLAN_BIG_SHARE * 100) + '%）') +
-        ' · 编制需一次性投入（按格数与强度档计）'));
+      box.appendChild(h('div', { class: 'row', style: { gap: '6px', marginTop: '6px', flexWrap: 'wrap' } },
+        h('button', { class: 'btn xs' + (sel.key ? ' primary' : ' ghost'), 'data-silent': '1',
+          disabled: q.leftKey <= 0 ? true : null,
+          title: '重点片区：容积率上限 +0.6、地价 ×1.35、工期 −6 月',
+          onclick: function () { sel.key = !sel.key; ui.rerenderPage(); }
+        }, (sel.key ? '✓ ' : '') + '设为重点片区（还剩 ' + q.leftKey + '）'),
+        h('span', { class: 'ug-tag' }, sel.dir === 'renewal' ? '老城更新 · 加成减半' : '新城建设')));
       const start = function (mode) {
+        if (q.left <= 0) { ui.toast('本轮片区名额已满，先取消一个片区才能新增', 'warn'); return; }
         ui.closePanel();
-        const pp = ui.tools.startPlanPick({ kind: kind, dir: my.dir, farAdd: my.farAdd, indic: my.indic, sub: my.sub || '' });
+        const pp = ui.tools.startPlanPick({ kind: 'region', dir: sel.dir, key: sel.key });
         pp.mode = mode;
-        ui.toast(mode === 'rect'
-          ? '点两个角框出重点地区（可重复框选累加），完成后点底部「提交」'
+        ui.toast(mode === 'rect' ? '点两个角框出片区（可重复框选累加），完成后点底部「提交」'
           : '按住拖动补格子，完成后点底部「提交」', 'info');
       };
       box.appendChild(h('div', { class: 'row', style: { gap: '6px', flexWrap: 'wrap', marginTop: '8px' } },
@@ -3067,8 +3111,75 @@
         h('button', { class: 'btn sm', onclick: function () { start('brush'); } }, '画笔补充')));
       return box;
     };
-    wrap.appendChild(editor('big'));
-    wrap.appendChild(editor('small'));
+    wrap.appendChild(mk());
+
+    // 已有片区
+    const listCard = h('div', { class: 'ug-card' });
+    listCard.appendChild(h('div', { class: 'row between' },
+      h('b', null, '片区'),
+      h('span', { class: 'ug-tag' }, pv.regions.length ? (pv.regions.length + ' 个 · 建成区 ' + built + ' 格') : '尚未划定')));
+    if (!pv.regions.length) {
+      listCard.appendChild(h('div', { class: 'tiny muted', style: { marginTop: '4px' } },
+        '还没有片区。框一块地作为新城重点开发区：片区内的单元容积率上限更高、地价更高、工期更短，圈地指标也打折；片区内的空地会被政府先整备，城区会朝这里长。'));
+    }
+    for (const r of pv.regions) {
+      const D = UG.PLAN_DIRS[r.dir] || UG.PLAN_DIRS.growth;
+      const left = Math.max(0, (r.nextReviewYm || 0) - ym);
+      const boost = Math.round(Math.max(UG.REGION_RENEW_FLOOR, r.boost || 1) * 100);
+      const renaming = ui._regionRename === r.id;
+      const head = h('div', { class: 'row between', style: { gap: '6px', flexWrap: 'wrap', marginTop: '8px' } },
+        h('div', { class: 'row', style: { gap: '5px' } },
+          h('span', { class: 'ug-dot', style: { background: r.key ? '#b45309' : (D.color || '#1d4ed8') } }),
+          h('b', { class: 'tiny' }, r.name || h('span', { class: 'muted' }, '未命名片区')),
+          r.key ? h('span', { class: 'ug-tag good' }, '重点') : null,
+          h('span', { class: 'ug-tag' }, D.name)),
+        h('span', { class: 'ug-tag ' + (left > 0 ? '' : 'warn') }, left > 0 ? ('评审 ' + left + ' 月后') : '待评审'));
+      listCard.appendChild(head);
+      listCard.appendChild(h('div', { class: 'tiny muted', style: { marginTop: '3px' } },
+        (r.cellCount || 0) + ' 格 · 加成 ' + boost + '% · ' + (r.key ? '容积率 +0.6 · 地价 ×1.35' : '容积率 +0.3 · 地价 ×1.15') +
+        (r.renewal || r.dir === 'renewal' ? ' · 老城更新减半' : '')));
+      if (renaming) {
+        const inp = h('input', { type: 'text', maxlength: '12', value: r.name || '', placeholder: '给片区起个名（留空则不显示名称）',
+          style: { width: '100%', marginTop: '6px', padding: '4px 6px', fontSize: '12px' } });
+        listCard.appendChild(inp);
+        listCard.appendChild(h('div', { class: 'row', style: { gap: '4px', marginTop: '4px' } },
+          h('button', { class: 'btn xs primary', onclick: function () {
+            const v = String(inp.value || '').trim().slice(0, 12);
+            const res = UG.renameRegion(g, r.id, v);
+            if (!res.ok) return ui.toast(res.why, 'warn');
+            ui._regionRename = null; g.touch(); ui.markUnsaved(); ui.scheduleAutosave(); ui.rerenderPage();
+          } }, '保存'),
+          h('button', { class: 'btn xs ghost', onclick: function () { ui._regionRename = null; ui.rerenderPage(); } }, '取消')));
+      } else {
+        const btns = h('div', { class: 'row', style: { gap: '4px', flexWrap: 'wrap', marginTop: '5px' } },
+          h('button', { class: 'btn xs ghost', onclick: function () { ui._regionRename = r.id; ui.rerenderPage(); } }, '命名'),
+          h('button', { class: 'btn xs ghost', title: '在地图定位该片区', onclick: function () {
+            const m = UG.regionMask(g), W = m ? m.W : city.W, N = city.N;
+            const cells = r.cells ? UG.unpackCells(r.cells, W, N) : [];
+            let x = 0, y = 0;
+            for (const c of cells) { x += c % W; y += (c / W) | 0; }
+            const n = cells.length || 1;
+            ui.flyTo(x / n, y / n, Math.max((ui.R.cam && ui.R.cam.zoom) || 12, 15));
+          } }, '定位'),
+          r.key ? h('button', { class: 'btn xs ghost', onclick: function () {
+            const res = UG.setRegionKey(g, r.id, false);
+            if (!res.ok) return ui.toast(res.why, 'warn');
+            g.touch(); ui.markUnsaved(); ui.scheduleAutosave(); ui.rerenderPage();
+          } }, '取消重点') : h('button', { class: 'btn xs ghost', disabled: q.leftKey <= 0 ? true : null, onclick: function () {
+            const res = UG.setRegionKey(g, r.id, true);
+            if (!res.ok) return ui.toast(res.why, 'warn');
+            g.touch(); ui.markUnsaved(); ui.scheduleAutosave(); ui.rerenderPage();
+          } }, '设为重点'),
+          h('button', { class: 'btn xs ghost', onclick: function () {
+            const res = UG.cancelRegion(g, r.id);
+            if (!res.ok) return ui.toast(res.why, 'warn');
+            g.touch(); ui.markUnsaved(); ui.scheduleAutosave(); ui.rerenderPage();
+            ui.toast('已取消片区（腾出名额，已建单元保留）', 'info');
+          } }, '取消片区'));
+        listCard.appendChild(btns);
+      }
+    }
+    wrap.appendChild(listCard);
 
     // 指标
     wrap.appendChild(h('div', { class: 'ug-card' },
@@ -3076,24 +3187,19 @@
         h('b', null, '年度新增建设用地指标'),
         h('span', { class: 'ug-tag' }, ind.used + ' / ' + ind.quota + ' 点')),
       h('div', { class: 'tiny muted', style: { marginTop: '4px' } },
-        '基础额度按人口（每 8 万人 1 点），规划包额外 +' + ind.bonus + ' 点/年；重点地区内圈独立地块打六折。')));
+        '基础额度按人口（每 8 万人 1 点）；片区内的独立地块按主片区 ×0.8、重点片区 ×0.6 计。')));
 
-    if (p.hist.length) {
+    if (pv.hist && pv.hist.length) {
       const hc = h('div', { class: 'ug-card' });
-      hc.appendChild(h('b', null, '编制历史'));
-      for (const it of p.hist.slice(0, 6)) {
-        const D = UG.PLAN_DIRS[it.dir] || UG.PLAN_DIRS.growth;
-        const verdict = it.stars != null
-          ? (it.reward > 0 ? it.stars + ' 星 · 奖 ' + (it.reward >= 10000 ? (it.reward / 10000) + ' 亿' : it.reward + ' 万') : it.stars + ' 星 · 无奖励')
-          : '已结';
+      hc.appendChild(h('b', null, '片区历史'));
+      for (const it of pv.hist.slice(0, 8)) {
+        const D2 = UG.PLAN_DIRS[it.dir] || UG.PLAN_DIRS.growth;
+        const act = it.action === 'cancel' ? '取消' : '续期';
         hc.appendChild(h('div', { class: 'ug-row' },
           h('div', null,
-            h('b', { class: 'tiny' }, (it.kind === 'big' ? '五年案' : '三年案') + ' · ' + D.name),
-            h('div', { class: 'tiny muted' }, Math.floor(it.startYm / 12) + '–' + Math.floor(it.endYm / 12) + ' · ' + it.cells + ' 格 · 容积率 +' + (it.farAdd || 0).toFixed(1)),
-            it.stars != null ? h('div', { class: 'tiny muted' },
-              '新增人口 ' + U.fmtPeople(Math.max(0, it.popDelta || 0)) + ' · 岗位 ' + U.fmtPeople(Math.max(0, it.jobDelta || 0)) +
-              ' · 日均客流 ' + U.fmtPeople(it.flow || 0) + ' · 建成 ' + (it.built || 0) + ' 个项目') : null),
-          h('span', { class: 'ug-tag' }, verdict)));
+            h('b', { class: 'tiny' }, (it.name || '未命名片区') + ' · ' + D2.name),
+            h('div', { class: 'tiny muted' }, Math.floor(it.startYm / 12) + '–' + Math.floor(it.endYm / 12) + ' · ' + it.cells + ' 格' + (it.key ? ' · 重点' : ''))),
+          h('span', { class: 'ug-tag' }, act + (it.boost ? ' ' + Math.round(it.boost * 100) + '%' : ''))));
       }
       wrap.appendChild(hc);
     }

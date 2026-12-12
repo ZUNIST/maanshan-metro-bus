@@ -5628,16 +5628,21 @@
   // 只在编制后重画一次，之后每帧只是一次 drawImage。
   Renderer.prototype.drawPlanRegion = function (ctx, ui) {
     const g = this.game, UG = CM.UrbanGrowth;
-    if (!g || g.preview || !UG || !UG.planMask || !g.city) return;
+    if (!g || g.preview || !UG || !g.city) return;
     const s = g.urbanGrowth;
-    if (!s || !s.plans) return;
+    if (!s) return;
     const panelDev = !!(ui && ui.topIs && ui.topIs(['development']));
     const picking = !!(ui && ui.tools && ui.tools.planPick);
     if (!panelDev && !picking) return;
-    const pm = UG.planMask(g);
-    if (!pm.big) return;
     const W = g.city.W, H = g.city.H;
-    const key = W + ':' + H + ':' + (s.planVer || 0);
+    // v5.1：五年大方案（多片区）。有片区就按片区掩膜画（主片区蓝、重点片区橙），
+    // 没有片区时回退旧的单一五年/三年案掩膜。
+    const pv = UG.planV2 ? UG.planV2(g, false) : null;
+    const rm = (pv && pv.regions && pv.regions.length && UG.regionMask) ? UG.regionMask(g) : null;
+    const key = rm ? ('R:' + (pv.ver || 1) + ':' + W + ':' + H) : ('P:' + W + ':' + H + ':' + (s.planVer || 0));
+    const mask = rm ? null : UG.planMask(g);
+    if (!rm && (!mask || !mask.big)) return;
+
     if (!this._planCv || this._planCv.width !== W || this._planCv.height !== H) {
       this._planCv = document.createElement('canvas');
       this._planCv.width = W; this._planCv.height = H;
@@ -5647,13 +5652,15 @@
       this._planKey = key;
       const pctx = this._planCv.getContext('2d');
       pctx.clearRect(0, 0, W, H);
-      // 只铺底色：边界在主画布上画屏幕像素线，避免 1px 离屏边界放大后变成粗蓝框
+      // 只铺底色：边界在主画布上画屏幕像素线，避免 1px 离屏边界放大后变成粗框
       for (let y = 0; y < H; y++) {
         for (let x = 0; x < W; x++) {
           const c = y * W + x;
-          const b = pm.big[c], sm = pm.small[c];
-          if (!b && !sm) continue;
-          pctx.fillStyle = sm ? 'rgba(16,145,105,0.34)' : 'rgba(37,99,235,0.24)';
+          let col = null;
+          if (rm) { if (rm.key[c]) col = 'rgba(217,119,6,0.26)'; else if (rm.big[c]) col = 'rgba(37,99,235,0.24)'; }
+          else { const b = mask.big[c], sm = mask.small[c]; if (sm) col = 'rgba(16,145,105,0.34)'; else if (b) col = 'rgba(37,99,235,0.24)'; }
+          if (!col) continue;
+          pctx.fillStyle = col;
           pctx.fillRect(x, y, 1, 1);
         }
       }
@@ -5664,38 +5671,74 @@
     ctx.drawImage(this._planCv, 0, 0, W, H);
     ctx.restore();
 
-    // 地区轮廓：预先抽出「朝外的那几条边」，每帧只做投影 + 连线，线宽固定 1.8 屏幕像素
+    // 轮廓：预先抽出「朝外的那几条边」，每帧只做投影 + 连线，线宽固定 1.8 屏幕像素
     let sil = this._planSil;
     if (!sil || sil.key !== key) {
-      const edges = [];
-      const inR = function (x, y) { return x >= 0 && y >= 0 && x < W && y < H && (pm.big[y * W + x] || pm.small[y * W + x]); };
+      const inR = rm
+        ? function (x, y) { return x >= 0 && y >= 0 && x < W && y < H && rm.big[y * W + x] === 1; }
+        : function (x, y) { return x >= 0 && y >= 0 && x < W && y < H && (mask.big[y * W + x] || mask.small[y * W + x]); };
+      const inK = rm ? function (x, y) { return x >= 0 && y >= 0 && x < W && y < H && rm.key[y * W + x] === 1; } : null;
+      const edges = [], kEdges = [];
       for (let y = 0; y < H; y++) {
         for (let x = 0; x < W; x++) {
           if (!inR(x, y)) continue;
-          if (!inR(x, y - 1)) edges.push(x, y, x + 1, y);
-          if (!inR(x, y + 1)) edges.push(x, y + 1, x + 1, y + 1);
-          if (!inR(x - 1, y)) edges.push(x, y, x, y + 1);
-          if (!inR(x + 1, y)) edges.push(x + 1, y, x + 1, y + 1);
+          const keyCell = inK && inK(x, y);
+          const arr = keyCell ? kEdges : edges;
+          if (!inR(x, y - 1) || (inK && !keyCell && inK(x, y - 1))) arr.push(x, y, x + 1, y);
+          if (!inR(x, y + 1) || (inK && !keyCell && inK(x, y + 1))) arr.push(x, y + 1, x + 1, y + 1);
+          if (!inR(x - 1, y) || (inK && !keyCell && inK(x - 1, y))) arr.push(x, y, x, y + 1);
+          if (!inR(x + 1, y) || (inK && !keyCell && inK(x + 1, y))) arr.push(x + 1, y, x + 1, y + 1);
         }
       }
-      sil = this._planSil = { key: key, e: edges };
+      // 片区名称锚点（只有命名过的才画）
+      const names = [];
+      if (rm && pv) {
+        for (const r of pv.regions) {
+          if (!r.name) continue;
+          const cells = r.cells ? UG.unpackCells(r.cells, W, g.city.N) : [];
+          if (!cells.length) continue;
+          let sx = 0, sy = 0;
+          for (const c of cells) { sx += c % W; sy += (c / W) | 0; }
+          names.push({ name: r.name, x: sx / cells.length, y: sy / cells.length, key: !!r.key });
+        }
+      }
+      sil = this._planSil = { key: key, e: edges, k: kEdges, names: names };
     }
-    const e = sil.e;
-    if (e.length) {
-      const q = this._pA || (this._pA = {}), r = this._pB || (this._pB = {});
+    const q = this._pA || (this._pA = {}), r = this._pB || (this._pB = {});
+    const stroke = function (arr, color) {
+      if (!arr.length) return;
       ctx.save();
-      ctx.strokeStyle = 'rgba(37,99,235,0.92)';
+      ctx.strokeStyle = color;
       ctx.lineWidth = 1.8; ctx.lineJoin = 'round';
       ctx.beginPath();
-      for (let i = 0; i < e.length; i += 4) {
-        this.P(e[i], e[i + 1], 0, q);
-        this.P(e[i + 2], e[i + 3], 0, r);
+      for (let i = 0; i < arr.length; i += 4) {
+        this.P(arr[i], arr[i + 1], 0, q); this.P(arr[i + 2], arr[i + 3], 0, r);
         ctx.moveTo(q.x, q.y); ctx.lineTo(r.x, r.y);
       }
       ctx.stroke();
       ctx.restore();
+    }.bind(this);
+    stroke(sil.e, rm ? 'rgba(37,99,235,0.92)' : 'rgba(37,99,235,0.92)');
+    if (sil.k) stroke(sil.k, 'rgba(217,119,6,0.95)');
+
+    // 片区名：屏幕像素字，随缩放不糊
+    if (sil.names && sil.names.length && this.z >= 9) {
+      ctx.save();
+      ctx.font = '600 12px system-ui, -apple-system, "Segoe UI", sans-serif';
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      for (const nm of sil.names) {
+        const p = this.P(nm.x, nm.y, 0, q);
+        if (p.x < -80 || p.y < -30 || p.x > (this.w || 1e9) + 80 || p.y > (this.h || 1e9) + 30) continue;
+        const tw = ctx.measureText(nm.name).width + 16;
+        ctx.fillStyle = 'rgba(17,24,39,0.80)';
+        ctx.beginPath(); ctx.roundRect(p.x - tw / 2, p.y - 10, tw, 20, 10); ctx.fill();
+        ctx.fillStyle = nm.key ? '#fed7aa' : '#bfdbfe';
+        ctx.fillText(nm.name, p.x, p.y + 0.5);
+      }
+      ctx.restore();
     }
   };
+
   // 规划选格预览（v5）：框选/画笔在「提交编制」之前也必须看得见。
   // 之前是 planPreview 只在落第一个角时画个十字、第二次点击就清空，画笔更是只往 pp.cells 里塞格子不画，
   // 玩家根本不知道圈了多少地。现在把累计选区铺成半透明色块 + 虚线轮廓 + 角标计数。

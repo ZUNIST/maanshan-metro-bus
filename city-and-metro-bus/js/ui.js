@@ -1349,14 +1349,24 @@
       el.dataset.tool = 'plan';
       el.innerHTML = '';
       el.appendChild(h('div', { class: 'to-grp' },
-        h('span', { class: 'to-k' }, PP.kind === 'big' ? '五年案范围' : '三年案范围'),
+        h('span', { class: 'to-k' }, PP.kind === 'region' ? ('五年片区 · ' + ((CM.UrbanGrowth.PLAN_DIRS[PP.dir] || {}).name || '增长极') + (PP.key ? ' · 重点' : '')) : (PP.kind === 'big' ? '五年案范围' : '三年案范围')),
         h('span', { class: 'tag' }, n + ' / ' + cap + ' 格'),
         h('div', { class: 'seg-ctl sm' },
           h('button', { class: PP.mode === 'rect' ? 'on' : '', 'data-silent': '1', title: '点两个角圈出矩形，可重复累加', onclick: function () { PP.mode = 'rect'; PP.first = null; S.renderToolOpts(); } }, '框选'),
           h('button', { class: PP.mode === 'brush' ? 'on' : '', 'data-silent': '1', title: '按住拖动补格子（半径为 3×3 格）', onclick: function () { PP.mode = 'brush'; PP.first = null; S.renderToolOpts(); } }, '画笔')),
         mk('清空', 'ghost', function () { PP.cells = []; PP.set = new Set(); PP.first = null; S.renderToolOpts(); }),
         mk('提交', 'primary', function () {
-          const r = UG.compilePlan(g, PP.kind, { dir: PP.dir, farAdd: PP.farAdd, indic: PP.indic, sub: PP.sub, cells: PP.cells });
+          let r;
+          if (PP.kind === 'region') {
+            r = UG.addRegion(g, { cells: PP.cells, dir: PP.dir, key: PP.key, name: PP.name });
+            if (!r.ok) { S.toast(r.why, 'warn'); return; }
+            S.tools.cancelPlanPick();
+            g.touch(); S.markUnsaved(); S.scheduleAutosave();
+            S.toast('片区已划定：' + r.region.cellCount + ' 格' + (r.region.key ? ' · 重点片区' : '') + '（可在规划页命名）', 'good');
+            S.openPage('development', 'plan', { root: true });
+            return;
+          }
+          r = UG.compilePlan(g, PP.kind, { dir: PP.dir, farAdd: PP.farAdd, indic: PP.indic, sub: PP.sub, cells: PP.cells });
           if (!r.ok) { S.toast(r.why, 'warn'); return; }
           S.tools.cancelPlanPick();
           g.touch(); S.markUnsaved(); S.scheduleAutosave();

@@ -149,4 +149,77 @@ g2.clock.y = 2027;
 g2.clock.m = 1;
 assert.equal(UG.planSummary(g2).small.decay, 0, '三年案过期后加成归零');
 
-console.log('PASS plan-v5 cycles, mask, bonuses and save round-trip');
+// ===== 五年大方案 v2（多片区）：名额、重点、加成、命名、取消释放、续期衰减 =====
+const g4 = {
+  city: city,
+  net: { lines: {}, stations: {}, segments: {} },
+  netVersion: 1,
+  clock: { y: 2020, m: 1 },
+  urbanGrowth: null,
+  econ: { isFree: () => true, mods: [], log() {}, income() {} },
+  ym() { return this.clock.y * 12 + this.clock.m - 1; },
+  touch() {}
+};
+const pv = UG.planV2(g4);
+const q0 = UG.regionQuota(g4);
+assert.ok(q0.total >= 1 && q0.left === q0.total, '初始名额应全空：' + JSON.stringify(q0));
+const tier = UG.CITY_TIER_OF(city);
+assert.equal(q0.tier.id, tier.id, '档位应与人口一致');
+assert.equal(q0.tier.regions, tier.regions, '片区数应来自人口分档');
+
+// 找一块可用地做片区
+const W4 = city.W, cellsB = [];
+for (let c = 0; c < city.N && cellsB.length < 120; c++) if (UG.planCellOk(city, c)) cellsB.push(c);
+assert.ok(cellsB.length >= 40, '需要足够可规划格子');
+const r1 = UG.addRegion(g4, { cells: cellsB.slice(0, 60), dir: 'growth', key: true, name: '' });
+assert.ok(r1.ok, '重点片区应能划定：' + (r1.why || ''));
+assert.equal(r1.region.cellCount, 60);
+const q1 = UG.regionQuota(g4);
+assert.equal(q1.used, 1, '已用名额 1');
+assert.equal(q1.usedKey, 1, '已用重点 1');
+
+// 加成：重点片区 farAdd 0.6、地价 ×1.35、指标 ×0.6
+const cx = cellsB[0] % W4, cy = (cellsB[0] / W4) | 0;
+const b = UG.regionBonusAt(g4, cx + 0.5, cy + 0.5);
+assert.ok(b, '片区内应有加成');
+assert.equal(b.tier, 'key', '应识别为重点片区');
+assert.equal(b.farAdd, 0.6, '重点片区容积率 +0.6，实际 ' + b.farAdd);
+assert.ok(Math.abs(b.landMul - 1.35) < 0.05, '重点片区地价 ×1.35，实际 ' + b.landMul.toFixed(2));
+assert.equal(b.indicMul, 0.6, '重点片区指标 ×0.6');
+assert.equal(UG.planBonusAt(g4, cx + 0.5, cy + 0.5).farAdd, 0.6, 'planBonusAt 应优先走片区');
+
+// 片区外无加成
+const outC = (function () { for (let c = city.N - 1; c >= 0; c--) if (UG.planCellOk(city, c) && cellsB.indexOf(c) < 0) return c; return -1; })();
+assert.ok(outC >= 0);
+assert.equal(UG.regionBonusAt(g4, outC % W4 + 0.5, ((outC / W4) | 0) + 0.5), null, '片区外不应有加成');
+
+// 命名
+assert.ok(UG.renameRegion(g4, r1.region.id, '江北核心区').ok);
+assert.equal(UG.planV2(g4).regions[0].name, '江北核心区', '命名应写入');
+
+// 续期：30 月到点，boost ×0.92
+const due = UG.regionReviewDue(g4);
+assert.equal(due.length, 0, '刚划定不应到期');
+g4.clock.y = 2023; g4.clock.m = 4;
+assert.equal(UG.regionReviewDue(g4).length, 1, '30 月后应到期评审');
+const rn = UG.renewRegion(g4, r1.region.id);
+assert.ok(rn.ok && Math.abs(rn.boost - 0.92) < 1e-6, '续期后 boost 应为 0.92，实际 ' + rn.boost);
+const b2 = UG.regionBonusAt(g4, cx + 0.5, cy + 0.5);
+assert.ok(b2.farAdd < 0.6 && b2.farAdd > 0.5, '续期后加成应衰减，实际 ' + b2.farAdd);
+
+// 取消释放名额
+assert.ok(UG.cancelRegion(g4, r1.region.id).ok, '取消应成功');
+const q2 = UG.regionQuota(g4);
+assert.equal(q2.used, 0, '取消后名额应释放');
+assert.equal(q2.left, q2.total, '释放后可用名额恢复');
+assert.equal(UG.planV2(g4).regions.length, 0, '片区应移除');
+assert.ok(UG.planV2(g4).hist.length >= 2, '历史应记录续期与取消');
+
+// 名额不得超额
+const rg2 = UG.addRegion(g4, { cells: cellsB.slice(0, 40), dir: 'industry' });
+assert.ok(rg2.ok);
+let overQ = null;
+for (let i = 0; i < 12; i++) { overQ = UG.addRegion(g4, { cells: cellsB.slice(0, 20), dir: 'growth' }); if (!overQ.ok) break; }
+assert.equal(overQ.ok, false, '名额用完后应拒绝新增');
+
+console.log('PASS plan-v5 cycles, mask, bonuses, regions (multi-region) and save round-trip');
