@@ -86,6 +86,8 @@
     if (!s.plans || typeof s.plans !== 'object') s.plans = { big: null, small: null, hist: [] };
     if (!Array.isArray(s.plans.hist)) s.plans.hist = [];
     if (s.plans.big === undefined) s.plans.big = null;
+    // v5.1 五年大方案（多片区 + 重点片区）：惰性从旧 s.plans.big 迁移，旧档读得出来
+    if (s.planV2 === undefined) s.planV2 = null;
     if (s.plans.small === undefined) s.plans.small = null;
     if (s.planVer == null) s.planVer = 1;
     if (s.zoningVer == null) s.zoningVer = 1;
@@ -2400,6 +2402,169 @@
   };
   UG.PLAN_INVEST_PER_CELL = 20;    // 编制一次性财政投入：万元/格（乘档位倍率与成本指数）
 
+  // ================= 五年大方案 v2（多片区 / 重点片区 / 30 月评审） =================
+  // 设计原则（用户强调）：一切要能看见「建成区变大」。片区加成最终必须落到
+  // city.growMonth 的容量（capR/capJ）上，人口岗位才会往片区里落、street/urbanYear 才会长。
+  // 分档口径取国务院城市规模分类（城区常住人口）；本作用全图人口近似，编制时锁档，周期内不漂移。
+  UG.CITY_TIERS = [
+    { id: 'small', name: '小城市', pop: 0, regions: 1, key: 1, regionShare: 0.18, totalShare: 0.18 },
+    { id: 'mid', name: '中等城市', pop: 500000, regions: 2, key: 1, regionShare: 0.15, totalShare: 0.28 },
+    { id: 'large2', name: 'Ⅱ型大城市', pop: 1000000, regions: 3, key: 2, regionShare: 0.12, totalShare: 0.30 },
+    { id: 'large1', name: 'Ⅰ型大城市', pop: 3000000, regions: 4, key: 2, regionShare: 0.10, totalShare: 0.32 },
+    { id: 'mega', name: '特大城市', pop: 5000000, regions: 5, key: 3, regionShare: 0.08, totalShare: 0.34 },
+    { id: 'super', name: '超大城市', pop: 10000000, regions: 6, key: 4, regionShare: 0.07, totalShare: 0.36 }
+  ];
+  UG.REGION_MIN_CELLS = 16;        // 小于 16 格不算一个片区
+  UG.REGION_REVIEW_MONTHS = 30;    // 重点片区 2.5 年评审一次，不手动取消就默认续
+  UG.REGION_RENEW_MUL = 0.92;      // 每次续期加成 ×0.92，保底 0.40
+  UG.REGION_RENEW_FLOOR = 0.40;
+  UG.REGION_CAP_MUL = { main: 1.10, key: 1.20 };   // 片区整体容量倍率（保证不划单元也往片区长）
+  UG.CITY_TIER_OF = function (city) {
+    const pop = city && city.totals ? city.totals().pop : 0;
+    let t = UG.CITY_TIERS[0];
+    for (const x of UG.CITY_TIERS) if (pop >= x.pop) t = x;
+    return { id: t.id, name: t.name, pop: Math.round(pop), regions: t.regions, key: t.key,
+      regionShare: t.regionShare, totalShare: t.totalShare };
+  };
+  // 建成区格数（street=1 的格子）：片区规模上限与达标验收都以它为基数
+  UG.builtCells = function (city) {
+    if (!city || !city.street) return 0;
+    let n = 0;
+    for (let c = 0; c < city.N; c++) if (city.street[c]) n++;
+    return n;
+  };
+  UG.regionCapCells = function (g, tier) {
+    const city = g && g.city; if (!city) return 0;
+    const T = tier || UG.CITY_TIER_OF(city);
+    const base = Math.max(200, UG.builtCells(city));
+    return Math.max(UG.REGION_MIN_CELLS * 2, Math.min(1500, Math.round(base * T.regionShare)));
+  };
+  UG.planTotalCapCells = function (g, tier) {
+    const city = g && g.city; if (!city) return 0;
+    const T = tier || UG.CITY_TIER_OF(city);
+    const base = Math.max(200, UG.builtCells(city));
+    return Math.max(UG.REGION_MIN_CELLS * 2, Math.min(2400, Math.round(base * T.totalShare)));
+  };
+  // 五年大方案（s.planV2）：惰性创建；旧档的 s.plans.big 折成一个片区，保证老存档读得出来
+  UG.planV2 = function (g, create) {
+    const s = UG.ensure(g); if (!s) return null;
+    if (s.planV2 && Array.isArray(s.planV2.regions)) return s.planV2;
+    if (create === false) return null;
+    const city = g && g.city;
+    const tier = city ? UG.CITY_TIER_OF(city) : { id: 'small', name: '小城市', regions: 1, key: 1, regionShare: 0.18, totalShare: 0.18 };
+    const ym = g && g.ym ? g.ym() : 0;
+    const pv = {
+      cycle: 1, startYm: ym, tierId: tier.id, tierName: tier.name, popAtCompile: tier.pop || 0,
+      quota: { total: tier.regions, key: tier.key }, regions: [], hist: [], base: null
+    };
+    const old = s.plans && s.plans.big;
+    if (old && old.cells && old.cells.length) {
+      pv.regions.push({
+        id: 'r1', name: '', dir: old.dir || 'growth', key: true, legacy: true,
+        cells: old.cells, cellCount: old.cellCount || 0,
+        startYm: old.startYm || ym, nextReviewYm: old.endYm || (ym + UG.REGION_REVIEW_MONTHS),
+        boost: 1, farAdd: old.farAdd || 0, indic: old.indic || 0
+      });
+    }
+    s.planV2 = pv;
+    return pv;
+  };
+  UG.regionQuota = function (g) {
+    const pv = UG.planV2(g);
+    const city = g && g.city;
+    if (!pv || !city) return { tier: null, total: 0, key: 0, used: 0, usedKey: 0, left: 0, leftKey: 0, cells: 0, cellCap: 0 };
+    const tier = UG.CITY_TIERS.find(function (t) { return t.id === pv.tierId; }) || UG.CITY_TIER_OF(city);
+    const W = city.W, N = city.N;
+    let used = 0, usedKey = 0, cells = 0;
+    for (const r of pv.regions) {
+      used++; if (r.key) usedKey++;
+      cells += r.cellCount || (r.cells ? UG.unpackCells(r.cells, W, N).length : 0);
+    }
+    // 本轮的片区数上限按「轮次」递减 1（最低 1），编制费与指标包在编制处另算
+    const total = Math.max(1, tier.regions - (pv.cycle - 1));
+    const keyTotal = Math.max(0, tier.key - Math.max(0, pv.cycle - 2));
+    return {
+      tier: tier, total: total, key: keyTotal, used: used, usedKey: usedKey,
+      left: Math.max(0, total - used), leftKey: Math.max(0, keyTotal - usedKey),
+      cells: cells, cellCap: UG.planTotalCapCells(g, tier),
+      regionCap: UG.regionCapCells(g, tier)
+    };
+  };
+  // 新增片区（P0 只做数据层，界面在 P1 接）：取消即释放名额，所以这里只看「当前在册片区数」
+  UG.addRegion = function (g, opt) {
+    const pv = UG.planV2(g), city = g && g.city;
+    if (!pv || !city) return { ok: false, why: '城市发展未启用' };
+    const q = UG.regionQuota(g);
+    if (q.left <= 0) return { ok: false, why: '本轮片区名额已用完（' + q.used + ' / ' + q.total + '）；取消一个片区可以腾出名额' };
+    const cells = (opt && opt.cells) || [];
+    if (cells.length < UG.REGION_MIN_CELLS) return { ok: false, why: '片区至少 ' + UG.REGION_MIN_CELLS + ' 格' };
+    if (cells.length > q.regionCap) return { ok: false, why: '单个片区最多 ' + q.regionCap + ' 格' };
+    if (q.cells + cells.length > q.cellCap) return { ok: false, why: '本轮片区总规模已达上限 ' + q.cellCap + ' 格' };
+    const wantKey = !!(opt && opt.key);
+    if (wantKey && q.leftKey <= 0) return { ok: false, why: '重点片区名额已用完（' + q.usedKey + ' / ' + q.key + '）' };
+    const ym = g.ym ? g.ym() : 0;
+    const id = 'r' + ((pv.regions.reduce(function (m, r) { return Math.max(m, parseInt(String(r.id).slice(1), 10) || 0); }, 0)) + 1);
+    const reg = {
+      id: id, name: (opt && opt.name) || '', dir: (opt && opt.dir) || 'growth',
+      key: wantKey, cells: UG.packCells(cells, city.W), cellCount: cells.length,
+      startYm: ym, nextReviewYm: ym + UG.REGION_REVIEW_MONTHS, boost: 1,
+      farAdd: (opt && opt.farAdd) || 0, indic: (opt && opt.indic) || 0
+    };
+    pv.regions.push(reg);
+    return { ok: true, region: reg, quota: UG.regionQuota(g) };
+  };
+  UG.cancelRegion = function (g, id) {
+    const pv = UG.planV2(g); if (!pv) return { ok: false, why: '未编制' };
+    const i = pv.regions.findIndex(function (r) { return r.id === id; });
+    if (i < 0) return { ok: false, why: '找不到该片区' };
+    const reg = pv.regions.splice(i, 1)[0];   // 取消即释放名额；已建单元不动，只是不再吃加成
+    pv.hist.unshift({ id: reg.id, name: reg.name, dir: reg.dir, key: reg.key, cells: reg.cellCount,
+      startYm: reg.startYm, endYm: g.ym ? g.ym() : 0, action: 'cancel' });
+    if (pv.hist.length > 24) pv.hist.pop();
+    return { ok: true, quota: UG.regionQuota(g) };
+  };
+  UG.renewRegion = function (g, id, opt) {
+    const pv = UG.planV2(g); if (!pv) return { ok: false, why: '未编制' };
+    const reg = pv.regions.find(function (r) { return r.id === id; });
+    if (!reg) return { ok: false, why: '找不到该片区' };
+    const ym = g.ym ? g.ym() : 0;
+    reg.boost = Math.max(UG.REGION_RENEW_FLOOR, (reg.boost || 1) * UG.REGION_RENEW_MUL);
+    reg.nextReviewYm = ym + UG.REGION_REVIEW_MONTHS;
+    if (opt && opt.name != null) reg.name = opt.name;
+    pv.hist.unshift({ id: reg.id, name: reg.name, dir: reg.dir, key: reg.key, cells: reg.cellCount,
+      startYm: reg.startYm, endYm: ym, action: 'renew', boost: reg.boost });
+    if (pv.hist.length > 24) pv.hist.pop();
+    return { ok: true, region: reg, boost: reg.boost };
+  };
+  // 30 月评审：到点默认自动续（不靠玩家点），加成 ×0.92 累乘
+  UG.regionReviewDue = function (g) {
+    const pv = UG.planV2(g); if (!pv) return [];
+    const ym = g.ym ? g.ym() : 0;
+    return pv.regions.filter(function (r) { return ym >= (r.nextReviewYm || 0); });
+  };
+  // 建成区统计（验收用）：全市 / 各片区 的 street 格数与 urbanYear 最早年份
+  UG.builtStats = function (g) {
+    const city = g && g.city; if (!city) return null;
+    const W = city.W, N = city.N;
+    const pv = UG.planV2(g, false);
+    const out = {
+      ym: g.ym ? g.ym() : 0, total: 0,
+      regions: [], inRegion: 0, keyCells: 0, inKey: 0
+    };
+    for (let c = 0; c < N; c++) if (city.street[c]) out.total++;
+    if (!pv) return out;
+    for (const r of pv.regions) {
+      const cells = r.cells ? UG.unpackCells(r.cells, W, N) : [];
+      let built = 0;
+      for (const c of cells) if (city.street[c]) built++;
+      out.regions.push({ id: r.id, name: r.name || '', key: !!r.key, cells: cells.length, built: built });
+      out.inRegion += built;
+      if (r.key) { out.keyCells += cells.length; out.inKey += built; }
+    }
+    return out;
+  };
+
+
   const ymOf = function (g) {
     if (g && typeof g.ym === 'function') return g.ym();
     if (g && g.clock) return (g.clock.y || 0) * 12 + (g.clock.m || 0);
@@ -2606,6 +2771,7 @@
       startYm: ym, endYm: ym + months, settled: false
     };
     p[kind] = plan;
+    if (kind === 'big') s.planV2 = null;   // 旧的单一五年案 → 下次读取时重新折成片区（P1 会整体切到 planV2）
     s.planVer = (s.planVer || 0) + 1;
     s._planMask = null;
     s._unitMulCache = null;

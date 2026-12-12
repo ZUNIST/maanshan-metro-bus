@@ -2062,6 +2062,7 @@
     const mi = ctx.monthIndex, hills = this.hillLimits();
     const ug = ctx.urbanGrowth || null;
     const um = ug && ug.unitMul ? ug.unitMul : null;   // v5 开发单元容量倍率
+    const ugPlan = ug && ug.planSeed ? ug.planSeed : null;   // v5.1 五年片区（1 = 在片区内的格子）
     for (let c = 0; c < N; c++) {
       const L = this.lu[c];
       if (L === LU.WATER || L === LU.HILL || L === LU.PARK || L === LU.AIRPORT || L === LU.LANDMARK) continue;
@@ -2097,8 +2098,11 @@
       let seed = 1;
       let fringe = 0;
       if (!this.street[c]) {
-        if (nb < 0.2 && st === 0 && !this.nearArt[c]) continue;
-        seed = 0.35 + (this.nearArt[c] ? 0.3 : 0);
+        // 五年片区（v5.1）：片区内的空地由政府先铺基础设施，允许从零起势——
+        // 没有街区邻居、也没有轨道可达也照样可以开发；否则"画了片区却什么都不长"。
+        const planned = ugPlan ? ugPlan[c] === 1 : false;
+        if (nb < 0.2 && st === 0 && !this.nearArt[c] && !planned) continue;
+        seed = (planned ? 0.9 : 0.35) + (this.nearArt[c] ? 0.3 : 0);
         // 边缘空地：有街区邻居（或地铁步行可达）才算可开发，扩张时权重更高
         fringe = nb >= 0.2 ? 1 : 0.5;
         if (EXP && fringe) seed = Math.min(1, seed + 0.45 * EXP);
@@ -2109,6 +2113,8 @@
       const rgk = this.regions[rk].growK;
       if (rgk) { kR *= rgk[0]; kJ *= rgk[1] != null ? rgk[1] : rgk[0]; }
       if (ug) {
+        // 片区内的空地给一点"引力"：政府推动的新城，增长会优先考虑这里（仍受全城总量约束）
+        if (ugPlan && ugPlan[c] === 1) { kR *= 2.2; kJ *= 2.2; }
         if (ug.regionMulPop) kR *= (ug.regionMulPop[rk] || 1);
         if (ug.regionMulJobs) kJ *= (ug.regionMulJobs[rk] || 1);
         if (ug.feederCells && ug.feederCells.has(c)) kR *= 1.6;
@@ -2282,7 +2288,9 @@
     for (const [c, m0] of sites) if (mi - m0 > 24) sites.delete(c);
     for (const c of changed) {
       if (seen.has(c)) continue; seen.add(c);
-      if (!this.street[c] && this.pop[c] + this.jobs[c] > (EXP ? 100 : 160)) {
+      // 片区内的新街区门槛更低（政府先铺道路与管网，允许低密度起步），否则人口只会往老城加高
+      const stGate = (ugPlan && ugPlan[c] === 1) ? 60 : (EXP ? 100 : 160);
+      if (!this.street[c] && this.pop[c] + this.jobs[c] > stGate) {
         this.street[c] = 1; this.urbanYear[c] = Math.floor(year);
         if (this.lu[c] === LU.RURAL) this.lu[c] = this.plan[c] === LU.PARK ? LU.RES : this.plan[c];
         newUrban++; streetsChanged = true; this.dirty.add(c); sites.set(c, mi);
