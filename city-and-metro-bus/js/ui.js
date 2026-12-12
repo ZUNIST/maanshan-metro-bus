@@ -59,7 +59,7 @@
   function UI(R) {
     this.R = R;
     this.selection = null; this.layer = 'none'; this.highlightLine = null; this.hoverConflict = null;
-    this.modeFilter = null; this._modeOpen = false;   // 地图类型：当前筛选制式 + 选项窗是否展开
+    this.modeFilter = null;   // 轨道制式：当前筛选制式（null = 全部）
     this.stack = []; this.open = {}; this.live = [];
     this.save = { state: 'none', at: null, msg: '' };
     this._manualSaves = new Set();
@@ -154,6 +154,9 @@
     this.layerPanel = h('div', { id: 'layerPanel', class: 'glass hidden', role: 'dialog', 'aria-label': '图层', inert: true });
     window.addEventListener('pointerdown', function (e) { if (!self.layerPanel.classList.contains('hidden') && !self.layerPanel.contains(e.target) && !self.layerBtn.contains(e.target)) self.toggleLayerPanel(false); }, true);
     this.legendCard = h('aside', { id: 'legendCard', class: 'hud glass hidden' });
+    // 轨道制式卡（v5.1）：与图例同款的独立浮层卡片，取代原来挤在图层面板里的小框。
+    // 图层面板是「选哪一层」，这张卡是「只看哪种制式」，两件事分开，卡片常驻在地图左上。
+    this.modeCard = h('aside', { id: 'modeCard', class: 'hud glass hidden' });
     // 地图比例尺（v2.6.1 玩家反馈）：按画面中心的地面距离换算，随缩放变化；显示网格时同时标出一格的大小
     this.scaleBar = h('div', { id: 'scaleBar', class: 'hud hidden', 'aria-hidden': 'true' }, h('span', { class: 'sb-t' }), h('i', { class: 'sb-b' }), h('small', { class: 'sb-g' }));
     const R = this.R;
@@ -257,7 +260,7 @@
       bs[e.key === 'Home' ? 0 : e.key === 'End' ? bs.length - 1 : (i + (e.key === 'ArrowUp' ? -1 : 1) + bs.length) % bs.length].focus();
     }, true);
     this.brDock = h('div', { class: 'br-dock' }, this.opsDock, this.satDock);
-    app.append(this.top, this.dock, this.scaleBar, this.layerPanel, this.legendCard, this.right, this.toolbar, this.bstack, this.feed, this.newsHost, this.brDock, this.tip, this.uitip, this.fxLayer, this.statsEl, this.screen);
+    app.append(this.top, this.dock, this.scaleBar, this.layerPanel, this.legendCard, this.modeCard, this.right, this.toolbar, this.bstack, this.feed, this.newsHost, this.brDock, this.tip, this.uitip, this.fxLayer, this.statsEl, this.screen);
     this.initTips();
     this.initPress();
     this.renderDock();
@@ -2114,7 +2117,7 @@
     }
     const hidden = !L || !this.g();
     card.inert = hidden; card.setAttribute('aria-hidden', hidden ? 'true' : 'false');
-    if (hidden) { card.classList.add('hidden'); this.placeFeed(); return; }
+    if (hidden) { card.classList.add('hidden'); this._legendTop0 = null; this.placeFeed(); return; }
     const previousBody = card.querySelector('.lc-body');
     const scrollTop = previousBody ? previousBody.scrollTop : 0;
     card.innerHTML = '';
@@ -2126,6 +2129,8 @@
     card.lastElementChild.scrollTop = scrollTop;
     card.classList.remove('hidden');
     this.placeFeed();
+    // 图例内容变了、高度也变了：制式卡开着时重新给它让位
+    if (this.modeCardOpen()) { this._legendTop0 = null; this.layoutLeftCards(); }
   };
   UI.prototype.setLayer = function (id) {
     if (id === 'commute') id = 'flow';
@@ -2135,6 +2140,7 @@
     if (changed && this.topIs(['metric']) && !this.right.classList.contains('closed')) this.rerenderPage();
   };
   // 当前地图可选的制式：配置表 + 线网里实际用到的（兼容旧档的特殊线路），去重。
+  // 顺序固定成「地铁 → 单轨 → 有轨电车 → 轻轨 → 快线 → 公交」，卡片上的按钮才不会随建线顺序乱跳。
   UI.prototype.modeSystems = function () {
     const cfg = CM.CFG.systems || {}, ids = (cfg.list || ['metro', 'tram', 'bus']).slice();
     const g = this.g();
@@ -2144,7 +2150,9 @@
         if (s && ids.indexOf(s) < 0) ids.push(s);
       }
     }
-    return ids;
+    const ORDER = ['metro', 'mono', 'tram', 'lrt', 'rapid', 'bus'];
+    const rank = function (id) { const i = ORDER.indexOf(id); return i < 0 ? 99 : i; };
+    return ids.slice().sort(function (a, b) { return rank(a) - rank(b); });
   };
   // 地图类型（图层面板第二行）：互斥选择制式，只绘制该制式的线路；null = 全部。
   UI.prototype.setModeFilter = function (sys) {
@@ -2154,9 +2162,102 @@
     if (this.R._mLayer) this.R._mLayer.key = '';
     snd(sys ? 'toggle' : 'soft');
     this.renderLayerPanel();
+    if (this.modeCardOpen()) this.renderModeCard();
     const cfg = CM.CFG.systems || {};
     const name = sys ? ((cfg[sys] || {}).short || (cfg[sys] || {}).name || sys) : '全部制式';
-    this.toast('地图类型：' + name + (sys ? ' · 仅显示该制式线路' : ' · 显示所有制式'), 'info');
+    this.toast('轨道制式：' + name + (sys ? ' · 仅显示该制式线路' : ' · 显示所有制式'), 'info');
+  };
+  // 轨道制式卡（v5.1）：独立浮层，与图例卡同款。开关「其他制式站点」在这里统一处理。
+  UI.prototype.modeCardOpen = function () { return !!this.modeCard && !this.modeCard.classList.contains('hidden'); };
+  UI.prototype.toggleModeCard = function (on) {
+    const c = this.modeCard; if (!c) return;
+    const want = on == null ? !this.modeCardOpen() : !!on;
+    if (want === this.modeCardOpen()) return;
+    c.classList.toggle('hidden', !want);
+    c.inert = !want;
+    c.setAttribute('aria-hidden', want ? 'false' : 'true');
+    if (want) { snd('open'); this.renderModeCard(); } else snd('soft');
+    this.layoutLeftCards();
+  };
+  UI.prototype.setModeOtherSt = function (on) {
+    this.R.modeOtherSt = !!on;
+    if (this.R._mLayer) this.R._mLayer.key = '';
+    snd('toggle');
+    this.renderModeCard();
+    if (this.layerPanelOpen()) this.renderLayerPanel();
+  };
+  // 卡片内容：标题 + 制式分段按钮 + 「其他制式站点」开关 + 一句说明。
+  // 与「区域经济」图例同结构（seg-ctl 两行 + 说明），玩家不用重新学一套控件。
+  UI.prototype.renderModeCard = function () {
+    const self = this, c = this.modeCard;
+    if (!c) return;
+    const cfgSys = CM.CFG.systems || {}, list = this.modeSystems();
+    const cur = this.modeFilter && list.indexOf(this.modeFilter) >= 0 ? this.modeFilter : null;
+    const meta = function (id) {
+      if (!id) return { name: '全部', color: '#64748b', icon: 'layers' };
+      const m = cfgSys[id] || {};
+      return { name: m.short || m.name || id, color: m.color || '#64748b', icon: id === 'bus' ? 'car' : 'train' };
+    };
+    const M = meta(cur);
+    c.innerHTML = '';
+    c.appendChild(h('div', { class: 'mc-head' },
+      h('span', { class: 'lc-badge', style: { background: M.color } }, ic(M.icon)),
+      h('div', { class: 'mc-title' },
+        h('b', null, '轨道制式'),
+        h('small', null, cur ? ('只看' + M.name) : '显示所有制式')),
+      h('button', { class: 'iconbtn', 'data-tip': '收起', 'aria-label': '收起轨道制式', onclick: function () { self.toggleModeCard(false); } }, ic('close'))));
+    const body = h('div', { class: 'mc-body' });
+
+    const seg = h('div', { class: 'seg-ctl sm' });
+    const chip = function (id) {
+      const mm = meta(id), on = (cur || null) === (id || null);
+      const b = h('button', { class: on ? 'on' : '', 'data-silent': '1', 'aria-pressed': on ? 'true' : 'false',
+        'data-tip': id ? ('只看「' + mm.name + '」的线路与站点') : '显示所有制式的线路与站点',
+        onclick: function () { self.setModeFilter(id); } },
+        id ? h('span', { class: 'dot', style: { background: mm.color } }) : null, mm.name);
+      if (on && id) b.style.setProperty('--lc', mm.color);
+      return b;
+    };
+    seg.appendChild(chip(null));
+    for (const id of list) seg.appendChild(chip(id));
+    body.appendChild(seg);
+
+    const otherOn = this.R.modeOtherSt !== false;
+    if (cur) {
+      // 选了制式之后才有意义：其它制式的站点是保留（方便规划换乘）还是一并藏掉
+      const seg2 = h('div', { class: 'seg-ctl sm' });
+      seg2.appendChild(h('button', { class: !otherOn ? 'on' : '', 'data-silent': '1',
+        'data-tip': '只显示所选制式的站点，其它制式整条收起', onclick: function () { self.setModeOtherSt(false); } }, '只看本制式'));
+      seg2.appendChild(h('button', { class: otherOn ? 'on' : '', 'data-silent': '1',
+        'data-tip': '其它制式的车站仍以圆点标出，方便规划换乘', onclick: function () { self.setModeOtherSt(true); } }, '保留其它站点'));
+      body.appendChild(seg2);
+    }
+
+    body.appendChild(h('div', { class: 'tiny muted', style: { marginTop: '2px' } },
+      cur ? (otherOn ? '其它制式的车站仍以圆点标出，方便规划换乘。' : '其它制式的车站与站名一并隐藏。')
+        : '选一种制式，地图上只画它的线路与车站。'));
+    c.appendChild(body);
+    // 内容高度变了，图例卡要重新让位（首帧高度为 0，下一帧再摆一次）
+    const self2 = this;
+    this.layoutLeftCards();
+    requestAnimationFrame(function () { self2.layoutLeftCards(); });
+  };
+  // 左上角两张卡互相让位：制式卡在上，图例卡按它的实际高度往下挪（不改 CSS，只在需要时覆盖 top）。
+  UI.prototype.layoutLeftCards = function () {
+    const m = this.modeCard, l = this.legendCard;
+    if (!m || !l) return;
+    if (!this.modeCardOpen()) { l.style.top = ''; this._legendTop0 = null; return; }
+    if (l.classList.contains('hidden')) return;          // 图例没开就不用让位
+    const z = CM.Settings.scale() || 1;
+    // 图例卡的基准位置：先清掉内联 top 读一次真实位置，桌面 / 手机 / 新手引导三种布局都适用
+    if (this._legendTop0 == null) {
+      const keep = l.style.top;
+      l.style.top = '';
+      this._legendTop0 = l.getBoundingClientRect().top / z;
+      l.style.top = keep;
+    }
+    const mh = m.getBoundingClientRect().height / z;
+    l.style.top = (this._legendTop0 + (isFinite(mh) ? mh : 0) + 10) + 'px';
   };
   UI.prototype.layerPanelOpen = function () { return !!this.layerPanel && !this.layerPanel.classList.contains('hidden'); };
   UI.prototype.toggleLayerPanel = function (open) {
@@ -2167,7 +2268,7 @@
     p.classList.toggle('hidden', !on); p.inert = !on;
     document.body.classList.toggle('layer-panel-open', on);
     this.layerBtn.classList.toggle('open', on); this.layerBtn.setAttribute('aria-expanded', on ? 'true' : 'false');
-    if (!on) { this.dockBtns = {}; this._lpKey = null; this._modeOpen = false; this.queueLayout(); return; }
+    if (!on) { this.dockBtns = {}; this._lpKey = null; this.queueLayout(); return; }
     snd('open');
     this.closeTimeOptions();
     this.measureLayout();
@@ -2195,14 +2296,13 @@
       const cur = self.modeFilter && sysList.indexOf(self.modeFilter) >= 0 ? self.modeFilter : null;
       const M = sysMeta(cur);
       const b = h('button', {
-        class: 'lp-btn' + (cur ? ' on' : '') + (self._modeOpen ? ' open' : ''), role: 'switch',
+        class: 'lp-btn' + (cur ? ' on' : '') + (self.modeCardOpen() ? ' open' : ''), role: 'switch',
         'aria-checked': cur ? 'true' : 'false',
-        'data-tip': '地图类型：' + M.name + ' · 点击展开，在面板里选制式与站点显示',
-        'aria-label': '地图类型 ' + M.name,
+        'data-tip': '轨道制式：' + M.name + ' · 点开是一张独立卡片，选制式与其他制式站点的显示',
+        'aria-label': '轨道制式 ' + M.name,
         onclick: function () {
-          self._modeOpen = !self._modeOpen;
-          if (self._modeOpen && !self.layerPanelOpen()) self.toggleLayerPanel(true);
-          else self.renderLayerPanel();
+          self.toggleLayerPanel(false);
+          self.toggleModeCard(true);
           return false;
         }
       }, ic(M.icon));
@@ -2236,47 +2336,6 @@
       opt('lineTag', '线路标注', '在地图的线路上标出线路编号', !!S.get('lineTags'), null, flip('lineTags')),
       opt('flag', '任务标记', '在地图上标出进行中任务的地点，点击查看任务', !!S.get('taskPins'), null, flip('taskPins'))));
     rows.forEach(function (row, i) { if (i) p.appendChild(h('i', { class: 'lp-sep' })); p.appendChild(row); });
-    // 制式选项窗（点「地图类型」按钮展开）：制式单选 + 其他制式站点开关
-    if (this._modeOpen) {
-      const cur = this.modeFilter && sysList.indexOf(this.modeFilter) >= 0 ? this.modeFilter : null;
-      const box = h('div', { class: 'lp-mode', style: {
-        margin: '6px 0 0', padding: '7px 8px 8px', borderRadius: '10px',
-        background: 'rgba(127,127,127,0.12)', border: '1px solid rgba(127,127,127,0.18)'
-      } });
-      box.appendChild(h('div', { class: 'row between', style: { gap: '6px' } },
-        h('b', { style: { fontSize: '11px', letterSpacing: '0.02em' } }, '地图类型'),
-        h('button', { class: 'iconbtn', 'data-tip': '收起', 'aria-label': '收起地图类型选项',
-          onclick: function () { self._modeOpen = false; self.renderLayerPanel(); } }, ic('close'))));
-      const chips = h('div', { class: 'row', style: { gap: '4px', flexWrap: 'wrap', marginTop: '6px' } });
-      const chip = function (id, name, color) {
-        const on = (cur || null) === (id || null);
-        const b = h('button', {
-          class: 'btn xs' + (on ? ' primary' : ' ghost'), 'data-silent': '1', 'aria-pressed': on ? 'true' : 'false',
-          'data-tip': id ? ('只看「' + name + '」的线路与站点') : '显示所有制式',
-          onclick: function () { self.setModeFilter(id); }
-        }, name);
-        if (on && color) b.style.background = color;
-        return b;
-      };
-      chips.appendChild(chip(null, '全部', null));
-      for (const id of sysList) chips.appendChild(chip(id, sysMeta(id).name, sysMeta(id).color));
-      box.appendChild(chips);
-      const otherOn = this.R.modeOtherSt !== false;
-      box.appendChild(h('div', { class: 'row', style: { marginTop: '6px' } },
-        h('button', {
-          class: 'btn xs' + (otherOn ? ' primary' : ' ghost'), 'data-silent': '1',
-          disabled: cur ? null : true,
-          'data-tip': cur ? (otherOn ? '已显示：筛选后，其它制式的车站圆点与站名照常显示' : '已隐藏：只显示所选制式的站点')
-            : '先选一个制式，才谈得上「其他制式站点」',
-          onclick: function () {
-            self.R.modeOtherSt = !otherOn;
-            if (self.R._mLayer) self.R._mLayer.key = '';
-            snd('toggle');
-            self.renderLayerPanel();
-          }
-        }, (otherOn ? '✓ ' : '') + '显示其他制式站点')));
-      p.appendChild(box);
-    }
     this.placeLayerPanel();
   };
   // 双城切换按钮（v4.04）：顶栏使用与其它指标一致的 badge + 双行文字排版
@@ -2364,18 +2423,39 @@
     switch (id) {
       case 'pop': grad(['#ffe296', '#f99e4c', '#de5434'], '0', '6 万人/km²'); note = '每个街区的常住人口密度（每月更新）。'; break;
       case 'econ': {
-        opts('econK', [['gdp', '按 GDP'], ['pop', '按人口']]);
+        opts('econK', [['gdp', '按 GDP'], ['pop', '按人口'], ['pc', '按人均']]);
         opts('econLines', [[0, '隐藏轨道'], [1, '显示轨道']]);   // v3.72：轨道线网可开关，默认隐藏，看分区更干净
         const ec = CM.EconLayer && CM.EconLayer.stats(self.g());
+        const pc = R.layerOpt.econK === 'pc';
         if (ec) {
           const grads = CM.Renderer.ECON_COLORS || [[222, 118, 76]];
-          for (let i = 0; i < Math.min(4, ec.districts.length); i++) {
-            const d = ec.districts[i], ci = d.colorIdx != null ? d.colorIdx : i, c = grads[ci % grads.length], v = R.layerOpt.econK === 'pop' ? CM.EconLayer.popText(d.pop) : CM.EconLayer.gdpText(d.gdp);
-            box.appendChild(h('div', { class: 'li' }, h('span', { class: 'swatch', style: { background: 'rgb(' + c.join(',') + ')' } }), d.name + ' · ' + v));
+          let items;
+          if (pc) {
+            // 按人均：全部区县从高到低排名（人均 GDP 是「效率」指标，看的就是名次）
+            items = ec.districts.slice().sort(function (a, b) {
+              const pa = a.pop > 0 ? a.gdp / a.pop : -1, pb = b.pop > 0 ? b.gdp / b.pop : -1;
+              return pb - pa;
+            }).map(function (d, i) { return { d: d, rank: i + 1, txt: CM.EconLayer.perCapitaText(d.gdp, d.pop) }; });
+          } else {
+            items = ec.districts.slice(0, 4).map(function (d) {
+              return { d: d, rank: 0, txt: R.layerOpt.econK === 'pop' ? CM.EconLayer.popText(d.pop) : CM.EconLayer.gdpText(d.gdp) };
+            });
           }
-          box.appendChild(h('div', { class: 'tiny muted', style: { margin: '4px 0 2px' } }, '全区 ' + (R.layerOpt.econK === 'pop' ? CM.EconLayer.popText(ec.total.pop) : CM.EconLayer.gdpText(ec.total.gdp)) + ' · 共 ' + ec.districts.length + ' 个区县'));
+          for (const it of items) {
+            const d = it.d, ci = d.colorIdx != null ? d.colorIdx : 0, c = grads[ci % grads.length];
+            box.appendChild(h('div', { class: 'li' },
+              h('span', { class: 'swatch', style: { background: 'rgb(' + c.join(',') + ')' } }),
+              pc ? h('span', { style: { minWidth: '16px', color: 'var(--muted)', fontVariantNumeric: 'tabular-nums' } }, it.rank + '.') : null,
+              d.name + ' · ' + it.txt));
+          }
+          box.appendChild(h('div', { class: 'tiny muted', style: { margin: '4px 0 2px' } },
+            pc ? ('全市 ' + CM.EconLayer.perCapitaText(ec.total.gdp, ec.total.pop) + ' · 共 ' + ec.districts.length + ' 个区县，按人均从高到低')
+              : ('全区 ' + (R.layerOpt.econK === 'pop' ? CM.EconLayer.popText(ec.total.pop) : CM.EconLayer.gdpText(ec.total.gdp)) + ' · 共 ' + ec.districts.length + ' 个区县')));
         }
-        note = '按区县连续着色并标出 GDP、常住人口与人均 GDP：区县 GDP = 全城 GDP × 该区岗位占全城岗位的比例（宏观模型口径，随经济与城市发展变化）；人口为城镇人口，人均 GDP = 区 GDP ÷ 区人口。地图放大后还会标出各片区明细。'; break;
+        note = pc
+          ? '按人均 GDP（区 GDP ÷ 区人口）着色：颜色越深人均越高，图上每个区县都标出人均与全市名次，图例按名次排列。人均是效率指标，适合比较各区县「用同样的人产出多少」；总量高但人多的地方，人均可能并不高。'
+          : '按区县连续着色并标出 GDP、常住人口与人均 GDP：区县 GDP = 全城 GDP × 该区岗位占全城岗位的比例（宏观模型口径，随经济与城市发展变化）；人口为城镇人口，人均 GDP = 区 GDP ÷ 区人口。地图放大后还会标出各片区明细。';
+        break;
       }
       case 'co': {
         const g = self.g(), CS = g && g.companies || [];

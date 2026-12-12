@@ -1563,6 +1563,7 @@
     if (this.isXferMode()) { this.stationMode = 'station'; this.ui.renderToolOpts(); return; }
     // 3. 图层面板与搜索
     if (ui.layerPanelOpen()) { ui.toggleLayerPanel(false); return; }
+    if (ui.modeCardOpen && ui.modeCardOpen()) { ui.toggleModeCard(false); return; }   // 轨道制式卡
     if (ui.searchEl) { ui.closeSearch(); return; }
     // 4. 退出建设工具（回到选择）
     if (this.tool !== 'select') { this.setTool('select'); return; }

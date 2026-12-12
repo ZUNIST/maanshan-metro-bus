@@ -3293,17 +3293,31 @@
   // 地图显示开关（P4）：开发单元页 / 规划页共用。片区范围与单元边界是两套叠图，
   // 玩家经常只想看其中一套（比如只看单元边界确认自己改的边界），所以给一个页内开关。
   const devShowBar = function (ui, h) {
-    const v = ui._devShow || (ui._devShow = { region: true, unit: true });
+    const v = ui._devShow || (ui._devShow = { region: true, unit: 'all' });
+    // 兼容旧状态：unit 曾经是布尔（true/false），现在分三档
+    if (v.unit === false) v.unit = 'off';
+    else if (v.unit === true || v.unit == null) v.unit = 'all';
     const mk = function (k, label, title) {
       return h('button', {
         class: 'btn xs' + (v[k] !== false ? ' primary' : ' ghost'), 'data-silent': '1', title: title,
         onclick: function () { v[k] = v[k] === false; ui.rerenderPage(); }
       }, label);
     };
+    const seg = h('div', { class: 'seg-ctl sm' });
+    const opt = function (val, label, title) {
+      return h('button', {
+        class: v.unit === val ? 'on' : '', 'data-silent': '1', title: title,
+        onclick: function () { v.unit = val; ui.rerenderPage(); }
+      }, label);
+    };
+    seg.appendChild(opt('all', '全部', '显示所有开发单元的边界（片区外车站周边与独立地块也画）'));
+    seg.appendChild(opt('in', '仅片区', '只画片区内的单元边界：片区外那一片车站周边与独立地块不画，地图干净很多'));
+    seg.appendChild(opt('off', '关闭', '不显示单元边界'));
     return h('div', { class: 'row', style: { gap: '4px', flexWrap: 'wrap', marginTop: '6px' } },
       h('span', { class: 'tiny muted' }, '地图显示'),
       mk('region', '片区范围', '在地图上显示五年片区 / 重点片区范围'),
-      mk('unit', '单元边界', '在地图上显示开发单元边界（按用途着色，需放大到街区级）'));
+      h('span', { class: 'tiny muted', style: { marginLeft: '4px' } }, '单元边界'),
+      seg);
   };
   // 规划页（v5）：五年案定方向、三年案做延伸。这一页是城市开发的主体，
   // 也是唯一能启动「框选 / 画笔」的地方；开发单元与土地市场都是执行层，不再画图。

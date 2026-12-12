@@ -3347,11 +3347,16 @@
     const LO = this.layerOpt, key = (city.uid || 0) + ':' + city.version + ':' + econ.key + ':' + LO.econK;
     if (this._econShapes && this._econShapes.key === key) return this._econShapes;
     const W = city.W, H = city.H, cellD = econ.cellD, nd = econ.districts.length;
-    // 每区颜色与深浅：深浅按该区 GDP（或人口）相对全城最高区的比值开方，差异不至于都挤在浅色端
-    const vs = econ.districts.map(function (q) { return LO.econK === 'pop' ? q.pop : q.gdp; });
+    // 每区颜色与深浅：深浅按该区 GDP（或人口、或人均 GDP）相对全城最高区的比值开方，差异不至于都挤在浅色端
+    const valOf = function (q) {
+      if (LO.econK === 'pop') return q.pop;
+      if (LO.econK === 'pc') return q.pop > 0 ? q.gdp / q.pop : 0;
+      return q.gdp;
+    };
+    const vs = econ.districts.map(valOf);
     const hi = Math.max.apply(null, vs) || 1;
     const fill = econ.districts.map(function (q, i) {
-      const t = 0.45 + 0.55 * Math.sqrt(U.clamp((LO.econK === 'pop' ? q.pop : q.gdp) / hi, 0, 1));
+      const t = 0.45 + 0.55 * Math.sqrt(U.clamp(valOf(q) / hi, 0, 1));
       const ci = q.colorIdx != null ? q.colorIdx : i;
       const base = ECON_COLORS[ci % ECON_COLORS.length];
       return { col: base.map(function (v) { return Math.round(v * (0.78 + 0.3 * t)); }), a: 0.2 + 0.2 * t };
@@ -3477,10 +3482,26 @@
     const tmp = {}, dark = !!this.th.night, z = this.cam && this.cam.z != null ? this.cam.z : (this.z || 0);
     const ink = dark ? [236, 242, 250] : [30, 44, 60], paper = dark ? [16, 24, 34] : [255, 255, 255];
     ctx.save(); ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    // 按人均模式：先按人均 GDP 排序拿到名次，人均那一行带「第 N 名」并加深，GDP 行淡出
+    const pcMode = this.layerOpt && this.layerOpt.econK === 'pc';
+    let rankOf = null;
+    if (pcMode) {
+      const order = info.districts.slice().sort(function (a, b) {
+        const pa = a.pop > 0 ? a.gdp / a.pop : -1, pb = b.pop > 0 ? b.gdp / b.pop : -1;
+        return pb - pa;
+      });
+      // 用区名做键：econInfo 里的对象是标注数据的副本，按引用查会全部落空（曾经标成「第 undefined 名」）
+      rankOf = new Map();
+      order.forEach(function (d, i) { rankOf.set(d.name, i + 1); });
+    }
     const draw = function (item, major) {
       const sp = this.P(item.x, item.y, 0, tmp);
       if (sp.x < -120 || sp.y < -40 || sp.x > this.w + 120 || sp.y > this.h + 40) return;
-      const gdp = CM.EconLayer.gdpText(item.gdp), pop = CM.EconLayer.popText(item.pop), avg = CM.EconLayer.perCapitaText(item.gdp, item.pop);
+      const gdp = CM.EconLayer.gdpText(item.gdp), pop = CM.EconLayer.popText(item.pop);
+      // 名次只标在区县（大区）上：片区是区县内部的小块，拿它跟区县比名次没有意义
+      const rkNum = pcMode && rankOf && major ? rankOf.get(item.name) : 0;
+      const rk = rkNum ? (' · 第 ' + rkNum + ' 名') : '';
+      const avg = CM.EconLayer.perCapitaText(item.gdp, item.pop) + rk;
       const lh = major ? 13.5 : 10, y0 = sp.y - lh * 1.5;   // 四行的第一行基线
       // 不画白框：四行文字直接落在分区色上，用纸色描边（paint-order）保证任何底色上都读得清
       ctx.globalAlpha = major ? 1 : 0.9;
@@ -3493,9 +3514,12 @@
         ctx.fillStyle = fill; ctx.fillText(txt, sp.x, dy);
       };
       line(item.name, y0, (major ? '700 15px ' : '600 11px ') + FONT, U.rgb(ink));
-      line(gdp, y0 + lh, (major ? '500 11.5px ' : '400 10px ') + FONT, U.rgb(ink, 0.9));
-      line(pop, y0 + lh * 2, (major ? '500 11.5px ' : '400 10px ') + FONT, U.rgb(ink, 0.9));
-      line(avg, y0 + lh * 3, (major ? '500 11.5px ' : '400 10px ') + FONT, U.rgb(ink, 0.9));
+      line(gdp, y0 + lh, (major ? '500 11.5px ' : '400 10px ') + FONT, U.rgb(ink, pcMode ? 0.62 : 0.9));
+      line(pop, y0 + lh * 2, (major ? '500 11.5px ' : '400 10px ') + FONT, U.rgb(ink, pcMode ? 0.62 : 0.9));
+      if (pcMode) {
+        line(avg, y0 + lh * 3, (major ? '700 12.5px ' : '600 10.5px ') + FONT,
+          dark ? 'rgba(255,214,150,1)' : 'rgb(156,66,0)');
+      } else line(avg, y0 + lh * 3, (major ? '500 11.5px ' : '400 10px ') + FONT, U.rgb(ink, 0.9));
     };
     for (const d of info.districts) draw.call(this, d, true);
     // 放大后补片区明细：避开区县标注，且片区自身要有足够人口/岗位
@@ -5900,11 +5924,14 @@
     const g = this.game, UG = CM.UrbanGrowth;
     if (!g || g.preview || !UG || !g.city) return;
     const show = ui && ui._devShow;
-    if (!show || show.unit === false) return;           // 与片区框同一条规则：进过开发页、开关没关就画
+    if (!show || show.unit === false || show.unit === 'off') return;   // 与片区框同一条规则：进过开发页、开关没关就画
     if ((this.z || 0) < 11) return;                     // 远景看不清，省掉这几千条线
+    // 三档：全部 / 仅片区 / 关闭。仅片区时只画 inRegion 的单元，
+    // 片区外那一大片车站周边与独立地块不画（城区大了以后那层线会糊满屏）。
+    const inOnly = show.unit === 'in';
     const s = g.urbanGrowth;
     const pv = UG.planV2 ? UG.planV2(g, false) : null;
-    const key = 'U' + (g.netVersion || 0) + ':' + (s ? (s.unitVer || 0) : 0) + ':' + (g.city.N || 0) + ':' + (pv ? (pv.ver || 1) : 0);
+    const key = 'U' + (g.netVersion || 0) + ':' + (s ? (s.unitVer || 0) : 0) + ':' + (g.city.N || 0) + ':' + (pv ? (pv.ver || 1) : 0) + ':' + (inOnly ? 'in' : 'all');
     if (!this._unitOut || this._unitOut.key !== key) {
       const list = UG.unitsOf(g), W = g.city.W, H = g.city.H;
       // 线色避开地铁线路的常用色（紫、蓝、橙），混合用地改青绿，否则和 3 号线叠在一起看不出哪条是单元边界
@@ -5912,7 +5939,9 @@
       const fills = { housing: 'rgba(37,99,235,0.15)', jobs: 'rgba(180,83,9,0.15)', mixed: 'rgba(13,148,136,0.14)', industrial: 'rgba(68,64,60,0.12)' };
       const groups = {};
       for (let i = 0; i < list.length; i++) {
-        const u = list[i], arr = groups[u.use] || (groups[u.use] = { e: [], cells: [] });
+        const u = list[i];
+        if (inOnly && !u.inRegion) continue;
+        const arr = groups[u.use] || (groups[u.use] = { e: [], cells: [] });
         const set = new Set(u.cells);
         const has = function (x, y) { return set.has(y * W + x); };
         for (let k = 0; k < u.cells.length; k++) {

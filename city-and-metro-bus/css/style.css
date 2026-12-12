@@ -138,7 +138,7 @@ kbd { font-family: inherit; font-size: 10px; padding: 0 5px; border-radius: 5px;
 
 /* ---------- 顶部 HUD ---------- */
 /* 界面大小：HUD 各部件按 --uiz 缩放，涉及视口尺寸的值除以 --uiz 抵消 */
-#hudTop, #dock, #scaleBar, #legendCard, #zoomCtl, #rightPanel, #toolbar, #buildStack, #feed { zoom: var(--uiz, 1); }
+#hudTop, #dock, #scaleBar, #legendCard, #modeCard, #zoomCtl, #rightPanel, #toolbar, #buildStack, #feed { zoom: var(--uiz, 1); }
 #hudTop { top: 12px; left: 12px; right: 12px; display: flex; gap: 10px; align-items: flex-start; pointer-events: none; }
 #hudTop > * { pointer-events: auto; }
 #hudTop.hidden { transform: translateY(-14px); }
@@ -231,6 +231,16 @@ kbd { font-family: inherit; font-size: 10px; padding: 0 5px; border-radius: 5px;
 #legendCard .lc-head { display: flex; align-items: center; gap: 10px; padding: 12px 12px 8px 14px; }
 #legendCard .lc-badge { color: #fff; box-shadow: 0 4px 12px rgba(0, 0, 0, 0.18); }
 #legendCard .lc-body { overflow-y: auto; padding: 0 14px 14px; }
+/* 轨道制式卡（v5.1）：与图例卡同款，独立浮层；制式卡打开时图例卡自动下移（JS 设 top） */
+#modeCard { top: 76px; left: 78px; width: 268px; max-height: calc((100vh - 190px) / var(--uiz, 1)); display: flex; flex-direction: column; overflow: hidden; transform-origin: left top; }
+#modeCard.hidden { transform: translateX(-12px) scale(.98); }
+#modeCard .mc-head { display: flex; align-items: center; gap: 10px; padding: 12px 12px 8px 14px; }
+#modeCard .mc-title { display: flex; flex-direction: column; flex: 1; min-width: 0; line-height: 1.3; }
+#modeCard .mc-title b { font-size: 13px; }
+#modeCard .mc-title small { color: var(--muted); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#modeCard .mc-body { padding: 0 14px 12px; overflow-y: auto; }
+#modeCard .seg-ctl { flex-wrap: wrap; row-gap: 4px; margin: 2px 0 8px; }
+#modeCard .seg-ctl button { flex: 1 1 auto; }
 .legend .bar { height: 10px; border-radius: 5px; margin: 6px 0 3px; }
 .legend .li { display: flex; align-items: center; gap: 8px; font-size: 12px; margin: 5px 0; }
 /* 右下：缩放 */
@@ -840,7 +850,7 @@ table.tbl th:first-child, table.tbl td:first-child { text-align: left; }
   #dock .dockbtn { width: 38px; height: 34px; border-radius: 10px; }
   #dock .dockbtn .ico { width: 19px; height: 19px; }
   #dock .dock-sep { margin: 3px 0 2px; }
-  #legendCard { left: 70px; top: 70px; }
+  #legendCard, #modeCard { left: 70px; top: 70px; }
   #zoomCtl button { width: 34px; height: 32px; }
 }
 /* ---------------- 地图选择 ---------------- */
@@ -921,8 +931,8 @@ body.has-coach #legendCard { top: calc(84px + var(--coach-h, 0px) * var(--uiz, 1
 #followCard .fc-acts { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
 #followCard .fc-acts kbd { margin-left: 4px; }
 body.following #toolbar, body.following #buildStack { opacity: 0; pointer-events: none; transform: translateX(-50%) translateY(20px); }
-body.cinema #hudTop, body.cinema #dock, body.cinema #scaleBar, body.cinema #legendCard, body.cinema #zoomCtl, body.cinema #rightPanel, body.cinema #toolbar, body.cinema #buildStack, body.cinema #feed, body.cinema #coach { opacity: 0 !important; pointer-events: none !important; }
-#hudTop, #dock, #legendCard, #zoomCtl, #feed, #coach { transition: opacity .35s var(--ease); }
+body.cinema #hudTop, body.cinema #dock, body.cinema #scaleBar, body.cinema #legendCard, body.cinema #modeCard, body.cinema #zoomCtl, body.cinema #rightPanel, body.cinema #toolbar, body.cinema #buildStack, body.cinema #feed, body.cinema #coach { opacity: 0 !important; pointer-events: none !important; }
+#hudTop, #dock, #legendCard, #modeCard, #zoomCtl, #feed, #coach { transition: opacity .35s var(--ease); }
 body.cinema #followCard { width: max-content; max-width: calc(100vw - 24px); min-width: 300px; padding: 9px 16px; background: rgba(12, 20, 32, 0.55); border-color: transparent; color: #fff; backdrop-filter: blur(6px); }
 body.cinema #followCard .fc-grid, body.cinema #followCard .fc-acts { display: none; }
 body.cinema #followCard .fc-dir, body.cinema #followCard .fc-hint { color: rgba(255, 255, 255, 0.78); }
@@ -1240,7 +1250,7 @@ button:focus-visible, [role="option"]:focus-visible, [role="tab"]:focus-visible,
   #dock { top: calc(var(--mobile-hud-bottom, 110px) / var(--uiz, 1)); left: 8px; width: 46px; padding: 4px; gap: 2px; max-height: calc((100dvh - var(--mobile-hud-bottom, 110px) - 150px) / var(--uiz, 1)); }
   #dock .dockbtn { width: 38px; height: 34px; border-radius: 10px; }
   #dock .dockbtn .ico { width: 19px; height: 19px; }
-  #legendCard { top: calc(var(--mobile-hud-bottom, 110px) / var(--uiz, 1)); left: 60px; width: min(268px, calc(100vw / var(--uiz, 1) - 70px)); max-height: calc((100dvh - var(--mobile-hud-bottom, 110px) - 100px) / var(--uiz, 1)); }
+  #legendCard, #modeCard { top: calc(var(--mobile-hud-bottom, 110px) / var(--uiz, 1)); left: 60px; width: min(268px, calc(100vw / var(--uiz, 1) - 70px)); max-height: calc((100dvh - var(--mobile-hud-bottom, 110px) - 100px) / var(--uiz, 1)); }
   #rightPanel { top: auto; left: 0; right: 0; bottom: 0; width: auto; max-height: calc(62dvh / var(--uiz, 1)); border-radius: 20px 20px 0 0; z-index: 14; padding-bottom: env(safe-area-inset-bottom); }
   #rightPanel.closed { transform: translateY(calc(100% + 24px)); }
   #rightPanel::before { content: ''; position: absolute; top: 6px; left: 50%; width: 40px; height: 4px; margin-left: -20px; border-radius: 2px; background: var(--line-strong); }
@@ -1900,8 +1910,8 @@ html.vt-theme *, html.vt-theme *::before, html.vt-theme *::after { transition: n
   #hudTop .metrics .pill:not(:first-child) { display: none; }
   #hudTop .actions { flex: none; }
   #dock { left: calc((var(--view-left) + var(--safe-left) + 8px) / var(--uiz, 1)); max-height: max(0px, calc((var(--mobile-side-bottom, 100dvh) - var(--mobile-hud-bottom, 110px) - 8px) / var(--uiz, 1))); overscroll-behavior: contain; }
-  #legendCard { z-index: 15; left: calc((var(--view-left) + var(--safe-left)) / var(--uiz, 1) + 60px); width: min(268px, calc((var(--view-width) - var(--safe-left) - var(--safe-right) - 8px) / var(--uiz, 1) - 60px)); }
-  #legendCard, body.has-coach #legendCard { top: calc(var(--mobile-legend-top, var(--mobile-hud-bottom, 110px)) / var(--uiz, 1)); max-height: max(0px, calc((var(--mobile-side-bottom, 100dvh) - var(--mobile-legend-top, var(--mobile-hud-bottom, 110px)) - 8px) / var(--uiz, 1))); }
+  #legendCard, #modeCard { z-index: 15; left: calc((var(--view-left) + var(--safe-left)) / var(--uiz, 1) + 60px); width: min(268px, calc((var(--view-width) - var(--safe-left) - var(--safe-right) - 8px) / var(--uiz, 1) - 60px)); }
+  #legendCard, #modeCard, body.has-coach #legendCard { top: calc(var(--mobile-legend-top, var(--mobile-hud-bottom, 110px)) / var(--uiz, 1)); max-height: max(0px, calc((var(--mobile-side-bottom, 100dvh) - var(--mobile-legend-top, var(--mobile-hud-bottom, 110px)) - 8px) / var(--uiz, 1))); }
   #rightPanel { left: calc((var(--view-left) + var(--safe-left) + 8px) / var(--uiz, 1)); right: calc((var(--view-right) + var(--safe-right) + 8px) / var(--uiz, 1)); bottom: calc(var(--mobile-panel-bottom, 80px) / var(--uiz, 1)); max-height: max(0px, min(calc(var(--view-height) * .55 / var(--uiz, 1)), calc((var(--mobile-controls-top, 100dvh) - var(--mobile-hud-bottom, 110px) - 16px) / var(--uiz, 1)))); border-radius: 18px; padding-bottom: 0; }
   .p-body, .lc-body { min-height: 0; overscroll-behavior: contain; overflow-wrap: anywhere; }
   .p-title { min-width: 0; }
