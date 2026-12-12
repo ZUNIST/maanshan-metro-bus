@@ -1712,6 +1712,7 @@
     UG.advanceUnits(g);
     UG.refreshTodLevels(g);
     UG.planMonthly(g);            // 规划到期入历史（加成本身按月衰减，不在这里删）
+    UG.regionMonthly(g);          // 五年片区：30 月评审，不取消就自动续期（加成 ×0.92）
 
     // 3) 推进政府自持 TOD 并结算商业租金
     for (const t of s.todHoldings) {
@@ -2575,6 +2576,21 @@
     if (pv.hist.length > 24) pv.hist.pop();
     pv.ver = (pv.ver || 1) + 1;
     return { ok: true, region: reg, boost: reg.boost };
+  };
+  // 月度：片区到点自动续期（默认延续，玩家只在想改/想撤时动手）。
+  // 只改 boost 与下次评审月，不删片区；衰减让「画一次吃一辈子」不成立。
+  UG.regionMonthly = function (g) {
+    const pv = UG.planV2(g, false);
+    if (!pv || !pv.regions || !pv.regions.length) return 0;
+    const ym = g.ym ? g.ym() : 0;
+    let n = 0;
+    for (const r of pv.regions) {
+      if (ym < (r.nextReviewYm || 0)) continue;
+      UG.renewRegion(g, r.id, { auto: true });
+      n++;
+      if (g.emit) g.emit('toast', { kind: 'info', text: (r.name || '片区') + '到期评审：已自动续期，加成 ' + Math.round(r.boost * 100) + '%' });
+    }
+    return n;
   };
   // 30 月评审：到点默认自动续（不靠玩家点），加成 ×0.92 累乘
   UG.regionReviewDue = function (g) {

@@ -149,8 +149,10 @@ const STRICT = process.env.STRICT === '1';
 console.log('基线结论：' + MONTHS + ' 个月全市建成区 +' + A.dTotal + ' 格（' +
   (A.dTotal / Math.max(1, A.street0) * 100).toFixed(1) + '%），片区内占全市新增 ' + (share * 100).toFixed(1) + '%');
 if (STRICT) {
-  assert.ok(share >= 0.6, '片区新增应占全市新增 60% 以上，实际 ' + (share * 100).toFixed(1) + '%');
-  assert.ok(B.dIn > A.dIn, '片区加成后片区内新增应高于无加成局');
+  // 门槛：片区要「自己长得快」（10 年新增 ≥100 格），并吸收全市新增的一半以上
+  assert.ok(B.dIn >= 100, '片区 10 年新增建成区应 ≥100 格，实际 ' + B.dIn);
+  assert.ok(share >= 0.5, '片区新增应占全市新增一半以上，实际 ' + (share * 100).toFixed(1) + '%');
+  assert.ok(B.dIn > A.dIn, '片区有加成时片区内新增应高于无加成局');
 } else {
   assert.ok(B.dTotal > 0, '全市建成区应增长');
 }

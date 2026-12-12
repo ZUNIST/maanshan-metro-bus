@@ -207,6 +207,14 @@ assert.ok(rn.ok && Math.abs(rn.boost - 0.92) < 1e-6, '续期后 boost 应为 0.9
 const b2 = UG.regionBonusAt(g4, cx + 0.5, cy + 0.5);
 assert.ok(b2.farAdd < 0.6 && b2.farAdd > 0.5, '续期后加成应衰减，实际 ' + b2.farAdd);
 
+// 自动续期（月度结算里跑）：不手动取消就默认续
+g4.clock.y = 2026; g4.clock.m = 2;
+const autoN = UG.regionMonthly(g4);
+assert.ok(autoN >= 1, '30 月到点应自动续期，实际 ' + autoN);
+const regAfter = UG.planV2(g4).regions[0];
+assert.ok(regAfter.boost < 0.92 + 1e-6 && regAfter.boost >= UG.REGION_RENEW_FLOOR, '自动续期后 boost 应衰减，实际 ' + regAfter.boost);
+assert.ok(regAfter.nextReviewYm >= g4.ym(), '下次评审月应推进');
+
 // 取消释放名额
 assert.ok(UG.cancelRegion(g4, r1.region.id).ok, '取消应成功');
 const q2 = UG.regionQuota(g4);

@@ -2114,7 +2114,7 @@
       if (rgk) { kR *= rgk[0]; kJ *= rgk[1] != null ? rgk[1] : rgk[0]; }
       if (ug) {
         // 片区内的空地给一点"引力"：政府推动的新城，增长会优先考虑这里（仍受全城总量约束）
-        if (ugPlan && ugPlan[c] === 1) { kR *= 2.2; kJ *= 2.2; }
+        if (ugPlan && ugPlan[c] === 1) { kR *= 3.0; kJ *= 3.0; }
         if (ug.regionMulPop) kR *= (ug.regionMulPop[rk] || 1);
         if (ug.regionMulJobs) kJ *= (ug.regionMulJobs[rk] || 1);
         if (ug.feederCells && ug.feederCells.has(c)) kR *= 1.6;
