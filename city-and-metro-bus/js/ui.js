@@ -1356,7 +1356,8 @@
           S.tools.cancelUnitPaint();
           S.rerenderPage();
         }),
-        h('span', { class: 'tiny muted' }, '3×3 笔刷 · 上限 96 格')));
+        h('span', { class: 'tiny' + (UP.count >= 96 ? '' : ' muted'), style: UP.count >= 96 ? { color: '#b45309' } : null },
+          UP.count >= 96 ? '已满 96 格 · 先「剔除」再扩' : '3×3 笔刷 · 上限 96 格')));
       return;
     }
     // 规划范围选择（v5）：框选/画笔只服务规划层。这条操作条独立于工具，所以放在最前面。
