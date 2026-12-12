@@ -1777,6 +1777,8 @@
   // A 类（站点单元）由车站自动划定，800 m 环带内切核心/外围两环；B 类（独立单元）P2 再接圈选。
   // P0 只生成与展示，不碰人口、账目与车站商业，所以可以随时回退、也不会影响存档。
   UG.UNIT_R = 3.2;              // 800 m 环带（格）
+  UG.UNIT_R_PLAN = 4.4;         // 片区内：政府整备过，单元可以往外铺（约 1.1 km）
+  UG.UNIT_R_KEY = 4.8;          // 重点片区：容积率上限更高，单元也更大
   UG.UNIT_CORE = 1.6;           // 400 m 核心环
   UG.UNIT_MAX = 96;             // 单个单元格数上限（与旧开发项目的面积上限一致）
   UG.UNIT_FAR0 = 1.5;           // 默认容积率
@@ -1826,12 +1828,55 @@
     return { r: r * 0.95, j: j * 0.95 };
   };
 
+  // 贴路判定：自身或 8 邻有街道，就算「已经有开发条件」。
+  // 这是真实约束——没有路网的飞地开发商进不去；游戏里体现为片区外只优先吃贴路格。
+  const nearStreet = function (city, c) {
+    if (city.street && city.street[c]) return true;
+    const W = city.W, H = city.H, x = c % W, y = (c / W) | 0;
+    for (let dy = -1; dy <= 1; dy++) {
+      const yy = y + dy; if (yy < 0 || yy >= H) continue;
+      for (let dx = -1; dx <= 1; dx++) {
+        const xx = x + dx; if (xx < 0 || xx >= W) continue;
+        if (city.street[yy * W + xx]) return true;
+      }
+    }
+    return false;
+  };
+
+  // 边界微调：玩家用画笔在自动划定的单元上加减格（P4）。
+  // 只存增量（add / del），不存整张格表，这样线网或地形一变，自动划定的部分仍然跟着更新。
+  const applyAdjust = function (city, id, cells, owner) {
+    const s = city && city._ugAdjust;
+    const a = s && s[id];
+    if (!a) return cells;
+    let out = cells;
+    if (a.del && a.del.length) {
+      const d = new Set(a.del);
+      out = out.filter(function (c) { return !d.has(c); });
+    }
+    if (a.add && a.add.length) {
+      out = out.slice();
+      for (let i = 0; i < a.add.length && out.length < UG.UNIT_MAX; i++) {
+        const c = a.add[i];
+        if (owner && owner.has(c)) continue;          // 已被别的单元占了
+        if (out.indexOf(c) >= 0) continue;
+        if (!unitCellOK(city, c)) continue;
+        out.push(c);
+      }
+    }
+    return out;
+  };
+
   // 生成 A 类单元。大站优先占地，避免小站先把核心区吃光。
+  // 形状由「轨道站 + 现状路网 + 是否在片区里」共同决定：片区外的单元只沿已有街区铺开，
+  // 片区内的地政府整备过，半径放宽（普通 4.4 格、重点 4.8 格），单元更完整。
   UG.buildUnits = function (g, blocked) {
     const city = g && g.city;
     if (!city || !g.net || !g.net.stations) return [];
     const s = UG.ensure(g) || { unitMeta: {} };
-    const W = city.W, H = city.H, R = UG.UNIT_R, RC = UG.UNIT_CORE;
+    const W = city.W, H = city.H, RC = UG.UNIT_CORE;
+    const rm = UG.regionMask ? UG.regionMask(g) : null;
+    city._ugAdjust = s.unitAdjust || null;
     const sts = [];
     for (const id in g.net.stations) {
       const st = g.net.stations[id];
@@ -1847,6 +1892,12 @@
     const owner = new Map();
     const units = [];
     for (const st of sts) {
+      const cx = Math.floor(st.x), cy = Math.floor(st.y);
+      const c0 = (cx >= 0 && cy >= 0 && cx < W && cy < H) ? cy * W + cx : -1;
+      const inRegion = !!(rm && c0 >= 0 && rm.big[c0]);
+      const inKey = !!(rm && c0 >= 0 && rm.key[c0]);
+      const R = inRegion ? (inKey ? UG.UNIT_R_KEY : UG.UNIT_R_PLAN) : UG.UNIT_R;
+      const noRoadPen = inRegion ? 2.0 : 6.0;     // 无路格的排序罚分：片区外更重
       const core = [], outer = [];
       const x0 = Math.max(0, Math.floor(st.x - R)), x1 = Math.min(W - 1, Math.ceil(st.x + R));
       const y0 = Math.max(0, Math.floor(st.y - R)), y1 = Math.min(H - 1, Math.ceil(st.y + R));
@@ -1856,18 +1907,21 @@
           if (d2 > R * R) continue;
           const c = y * W + x;
           if (owner.has(c) || (blocked && blocked.has(c)) || !unitCellOK(city, c)) continue;
-          (d2 <= RC * RC ? core : outer).push({ c: c, d2: d2 });
+          const sc = d2 + (nearStreet(city, c) ? 0 : noRoadPen);
+          (d2 <= RC * RC ? core : outer).push({ c: c, d2: d2, sc: sc });
         }
       }
       const rings = [['core', core], ['outer', outer]];
       for (const [ring, list] of rings) {
         if (list.length < 4) continue;
-        list.sort(function (a, b) { return a.d2 - b.d2; });
+        list.sort(function (a, b) { return a.sc - b.sc; });
         const cut = Math.max(0, list.length - UG.UNIT_MAX);
         const picked = list.slice(0, UG.UNIT_MAX);
-        const cells = [];
-        for (const it of picked) { cells.push(it.c); owner.set(it.c, 1); }
         const id = 'u' + st.id + (ring === 'core' ? '.c' : '.o');
+        let cells = picked.map(function (it) { return it.c; });
+        cells = applyAdjust(city, id, cells, owner);
+        if (cells.length < 4) continue;
+        for (let i = 0; i < cells.length; i++) owner.set(cells[i], 1);
         const mv = s.unitMeta[id] || null;
         const use = mv && UNIT_CAP[mv.use] ? mv.use : unitUseOf(city, cells);
         const far0 = mv && mv.far ? Math.max(1, Math.min(4, mv.far)) : UG.UNIT_FAR0;
@@ -1878,11 +1932,98 @@
           x: st.x, y: st.y, ring: ring, cells: cells, cellCount: cells.length, cut: cut,
           use: use, far: far0,
           status: stt ? stt.status : 'vacant', project: stt ? stt.projectId : null,
-          built: stt ? (stt.built || 0) : 0, todGap: 0
+          built: stt ? (stt.built || 0) : 0, todGap: 0,
+          inRegion: inRegion, regionId: inRegion && rm ? rm.rid[c0] : -1
         });
       }
     }
     return units;
+  };
+
+  // 片区储备单元（P4）：片区内的成片可开发空地会自动聚成候选单元。
+  // 这是「规划 → 建成区变大」的关键一环：以前片区只有站点周边有单元，片区里的大片空地
+  // 没有容量，city.growMonth 会直接跳过，规划再好也长不出城区。现在片区里的地都有单元。
+  // 形状仍按路网与地形切开（每块 ≤96 格），玩家可用画笔微调边界。
+  const regionUnits = function (g, blocked) {
+    const city = g && g.city;
+    const s = g && g.urbanGrowth;
+    if (!city || !s) return [];
+    const pv = UG.planV2(g, false);
+    if (!pv || !pv.regions || !pv.regions.length) return [];
+    const rm = UG.regionMask(g);
+    if (!rm) return [];
+    const W = city.W, H = city.H, N = city.N, MAX = UG.UNIT_MAX;
+    city._ugAdjust = s.unitAdjust || null;
+    const out = [];
+    // 每块的种子：片区质心（BFS 由中心向外填，块才成型）
+    for (let ri = 0; ri < pv.regions.length; ri++) {
+      const reg = pv.regions[ri];
+      let sx = 0, sy = 0, cnt = 0;
+      for (let c = 0; c < N; c++) if (rm.big[c] && rm.rid[c] === ri) { sx += c % W; sy += (c / W) | 0; cnt++; }
+      if (!cnt) continue;
+      const mx = sx / cnt, my = sy / cnt;
+      const pend = [];
+      for (let c = 0; c < N; c++) {
+        if (!rm.big[c] || rm.rid[c] !== ri) continue;
+        if (blocked && blocked.has(c)) continue;
+        if (!unitCellOK(city, c) || !planCellOk(city, c)) continue;
+        pend.push(c);
+      }
+      // 按距片区中心由近及远切块：每块从剩余里最近中心的格开始做 4 邻生长
+      pend.sort(function (a, b) {
+        const ax = a % W, ay = (a / W) | 0, bx = b % W, by = (b / W) | 0;
+        return (Math.hypot(ax - mx, ay - my) - Math.hypot(bx - mx, by - my));
+      });
+      const avail = new Set(pend);
+      let seq = 0;
+      while (avail.size) {
+        const seed = avail.values().next().value;
+        const cells = [];
+        const q = [seed], seenQ = new Set([seed]);
+        while (q.length && cells.length < MAX) {
+          const c = q.shift();
+          cells.push(c);
+          const x = c % W, y = (c / W) | 0;
+          for (let dy = -1; dy <= 1; dy++) {
+            for (let dx = -1; dx <= 1; dx++) {
+              if (!dx && !dy) continue;
+              const xx = x + dx, yy = y + dy;
+              if (xx < 0 || yy < 0 || xx >= W || yy >= H) continue;
+              const nc = yy * W + xx;
+              if (!avail.has(nc) || seenQ.has(nc)) continue;
+              seenQ.add(nc); q.push(nc);
+            }
+          }
+        }
+        // 只有真正落进本块的格才从 avail 摘掉：预算到顶时队列里剩下的要留给下一块，
+        // 否则「切块」会悄悄吞掉边界格（片区里落下 20% 的空地永远拿不到容量）。
+        for (let i = 0; i < cells.length; i++) avail.delete(cells[i]);
+        if (cells.length < 4) continue;
+        const id = 'p' + reg.id + '.' + (++seq);
+        const adj = applyAdjust(city, id, cells, blocked);
+        if (adj.length < 4) continue;
+        let ax = 0, ay = 0;
+        for (let i = 0; i < adj.length; i++) { ax += (adj[i] % W) + 0.5; ay += (((adj[i] / W) | 0) + 0.5); }
+        const mv = (s.unitMeta || {})[id] || null;
+        const use0 = mv && UNIT_CAP[mv.use] ? mv.use : unitUseOf(city, adj);
+        const dir0 = UG.PLAN_DIRS[reg.dir] || UG.PLAN_DIRS.growth;
+        // 空地按片区方向默认用途（玩家可改）：产业强市的片区默认按就业批地，增长极默认居住
+        const uUse = (use0 === 'mixed' && dir0.favUse) ? dir0.favUse : use0;
+        const far0 = mv && mv.far ? Math.max(1, Math.min(4, mv.far)) : UG.UNIT_FAR0;
+        const stt = (s.unitState || {})[id] || null;
+        out.push({
+          id: id, kind: 'plan', station: null,
+          stationName: (reg.name || '片区') + ' · 储备地块',
+          x: ax / adj.length, y: ay / adj.length, ring: null,
+          cells: adj, cellCount: adj.length, cut: 0,
+          use: uUse, far: far0,
+          status: stt ? stt.status : 'vacant', project: stt ? stt.projectId : null,
+          built: stt ? (stt.built || 0) : 0, todGap: 0,
+          inRegion: true, regionId: ri
+        });
+      }
+    }
+    return out;
   };
 
   // B 类独立单元：不依附车站，格表随存档走。坐标取质心，用于定位与枢纽溢价判定。
@@ -1940,6 +2081,23 @@
     return { year: s.indic.year, quota: s.indic.quota, used: s.indic.used, left: Math.max(0, s.indic.quota - s.indic.used), bonus: s.indic.bonus || 0 };
   };
 
+  // 到最近车站的距离（格）：独立地块「有没有轨道支撑」全靠它判定。
+  UG.STANDALONE_MAX_DIST = 6;      // 1.5 km：规划区外圈地必须落在这个范围内
+  UG.STANDALONE_OUT_MUL = 0.85;    // 规划区外开发：配套与通勤成本更高，人口与岗位容量打八五折
+  const nearestStationDist = function (g, x, y) {
+    let best = Infinity;
+    if (!g || !g.net || !g.net.stations) return best;
+    for (const id in g.net.stations) {
+      const st = g.net.stations[id];
+      if (!st || st.x == null || st.y == null) continue;
+      if (CM.Metro && CM.Metro.isVirt && CM.Metro.isVirt(st)) continue;
+      const d = Math.hypot(st.x - x, st.y - y);
+      if (d < best) best = d;
+    }
+    return best;
+  };
+  UG.nearestStationDist = nearestStationDist;
+
   // 圈地生成 B 类单元：每 12 格耗 1 点指标，至少 9 格，每边最多 12 格（复用 Development.parcel 的可用地判定）
   UG.addStandalone = function (g, bounds) {
     const s = UG.ensure(g);
@@ -1956,8 +2114,17 @@
     const ind = UG.indicInfo(g);
     // 重点规划地区内圈地指标打六折：这是「规划」对项目层最直接的抓手，规划圈了地才落得下去
     let sx = 0, sy = 0;
-    for (let i = 0; i < cells.length; i++) { sx += cells[i] % CFG.W; sy += (cells[i] / CFG.W) | 0; }
-    const pb = UG.planBonusAt(g, sx / cells.length, sy / cells.length);
+    for (let i = 0; i < cells.length; i++) { sx += cells[i] % city.W; sy += (cells[i] / city.W) | 0; }
+    const cx = sx / cells.length, cy = sy / cells.length;
+    const pb = UG.planBonusAt(g, cx, cy);
+    // 规划区外不许「凭空造城」：必须有 1.5 km 内的车站撑着，否则通勤无从谈起。
+    // 这也是片区（规划）真正的价值——只有划过片区，才谈得上在轨道之外整片开发。
+    if (!pb) {
+      const d = nearestStationDist(g, cx + 0.5, cy + 0.5);
+      if (d > UG.STANDALONE_MAX_DIST) {
+        return { ok: false, why: '规划区外圈地必须距车站 1.5 km 内（这里最近车站 ' + (d === Infinity ? '无' : d.toFixed(1) + ' 格') + '）；想整片开发就先划定片区' };
+      }
+    }
     const cost = Math.max(1, Math.ceil(cells.length / 12 * (pb ? (pb.indicMul != null ? pb.indicMul : UG.PLAN_STANDALONE_COST) : 1)));
     if (ind.left < cost) return { ok: false, why: '年度新增建设用地指标不足：需 ' + cost + ' 点，还剩 ' + ind.left + ' 点' };
     s.indic.used = ind.used + cost;
@@ -1973,13 +2140,19 @@
     if (!g || !g.city) return [];
     const s = UG.ensure(g);
     if (!s) return [];
+    const pv = UG.planV2(g, false);
     const key = (g.netVersion || 0) + '|' + (g.city.geoVer || 0) + '|' + (s.zoningVer || 0) + '|' + (s.unitVer || 0) + '|' +
-      (s.standalone ? s.standalone.length : 0) + '|' + (g.city.N || 0);
+      (s.standalone ? s.standalone.length : 0) + '|' + (g.city.N || 0) + '|' +
+      (pv ? ('rv' + (pv.ver || 1) + ':' + pv.regions.length) : '-') + '|' + (s.unitAdjust ? 1 : 0);
     if (s._unitCache && s._unitCache.key === key) return s._unitCache.list;
     const stands = standaloneList(g);
-    const blocked = new Set();
-    for (let i = 0; i < stands.length; i++) for (let k = 0; k < stands[i].cells.length; k++) blocked.add(stands[i].cells[k]);
-    const list = UG.buildUnits(g, blocked).concat(stands);
+    const blockStands = new Set();
+    for (let i = 0; i < stands.length; i++) for (let k = 0; k < stands[i].cells.length; k++) blockStands.add(stands[i].cells[k]);
+    const stationUnits = UG.buildUnits(g, blockStands);
+    // 站点单元占掉的格不再给储备单元；独立地块优先于储备单元（玩家圈的地不能被自动吃掉）
+    const blockRest = new Set(blockStands);
+    for (let i = 0; i < stationUnits.length; i++) for (let k = 0; k < stationUnits[i].cells.length; k++) blockRest.add(stationUnits[i].cells[k]);
+    const list = stationUnits.concat(regionUnits(g, blockRest), stands);
     // 顺带缓存「哪些格属于单元」：控规画笔要用它把涂改限制在单元内，避免新旧两套并行
     const cellSet = new Set();
     for (let i = 0; i < list.length; i++) for (let k = 0; k < list[i].cells.length; k++) cellSet.add(list[i].cells[k]);
@@ -2006,6 +2179,7 @@
       units: units.length,
       stations: new Set(units.map(function (u) { return u.station; }).filter(function (x) { return x; })).size,
       standalone: units.filter(function (u) { return u.kind === 'standalone'; }).length,
+      planUnits: units.filter(function (u) { return u.kind === 'plan'; }).length,
       cells: cells, core: core, cut: cut, byUse: byUse, open: open,
       share: open ? cells / open : 0
     };
@@ -2028,32 +2202,25 @@
     const list = UG.unitsOf(g);
     // 独立地块建成三年仍没有 1.5 km 内车站时，岗位容量打八折（通勤成本是真实存在的）
     const ym = typeof g.ym === 'function' ? g.ym() : 0;
-    let stations = null;
     for (let i = 0; i < list.length; i++) {
       const u = list[i], m = UG.farMul(u.use, u.far), cells = u.cells;
       // 规划即释放一半容量（规划本身会引导开发），建成后补齐：避免「改了容积率但没开工就毫无反应」
       const eff = 0.5 + 0.5 * (u.built || 0);
-      const r = 1 + (m.r - 1) * eff;
+      let r = 1 + (m.r - 1) * eff;
       let j = 1 + (m.j - 1) * eff;
-      if (u.kind === 'standalone' && (u.built || 0) > 0.99) {
-        const st = s.unitState[u.id];
-        if (st && st.builtYm != null && ym - st.builtYm >= 36) {
-          if (!stations) {
-            stations = [];
-            for (const id in g.net.stations) {
-              const stx = g.net.stations[id];
-              if (stx && stx.x != null && !(CM.Metro && CM.Metro.isVirt && CM.Metro.isVirt(stx))) stations.push(stx);
-            }
-          }
-          let near = false;
-          for (let q = 0; q < stations.length; q++) {
-            if (Math.hypot(stations[q].x - u.x, stations[q].y - u.y) <= 6.0) { near = true; break; }
-          }
-          if (!near) j *= UG.STANDALONE_NO_STATION;
-        }
-      }
       // 规划地区：容量向重点地区倾斜（人口总量不变，增长更愿意落在有余量的地方）
       const pb = UG.planBonusAt(g, u.x, u.y);
+      if (u.kind === 'standalone') {
+        // 规划区外自己圈的地：没有政府整备与配套，人口岗位容量都打八五折。
+        // 这条与「距站 1.5 km」是同一政策的两面——城区要有规划，不能靠玩家零散圈地摊大饼。
+        if (!pb) { r *= UG.STANDALONE_OUT_MUL; j *= UG.STANDALONE_OUT_MUL; }
+        if ((u.built || 0) > 0.99) {
+          const st = s.unitState[u.id];
+          if (st && st.builtYm != null && ym - st.builtYm >= 36 && nearestStationDist(g, u.x, u.y) > 6.0) {
+            j *= UG.STANDALONE_NO_STATION;
+          }
+        }
+      }
       if (pb) {
         const fav = (pb.favUse && pb.favUse === u.use) ? 1.03 : 1;
         r *= pb.popMul * fav;
@@ -2063,6 +2230,66 @@
     }
     s._unitMulCache = { key: key, capR: capR, capJ: capJ };
     return s._unitMulCache;
+  };
+
+  // 边界微调（P4）：玩家用画笔在自动划定的单元上加减格。
+  // 只记增量（add / del），线网、地形、片区一变，自动划定的主体仍会自己更新，玩家只保留自己的修正。
+  // 约束：已进入实施的单元不能改（地已出让/已开工）；单元不能小于 4 格、不能超过 96 格；不能吃别单元的地。
+  const adjustOf = function (s, id, create) {
+    if (!s.unitAdjust) { if (!create) return null; s.unitAdjust = {}; }
+    let a = s.unitAdjust[id];
+    if (!a) {
+      if (!create) return null;
+      a = s.unitAdjust[id] = { add: [], del: [] };
+    }
+    if (!a.add) a.add = [];
+    if (!a.del) a.del = [];
+    return a;
+  };
+  UG.unitAdjustOf = function (g, id) { return adjustOf(UG.ensure(g), id, false); };
+
+  UG.paintUnitEdge = function (g, id, cells, add) {
+    const s = UG.ensure(g);
+    const city = g && g.city;
+    if (!s || !city || !cells || !cells.length) return { ok: true, changed: 0, count: 0 };
+    const list = UG.unitsOf(g);
+    let u = null;
+    for (let i = 0; i < list.length; i++) if (list[i].id === id) { u = list[i]; break; }
+    if (!u) return { ok: false, why: '单元不存在', changed: 0 };
+    const st = s.unitState[id] || {};
+    if (st.status === 'listed' || st.status === 'building' || st.status === 'built') {
+      return { ok: false, why: '单元已挂牌或已进入建设，边界不能再改', changed: 0 };
+    }
+    const others = new Set();
+    for (let i = 0; i < list.length; i++) {
+      if (list[i].id === id) continue;
+      for (let k = 0; k < list[i].cells.length; k++) others.add(list[i].cells[k]);
+    }
+    const a = adjustOf(s, id, true);
+    const cur = new Set(u.cells);
+    let changed = 0, full = false;
+    for (let i = 0; i < cells.length; i++) {
+      const c = cells[i];
+      if (add) {
+        if (cur.has(c)) continue;
+        if (others.has(c)) continue;                       // 已被别的单元占了
+        if (cur.size >= UG.UNIT_MAX) { full = true; continue; }
+        if (!unitCellOK(city, c)) continue;
+        const di = a.del.indexOf(c); if (di >= 0) a.del.splice(di, 1);
+        if (a.add.indexOf(c) < 0) a.add.push(c);
+        cur.add(c); changed++;
+      } else {
+        if (!cur.has(c)) continue;
+        if (cur.size <= 4) break;                          // 再删就不成单元了
+        const ai = a.add.indexOf(c); if (ai >= 0) a.add.splice(ai, 1);
+        if (a.del.indexOf(c) < 0) a.del.push(c);
+        cur.delete(c); changed++;
+      }
+    }
+    if (!changed) return { ok: true, changed: 0, count: cur.size, full: full };
+    s.unitVer = (s.unitVer || 0) + 1;
+    s._unitCache = null; s._unitMulCache = null;
+    return { ok: true, changed: changed, count: cur.size, full: full };
   };
 
   // 规划条件：改用途与容积率。容积率上限由枢纽能级决定（Lv1 2.5 → Lv4 4.2）。
@@ -3056,6 +3283,21 @@
 
 
   // ---------------- UI 渲染 ----------------
+  // 地图显示开关（P4）：开发单元页 / 规划页共用。片区范围与单元边界是两套叠图，
+  // 玩家经常只想看其中一套（比如只看单元边界确认自己改的边界），所以给一个页内开关。
+  const devShowBar = function (ui, h) {
+    const v = ui._devShow || (ui._devShow = { region: true, unit: true });
+    const mk = function (k, label, title) {
+      return h('button', {
+        class: 'btn xs' + (v[k] !== false ? ' primary' : ' ghost'), 'data-silent': '1', title: title,
+        onclick: function () { v[k] = v[k] === false; ui.rerenderPage(); }
+      }, label);
+    };
+    return h('div', { class: 'row', style: { gap: '4px', flexWrap: 'wrap', marginTop: '6px' } },
+      h('span', { class: 'tiny muted' }, '地图显示'),
+      mk('region', '片区范围', '在地图上显示五年片区 / 重点片区范围'),
+      mk('unit', '单元边界', '在地图上显示开发单元边界（按用途着色，需放大到街区级）'));
+  };
   // 规划页（v5）：五年案定方向、三年案做延伸。这一页是城市开发的主体，
   // 也是唯一能启动「框选 / 画笔」的地方；开发单元与土地市场都是执行层，不再画图。
   // 规划页（v5.1）：五年大方案 = 多个片区 + 重点片区，30 月评审默认续期。
@@ -3087,7 +3329,8 @@
       h('div', { class: 'tiny muted', style: { marginTop: '6px' } },
         '按城区人口分档（' + (q.tier ? q.tier.name : '—') + '，' + U.fmtPeople(q.tier ? q.tier.pop : 0) + '）：本轮可设 ' + q.total +
         ' 个片区、其中重点 ' + q.key + ' 个；单片区上限 ' + Math.round((q.tier ? q.tier.regionShare : 0) * 100) + '% 建成区（约 ' + q.regionCap + ' 格）。' +
-        '重点片区每 30 个月评审一次，不取消就自动续期，加成逐次 ×' + UG.REGION_RENEW_MUL + '（保底 ' + Math.round(UG.REGION_RENEW_FLOOR * 100) + '%）。取消片区会腾出名额。'));
+        '重点片区每 30 个月评审一次，不取消就自动续期，加成逐次 ×' + UG.REGION_RENEW_MUL + '（保底 ' + Math.round(UG.REGION_RENEW_FLOOR * 100) + '%）。取消片区会腾出名额。'),
+      devShowBar(ui, h));
     wrap.appendChild(hero);
 
     // 新建片区：方向 + 是否重点 + 圈范围
@@ -3242,7 +3485,7 @@
       h('div', { class: 'pv-stat-grid' },
         h('div', { class: 'pv-stat' }, h('small', null, '覆盖车站'), h('b', null, sum.stations + ' 座')),
         h('div', { class: 'pv-stat' }, h('small', null, '覆盖建成区'), h('b', null, (sum.share * 100).toFixed(1) + '%')),
-        h('div', { class: 'pv-stat' }, h('small', null, '独立地块'), h('b', null, sum.standalone + ' 个'))),
+        h('div', { class: 'pv-stat' }, h('small', null, '独立 / 储备地块'), h('b', null, sum.standalone + ' / ' + (sum.planUnits || 0)))),
       h('div', { class: 'row between', style: { gap: '6px', flexWrap: 'wrap', marginTop: '8px' } },
         h('span', { class: 'ug-tag' }, '今年新增建设用地 ' + ind.used + ' / ' + ind.quota + ' 点'),
         h('span', { class: 'ug-tag' }, '土地基金 ' + U.fmtMoney(UG.ensure(g).landFund || 0)),
@@ -3254,27 +3497,39 @@
           ui.tools.developmentPick = { game: g, first: null, mode: 'unit' };
           ui.toast('点击第一个角，再点对角完成圈地（至少 9 格、每边最多 12 格；每 12 格耗 1 点指标，重点规划地区内六折）', 'info');
         } }, '圈地新建单元')),
+      devShowBar(ui, h),
       h('div', { class: 'tiny muted', style: { marginTop: '6px' } },
-        '每个已运营车站在 800 米内自动划定开发单元（400 米内为核心环，其余为外围环），用途按现有用地判定。' +
+        '每个已运营车站在 800 米内自动划定开发单元（400 米内为核心环，其余为外围环），用途按现有用地判定；' +
+        '片区内的成片空地会自动聚成「储备地块」（每块不超过 96 格），所以片区里没有车站的地方也长得出城区。' +
+        '单元形状按现状路网与地形切分，不满意可以点「微调边界」用画笔增减格子。' +
         '调整用途与容积率会改变这片地能容纳的人口与岗位；全市人口总量仍按曲线增长，只是增长更愿意落在容量还有余量的地方。' +
-        '容积率上限随枢纽能级提高（社区站 2.5 → 超级枢纽 4.2），所在规划地区还会再加 0.3–0.5；' +
-        '重点地区内的单元地价更高、工期更短，圈独立地块的指标也打六折。')));
+        '容积率上限随枢纽能级提高（社区站 2.5 → 超级枢纽 4.2），所在规划地区还会再加 0.3–0.8；' +
+        '重点地区内的单元地价更高、工期更短，圈独立地块的指标也打六折；片区外圈地必须距车站 1.5 km 内，且人口岗位容量打八五折。')));
     const lm = buildStationLineMap(g);
+    const pvU = UG.planV2(g, false);
     const groups = new Map();
     for (const u of list) {
       const lids = lm.get(u.station) || [];
-      const key = lids.length ? lids[0] : '';
+      // 储备地块按所属片区单独成组，别和玩家自己圈的独立地块混在一起
+      const key = lids.length ? lids[0] : (u.kind === 'plan' ? ('P' + (u.regionId | 0)) : '');
       let grp = groups.get(key);
       if (!grp) { grp = { lid: key, units: [] }; groups.set(key, grp); }
       grp.units.push(u);
     }
+    const grpTitle = function (grp) {
+      if (grp.lid && grp.lid.charAt(0) === 'P' && typeof grp.lid === 'string' && /^P\d+$/.test(grp.lid)) {
+        const reg = pvU && pvU.regions ? pvU.regions[parseInt(grp.lid.slice(1), 10)] : null;
+        return (reg && reg.name ? reg.name : '片区') + ' · 储备地块';
+      }
+      const L = g.net.lines[grp.lid];
+      return L ? L.name : '独立地块';
+    };
     const order = Array.from(groups.values()).sort(function (a, b) { return b.units.length - a.units.length; });
     const showAll = ui._unitsShowAll === true;      // 每组默认 5 个，点开看全部（面板太长不好翻）
     for (const grp of order) {
-      const L = g.net.lines[grp.lid];
       const card = h('div', { class: 'ug-card' });
       card.appendChild(h('div', { class: 'row between' },
-        h('b', null, (L ? L.name : '独立地块') + ' · ' + grp.units.length + ' 个单元'),
+        h('b', null, grpTitle(grp) + ' · ' + grp.units.length + ' 个单元'),
         grp.units.length > 5 ? h('button', { class: 'btn xs ghost', onclick: function () {
           ui._unitsShowAll = !showAll; ui.rerenderPage();
         } }, showAll ? '收起' : ('显示全部 ' + grp.units.length)) : null));
@@ -3290,9 +3545,15 @@
               u.cellCount + ' 格 · ' + USE[u.use] + ' · 容积率 ' + u.far.toFixed(1) +
               ' · 容量上限约 ' + U.fmtPeople(pop) + ' 人 / ' + U.fmtPeople(jobs) + ' 岗位' +
               (u.cut ? ' · 边缘 ' + u.cut + ' 格未纳入' : ''))),
-          h('button', { class: 'btn xs ghost', title: '在地图定位该单元', onclick: function () {
-            ui.flyTo(u.x, u.y, Math.max((ui.R.cam && ui.R.cam.zoom) || 18, 20));
-          } }, '定位')));
+          h('div', { class: 'row', style: { gap: '3px', flexShrink: '0' } },
+            h('button', { class: 'btn xs ghost', title: '在地图定位该单元', onclick: function () {
+              ui.flyTo(u.x, u.y, Math.max((ui.R.cam && ui.R.cam.zoom) || 18, 20));
+            } }, '定位'),
+            h('button', {
+              class: 'btn xs ghost', title: '用画笔增减这个单元的格子（只记增量，不影响其他单元）',
+              disabled: (u.status === 'building' || u.status === 'built' || u.status === 'listed') ? true : null,
+              onclick: function () { ui.tools.startUnitPaint(u.id, 'add'); }
+            }, '微调边界'))));
         const apply = function (patch) {
           const r = UG.planUnit(g, u.id, patch);
           if (!r.ok) { ui.toast(r.why, 'warn'); return; }

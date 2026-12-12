@@ -213,6 +213,69 @@
     this.ptr = null;
     this.ui.renderToolOpts();
   };
+
+  // ---------- 单元边界微调（P4）：自动划定的单元外，玩家还能用画笔加减格 ----------
+  // unitPaint = { game, id, mode:'add'|'del', name, set:Set, count }
+  // 与规划框选区别：这里改的是「已存在的单元」，只存增量（s.unitAdjust），不重新划地。
+  Tools.prototype.unitOf = function (g, id) {
+    if (!CM.UrbanGrowth || !g) return null;
+    const list = CM.UrbanGrowth.unitsOf(g) || [];
+    for (let i = 0; i < list.length; i++) if (list[i].id === id) return list[i];
+    return null;
+  };
+  Tools.prototype.startUnitPaint = function (id, mode) {
+    const g = this.game();
+    if (!g || !CM.UrbanGrowth) return null;
+    const u = this.unitOf(g, id);
+    if (!u) { this.ui.toast('单元不存在', 'warn'); return null; }
+    const st = CM.UrbanGrowth.unitStateOf(g, id);
+    if (st && (st.status === 'building' || st.status === 'built' || st.status === 'listed')) {
+      this.ui.toast('这个单元已挂牌或已进入建设，边界不能再改', 'warn');
+      return null;
+    }
+    this.setTool('select');
+    if (this.planPick) this.cancelPlanPick();
+    const up = { game: g, id: id, mode: mode || 'add', name: u.stationName, set: new Set(u.cells), count: u.cellCount, game2: null };
+    this.unitPaint = up;
+    this.ui.setTooltip(null);
+    this.ui.renderToolOpts();
+    try { this.ui.closePanel(); } catch (e) { /* 小屏才需要关面板 */ }
+    return up;
+  };
+  Tools.prototype.unitPaintAt = function (sx, sy) {
+    const up = this.unitPaint;
+    if (!up) return 0;
+    const g = this.game(), city = g && g.city;
+    if (!g || up.game !== g || !city) return 0;
+    const w = this.world(sx, sy, 0);
+    const gx = Math.floor(w.x), gy = Math.floor(w.y);
+    if (gx < -1 || gy < -1 || gx > city.W || gy > city.H) return 0;
+    const cells = [];
+    for (let y = gy - 1; y <= gy + 1; y++) {
+      for (let x = gx - 1; x <= gx + 1; x++) {
+        if (x < 0 || y < 0 || x >= city.W || y >= city.H) continue;
+        cells.push(y * city.W + x);
+      }
+    }
+    const res = CM.UrbanGrowth.paintUnitEdge(g, up.id, cells, up.mode === 'add');
+    if (res.changed) {
+      const u = this.unitOf(g, up.id);
+      if (u) { up.set = new Set(u.cells); up.count = u.cellCount; }
+      g.touch();
+      if (this.ui.markUnsaved) this.ui.markUnsaved();
+      this.ui.renderToolOpts();
+    } else if (res.full && !up.fullWarn) {
+      up.fullWarn = true;
+      this.ui.toast('单元已到 96 格上限，想再扩先删掉一些格', 'warn');
+    }
+    return res.changed || 0;
+  };
+  Tools.prototype.cancelUnitPaint = function () {
+    this.unitPaint = null;
+    this.ptr = null;
+    if (this.ui.markUnsaved && this.game()) this.ui.markUnsaved();
+    this.ui.renderToolOpts();
+  };
   Tools.prototype.onDown = function (e) {
     const g = this.game(); if (!g || this.ui.blocking()) return;
     if (this.ptr) return;
@@ -228,6 +291,11 @@
     if (e.button === 0 && this.planPick && this.planPick.mode === 'brush' && !g.jumping) {
       this.ptr.planPaint = true;
       this.paintPlanAt(e.clientX, e.clientY);
+      return;
+    }
+    if (e.button === 0 && this.unitPaint && this.unitPaint.game === g && !g.jumping) {
+      this.ptr.unitPaint = true;
+      this.unitPaintAt(e.clientX, e.clientY);
       return;
     }
     if (e.button === 0 && e.shiftKey && this.tool === 'demolish' && !g.jumping) { this.ptr.box = true; return; }   // 拆除工具：Shift + 拖动框选
@@ -265,6 +333,11 @@
       }
       else if (this.ptr.planPaint) {
         this.paintPlanAt(e.clientX, e.clientY);
+        this.ptr.x = e.clientX; this.ptr.y = e.clientY;
+        return;
+      }
+      else if (this.ptr.unitPaint) {
+        this.unitPaintAt(e.clientX, e.clientY);
         this.ptr.x = e.clientX; this.ptr.y = e.clientY;
         return;
       }
@@ -310,6 +383,7 @@
     }
     if (p.paint) { if (this.ui && this.ui.markUnsaved) this.ui.markUnsaved(); return; }
     if (p.planPaint) { this.ui.renderToolOpts(); return; }
+    if (p.unitPaint) { this.ui.renderToolOpts(); return; }
     if (p.box && p.moved) { const b = this.boxSel; this.boxSel = null; if (b && (b.stations.length || b.segs.length)) this.ui.addMulti(b.stations, b.segs); return; }
     if (p.pan && p.moved) { this.R.cv.style.cursor = 'var(--cur-default)'; return; }   // 平移结束：恢复默认光标（下次移动会重新判定悬停）
     if (p.orbit && p.moved) return;   // 拖动旋转结束，不当作点击
@@ -1471,6 +1545,11 @@
     if (Object.values(ui.timeOptions).some(function (opt) { return !opt.menu.classList.contains('off'); })) { ui.closeTimeOptions(); return; }
     // 2. 正在进行的操作：拖动控制点或框选、本次绘线、拆除多选、测距的点
     if (this.drag || this.boxSel || (g && g.draft && g.draft.liveSnap)) { this.cancelDrag(); return; }
+    if (this.unitPaint) {
+      this.cancelUnitPaint();
+      this.ui.toast('已退出单元边界微调', 'info');
+      return;
+    }
     if (this.planPick) {
       if (this.planPick.first) { this.planPick.first = null; this.R.planPreview = { game: g, rects: [] }; this.ui.renderToolOpts(); return; }
       this.cancelPlanPick();

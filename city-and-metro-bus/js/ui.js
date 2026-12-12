@@ -1338,6 +1338,27 @@
   UI.prototype.renderToolOpts = function () {
     const g = this.g(), T = this.tools, el = this.toolopts;
     if (!el) return;
+    // 单元边界微调（P4）：自动划定的边界之外，允许玩家用画笔加减格。
+    const UP = T && T.unitPaint;
+    if (g && T && UP && UP.game === g) {
+      const S = this;
+      const mk2 = function (label, cls, fn) { return h('button', { class: 'btn sm ' + (cls || ''), onclick: fn }, label); };
+      el.classList.remove('hidden');
+      el.dataset.tool = 'unitpaint';
+      el.innerHTML = '';
+      el.appendChild(h('div', { class: 'to-grp' },
+        h('span', { class: 'to-k' }, '边界微调 · ' + UP.name),
+        h('span', { class: 'tag' }, UP.count + ' 格'),
+        h('div', { class: 'seg-ctl sm' },
+          h('button', { class: UP.mode === 'add' ? 'on' : '', 'data-silent': '1', title: '按住拖动把格子纳入单元', onclick: function () { UP.mode = 'add'; S.renderToolOpts(); } }, '扩入'),
+          h('button', { class: UP.mode === 'del' ? 'on' : '', 'data-silent': '1', title: '按住拖动把格子从单元里剔除', onclick: function () { UP.mode = 'del'; S.renderToolOpts(); } }, '剔除')),
+        mk2('完成', 'primary', function () {
+          S.tools.cancelUnitPaint();
+          S.rerenderPage();
+        }),
+        h('span', { class: 'tiny muted' }, '3×3 笔刷 · 上限 96 格')));
+      return;
+    }
     // 规划范围选择（v5）：框选/画笔只服务规划层。这条操作条独立于工具，所以放在最前面。
     const PP = T && T.planPick;
     if (g && T && PP && PP.game === g) {

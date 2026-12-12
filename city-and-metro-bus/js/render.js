@@ -5634,6 +5634,8 @@
     const panelDev = !!(ui && ui.topIs && ui.topIs(['development']));
     const picking = !!(ui && ui.tools && ui.tools.planPick);
     if (!panelDev && !picking) return;
+    const show = ui && ui._devShow;
+    if (!picking && show && show.region === false) return;   // 开发页的「片区范围」开关
     const W = g.city.W, H = g.city.H;
     // v5.1：五年大方案（多片区）。有片区就按片区掩膜画（主片区蓝、重点片区橙），
     // 没有片区时回退旧的单一五年/三年案掩膜。
@@ -5837,12 +5839,123 @@
       }
     }
   };
+  // 单元边界微调（P4）：正在改的单元整块铺色，扩入/剔除用不同色，笔刷跟着鼠标画 3×3 框。
+  Renderer.prototype.drawUnitPaint = function (ctx, ui) {
+    const g = this.game, T = ui && ui.tools, up = T && T.unitPaint;
+    if (!g || !up || up.game !== g || g.preview || !g.city || !up.set || !up.set.size) return;
+    const W = g.city.W;
+    const q = this._upA || (this._upA = {}), r = this._upB || (this._upB = {});
+    const add = up.mode !== 'del';
+    ctx.save();
+    ctx.fillStyle = add ? 'rgba(16,145,105,0.26)' : 'rgba(185,28,28,0.22)';
+    for (const c of up.set) {
+      const x = c % W, y = (c / W) | 0;
+      this.P(x, y, 0, q); this.P(x + 1, y + 1, 0, r);
+      const l = Math.min(q.x, r.x), t = Math.min(q.y, r.y);
+      ctx.fillRect(l, t, Math.abs(r.x - q.x), Math.abs(r.y - q.y));
+    }
+    // 轮廓：格数变了才重算（一次几百条边，拖动时不重算）
+    let sil = this._upSil;
+    if (!sil || sil.n !== up.set.size || sil.id !== up.id) {
+      const e = [];
+      const has = function (x, y) { return up.set.has(y * W + x); };
+      for (const c of up.set) {
+        const x = c % W, y = (c / W) | 0;
+        if (!has(x, y - 1)) e.push(x, y, x + 1, y);
+        if (!has(x, y + 1)) e.push(x, y + 1, x + 1, y + 1);
+        if (!has(x - 1, y)) e.push(x, y, x, y + 1);
+        if (!has(x + 1, y)) e.push(x + 1, y, x + 1, y + 1);
+      }
+      sil = this._upSil = { n: up.set.size, id: up.id, e: e };
+    }
+    if (sil.e.length) {
+      ctx.beginPath();
+      for (let i = 0; i < sil.e.length; i += 4) {
+        this.P(sil.e[i], sil.e[i + 1], 0, q); this.P(sil.e[i + 2], sil.e[i + 3], 0, r);
+        ctx.moveTo(q.x, q.y); ctx.lineTo(r.x, r.y);
+      }
+      ctx.setLineDash([5, 3]);
+      ctx.strokeStyle = add ? 'rgba(12,120,86,0.95)' : 'rgba(185,28,28,0.95)';
+      ctx.lineWidth = 1.8; ctx.lineJoin = 'round'; ctx.stroke();
+      ctx.setLineDash([]);
+    }
+    ctx.restore();
+    // 笔刷外框
+    if (T.mouse) {
+      const w0 = T.world(T.mouse.x, T.mouse.y, 0);
+      const gx = Math.floor(w0.x), gy = Math.floor(w0.y);
+      const a = this.P(gx - 1, gy - 1, 0, q), b = this.P(gx + 2, gy + 2, 0, r);
+      ctx.save();
+      ctx.setLineDash([4, 3]);
+      ctx.strokeStyle = add ? 'rgba(12,120,86,0.85)' : 'rgba(185,28,28,0.85)';
+      ctx.lineWidth = 1.4;
+      ctx.strokeRect(Math.min(a.x, b.x) + 0.5, Math.min(a.y, b.y) + 0.5, Math.abs(b.x - a.x) - 1, Math.abs(b.y - a.y) - 1);
+      ctx.restore();
+    }
+  };
+
+  // 单元边界（P4）：城市开发页的「边界」开关。按用途着色，屏幕像素固定线宽。
+  // 边数组按 unitVer / 片区版本缓存，只在单元变动时重算一次，之后每帧只做投影与连线。
+  Renderer.prototype.drawUnitOutlines = function (ctx, ui) {
+    const g = this.game, UG = CM.UrbanGrowth;
+    if (!g || g.preview || !UG || !g.city) return;
+    const show = ui && ui._devShow;
+    if (show && show.unit === false) return;
+    const panelDev = !!(ui && ui.topIs && ui.topIs(['development']));
+    if (!panelDev) return;
+    if ((this.z || 0) < 11) return;                     // 远景看不清，省掉这几千条线
+    const s = g.urbanGrowth;
+    const pv = UG.planV2 ? UG.planV2(g, false) : null;
+    const key = 'U' + (g.netVersion || 0) + ':' + (s ? (s.unitVer || 0) : 0) + ':' + (g.city.N || 0) + ':' + (pv ? (pv.ver || 1) : 0);
+    if (!this._unitOut || this._unitOut.key !== key) {
+      const list = UG.unitsOf(g), W = g.city.W;
+      const cols = { housing: 'rgba(37,99,235,0.82)', jobs: 'rgba(180,83,9,0.82)', mixed: 'rgba(124,58,237,0.82)', industrial: 'rgba(87,83,78,0.82)' };
+      const groups = {};
+      for (let i = 0; i < list.length; i++) {
+        const u = list[i], arr = groups[u.use] || (groups[u.use] = { e: [], cells: [] });
+        const set = new Set(u.cells);
+        const has = function (x, y) { return set.has(y * W + x); };
+        for (let k = 0; k < u.cells.length; k++) {
+          const c = u.cells[k], x = c % W, y = (c / W) | 0;
+          arr.cells.push(c);
+          if (!has(x, y - 1)) arr.e.push(x, y, x + 1, y);
+          if (!has(x, y + 1)) arr.e.push(x, y + 1, x + 1, y + 1);
+          if (!has(x - 1, y)) arr.e.push(x, y, x, y + 1);
+          if (!has(x + 1, y)) arr.e.push(x + 1, y, x + 1, y + 1);
+        }
+      }
+      this._unitOut = { key: key, groups: groups, cols: cols };
+    }
+    const o = this._unitOut;
+    const q = this._pA || (this._pA = {}), r = this._pB || (this._pB = {});
+    const w = this.w || 1e9, h = this.h || 1e9;
+    ctx.save();
+    ctx.lineWidth = 1.15; ctx.lineJoin = 'round';
+    for (const use in o.groups) {
+      const arr = o.groups[use].e;
+      if (!arr.length) continue;
+      ctx.strokeStyle = o.cols[use] || 'rgba(100,116,139,0.8)';
+      ctx.beginPath();
+      for (let i = 0; i < arr.length; i += 4) {
+        this.P(arr[i], arr[i + 1], 0, q); this.P(arr[i + 2], arr[i + 3], 0, r);
+        // 视口裁剪：屏幕外的线段不画（大图上几千段，省下来很明显）
+        if ((q.x < -40 && r.x < -40) || (q.x > w + 40 && r.x > w + 40)) continue;
+        if ((q.y < -40 && r.y < -40) || (q.y > h + 40 && r.y > h + 40)) continue;
+        ctx.moveTo(q.x, q.y); ctx.lineTo(r.x, r.y);
+      }
+      ctx.stroke();
+    }
+    ctx.restore();
+  };
+
   // 城市发展选区（v3.82）：ui.R.developmentArea 之前只被赋值、没有任何绘制，玩家看不到自己圈的范围。
   // 现在画成半透明地块 + 流动虚线边框；只落了第一个角时画十字标记。
   Renderer.prototype.drawDevelopmentArea = function (ctx, ui) {
     this.drawZoningAndHubs(ctx, ui);
     this.drawPlanRegion(ctx, ui);
+    this.drawUnitOutlines(ctx, ui);
     this.drawPlanPick(ctx, ui);
+    this.drawUnitPaint(ctx, ui);
     const pv = this.planPreview;
     if (pv && pv.rects && pv.rects.length && this.game && (!pv.game || pv.game === this.game)) {
       // 规划范围框选中的实时预览：与已提交地区同色系，虚线表示「还没落定」
