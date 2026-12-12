@@ -199,7 +199,6 @@
       tb('line', 'route', '绘线', 'tool.line', function () { self.tools.setTool('line'); }),
       tb('edit', 'pencil', '修改', 'tool.edit', function () { self.tools.setTool('edit'); }),
       tb('demolish', 'bulldozer', '拆除', 'tool.demolish', function () { self.tools.setTool('demolish'); }, 'danger'),
-      tb('plan', 'map', '规划', 'tool.plan', function () { self.openPage('development', 'plan', { root: true }); }),
       tb('privPlan', 'train', '私铁规划', 'tool.privPlan', function () { self.togglePrivPlan(); }, 'priv-btn'));
     // 工具条上方：建设草案栏 + 当前工具的选项条（线路、建设方式、车站规模）
     this.draftbar = h('div', { id: 'draftbar', class: 'glass hidden' });
@@ -1147,7 +1146,7 @@
 
   UI.prototype.renderToolbar = function () {
     const g = this.g(), t = this.tools ? this.tools.tool : 'select';
-    for (const k of ['select', 'station', 'line', 'edit', 'demolish', 'plan']) this.tbtns[k].classList.toggle('on', t === k);
+    for (const k of ['select', 'station', 'line', 'edit', 'demolish']) this.tbtns[k].classList.toggle('on', t === k);
     // 当前工具的滑动高亮
     const ab = this.tbtns[t];
     if (ab && ab.offsetWidth) {
@@ -2147,6 +2146,36 @@
     p.innerHTML = '';
     this.dockBtns = {};
     const rows = [];
+    const cfgSys = CM.CFG.systems || {}, sysList = this.modeSystems();
+    const SYS_COLORS = { metro: '#1d4ed8', tram: '#7c3aed', bus: '#d97706', mono: '#0891b2', lrt: '#059669', rapid: '#be123c' };
+    const sysMeta = function (id) {
+      if (!id) return { name: '全部制式', icon: 'layers', color: '#64748b' };
+      const meta = cfgSys[id] || {};
+      return {
+        name: meta.short || meta.name || id,
+        icon: id === 'bus' ? 'car' : (id === 'metro' ? 'metro' : 'train'),
+        color: meta.color || SYS_COLORS[id] || '#64748b'
+      };
+    };
+    // 制式筛选（v5）：从「第二行五个按钮」收成一个——点一下在 全部 → 各制式 之间循环，
+    // 图标与配色跟着当前制式变，和「背景交通」这类单按钮图层放在同一行。
+    const mkModeBtn = function () {
+      const cur = self.modeFilter && sysList.indexOf(self.modeFilter) >= 0 ? self.modeFilter : null;
+      const M = sysMeta(cur);
+      const next = function () {
+        const idx = cur ? sysList.indexOf(cur) : -1;
+        return idx + 1 >= sysList.length ? null : sysList[idx + 1];
+      };
+      const nx = sysMeta(next());
+      const b = h('button', {
+        class: 'lp-btn' + (cur ? ' on' : ''), role: 'switch', 'aria-checked': cur ? 'true' : 'false',
+        'data-tip': '地图类型：' + M.name + ' · 点击切换到「' + nx.name + '」（全部制式 → 各地铁制式循环）',
+        'aria-label': '地图类型 ' + M.name, onclick: function () { self.setModeFilter(next()); }
+      }, ic(M.icon));
+      b.style.setProperty('--lc', M.color);
+      self.dockBtns['mode'] = b;
+      return b;
+    };
     for (const G of LAYER_GROUPS) {
       const row = h('div', { class: 'lp-row', role: 'group', 'aria-label': G[1] });
       for (const L of LAYERS) {
@@ -2156,29 +2185,11 @@
           onclick: function () { self.setLayer(self.layer === L.id ? 'none' : L.id); self.toggleLayerPanel(false); } }, ic(L.icon));
         b.style.setProperty('--lc', L.color);
         self.dockBtns[L.id] = b; row.appendChild(b);
+        if (L.id === 'bgt') row.appendChild(mkModeBtn());
       }
       rows.push(row);
     }
-    // 第二行：地图类型（制式筛选）。互斥选项，与分析图层分开。
-    const cfgSys = CM.CFG.systems || {}, sysList = this.modeSystems();
     if (this.modeFilter && sysList.indexOf(this.modeFilter) < 0) { this.modeFilter = null; this.R.modeFilter = null; }
-    const modeRow = h('div', { class: 'lp-row', role: 'group', 'aria-label': '地图类型' });
-    const SYS_COLORS = { metro: '#1d4ed8', tram: '#7c3aed', bus: '#d97706', mono: '#0891b2', lrt: '#059669', rapid: '#be123c' };
-    const mkSys = function (id, name, icon, color) {
-      const on = self.modeFilter === id;
-      const b = h('button', { class: 'lp-btn' + (on ? ' on' : ''), 'data-tip': name + ' · ' + (id ? '只显示该制式的轨道线路' : '显示所有制式的轨道线路'),
-        'aria-label': name, 'aria-pressed': on ? 'true' : 'false', onclick: function () { self.setModeFilter(id); } }, ic(icon));
-      b.style.setProperty('--lc', color);
-      modeRow.appendChild(b);
-      return b;
-    };
-    mkSys(null, '全部制式', 'layers', '#64748b');
-    for (const id of sysList) {
-      const meta = cfgSys[id] || {};
-      mkSys(id, meta.short || meta.name || id, id === 'bus' ? 'car' : (id === 'metro' ? 'metro' : 'train'),
-        (meta && meta.color) || SYS_COLORS[id] || '#64748b');
-    }
-    rows.splice(1, 0, modeRow);
     // 小工具：网格（建站与绘线时可吸附到交叉点）、测距、线路标注、任务标记
     const S = CM.Settings, T = this.tools;
     const opt = function (icon, name, desc, on, act, fn) {

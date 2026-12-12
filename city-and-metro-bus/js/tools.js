@@ -989,7 +989,7 @@
       const dp = this.developmentPick;
       if (!dp.first) {
         dp.first = [cx, cy];
-        R.developmentArea = { game: g, bounds: [cx, cy, cx, cy] };
+        R.developmentArea = { game: g, bounds: [cx, cy, cx, cy], until: performance.now() + 2400 };
         this.ui.toast('已定第一个角，再点对角完成选区（按 Esc 取消）', 'info');
         return;
       }
@@ -1001,7 +1001,7 @@
       const maxH = Math.max(1, Math.floor(96 / (x1 - x0 + 1)) - 1);
       if (y1 - y0 > maxH) y1 = y0 + maxH;
       this.developmentPick = null;
-      R.developmentArea = { game: g, bounds: [x0, y0, x1, y1] };
+      R.developmentArea = { game: g, bounds: [x0, y0, x1, y1], until: performance.now() + 2400 };
       // v5：圈地新建独立开发单元（B 类），消耗年度新增建设用地指标
       if (dp.mode === 'unit' && CM.UrbanGrowth) {
         const r = CM.UrbanGrowth.addStandalone(g, [x0, y0, x1, y1]);

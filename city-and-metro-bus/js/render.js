@@ -5817,6 +5817,9 @@
     }
     const a = ui && ui.R && ui.R.developmentArea;
     if (!a || !a.bounds || !this.game || (a.game && a.game !== this.game)) return;
+    // 选完地后这块琥珀色框会一直挂在地图上，玩家以为还在选地。给一次性的高亮加到期时间，
+    // 到点自动不画（不动状态，避免别处还引用 bounds）。
+    if (a.until && performance.now() > a.until) return;
     const b = a.bounds, p0 = this.P(b[0], b[1], 0, this._dva0 || (this._dva0 = {})), p1 = this.P(b[2] + 1, b[3] + 1, 0, this._dva1 || (this._dva1 = {}));
     const l = Math.min(p0.x, p1.x), t = Math.min(p0.y, p1.y), w = Math.abs(p1.x - p0.x), h = Math.abs(p1.y - p0.y);
     const time = this.time || 0;

@@ -338,7 +338,7 @@
     const card = h('div', { class: 'tk-card' });
     const line = (s, tag = 'div') => card.appendChild(h(tag, null, s));
     const locate = b => {
-      ui.R.developmentArea = { game: g, bounds: b };
+      ui.R.developmentArea = { game: g, bounds: b, until: performance.now() + 4000 };
       ui.locatePoint((b[0] + b[2] + 1) / 2, (b[1] + b[3] + 1) / 2,
         '城市发展地块', Math.max(b[2] - b[0] + 1, b[3] - b[1] + 1) / 2);
     };
@@ -430,7 +430,7 @@
       }
       if (!bounds) { ui.toast('视野附近没有可开发的用地，请先移动到已开放城区', 'warn'); return; }
       ui.developmentDraft = { game: g, bounds, type: 'mixed' };
-      ui.R.developmentArea = { game: g, bounds };
+      ui.R.developmentArea = { game: g, bounds, until: performance.now() + 4000 };
       ui.locatePoint((bounds[0] + bounds[2] + 1) / 2, (bounds[1] + bounds[3] + 1) / 2, '城市发展地块', 6);
       refresh();
     }));
