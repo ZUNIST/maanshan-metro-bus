@@ -302,10 +302,8 @@
   UG.paintZoning = function (g, cx, cy, radius, mode) {
     if (!g || !g.city) return { changed: 0, skipped: 0 };
     const s = UG.ensure(g);
-    // v5：控规画笔只用于「单元内的用途微调」。单元外的空地要先圈成开发单元（B 类）才有规划依据，
-    // 否则新旧两套（散涂挂牌 vs 单元开发）会同时跑起来。
-    if (!s._unitCache) UG.unitsOf(g);
-    const unitCells = s._unitCache && s._unitCache.cells ? s._unitCache.cells : null;
+    // v5 定案：项目层不再用画笔。这里只为旧存档留一个可用的控规改写入口，
+    // 不再限制「只能涂单元内」——用途与容积率的执行层操作全在开发单元卡片上。
     const zArr = ensureZoning(g, s);
     if (!zArr) return { changed: 0, skipped: 0 };
     const city = g.city, W = city.W, H = city.H;
@@ -323,7 +321,6 @@
         const c = ny * W + nx;
         const chk = cellPaintable(city, c);
         if (!chk.ok) { skipped++; continue; }
-        if (unitCells && !unitCells.has(c)) { skipped++; continue; }
         if (zArr[c] !== val) {
           zArr[c] = val;
           changed++;
@@ -388,8 +385,8 @@
       }
     }
     if (changed > 0) s.zoningVer = (s.zoningVer || 0) + 1;
-    const res = UG.refreshAuctions(g, true);
-    return { changed: changed, auctions: res.added || 0, skippedPrivate: skippedPrivate };
+    // v5：自动控规只改用地色块，不再聚合出旧版挂牌（新挂牌走开发单元）
+    return { changed: changed, auctions: 0, skippedPrivate: skippedPrivate };
   };
 
   // ---------------- D1. 枢纽能级晋升 & 都市圈演进 ----------------
@@ -1737,11 +1734,9 @@
     // 4.5) 私铁自主沿线开发（享产城与租金额外加成）
     UG.autoDevelopPrivate(g);
 
-    // 5) 季度土拍挂牌
-    const au = UG.refreshAuctions(g, false);
-    if (au.added > 0 && g.emit) {
-      g.emit('toast', { kind: 'info', text: '本季新增 ' + au.added + ' 宗控规地块挂牌拍卖，可在「城市发展 → 土地拍卖」出让' });
-    }
+    // 5) 旧版季度挂牌停止新增（v5 定案）：新挂牌一律走开发单元状态机；
+    //    s.auctions 只保留旧档存量，继续落槌/捂地到自然结清。
+    //    不再调用 refreshAuctions，避免「控规散涂聚合」与「单元挂牌」两套价格并行。
 
     // 6) 兼容旧五年规划期满结项
     if (s.plan && ym >= s.plan.endYm) {
@@ -2382,8 +2377,8 @@
   // 规划只改「容量分布与土地条件」，全市人口总量仍按曲线走，与旧控规口径一致。
   UG.PLAN_BIG_MONTHS = 60;
   UG.PLAN_SMALL_MONTHS = 36;
-  UG.PLAN_BIG_SHARE = 0.15;        // 五年地区上限：已建成区的 15%（滁州这类中等城市约 180 格 = 11 km²）
-  UG.PLAN_BIG_MAX = 420;           // 绝对上限（小图防圈穿）
+  UG.PLAN_BIG_SHARE = 0.10;        // 五年地区上限：已建成区的 10%（按既定方案）
+  UG.PLAN_BIG_MAX = 400;           // 绝对上限（小图防圈穿）
   UG.PLAN_MIN_CELLS = 16;          // 太小不叫「重点地区」
   UG.PLAN_SMALL_SHARE = 0.40;      // 三年地区上限：五年地区的 40%
   UG.PLAN_DECAY_BIG = 0.02;        // 五年案过期未续编：每月 −2%，最低保留 50%
@@ -2399,9 +2394,11 @@
     green: { name: '生态留白', tag: '控制蔓延', popMul: 0.97, jobMul: 0.99, landMul: 1.00, favUse: null, color: '#4d7c0f' }
   };
   UG.PLAN_TIERS = {
-    big: [{ farAdd: 0.3, indic: 8 }, { farAdd: 0.6, indic: 14 }],
-    small: [{ farAdd: 0.2, indic: 4 }]
+    // 年度指标包按既定方案：五年 +6/+14、三年 +3/+5；强度档对应一次性财政投入倍率。
+    big: [{ farAdd: 0.3, indic: 6, investMul: 1 }, { farAdd: 0.6, indic: 14, investMul: 2 }],
+    small: [{ farAdd: 0.2, indic: 3, investMul: 0.8 }, { farAdd: 0.2, indic: 5, investMul: 1.2 }]
   };
+  UG.PLAN_INVEST_PER_CELL = 20;    // 编制一次性财政投入：万元/格（乘档位倍率与成本指数）
 
   const ymOf = function (g) {
     if (g && typeof g.ym === 'function') return g.ym();
@@ -2555,7 +2552,11 @@
     if (!dir) return { ok: false, why: '方向无效' };
     const tiers = UG.PLAN_TIERS[kind];
     let tier = null;
-    for (let i = 0; i < tiers.length; i++) if (Math.abs(tiers[i].farAdd - (opt && opt.farAdd)) < 1e-6) { tier = tiers[i]; break; }
+    // 三年案两档 FAR 相同、靠指标包区分：先按 farAdd + indic 精确匹配，再退回只按 farAdd
+    for (let i = 0; i < tiers.length; i++) {
+      if (Math.abs(tiers[i].farAdd - (opt && opt.farAdd)) < 1e-6 && (opt == null || opt.indic == null || tiers[i].indic === opt.indic)) { tier = tiers[i]; break; }
+    }
+    if (!tier) for (let i = 0; i < tiers.length; i++) if (Math.abs(tiers[i].farAdd - (opt && opt.farAdd)) < 1e-6) { tier = tiers[i]; break; }
     if (!tier) tier = tiers[0];
 
     const W = CFG.W;
@@ -2583,6 +2584,14 @@
 
     const ym = ymOf(g);
     const months = kind === 'big' ? UG.PLAN_BIG_MONTHS : UG.PLAN_SMALL_MONTHS;
+    // 一次性财政投入：编制规划不是免费的，强度越高、范围越大，前期财政投入越大。
+    const ci = (g.econ && g.econ.costIndex) ? g.econ.costIndex(g.clock.y) : 1;
+    const invest = Math.round(cells.length * UG.PLAN_INVEST_PER_CELL * (tier.investMul || 1) * ci);
+    if (g.econ && !g.econ.isFree() && invest > 0) {
+      const chk = checkNegCash(g, invest, null);
+      if (!chk.ok) return { ok: false, why: '编制规划需一次性投入 ' + U.fmtMoney(invest) + '：' + chk.why };
+      g.econ.payFromFunds('planCost', invest, '编制' + (kind === 'big' ? '五年案' : '三年案') + '（' + cells.length + ' 格）', g.clock, false, chk.cityId);
+    }
     // 结算基线：编制时的地区人口/岗位快照，到期结算时对比出「规划期内的增量」。
     let basePop = 0, baseJobs = 0;
     for (let i = 0; i < cells.length; i++) {
@@ -2593,7 +2602,7 @@
       kind: kind, dir: (opt && opt.dir) || 'growth', sub: (opt && opt.sub) || '',
       farAdd: tier.farAdd, indic: tier.indic,
       cells: UG.packCells(cells, W), cellCount: cells.length,
-      basePop: Math.round(basePop), baseJobs: Math.round(baseJobs),
+      basePop: Math.round(basePop), baseJobs: Math.round(baseJobs), invest: invest,
       startYm: ym, endYm: ym + months, settled: false
     };
     p[kind] = plan;
@@ -2675,7 +2684,7 @@
   UG.settlePlan = function (g, plan, ym) {
     const s = UG.ensure(g);
     const city = g && g.city;
-    if (!plan || !s || !city) return { stars: 0, reward: 0, popDelta: 0, jobDelta: 0, built: 0 };
+    if (!plan || !s || !city) return { stars: 0, reward: 0, popDelta: 0, jobDelta: 0, built: 0, flow: 0 };
     const W = CFG.W;
     const cells = UG.unpackCells(plan.cells, W, city.N);
     let nowPop = 0, nowJobs = 0;
@@ -2696,8 +2705,19 @@
         if (inPlan[p.cells[0]] === 1) built++;
       }
     }
+    // 地区内车站的当期日均客流（上下车合计）：规划把人带进来，也要看轨道真的用起来没有。
+    let flow = 0;
+    const fmask = UG.planMask(g), fm = fmask && (plan.kind === 'big' ? fmask.big : fmask.small);
+    if (fm && g.net && g.net.stations) {
+      for (const sid in g.net.stations) {
+        const st = g.net.stations[sid];
+        const c = Math.floor(st.y) * W + Math.floor(st.x);
+        if (c >= 0 && c < city.N && fm[c]) flow += stationDailyFlow(g, sid);
+      }
+    }
+    flow = Math.round(flow);
     const tot = (city.totals && city.totals().pop) || 0;
-    const equiv = popDelta + jobDelta * 1.5;
+    const equiv = popDelta + jobDelta * 1.5 + flow * 0.02;   // 每 5 万人次日均客流 ≈ 1000 人当量
     const ratio = tot > 0 ? equiv / tot : 0;
     let stars = 0;
     if (ratio >= 0.035) stars = 5;
@@ -2722,7 +2742,7 @@
         reason: '规划结算「' + D.name + '」获 ' + stars + ' 星'
       });
     }
-    return { stars: stars, reward: reward, popDelta: popDelta, jobDelta: jobDelta, built: built };
+    return { stars: stars, reward: reward, popDelta: popDelta, jobDelta: jobDelta, built: built, flow: flow };
   };
 
   // 到期检查：先结算再入历史；plan 对象保留（加成要按月衰减），只标记一次。
@@ -2739,7 +2759,7 @@
         startYm: plan.startYm, endYm: plan.endYm,
         cells: plan.cellCount, farAdd: plan.farAdd, indic: plan.indic,
         stars: res.stars, reward: res.reward,
-        popDelta: res.popDelta, jobDelta: res.jobDelta, built: res.built
+        popDelta: res.popDelta, jobDelta: res.jobDelta, built: res.built, flow: res.flow
       });
       if (p.hist.length > 12) p.hist.pop();
     };
@@ -2769,7 +2789,7 @@
     const info = UG.compileInfo(g);
     const sum = UG.planSummary(g);
     const ind = UG.indicInfo(g);
-    const sel = ui._planSel || (ui._planSel = { big: { dir: 'growth', farAdd: 0.3 }, small: { dir: 'growth', farAdd: 0.2 } });
+    const sel = ui._planSel || (ui._planSel = { big: { dir: 'growth', farAdd: 0.3, indic: 6 }, small: { dir: 'growth', farAdd: 0.2, indic: 3, sub: '' } });
     const hasPlan = !!(sum.big || sum.small);
 
     const hero = h('div', { class: 'ug-hero' },
@@ -2848,20 +2868,29 @@
       box.appendChild(h('div', { class: 'tiny muted', style: { marginTop: '8px' } }, '方向'));
       box.appendChild(dirRow);
       box.appendChild(h('div', { class: 'tiny muted', style: { marginTop: '8px' } }, '强度'));
+      const capNow = UG.planCapCells(g, kind);
       const tierRow = h('div', { class: 'row', style: { gap: '4px', flexWrap: 'wrap', marginTop: '4px' } });
       for (const t of UG.PLAN_TIERS[kind]) {
         tierRow.appendChild(h('button', {
-          class: 'btn xs' + (Math.abs((my.farAdd || 0) - t.farAdd) < 1e-6 ? ' primary' : ' ghost'), 'data-silent': '1',
-          onclick: function () { my.farAdd = t.farAdd; ui.rerenderPage(); }
+          class: 'btn xs' + (Math.abs((my.farAdd || 0) - t.farAdd) < 1e-6 && (my.indic == null || my.indic === t.indic) ? ' primary' : ' ghost'), 'data-silent': '1',
+          title: '一次性财政投入约 ' + U.fmtMoney(Math.round(capNow * UG.PLAN_INVEST_PER_CELL * (t.investMul || 1))),
+          onclick: function () { my.farAdd = t.farAdd; my.indic = t.indic; ui.rerenderPage(); }
         }, '容积率 +' + t.farAdd.toFixed(1) + ' · 指标 +' + t.indic));
       }
       box.appendChild(tierRow);
-      const cap = UG.planCapCells(g, kind);
+      if (kind === 'small') {
+        const subInput = h('input', { type: 'text', maxlength: '16', placeholder: '可选子方向，如「产业+宿舍配套」',
+          value: my.sub || '', style: { width: '100%', marginTop: '6px', padding: '4px 6px', fontSize: '12px' },
+          oninput: function () { my.sub = this.value; } });
+        box.appendChild(h('div', { class: 'tiny muted', style: { marginTop: '8px' } }, '子方向（继承五年大方向）'));
+        box.appendChild(subInput);
+      }
       box.appendChild(h('div', { class: 'tiny muted', style: { marginTop: '8px' } },
-        '规模上限 ' + cap + ' 格' + (kind === 'small' ? '（五年地区的 ' + Math.round(UG.PLAN_SMALL_SHARE * 100) + '%，且必须落在五年地区内）' : '（已建成区的 ' + Math.round(UG.PLAN_BIG_SHARE * 100) + '%）')));
+        '规模上限 ' + capNow + ' 格' + (kind === 'small' ? '（五年地区的 ' + Math.round(UG.PLAN_SMALL_SHARE * 100) + '%，且必须落在五年地区内）' : '（已建成区的 ' + Math.round(UG.PLAN_BIG_SHARE * 100) + '%）') +
+        ' · 编制需一次性投入（按格数与强度档计）'));
       const start = function (mode) {
         ui.closePanel();
-        const pp = ui.tools.startPlanPick({ kind: kind, dir: my.dir, farAdd: kind === 'big' ? my.farAdd : 0.2 });
+        const pp = ui.tools.startPlanPick({ kind: kind, dir: my.dir, farAdd: my.farAdd, indic: my.indic, sub: my.sub || '' });
         pp.mode = mode;
         ui.toast(mode === 'rect'
           ? '点两个角框出重点地区（可重复框选累加），完成后点底部「提交」'
@@ -2896,7 +2925,8 @@
             h('b', { class: 'tiny' }, (it.kind === 'big' ? '五年案' : '三年案') + ' · ' + D.name),
             h('div', { class: 'tiny muted' }, Math.floor(it.startYm / 12) + '–' + Math.floor(it.endYm / 12) + ' · ' + it.cells + ' 格 · 容积率 +' + (it.farAdd || 0).toFixed(1)),
             it.stars != null ? h('div', { class: 'tiny muted' },
-              '新增人口 ' + U.fmtPeople(Math.max(0, it.popDelta || 0)) + ' · 岗位 ' + U.fmtPeople(Math.max(0, it.jobDelta || 0)) + ' · 建成 ' + (it.built || 0) + ' 个项目') : null),
+              '新增人口 ' + U.fmtPeople(Math.max(0, it.popDelta || 0)) + ' · 岗位 ' + U.fmtPeople(Math.max(0, it.jobDelta || 0)) +
+              ' · 日均客流 ' + U.fmtPeople(it.flow || 0) + ' · 建成 ' + (it.built || 0) + ' 个项目') : null),
           h('span', { class: 'ug-tag' }, verdict)));
       }
       wrap.appendChild(hc);

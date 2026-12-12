@@ -95,10 +95,10 @@ assert.equal(UG.planBonusAt(g, probe % W + 0.5, Math.floor(probe / W) + 0.5).fav
 const farCap = UG.unitFarCap(g, { x: probe % W + 0.5, y: Math.floor(probe / W) + 0.5, kind: 'station' });
 assert.ok(farCap >= 3.0, '容积率上限应含规划加成，实际 ' + farCap);
 
-// 指标包：五年 8 + 三年 4
+// 指标包：五年 6 + 三年 3（既定方案档位）
 const ind = UG.indicInfo(g);
-assert.equal(ind.bonus, 12, '指标包应为 12 点');
-assert.ok(ind.quota >= 12);
+assert.equal(ind.bonus, 9, '指标包应为 9 点');
+assert.ok(ind.quota >= 9);
 
 // 存档往返
 const data = JSON.parse(JSON.stringify(UG.serialize(g)));
@@ -109,6 +109,18 @@ assert.ok(sum2 && sum2.big && sum2.small, '规划应随存档保留');
 assert.equal(sum2.big.cells, 70);
 assert.equal(sum2.small.cells, 24);
 assert.equal(UG.planBonusAt(g2, probe % W + 0.5, Math.floor(probe / W) + 0.5).farAdd, 0.5);
+
+// 一次性财政投入 + 子方向（非自由模式）
+const g3 = Object.assign({}, g, { urbanGrowth: null,
+  econ: { isFree: () => false, funds: 500000, costIndex() { return 1; }, log() {},
+    payFromFunds(kind, amt) { this.funds -= amt; (this.paid || (this.paid = [])).push([kind, amt]); } } });
+const r3 = UG.compilePlan(g3, 'big', { dir: 'growth', farAdd: 0.3, indic: 6, sub: '测试子方向', cells: cells.slice(0, 20) });
+assert.ok(r3.ok, '非自由模式也应能编制：' + (r3.why || ''));
+assert.ok(r3.plan.invest > 0, '一次性财政投入应大于 0');
+assert.equal(g3.econ.funds, 500000 - r3.plan.invest, '财政资金应按投入扣减');
+assert.equal(r3.plan.sub, '测试子方向', '子方向应随规划入档');
+const capBigNow = UG.planCapCells(g, 'big');
+assert.ok(capBigNow <= 400 && capBigNow < city.N * 0.11, '五年案规模上限应为建成区 10% 左右，实际 ' + capBigNow);
 
 // 到期：先结算（评级/奖励/满意度），再硬锁解开、加成衰减、入历史
 for (const c of cells.slice(0, 70)) city.pop[c] *= 2;   // 模拟规划期增长：地区人口翻倍

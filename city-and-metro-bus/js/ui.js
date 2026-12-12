@@ -1357,7 +1357,7 @@
           h('button', { class: PP.mode === 'brush' ? 'on' : '', 'data-silent': '1', title: '按住拖动补格子（半径为 3×3 格）', onclick: function () { PP.mode = 'brush'; PP.first = null; S.renderToolOpts(); } }, '画笔')),
         mk('清空', 'ghost', function () { PP.cells = []; PP.set = new Set(); PP.first = null; S.renderToolOpts(); }),
         mk('提交', 'primary', function () {
-          const r = UG.compilePlan(g, PP.kind, { dir: PP.dir, farAdd: PP.farAdd, cells: PP.cells });
+          const r = UG.compilePlan(g, PP.kind, { dir: PP.dir, farAdd: PP.farAdd, indic: PP.indic, sub: PP.sub, cells: PP.cells });
           if (!r.ok) { S.toast(r.why, 'warn'); return; }
           S.tools.cancelPlanPick();
           g.touch(); S.markUnsaved(); S.scheduleAutosave();

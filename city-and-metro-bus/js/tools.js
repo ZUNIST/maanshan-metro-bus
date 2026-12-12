@@ -168,6 +168,8 @@
     const pp = {
       game: g, kind: (opt && opt.kind) || 'big', dir: (opt && opt.dir) || 'growth',
       farAdd: opt && opt.farAdd != null ? opt.farAdd : 0.3,
+      indic: opt && opt.indic != null ? opt.indic : null,
+      sub: (opt && opt.sub) || '',
       mode: 'rect', cells: [], set: new Set(), first: null, radius: 1
     };
     this.planPick = pp;
