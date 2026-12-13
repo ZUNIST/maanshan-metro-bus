@@ -327,6 +327,31 @@ function deSpike(pts) {
   return out;
 }
 
+// 给没有定到里程的站补一个里程：先用最近投影（允许放宽到 2 格），再用前后站之间插值，
+// 最后强制严格递增。补齐后整条线才有完整里程序列，「整线平滑」才能覆盖到每一段——
+// 缺一个站就退回「分段各自平滑」，接缝会在站台上留下折角（看起来就是进站方向不对）。
+function fillPos(c, pos, sts) {
+  const ar = arcOf(c), ix = segIndex(c), last = ar[ar.length - 1];
+  for (let k = 0; k < pos.length; k++) if (pos[k] == null) {
+    const h = project(c, ix, [sts[k].x, sts[k].y], 2.0);
+    if (h) pos[k] = ar[h.i] + (ar[h.i + 1] - ar[h.i]) * h.t;
+  }
+  for (let k = 0; k < pos.length; k++) if (pos[k] == null) {
+    let lo = 0, hi = last;
+    for (let j = k - 1; j >= 0; j--) if (pos[j] != null) { lo = pos[j]; break; }
+    for (let j = k + 1; j < pos.length; j++) if (pos[j] != null) { hi = pos[j]; break; }
+    pos[k] = lo + (hi - lo) * 0.5;
+  }
+  for (let k = 1; k < pos.length; k++) {
+    if (pos[k] > pos[k - 1] + 0.02) continue;
+    let hi = last + 0.04;
+    for (let j = k + 1; j < pos.length; j++) if (pos[j] > pos[k - 1] + 0.04) { hi = pos[j]; break; }
+    pos[k] = Math.min(hi - 0.02, pos[k - 1] + 0.05);
+    if (pos[k] <= pos[k - 1]) pos[k] = pos[k - 1] + 0.01;
+  }
+  return pos;
+}
+
 // ---------------- 站序 ----------------
 const relGeom = await load('relgeometry.json');
 const relMap = JSON.parse(readFileSync(path.join(CACHE, 'line-rels.json'), 'utf8'));
@@ -345,9 +370,29 @@ function memberChain(rel) {                       // 关系成员 way 的顺序�
   return chain;
 }
 
-function stationsFromRelation(rel) {
-  const raw = (rel.stops || []).filter(x => x[2] === 'stop');
-  const use = raw.length ? raw : (rel.stops || []).filter(x => x[2] === 'platform');
+// 有的 route 关系把上下行两个方向都收进了 stops（尼崎→大阪難波→尼崎），
+// 站序就变成「走到头再原路走回来」，线形跟着折返，画出来是列车在站台上掉头 180°。
+// 后半段是前半段的严格逆序时（逐点重合 10 m 内），只保留单向的那一半。
+// 环线不动：环线的首末也重合，但中途不构成逆序镜像，且 pivot 只在 n/2 附近试，不会误判。
+function oneDirection(stops) {
+  const n = stops.length;
+  if (n < 6) return stops;
+  const arr = stops.map(s => P(s[0], s[1]));
+  const cut = Math.floor(n / 2);
+  for (let j = cut - 1; j <= cut + 2; j++) {
+    if (j < 2 || j > n - 2) continue;
+    let k = 0;
+    for (; j - 1 - k >= 0 && j + k < n; k++) if (D(arr[j - 1 - k], arr[j + k]) > 0.004) break;
+    if (k >= Math.min(j, n - j) - 2) return stops.slice(0, j);
+  }
+  return stops;
+}
+
+function stationsFromRelation(rel, isLoop) {
+  let raw = (rel.stops || []).filter(x => x[2] === 'stop');
+  const use0 = raw.length ? raw : (rel.stops || []).filter(x => x[2] === 'platform');
+  const onTrack = raw.length > 0;                   // stop 成员是「停车点」，正好落在轨道中心线上
+  const use = isLoop ? use0 : oneDirection(use0);
   const order = [];
   for (const s of use) {
     const p = P(s[0], s[1]);
@@ -355,7 +400,9 @@ function stationsFromRelation(rel) {
     if (!nm) continue;
     const last = order[order.length - 1];
     if (last && last.name === nm.name) continue;
-    order.push({ name: nm.name, x: nm.x, y: nm.y });
+    // 坐标用停车点自己的（比 station 节点更精细：station 节点常在站房/出入口，离轨道十几到几十米）。
+    // 站名仍取最近的 station 节点。没有停车点成员时退回节点坐标。
+    order.push(onTrack ? { name: nm.name, x: p[0], y: p[1] } : { name: nm.name, x: nm.x, y: nm.y });
   }
   // 站序看起来在图上绕来绕去（里程来回跳）时，才改成按参考线的里程重排
   const chain = memberChain(rel);
@@ -532,6 +579,57 @@ function cleanGeometry(stations) {
   }
 }
 
+// 把车站吸附到「本线自己的轨道」上。
+// OSM 的 railway=station 节点常画在站房、出入口甚至寺庙/缆车站旁边（紀三井寺 偏了 1.7 km），
+// 直接相信它，站间寻路就会为了够到那个点把线拉出去再折回来——看起来就是站台方向不对。
+// 只在本线轨道附近 3 格（750 m）内才吸附，超过就认为这条线没有覆盖该站，保持原样。
+function snapToTrack(sts, pools, tol) {
+  const TOL = tol == null ? 0.25 : tol;
+  const segs = [];
+  for (const pts of pools) for (let i = 1; i < pts.length; i++) segs.push([pts[i - 1], pts[i]]);
+  if (!segs.length) return 0;
+  const idx = new Map();
+  segs.forEach((s, i) => {
+    const x0 = Math.floor(Math.min(s[0][0], s[1][0]) / CELL), x1 = Math.floor(Math.max(s[0][0], s[1][0]) / CELL);
+    const y0 = Math.floor(Math.min(s[0][1], s[1][1]) / CELL), y1 = Math.floor(Math.max(s[0][1], s[1][1]) / CELL);
+    for (let cx = x0; cx <= x1; cx++) for (let cy = y0; cy <= y1; cy++) {
+      const k = cx + ',' + cy; let a = idx.get(k); if (!a) idx.set(k, a = []); a.push(i);
+    }
+  });
+  let moved = 0;
+  for (const s of sts) {
+    const cx = Math.floor(s.x / CELL), cy = Math.floor(s.y / CELL);
+    let bd = 3, bp = null;
+    for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) {
+      for (const i of idx.get((cx + dx) + ',' + (cy + dy)) || []) {
+        const [a, b] = segs[i];
+        const vx = b[0] - a[0], vy = b[1] - a[1], L2 = vx * vx + vy * vy || 1e-9;
+        let t = ((s.x - a[0]) * vx + (s.y - a[1]) * vy) / L2;
+        t = t < 0 ? 0 : t > 1 ? 1 : t;
+        const qx = a[0] + vx * t, qy = a[1] + vy * t;
+        const d = Math.hypot(s.x - qx, s.y - qy);
+        if (d < bd) { bd = d; bp = [qx, qy]; }
+      }
+    }
+    if (bp && bd > TOL) { s.x = bp[0]; s.y = bp[1]; moved++; }
+  }
+  return moved;
+}
+
+// 收尾：保证每一段的两个端点都严格落在它的起终站上。
+// 少数线的线名 way 没铺到站边（京阪宇治线的黄檗/六地藏），寻路够不到时这一段就短了一截，
+// 画面上是线在站前断掉。补一根到站的短接，比留一个缺口好。
+function closeSegs(stations) {
+  for (let i = 1; i < stations.length; i++) {
+    const s = stations[i], p = stations[i - 1];
+    let w = s[6]; if (!w || w.length < 2) continue;
+    w = w.map(q => [q[0], q[1]]);
+    if (D(w[0], [p[1], p[2]]) > 0.012) w.unshift([p[1], p[2]]);
+    if (D(w[w.length - 1], [s[1], s[2]]) > 0.012) w.push([s[1], s[2]]);
+    s[6] = w.map(q => [round2(q[0]), round2(q[1])]);
+  }
+}
+
 // ---------------- 生成 ----------------
 const lines = [], report = [];
 for (const spec of LINES) {
@@ -571,7 +669,7 @@ for (const spec of LINES) {
   }
   if (!list.length) for (const id of relMap[spec.co + '|' + spec.name] || []) {
     const rel = relGeom[id]; if (!rel) continue;
-    const got = stationsFromRelation(rel);
+    const got = stationsFromRelation(rel, !!spec.loop);
     if (got.length >= 2) { list = got; src = 'rel#' + id; break; }
   }
   if (list.length < 2) { list = stationsFromWays(spec.ways, spec); src = 'ways'; }
@@ -594,10 +692,37 @@ for (const spec of LINES) {
   if (i1 < i0) { sts = list.slice(i1, i0 + 1).reverse(); } else { sts = list.slice(i0, i1 + 1); }
   if (sts.length < 2) { console.log('  ✗', spec.co, spec.name, '截取后不足 2 站'); continue; }
 
+  // 车站先吸到本线轨道上：站间寻路和站序 DP 都以「本线的轨道」为准，
+  // 不能为了够到误标的站房节点把线拉出去再折回。
+  {
+    const pool = [];
+    for (const nm of spec.ways) for (const pts of byName.get(nm) || []) pool.push(pts);
+    for (const id of relMap[spec.co + '|' + spec.name] || []) {
+      const rel = relGeom[id]; if (!rel) continue;
+      for (const w of rel.ways || []) if (w && w.length > 1) pool.push(w.map(([la, lo]) => P(la, lo)));
+    }
+    const moved = snapToTrack(sts, pool, spec.snapTol);
+    if (moved && process.env.CM_STAT) console.log('    站吸轨道', moved, '/', sts.length, spec.name);
+  }
+
   // 相邻两站之间在该线路的轨道图上寻路，抽稀成折点。
   // 图里除线名 way 外还并入这条线自己的 route 关系成员 way：关系成员是真实轨道，
   // 线名 way 常有断口/只覆盖一段，仅靠线名寻路会失败，失败就退化成两站之间的直线弦。
-  const relIds = relMap[spec.co + '|' + spec.name] || [];
+  // 关系要先跟本线的站序对一下：同名匹配器常把相邻的别线关系（比如把和歌山线当成纪势线）挂过来，
+  // 拿它的轨道去寻路，线就会被拉到那条线的走向上。
+  const ownNames = new Set(sts.map(s => s.name));
+  const relIds = (relMap[spec.co + '|' + spec.name] || []).filter(id => {
+    const rel = relGeom[id]; if (!rel) return false;
+    const nm = [], seenN = new Set();
+    for (const s of (rel.stops || []).filter(x => x[2] === 'stop')) {
+      const p = P(s[0], s[1]);
+      const n = nameAt(p, 0.22) || nameAt(p, 0.6);
+      if (n && !seenN.has(n.name)) { seenN.add(n.name); nm.push(n.name); }
+    }
+    if (nm.length < 2) return true;                       // 没有停车点：无法判断，保留
+    let hit = 0; for (const n of nm) if (ownNames.has(n)) hit++;
+    return hit >= Math.max(2, Math.ceil(nm.length * 0.4));
+  });
   const g = graphOf(spec.ways, relIds);
 
   // 参考折线：优先用 route 关系的成员 way（成员顺序就是列车走向，几何是真实轨道）；
@@ -666,26 +791,45 @@ for (const spec of LINES) {
       for (let i = 0; i < cost.length; i++) if (cost[i] < bv) { bv = cost[i]; bi = i; }
       let placed = 0;
       for (const [k, j] of paths[bi]) { pos[k] = cands[k][j].a; placed++; }
+      fillPos(c, pos, sts);
       return { ar, pos, placed };
     };
 
     const want = Math.max(2, Math.ceil(sts.length * 0.7));
-    const pick = (c0) => {
+    // 站与站之间的直线距离和：折线的长度不该比它长太多。
+    // 关系成员 way 里混进上下行两股时，memberChain 会拼成来回折返的锯齿，长度是真实里程的好几倍，
+    // DP 仍能在上面把车站「安排」下去，但每座站都被钉到锯齿的另一侧——表现就是站台上掉头 180°。
+    let stLen = 0;
+    for (let k = 1; k < sts.length; k++) stLen += D([sts[k - 1].x, sts[k - 1].y], [sts[k].x, sts[k].y]);
+    const pick = (c0, bonus) => {
       let best = null;
       for (const c of [c0, c0.slice().reverse()]) {
+        const L = chainLen(c);
+        if (L > stLen * 3 + 3) continue;                       // 长度离谱（拼成了来回折返）：不可用
         const m = assignDP(c);
         const n = m.placed || 0;
         if (n < 2) continue;
-        const score = n * 1000 + chainLen(c);
+        // 站序号相同的折线里，长度越接近「站间直线距离之和」的越干净——折返、绕远的直接淘汰。
+        // 原来按 chainLen 加分，反而让拼成来回的折线胜出（越绕越长分越高），站就被钉到绕出去的那一段上。
+        const score = n * 1000 + Math.min(1, stLen / (L || 1)) * 200 + (bonus || 0);
         if (!best || score > best.score) best = { chain: c, arc: m, score, placed: n };
       }
       return best && best.placed >= want ? best : null;
     };
-    // 关系折线优先：成员 way 有顺序，线形最干净
+    // 关系折线优先（成员 way 有顺序、最贴近真实轨道），但要跟线名 way 拼出来的折线一起比：
+    // 关系里混了上下行时 memberChain 会拼成密集锯齿，这时线名折线反而更顺。
     let hit = null;
-    for (const c of relChains) { const b = pick(c); if (b && (!hit || b.score > hit.score)) hit = b; }
-    if (!hit) for (const c of wayChains) { const b = pick(c); if (b && (!hit || b.score > hit.score)) hit = b; }
+    for (const c of relChains) { const b = pick(c, 40); if (b && (!hit || b.score > hit.score)) hit = b; }
+    for (const c of wayChains) { const b = pick(c, 0); if (b && (!hit || b.score > hit.score)) hit = b; }
     if (hit) { chain = hit.chain; arc = hit.arc; }
+    if (process.env.CM_DBG === spec.name) {
+      console.log('[dbg]', spec.name, 'relIds', relIds.join(','), 'relChains', relChains.length, 'wayChains', wayChains.length, 'hit', !!hit, 'placed', hit && hit.placed);
+      if (chain) { const xs = chain.map(p => p[0]), ys = chain.map(p => p[1]); console.log('[dbg] chain pts', chain.length, 'bbox', Math.min(...xs).toFixed(1), Math.min(...ys).toFixed(1), Math.max(...xs).toFixed(1), Math.max(...ys).toFixed(1)); }
+      if (arc) console.log('[dbg] arcs', arc.pos.map(v => v == null ? '-' : v.toFixed(2)).join(' '));
+      console.log('[dbg] sts', sts.map(s => s.name + '@' + s.x.toFixed(1) + ',' + s.y.toFixed(1)).join(' | '));
+      console.log('[dbg] stLen', stLen.toFixed(2), 'relLens', relChains.map(c => chainLen(c).toFixed(1)).join(','), 'wayLens', wayChains.map(c => chainLen(c).toFixed(1)).join(','));
+      for (const c of relChains.concat(wayChains)) { const m = assignDP(c); console.log('[dbg]  cand len', chainLen(c).toFixed(1), 'placed', m.placed, 'total', sts.length); }
+    }
   }
   // 折线按里程切片：P 是折线，info 是它的 { ar }，返回 a0→a1 之间的点（首末按里程插值）
   const sliceArc = (a0, a1, P, info) => {
@@ -747,7 +891,11 @@ for (const spec of LINES) {
           if (!best || best.d > 0.3 || best.i <= (idx.length ? idx[idx.length - 1] : -1)) { ok = false; break; }
           idx.push(best.i); from = best.i + 1;
         }
-        if (ok) { sm = one; cutIdx = idx; }
+        if (ok) {
+          sm = one; cutIdx = idx;
+          // 车站最终钉到平滑后的顶点上：站与折线严格共点，画面上不会在站台边留缺口或小刺
+          for (let k = 0; k < sts.length; k++) { sts[k].x = one[idx[k]][0]; sts[k].y = one[idx[k]][1]; }
+        }
       }
     }
   }
@@ -802,6 +950,7 @@ for (const spec of LINES) {
   }
   if (process.env.CM_STAT) console.log('  →', JSON.stringify(stat), 'wps', out.filter(s => s[6]).length, '/', out.length);
   cleanGeometry(out);
+  closeSegs(out);
   report.push({ spec, n: out.length, km, mx, pair, missFrom, missTo, src, wps: out.filter(s => s[6]).length });
   lines.push({ co: spec.co, name: spec.name, color: spec.color, type: spec.type, loop: !!spec.loop, stations: out, branches: [] });
 }
@@ -814,14 +963,70 @@ lines.forEach((l, i) => {
   for (const s of l.stations) if (big.has(s[0]) || (useCount.get(s[0]) || 0) >= 3) s[3] = 'L';
 });
 
-// ---------------- 输出 ----------------
+// 只有 JR 与三家市营地下铁是「既有铁路」（政府/公共主体，开局即在线网上，不可撤销）；
+// 私铁一律是真正的私营运营主体（有自有资本、可规划新线、可被收购国有化），按各自公司独立成家。
+const EXISTING_CO = new Set(['jrwest', 'osakametro', 'kobecity', 'kyotocity']);
+const osCompanies = COMPANIES.map(c => Object.assign({}, c, { kind: EXISTING_CO.has(c.key) ? 'existing' : 'private' }));
+// 配色：同一家私铁的各条线用「公司主色的近似色」——同一个色相族，只在明度/饱和度上错开，
+// 一眼就能看出是同一条公司、又能分出不同线。JR 与三家市营地铁例外：它们用的是官方公布的
+// 线路代表色（JR 京都线/神户线/琵琶湖线同为蓝色、大阪环状线红色、御堂筋线红色、谷町线紫色…），
+// 这些颜色本身就是玩家用来认线的，改成近似色反而认不出来。
+const KEEP_OWN_COLOR = new Set(['jrwest', 'osakametro', 'kobecity', 'kyotocity']);
+const hex2hsl = (h) => {
+  const r = parseInt(h.slice(1, 3), 16) / 255, g = parseInt(h.slice(3, 5), 16) / 255, b = parseInt(h.slice(5, 7), 16) / 255;
+  const mx = Math.max(r, g, b), mn = Math.min(r, g, b), l = (mx + mn) / 2;
+  let s = 0, hh = 0;
+  if (mx !== mn) {
+    s = l > 0.5 ? (mx - mn) / (2 - mx - mn) : (mx - mn) / (mx + mn);
+    if (mx === r) hh = ((g - b) / (mx - mn) + (g < b ? 6 : 0)) / 6;
+    else if (mx === g) hh = ((b - r) / (mx - mn) + 2) / 6;
+    else hh = ((r - g) / (mx - mn) + 4) / 6;
+  }
+  return [hh * 360, s, l];
+};
+const hsl2hex = (h, s, l) => {
+  h = ((h % 360) + 360) % 360 / 360;
+  const q = l < 0.5 ? l * (1 + s) : l + s - l * s, p = 2 * l - q;
+  const f = (t) => {
+    t = (t + 1) % 1;
+    if (t < 1 / 6) return p + (q - p) * 6 * t;
+    if (t < 1 / 2) return q;
+    if (t < 2 / 3) return p + (q - p) * (2 / 3 - t) * 6;
+    return p;
+  };
+  const to = (v) => Math.round(v * 255).toString(16).padStart(2, '0');
+  return '#' + to(f(h + 1 / 3)) + to(f(h)) + to(f(h - 1 / 3));
+};
+// 同公司第 i 条线（共 n 条）的近似色：明度按固定档位错开，色相小幅摆动，饱和度和主色同族
+const familyTint = (base, i, n) => {
+  const [H, S, L] = hex2hsl(base);
+  if (n <= 1) return base;
+  const LSTEP = [-0.13, -0.08, -0.04, 0.04, 0.08, 0.13];
+  const HSTEP = [-9, 5, -4, 8, 0, -7];
+  const band = Math.floor(i / 6);               // 一家公司超过 6 条线时再开一层偏移，避免撞色
+  const l = Math.min(0.62, Math.max(0.28, L + LSTEP[i % 6] + (band ? (band % 2 ? 0.035 : -0.035) : 0)));
+  const h = H + HSTEP[i % 6] + (band ? (band % 2 ? 10 : -10) : 0);
+  const s = Math.min(0.92, Math.max(0.36, S + (i % 3 === 0 ? 0.05 : i % 3 === 2 ? -0.06 : 0)));
+  return hsl2hex(h, s, l);
+};
+{
+  const byCo = new Map();
+  for (const l of lines) { if (!byCo.has(l.co)) byCo.set(l.co, []); byCo.get(l.co).push(l); }
+  const coColor = new Map(COMPANIES.map(c => [c.key, c.color]));
+  for (const [co, ls] of byCo) {
+    if (KEEP_OWN_COLOR.has(co) || ls.length < 2) continue;
+    const base = coColor.get(co) || ls[0].color;
+    ls.forEach((l, i) => { l.color = familyTint(base, i, ls.length); });
+  }
+}
+
 const body = `'use strict';
 // 京阪神既有铁路（2010 年 4 月）：${COMPANIES.length} 家运营主体、${lines.length} 条线。
 // 站序取自 OpenStreetMap 的 route 关系停车点顺序；站间线形在该线路自己的轨道 way 上寻路得到。
 // 数据 © OpenStreetMap 贡献者（ODbL）。
 // 同名同址的车站由引擎合并成一座（真实同站换乘）；不同公司各自设闸、站名不同的，就是两座车站，按公司协议换乘。
 (function (CM) {
-  CM.OS_COMPANIES = ${JSON.stringify(COMPANIES.map(c => Object.assign({ kind: 'existing' }, c)))};
+  CM.OS_COMPANIES = ${JSON.stringify(osCompanies)};
   CM.OS_CO_TIER = ${JSON.stringify(CO_TIER)};
   CM.OS_LINES = ${JSON.stringify(lines)};
 })(window.CM);

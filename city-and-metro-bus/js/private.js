@@ -296,7 +296,9 @@
     }
     const deepCrisis = fin.cash < -Math.max(200000, P.seed(g, 0) * 0.35);
     let centralPay = 0;
-    if (!deepCrisis) {
+    // 剧本自带的既有私铁（c.legacy）是老牌运营主体：开局已有资本金，票款与成本照常进账，
+    // 但不领「中央财政交通专项支援」——那笔钱是用来扶玩家新设的私企的，17 家老牌公司一起领会直接冲垮财政。
+    if (!deepCrisis && !c.legacy) {
       const boost = P.centralBoost(g);
       const small = boost > 1.2;
       const baseCentral = Math.max(1200, P.seed(g, 0) * 0.035) * boost * (0.6 + 0.4 * Math.min(4, Math.max(1, lineN)));

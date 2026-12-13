@@ -146,6 +146,18 @@
     if (IN.companies && IN.companies.length && CM.Companies) {
       g.companies = IN.companies.map(function (c, i) { return { id: i, name: c.name, color: c.color, kind: c.kind }; });
       IN.companies.forEach(function (c, i) { coId[c.key] = i; });
+      // v5.30：私铁是真正的私营运营主体（有自有资本金、参与月度分账、可被收购国有化）；
+      // JR 与三家市营地下铁是「既有铁路」，不参与私营财务循环。开局按线路规模给私铁备一笔资本金，
+      // 免得老牌私铁刚开局就因为首月折旧显示资不抵债。
+      const lineN = {};
+      for (const L of IN.lines) if (L.co != null) lineN[L.co] = (lineN[L.co] || 0) + 1;
+      for (const c of g.companies) {
+        if (c.kind !== 'private') continue;
+        const n = lineN[IN.companies[c.id].key] || 1;
+        c.style = c.style || 'trunk';
+        c.legacy = true;      // 剧本自带的既有私铁：老牌运营主体，不领中央财政交通专项支援
+        c.fin = { cash: 60000 + 28000 * n, built: n, lossStreak: 0, distress: false, centralTotal: 0, centralMonth: 0 };
+      }
       if (!g.coRule) g.coRule = { xfer: 1, fareShare: 0, boardWeight: 0.3 };
       if (IN.coRule) Object.assign(g.coRule, IN.coRule);
       if (IN.coTier) {
@@ -169,9 +181,11 @@
       }
       let prev = null, first = null, count = 0;
       // st[5]：这一站与到这一站的区间的建设方式
-      // 同名且同址（0.6 格 ≈ 150 m 内）才算同一座车站：京都的「九条」与大阪的「九条」、阪急「吹田」与 JR「吹田」
+      // 同名且同址（1.0 格 ≈ 250 m 内）才算同一座车站：京都的「九条」与大阪的「九条」、阪急「吹田」与 JR「吹田」
       // 是两座不同的车站，只有真的共站（大阪难波 阪神/近铁、天神桥筋六丁目 地铁/阪急、京都 JR/近铁/地铁）才合并。
-      const sameSite = function (sid, x, y) { const s = net.stations[sid]; return !!(s && U.dist(s.x, s.y, x, y) <= 0.6); };
+      // v5.30：车站坐标改用 OSM 停车点（在轨道中心线上），同一座车站各家站台相距 150–250 m，
+      // 0.6 格会把京都这样的共站拆成三座，放宽到 1.0 格。
+      const sameSite = function (sid, x, y) { const s = net.stations[sid]; return !!(s && U.dist(s.x, s.y, x, y) <= 1.0); };
       const stationOf = function (st) {
         let sid = 0;
         const list = byName[st[0]];

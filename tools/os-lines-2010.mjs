@@ -61,7 +61,10 @@ export const LINES = [
   { co: 'jrwest', name: 'JR 关西机场线', color: '#0072bc', type: 'surface', ways: ['JR関西空港線'], from: '日根野', to: '関西空港' },
   { co: 'jrwest', name: 'JR 和歌山线', color: '#0072bc', type: 'surface', ways: ['JR和歌山線'], from: '王寺', to: '和歌山', big: ['王寺', '高田', '和歌山'] },
   { co: 'jrwest', name: 'JR 樱井线', color: '#d02332', type: 'surface', ways: ['JR万葉まほろば線(桜井線)'], from: '奈良', to: '高田', big: ['奈良', '天理', '桜井', '高田'] },
-  { co: 'jrwest', name: 'JR 纪势线', color: '#999999', type: 'surface', stops: ['和歌山','紀和','紀三井寺','宮前','竈山','岡崎前','吉礼','伊太祈曽','山東','大池遊園','貴志'], ways: ['JR紀勢線'], from: '和歌山', big: ['和歌山'], avoid: '大阪' },
+  // 纪势本线从和歌山往南沿海走：宮前、紀三井寺、黒江、海南。
+  // 原先的站序把貴志川線的竈山/岡崎前/吉礼/伊太祈曽/山東/大池遊園/貴志 当成了纪势线的站，
+  // 线路为了够到这些站会在紀三井寺南边掉头折返 2.8 km，看起来就是「和歌山地区线路是乱的」。
+  { co: 'jrwest', name: 'JR 纪势线', color: '#999999', type: 'surface', stops: ['和歌山','宮前','紀三井寺','黒江','海南'], ways: ['JR紀勢線'], from: '和歌山', to: '海南', big: ['和歌山'], avoid: '大阪' },
   { co: 'jrwest', name: '和田岬线', color: '#0072bc', type: 'surface', ways: ['山陽本線（和田岬線）'], from: '兵庫', to: '和田岬' },
 
   // ---------------- 大阪市交通局（大阪市营地下鉄） ----------------
@@ -92,8 +95,10 @@ export const LINES = [
   { co: 'hankyu', name: '甲阳线', color: '#007ac4', type: 'surface', ways: ['阪急電鉄甲陽線'], from: '夙川', to: '甲陽園' },
   { co: 'hankyu', name: '今津线', color: '#007ac4', type: 'surface', ways: ['阪急電鉄今津線'], big: ['西宮北口', '宝塚'] },
   { co: 'hankyu', name: '伊丹线', color: '#007ac4', type: 'surface', ways: ['阪急電鉄伊丹線'], from: '塚口', to: '伊丹' },
-  { co: 'hankyu', name: '箕面线', color: '#f26627', type: 'surface', stops: ['石橋阪大前','牧落','桜井','箕面'], ways: ['阪急電鉄箕面線'], from: '石橋阪大前', to: '箕面' },
-  { co: 'hankyu', name: '神户高速线', color: '#0000ff', type: 'underground', stops: ['神戸三宮','花隈','西元町','元町','高速神戸','新開地'], ways: ['阪急電鉄神戸高速線'], from: '神戸三宮', to: '新開地' },
+  // 阪急箕面线站序是 石桥阪大前 → 桜井 → 牧落 → 箕面（原先 牧落/桜井 写反，线在站台上折返）
+  { co: 'hankyu', name: '箕面线', color: '#f26627', type: 'surface', stops: ['石橋阪大前','桜井','牧落','箕面'], ways: ['阪急電鉄箕面線'], from: '石橋阪大前', to: '箕面' },
+  // 神户高速线（阪急直通）没有元町：元町是阪神本线的站，混进来会让线路在元町处向东折回
+  { co: 'hankyu', name: '神户高速线', color: '#0000ff', type: 'underground', stops: ['神戸三宮','花隈','西元町','高速神戸','新開地'], ways: ['阪急電鉄神戸高速線'], from: '神戸三宮', to: '新開地' },
 
   // ---------------- 阪神电铁 ----------------
   { co: 'hanshin', name: '本线', color: '#0a2f6b', type: 'surface', ways: ['阪神電気鉄道本線'], from: '大阪梅田', to: '元町', big: ['大阪梅田', '尼崎', '甲子園', '神戸三宮'] },
