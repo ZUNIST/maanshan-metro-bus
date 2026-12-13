@@ -325,7 +325,8 @@
     bg: { name: '既有私铁与 JR（由二十一家公司经营）', share: [[2010, 0]], speed: [[2010, 30]], wait: [[2010, 8]], fare: [[2010, 150]] },
     lineColorsNice: ['#e5171f', '#522886', '#0078ba', '#019a66', '#e44d93', '#814721', '#a9cc51', '#ee7b1a', '#00a040', '#00a0e9'],
     // ---------------- 既有铁路（2010 年 4 月） ----------------
-    // 10 家运营主体，线路与站序见 data_os_lines.js（真实走向、真实站名）。
+    // 21 家运营主体：JR 西日本与大阪/神户/京都三家市营地下铁是「既有铁路」（公共主体，不可撤销）；
+    // 其余 17 家私铁是真正的私营公司（自有资本金、可规划新线、可被收购国有化）。线路与站序见 data_os_lines.js。
     // 换乘按现实：真实同站换乘的两家写同一个站名（大阪难波 阪神/近铁、天神桥筋六丁目 地铁/阪急、京都 JR/近铁/地铁），
     // 合成一座车站；现实里要出闸走一段的（梅田/大阪、三宫/三之宫、难波 南海/地铁）留成两座车站，引擎按步行距离算换乘。
     // coTier：公司对协议四档（0 直通运转、1 一票换乘、2 出站换乘、3 不互通），没写的按 coRule.xfer = 2（出站）。
@@ -334,7 +335,7 @@
       year: 2010,
       note: '2010 年 4 月的京阪神既有线网',
       compact: true,
-      compactNote: (CM.OS_COMPANIES || []).length + ' 家运营主体、' + (CM.OS_LINES || []).length + ' 条既有铁路按真实站序与线形铺在图上',
+      compactNote: (CM.OS_COMPANIES || []).length + ' 家运营主体（' + (CM.OS_COMPANIES || []).filter(function (c) { return c.kind === 'existing'; }).length + ' 家既有铁路 + ' + (CM.OS_COMPANIES || []).filter(function (c) { return c.kind === 'private'; }).length + ' 家私营铁路）、' + (CM.OS_LINES || []).length + ' 条线按真实站序与线形铺在图上',
       companies: (CM.OS_COMPANIES || []),
       coRule: { xfer: 2, subRate: 0.2 },          // 日本各家公司闸机分开：默认出站换乘；运营补贴只补缺口的两成
       coTier: (CM.OS_CO_TIER || []),              // 逐对设定的直通运转
