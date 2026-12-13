@@ -56,6 +56,14 @@
     const NS = 'http://www.w3.org/2000/svg', uid = 'ld' + (++ldSerial), dark = document.documentElement.dataset.theme === 'dark', src = dark ? 'img/logo-white.png' : 'img/logo-navy.png';
     const el = function (tag, attrs, parent) { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); if (parent) parent.appendChild(e); return e; };
     const svg = el('svg', { viewBox: '0 0 384 384', 'aria-hidden': 'true' }), defs = el('defs', {}, svg);
+    // 亮色主题下 LOGO 一律压成纯黑（素材本身是深海军蓝，印在浅色卡片上偏蓝）；
+    // feColorMatrix 只清 RGB、保留 alpha，所以图形轮廓一点不变，只是颜色变黑。
+    let inkFilter = null;
+    if (!dark) {
+      const f = el('filter', { id: uid + 'k', x: '-5%', y: '-5%', width: '110%', height: '110%' }, defs);
+      el('feColorMatrix', { type: 'matrix', values: '0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 1 0' }, f);
+      inkFilter = 'url(#' + uid + 'k)';
+    }
     const mask = el('mask', { id: uid + 'm', maskUnits: 'userSpaceOnUse', x: 0, y: 0, width: 384, height: 384 }, defs);
     const stroke = function (d, w) { return el('path', { d: d, fill: 'none', stroke: '#fff', 'stroke-width': w, 'stroke-linecap': 'butt', 'stroke-linejoin': 'round', pathLength: 1, 'stroke-dasharray': '1 2', 'stroke-dashoffset': 1 }, mask); };
     const RG = LD_RING, pt = function (a) { a *= Math.PI / 180; return (RG.cx + Math.cos(a) * RG.r).toFixed(1) + ' ' + (RG.cy + Math.sin(a) * RG.r).toFixed(1); };
@@ -68,7 +76,7 @@
     const grad = el('linearGradient', { id: uid + 'g', x1: 0, x2: 1, y1: 0, y2: 0 }, defs);
     for (const s of [[0, 0], [0.5, dark ? 0.35 : 0.55], [1, 0]]) el('stop', { offset: s[0], 'stop-color': '#fff', 'stop-opacity': s[1] }, grad);
     const mark = el('g', {}, svg);
-    el('image', { href: src, x: 0, y: 0, width: 384, height: 384, mask: 'url(#' + uid + 'm)' }, mark);
+    el('image', inkFilter ? { href: src, x: 0, y: 0, width: 384, height: 384, mask: 'url(#' + uid + 'm)', filter: inkFilter } : { href: src, x: 0, y: 0, width: 384, height: 384, mask: 'url(#' + uid + 'm)' }, mark);
     const shineG = el('g', { mask: 'url(#' + uid + 'a)' }, mark), shine = el('rect', { x: -260, y: -40, width: 150, height: 464, fill: 'url(#' + uid + 'g)', transform: 'skewX(-16)' }, shineG);
     const logo = h('div', { class: 'ld-logo' }); logo.appendChild(svg);
     const bgOn = !!(this._stageBg && this._stageBg.classList.contains('on')), mp = mapId && CM.MAPS[mapId];

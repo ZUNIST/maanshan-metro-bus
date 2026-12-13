@@ -312,6 +312,8 @@
   const data = {
     traits: traits,
     multiCity: multiCity,
+    city: '京阪神',                 // 存档默认名与载入提示用；缺了会显示成「经营挑战 · undefined 2010」
+    saveName: '京阪神 2010',
     stages: stages, stageLast: stageLast,
     eras: eras,
     events: events,

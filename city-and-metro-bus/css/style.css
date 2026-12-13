@@ -150,6 +150,8 @@ kbd { font-family: inherit; font-size: 10px; padding: 0 5px; border-radius: 5px;
 .brand img { width: 34px; height: 34px; object-fit: contain; }
 /* 深色主题下深蓝 LOGO 转为浅色 */
 :root[data-theme="dark"] .logo-ink { filter: brightness(0) invert(0.93); }
+/* 亮色主题：LOGO 统一压成纯黑（素材是深海军蓝，压黑后才是设计稿里的样子） */
+:root:not([data-theme="dark"]) .logo-ink { filter: brightness(0); }
 .pill { position: relative; flex: none; display: flex; align-items: center; gap: 8px; padding: 4px 11px 4px 5px; border-radius: 12px; cursor: pointer; border: 0; background: transparent; text-align: left; min-width: 0; height: 44px; transition: background .15s, transform .2s var(--spring); overflow: hidden; }
 .pill:hover { background: var(--hover); }
 .pill:active { transform: scale(.97); }
