@@ -464,7 +464,9 @@
       const n = CM.Milestones ? CM.Milestones.netInfo(g) : null, Ls = Object.values(g.net.lines), cols = Ls.map(function (l) { return CM.Accessibility.line(l); });
       // 线路名以数字开头时前面留空格（「你接管了 1 号线与 2 号线」，与界面其他处的数字排版一致）
       const sp = function (s) { return (/^\d/.test(s) ? ' ' : '') + s; }, names = Ls.map(function (l) { return l.name; });
-      const title = names.length > 1 ? names.slice(0, -1).map(sp).join('、') + '与' + sp(names[names.length - 1]) : sp(names[0] || '既有地铁');
+      // 京阪神这类开局就有几十条线的地图：标题只列前六条，避免开局简报被线路名刷屏
+      const title = names.length > 8 ? names.slice(0, 6).map(sp).join('、') + ' 等 ' + names.length + ' 条线'
+        : names.length > 1 ? names.slice(0, -1).map(sp).join('、') + '与' + sp(names[names.length - 1]) : sp(names[0] || '既有地铁');
       const stripe = cols.length > 1 ? { background: 'linear-gradient(180deg, ' + cols.map(function (c, k) { return c + ' ' + (100 * k / cols.length) + '% ' + (100 * (k + 1) / cols.length) + '%'; }).join(', ') + ')' } : null;
       parts.push(h('div', { class: 'brief-inherit', style: { '--lc': cols[0] || 'var(--accent)' } },
         h('span', { class: 'bi-line', style: stripe }), h('span', { class: 'badge' }, ic('train')),
