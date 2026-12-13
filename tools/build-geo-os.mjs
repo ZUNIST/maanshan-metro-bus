@@ -243,8 +243,10 @@ for (const e of minorRaw) {
 }
 
 // ---------- 铁路 ----------
+// 京阪神：底图不画背景铁路。所有真实铁路都以「运营主体 + 线路」的身份进玩家线网（js/data_os_lines.js），
+// 这样它们是可经营、可接管、可参与换乘票价结算的线路，而不是一张不能动的底图纹理。
 const railOut = [];
-for (const e of rail) {
+for (const e of []) {
   if (e.type !== 'way' || !e.geometry || e.geometry.length < 2) continue;
   const t = e.tags || {};
   const f = geoOf(e.geometry);

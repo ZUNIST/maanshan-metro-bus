@@ -144,7 +144,7 @@
     // 跨公司换乘的时间代价由公司对四档协议决定（直通 0 / 一票 2.5 / 出站 8 / 不通 18 分钟，见 companies.js）。
     const coId = {};
     if (IN.companies && IN.companies.length && CM.Companies) {
-      g.companies = IN.companies.map(function (c, i) { return { id: i, name: c.name, color: c.color }; });
+      g.companies = IN.companies.map(function (c, i) { return { id: i, name: c.name, color: c.color, kind: c.kind }; });
       IN.companies.forEach(function (c, i) { coId[c.key] = i; });
       if (!g.coRule) g.coRule = { xfer: 1, fareShare: 0, boardWeight: 0.3 };
       if (IN.coRule) Object.assign(g.coRule, IN.coRule);

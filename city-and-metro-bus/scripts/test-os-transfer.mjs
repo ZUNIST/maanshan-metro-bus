@@ -27,8 +27,8 @@ CM.useMap('os');
 const g = CM.Game.create({ mode: 'free', seed: 20100401 });
 const net = g.net;
 const lines = Object.values(net.lines);
-assert.equal(lines.length, 42, '京阪神既有线 42 条');
-assert.equal(g.companies.length, 10, '10 家运营主体');
+assert.equal(lines.length, 98, '京阪神既有线 98 条');
+assert.equal(g.companies.length, 21, '21 家运营主体');
 
 // 车站 → 服务它的线路（反向查每段的端点站）
 const stLines = new Map();
@@ -39,7 +39,10 @@ for (const seg of Object.values(net.segments)) for (const sid of [seg.a, seg.b])
 const byName = (n) => Object.values(net.stations).filter(s => s.name === n);
 const cosAt = (sid) => new Set([...(stLines.get(sid) || [])].map(lid => net.lines[lid].coId));
 const coOf = (n) => g.companies.find(c => c.name === n).id;
-const co = (key) => { const k = { osakametro: '大阪市高速电气轨道', kobecity: '神户市交通局', kyotocity: '京都市交通局', hankyu: '阪急电铁', hanshin: '阪神电气铁道', keihan: '京阪电气铁道', kintetsu: '近畿日本铁道', nankai: '南海电气铁道', sanyo: '山阳电气铁道', jrwest: 'JR 西日本' }[key]; return coOf(k); };
+const co = (key) => { const k = { osakametro: '大阪市交通局', kobecity: '神户市交通局', kyotocity: '京都市交通局',
+  hankyu: '阪急电铁', hanshin: '阪神电铁', keihan: '京阪电铁', kintetsu: '近畿日本铁道', nankai: '南海电铁',
+  sanyo: '山阳电铁', jrwest: 'JR 西日本', shintetsu: '神户电铁', hankai: '阪堺电气轨道', senboku: '泉北高速铁道',
+  osakamono: '大阪单轨', kobeshin: '神户新交通', hokushin: '北大阪急行' }[key]; return coOf(k); };
 const min = (a, b) => CM.Companies.agreementMin(g, co(a), co(b));
 
 // 同站：大阪难波 阪神/近铁共用一座（直通运转）
@@ -77,7 +80,9 @@ assert.equal(min('jrwest', 'osakametro'), 8, 'JR—地铁 出站换乘');
 assert.equal(min('hankyu', 'hanshin'), 8, '阪急—阪神 出站换乘');
 assert.equal(min('nankai', 'osakametro'), 8, '南海—地铁 出站换乘');
 assert.equal(min('sanyo', 'hanshin'), 0, '阪神—山阳 直通运转');
-assert.equal(min('kobecity', 'sanyo'), 0, '神户市营—山阳 直通运转');
+assert.equal(min('shintetsu', 'hankyu'), 8, '神户电铁—阪急 出站换乘');
+assert.equal(min('osakamono', 'osakametro'), 8, '单轨—地铁 出站换乘');
+assert.equal(min('senboku', 'nankai'), 8, '泉北—南海 出站换乘');
 assert.equal(min('kintetsu', 'kyotocity'), 0, '近铁—京都市营 直通运转');
 assert.equal(min('osakametro', 'osakametro'), 0, '同公司无壁垒');
 
@@ -117,5 +122,5 @@ assert.equal(OS.cfg.ops.carKmCost, 0.0012, '既有线规模下车公里成本已
 assert.equal(OS.cfg.economy.grantBase[0][1], 320000, '年度拨款按五城规模标定');
 assert.equal(g.coRule.subRate, 0.2, '运营补贴补缺口的两成');
 
-console.log('ok：42 条线 /', Object.keys(net.stations).length, '座车站 /', g.companies.length, '家公司 /',
+console.log('ok：98 条线 /', Object.keys(net.stations).length, '座车站 /', g.companies.length, '家公司 /',
   D.eras.length, '阶段 /', D.histTasks.length + D.dynTasks.length, '任务');

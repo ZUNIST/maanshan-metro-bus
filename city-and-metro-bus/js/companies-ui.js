@@ -257,10 +257,12 @@
             },
           }, isPl ? '退出规划' : '规划线路'));
         }
+      } else if (c.kind === 'existing') {
+        rightHead.appendChild(h('span', { class: 'pv-chip pv-c-central', title: '现实里已有的运营主体：开局即在线网上运营，可划转、可合并，不能撤销' }, '既有铁路'));
       } else {
         rightHead.appendChild(h('span', { class: 'pv-chip pv-c-central' }, c.id === 0 ? '公营主网' : '公营子公司'));
       }
-      if (c.id !== 0 && g.companies.length > 1 && c.kind !== 'private') rightHead.appendChild(h('button', { class: 'btn xs ghost', onclick: function () {
+      if (c.id !== 0 && g.companies.length > 1 && c.kind !== 'private' && c.kind !== 'existing') rightHead.appendChild(h('button', { class: 'btn xs ghost', onclick: function () {
         if (R.remove(g, c.id)) changed('公司已撤销，原线路划回第一家公司');
       } }, '撤销'));
       head.appendChild(rightHead);
