@@ -23,9 +23,9 @@ assert.ok(Array.isArray(NEWS) && NEWS.length >= 8, '公告应有 8 条以上（�
 ok('公告条数 ' + NEWS.length);
 
 // 版本号必须是本分支的 3.x / 4.x，不能回退到上游 2.x（4.00 起为双城版本）
-for (const n of NEWS) assert.ok(/^[34]\.\d+$/.test(n.v), '版本号必须是 3.x / 4.x，实际 ' + n.v);
+for (const n of NEWS) assert.ok(/^[345]\.\d+$/.test(n.v), '版本号必须是 3.x / 4.x / 5.x，实际 ' + n.v);
 assert.equal(NEWS[0].v, CFG_APP_VER, '最新一条应与 APP_VERSION 一致');
-ok('全部为 3.x / 4.x，最新一条 V' + NEWS[0].v);
+ok('全部为 3.x / 4.x / 5.x，最新一条 V' + NEWS[0].v);
 
 // 从新到旧严格递减
 const num = (v) => { const [a, b] = v.split('.').map(Number); return a * 100 + b; };
