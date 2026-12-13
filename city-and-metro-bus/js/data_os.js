@@ -333,6 +333,8 @@
     initialNetwork: {
       year: 2010,
       note: '2010 年 4 月的京阪神既有线网（JR 西日本、6 家私铁与三市地铁）',
+      compact: true,
+      compactNote: '10 家运营主体、42 条既有铁路按真实走向与站序在图上；真实同站换乘共用车站，跨公司按四档协议计算时间',
       companies: [
         { key: 'osakametro', name: '大阪市高速电气轨道', color: '#e5171f' },
         { key: 'kobecity', name: '神户市交通局', color: '#00a040' },

@@ -204,6 +204,8 @@
     }
     M.normalizeLines(net);
     for (const id in net.segments) { net.segments[id].built = [IN.year || CFG.START.y, 1]; net.segments[id].inherited = true; }
+    // 大线网（京阪神 42 条）不在开局弹窗里逐条列名，改由剧本给一句摘要，线路面板里可以看到全部线路
+    if (IN.compact) desc.length = 0, desc.push(IN.compactNote || ('既有铁路 ' + IN.lines.length + ' 条线'));
     return { metro: (IN.note ? IN.note + '：' : '') + desc.join('；'), year: CFG.START.y };
   }
 

@@ -5,6 +5,9 @@ import { writeFile } from 'node:fs/promises';
 const CHROME = 'C:/Program Files/Google/Chrome/Application/chrome.exe';
 const PORT = 9420 + Math.floor(Math.random() * 30);
 const URL = process.env.CM_URL;
+const MAP = process.env.CM_MAP || 'ms';
+const YEAR = process.env.CM_YEAR || '2000';
+const WAIT = +(process.env.CM_WAIT || 15000);
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 const child = spawn(CHROME, ['--headless=new', '--disable-gpu', '--hide-scrollbars', '--window-size=1600,1000',
@@ -42,8 +45,8 @@ try {
   // 页面上下文直接取 geo_ms，看是否被访问码拦住
   console.log('FETCH:', JSON.stringify((await ev(`fetch('js/geo_ms.js').then(r=>r.text()).then(t=>t.length).catch(e=>'ERR '+e.message)`)).value));
 
-  console.log('START:', (await ev(`(function(){try{var r=CM.newGame({map:'ms',startYear:2000,mode:'free'});return 'ok '+(r&&r.then?'promise':'sync')}catch(e){return 'ERR '+e.message}})()`)).value);
-  await sleep(15000);
+  console.log('START:', (await ev(`(function(){try{var r=CM.newGame({map:'${MAP}',startYear:${YEAR},mode:'free'});return 'ok '+(r&&r.then?'promise':'sync')}catch(e){return 'ERR '+e.message}})()`)).value);
+  await sleep(WAIT);
   console.log('AFTER15:', JSON.stringify((await ev(`(function(){return {game:!!CM.game, city:!!(CM.game&&CM.game.city), modal:(document.querySelector('.modal,.dialog,.sheet')||{}).className||'', boot:(document.querySelector('[data-role=boot-error]')||{}).textContent||''}})()`)).value));
   const shot = await send('Page.captureScreenshot', { format: 'png' });
   await writeFile('C:/Users/zuni/WorkBuddy/2026-11-15-15-18-24/live_diag.png', Buffer.from(shot.data, 'base64'));
