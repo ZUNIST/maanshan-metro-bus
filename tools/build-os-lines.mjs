@@ -242,13 +242,14 @@ function route(g, from, to) {
 }
 
 // 去掉「出去一趟又退回原处」的环（A* 在并行轨道上的残留）
-function deLoop(path) {
+function deLoop(path, tol) {
+  const TOL = tol || 0.1;
   const out = path.slice();
   for (let pass = 0; pass < 3; pass++) {
     let cut = false;
     for (let i = 0; i < out.length && !cut; i++) {
       for (let j = i - 2; j >= 0; j--) {
-        if (D(out[i], out[j]) > 0.1) continue;                 // 25 m 内算回到同一点
+        if (D(out[i], out[j]) > TOL) continue;                 // 默认 25 m 内算回到同一点
         let seg = 0; for (let k = j + 1; k <= i; k++) seg += D(out[k - 1], out[k]);
         if (seg < D(out[i], out[j]) * 3 + 0.2) continue;
         out.splice(j + 1, i - j - 1);
@@ -483,6 +484,54 @@ function stationsFromWays(names, spec) {
   return list;
 }
 
+// 整条线收尾清理：把各区间拼成一条折线，去掉尖刺/小环，再按车站位置重新切段。
+// 分段清理管不到跨段的尖刺（比如短支线的尽头 stub 被两段各画一半），这里统一处理。
+function cleanGeometry(stations) {
+  const n = stations.length;
+  if (n < 3) return;
+  const pts = [];
+  const starts = new Array(n).fill(-1);
+  for (let i = 0; i < n; i++) {
+    const s = stations[i];
+    if (i === 0) { starts[0] = 0; pts.push([s[1], s[2]]); continue; }
+    const wp = s[6] || [];
+    starts[i] = pts.length - 1 >= 0 ? pts.length - 1 : 0;
+    for (const p of wp) {
+      if (pts.length && D(pts[pts.length - 1], p) < 1e-6) continue;
+      pts.push([p[0], p[1]]);
+    }
+    if (!wp.length) pts.push([s[1], s[2]]);
+  }
+  if (pts.length < 3) return;
+  let cleaned = deLoop(deSpike(pts, 0.6), 0.5);
+  if (cleaned.length < n) cleaned = pts;
+  if (cleaned.length < pts.length * 0.45) cleaned = pts;      // 砍掉太多：多半是环线，别动
+  // 车站位置 → 清理后折线上的顶点（单调、就近）
+  const cuts = new Array(n);
+  let from = 0;
+  for (let i = 0; i < n; i++) {
+    const s = stations[i];
+    let best = null;
+    for (let k = from; k < cleaned.length; k++) {
+      const d = Math.hypot(cleaned[k][0] - s[1], cleaned[k][1] - s[2]);
+      if (!best || d < best.d) best = { d, k };
+    }
+    if (!best || best.d > 0.4) { if (process.env.CM_STAT) console.log('    clean skip', i, stations[i][0], best && best.d); return; }
+    cuts[i] = best.k; from = best.k + 1;
+  }
+  // 重新切段：相邻两段共用顶点
+  for (let i = 1; i < n; i++) {
+    const seg = cleaned.slice(cuts[i - 1], cuts[i] + 1);
+    if (seg.length < 2) return;
+    stations[i][6] = seg.map(p => [round2(p[0]), round2(p[1])]);
+  }
+  // 车站坐标也钉到折线上：车站点离轨道几十米时，画面上会从站点拉出一根小刺
+  for (let i = 0; i < n; i++) {
+    stations[i][1] = round2(cleaned[cuts[i]][0]);
+    stations[i][2] = round2(cleaned[cuts[i]][1]);
+  }
+}
+
 // ---------------- 生成 ----------------
 const lines = [], report = [];
 for (const spec of LINES) {
@@ -559,28 +608,76 @@ for (const spec of LINES) {
     for (const id of relIds) {
       const rel = relGeom[id]; if (!rel) continue;
       const c = memberChain(rel);
-      if (c.length > 2) relChains.push(deLoop(c));
+      if (c.length > 2) relChains.push(deLoop(c, 0.5));
     }
     const pool = [];
     for (const nm of spec.ways) for (const pts of byName.get(nm) || []) pool.push(pts);
-    if (pool.length) for (const c0 of stitchWays(pool).slice(0, 4)) { if (c0.length <= 2) continue; const c = deLoop(c0); if (c.length > 2) wayChains.push(c); }
+    if (pool.length) for (const c0 of stitchWays(pool).slice(0, 4)) { if (c0.length <= 2) continue; const c = deLoop(c0, 0.5); if (c.length > 2) wayChains.push(c); }
 
-    const measure = (c) => {
-      const ix = segIndex(c), ar = arcOf(c);
-      const pos = sts.map(s => { const h = project(c, ix, [s.x, s.y], 0.3); return h ? ar[h.i] + ((ar[h.i + 1] != null ? ar[h.i + 1] - ar[h.i] : 0) * h.t) : null; });
-      let up = 0, down = 0;
-      for (let i = 1; i < pos.length; i++) { if (pos[i] == null || pos[i - 1] == null) continue; if (pos[i] > pos[i - 1]) up++; else down++; }
-      return { ix, ar, pos, ok: up >= down };
+    // 全局最优地给车站定里程：每座车站在附近股道上有一组候选投影点，
+    // 用动态规划在这些候选里挑一组**严格递增**的点，让总偏移最小。
+    // 贪心（从上一点往后就近找）会在「线路在站前先绕出去再折回来」时把车站定到绕出去的那一段，
+    // 于是前后两段都从错误的方向进出站——这就是「站的方向不对」。
+    const assignDP = (c) => {
+      const ar = arcOf(c), ix = segIndex(c);
+      const cands = sts.map(s => {
+        const out = [];
+        const cx = Math.floor(s.x / CELL), cy = Math.floor(s.y / CELL);
+        for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) {
+          for (const i of ix.get((cx + dx) + ',' + (cy + dy)) || []) {
+            const a = c[i], b = c[i + 1];
+            const vx = b[0] - a[0], vy = b[1] - a[1], L2 = vx * vx + vy * vy || 1e-9;
+            let t = ((s.x - a[0]) * vx + (s.y - a[1]) * vy) / L2;
+            t = t < 0 ? 0 : t > 1 ? 1 : t;
+            const qx = a[0] + vx * t, qy = a[1] + vy * t;
+            const d = Math.hypot(s.x - qx, s.y - qy);
+            if (d <= 0.5) out.push({ a: ar[i] + (ar[i + 1] - ar[i]) * t, d, pt: [qx, qy] });
+          }
+        }
+        out.sort((p, q) => p.a - q.a);
+        const uniq = [];
+        for (const p of out) if (!uniq.length || p.a - uniq[uniq.length - 1].a > 0.02) uniq.push(p);
+        return uniq;
+      });
+      const pos = new Array(sts.length).fill(null);
+      const startK = cands.findIndex(x => x.length);
+      if (startK < 0) return { ar, pos };
+      let cost = cands[startK].map(p => p.d);
+      let paths = cands[startK].map((p, j) => [[startK, j]]);
+      let lastA = cands[startK].map(p => p.a);
+      for (let k = startK + 1; k < sts.length; k++) {
+        if (!cands[k].length) continue;
+        const nc = [], np = [], na = [];
+        for (let j = 0; j < cands[k].length; j++) {
+          let bi = -1, bv = Infinity;
+          for (let i = 0; i < lastA.length; i++) {
+            if (lastA[i] >= cands[k][j].a) continue;
+            if (cost[i] < bv) { bv = cost[i]; bi = i; }
+          }
+          if (bi < 0) continue;
+          nc.push(bv + cands[k][j].d);
+          np.push(paths[bi].concat([[k, j]]));
+          na.push(cands[k][j].a);
+        }
+        if (!nc.length) continue;             // 这一站接不上，留给寻路兜底
+        cost = nc; paths = np; lastA = na;
+      }
+      let bi = 0, bv = Infinity;
+      for (let i = 0; i < cost.length; i++) if (cost[i] < bv) { bv = cost[i]; bi = i; }
+      let placed = 0;
+      for (const [k, j] of paths[bi]) { pos[k] = cands[k][j].a; placed++; }
+      return { ar, pos, placed };
     };
+
     const want = Math.max(2, Math.ceil(sts.length * 0.7));
     const pick = (c0) => {
       let best = null;
       for (const c of [c0, c0.slice().reverse()]) {
-        const m = measure(c);
-        if (!m.ok) continue;
-        const placed = m.pos.filter(x => x != null).length;
-        const score = placed * 1000 + chainLen(c);
-        if (!best || score > best.score) best = { chain: c, arc: m, score, placed };
+        const m = assignDP(c);
+        const n = m.placed || 0;
+        if (n < 2) continue;
+        const score = n * 1000 + chainLen(c);
+        if (!best || score > best.score) best = { chain: c, arc: m, score, placed: n };
       }
       return best && best.placed >= want ? best : null;
     };
@@ -607,6 +704,54 @@ for (const spec of LINES) {
     return out;
   };
 
+  // 车站坐标吸附到自己的轨道折线上（OSM 车站节点常在站房/出入口，离轨道几十米）
+  const pointAtArc = (P, ar, a) => {
+    let lo = 0, hi = ar.length - 1;
+    if (a <= 0) return P[0].slice();
+    if (a >= ar[hi]) return P[hi].slice();
+    while (lo + 1 < hi) { const mid = (lo + hi) >> 1; if (ar[mid] <= a) lo = mid; else hi = mid; }
+    const t = (a - ar[lo]) / ((ar[hi] - ar[lo]) || 1);
+    return [P[lo][0] + (P[hi][0] - P[lo][0]) * t, P[lo][1] + (P[hi][1] - P[lo][1]) * t];
+  };
+  if (chain) {
+    for (let k = 0; k < sts.length; k++) {
+      const a = arc.pos[k];
+      if (a == null) continue;
+      const q = pointAtArc(chain, arc.ar, a);
+      sts[k].x = q[0]; sts[k].y = q[1];
+    }
+  }
+
+  // 整条线一次平滑：分段各自圆角会在每座车站处留下折角（进出站方向不同）。
+  // 取首站到末站的整条折线平滑后按**顶点**切段——相邻两段共用同一个顶点，接缝天然连续。
+  let sm = null, cutIdx = null;
+  if (chain && !spec.loop && sts.every((s, i) => arc.pos[i] != null)) {
+    const a = arc.pos, a0 = a[0], a1 = a[a.length - 1];
+    if (a1 > a0) {
+      let one = sliceArc(a0, a1, chain, arc);
+      one = deSpike(dedupe(one, 0.02));
+      one = simplify(one, 0.05);
+      one = chaikin(one, 2);
+      one = simplify(one, 0.014);
+      one = deSpike(dedupe(one, 0.015));
+      if (one.length >= 3) {
+        // 站点已贴在折线上，按顶点就近切即可；强制严格递增，保证方向不会倒
+        const idx = [];
+        let ok = true, from = 0;
+        for (let k = 0; k < sts.length; k++) {
+          let best = null;
+          for (let i = from; i < one.length; i++) {
+            const d = Math.hypot(one[i][0] - sts[k].x, one[i][1] - sts[k].y);
+            if (!best || d < best.d) best = { d, i };
+          }
+          if (!best || best.d > 0.3 || best.i <= (idx.length ? idx[idx.length - 1] : -1)) { ok = false; break; }
+          idx.push(best.i); from = best.i + 1;
+        }
+        if (ok) { sm = one; cutIdx = idx; }
+      }
+    }
+  }
+
   const out = [], gaps = [];
   const stat = { null: 0, far: 0, ok: 0, chain: 0 };
   for (let k = 0; k < sts.length; k++) {
@@ -615,7 +760,10 @@ for (const spec of LINES) {
     if (prev) {
       const straight = D([prev.x, prev.y], [s.x, s.y]);
       let pts = null;
-      if (chain && arc.pos[k] != null && arc.pos[k - 1] != null && arc.pos[k] > arc.pos[k - 1]) {
+      if (sm && cutIdx) {
+        pts = sm.slice(cutIdx[k - 1], cutIdx[k] + 1).map(p => p.slice());
+        stat.chain++;
+      } else if (chain && arc.pos[k] != null && arc.pos[k - 1] != null && arc.pos[k] > arc.pos[k - 1]) {
         pts = sliceArc(arc.pos[k - 1], arc.pos[k], chain, arc);
         stat.chain++;
       } else {
@@ -630,14 +778,17 @@ for (const spec of LINES) {
         if (path && path.length > 2) pts = clipTo(path, [prev.x, prev.y], [s.x, s.y]) || path;
       }
       if (pts && pts.length >= 2) {
-        // 端点钉在两座车站上；整条线已经统一平滑过的，只做去重，不再二次圆角（否则站台处又会出折角）
-        let q = [[prev.x, prev.y]].concat(pts, [[s.x, s.y]]);
-        q = deSpike(dedupe(q, 0.02));
-        q = deLoop(q);
-        q = simplify(q, 0.05);                     // 11 m：丢掉 OSM 节点的微小抖动
-        q = chaikin(q, 2);                         // 圆角，铁路不会是折线
-        q = simplify(q, 0.014);                    // 圆角后再抽稀，压住点数
-        q = deSpike(dedupe(q, 0.015));
+        let q = pts.slice();
+        // 整条线统一平滑过：相邻两段共用同一批顶点，接缝天然连续。
+        // 不把车站坐标塞进折线——OSM 车站节点常在站房中心、离轨道十几米，塞进去就是站台处的小鼓包。
+        if (!sm) {
+          q = deSpike(dedupe([[prev.x, prev.y]].concat(q, [[s.x, s.y]]), 0.1));
+          q = deLoop(q);
+          q = simplify(q, 0.05);                   // 11 m：丢掉 OSM 节点的微小抖动
+          q = chaikin(q, 2);
+          q = simplify(q, 0.014);
+        }
+        q = deSpike(dedupe(q, 0.012));
         if (q.length >= 2) wps = q.map(p => [round2(p[0]), round2(p[1])]);
       }
       gaps.push(straight / KM);
@@ -650,6 +801,7 @@ for (const spec of LINES) {
     if (d > mx) { mx = d; pair = sts[k - 1].name + '→' + sts[k].name; }
   }
   if (process.env.CM_STAT) console.log('  →', JSON.stringify(stat), 'wps', out.filter(s => s[6]).length, '/', out.length);
+  cleanGeometry(out);
   report.push({ spec, n: out.length, km, mx, pair, missFrom, missTo, src, wps: out.filter(s => s[6]).length });
   lines.push({ co: spec.co, name: spec.name, color: spec.color, type: spec.type, loop: !!spec.loop, stations: out, branches: [] });
 }
