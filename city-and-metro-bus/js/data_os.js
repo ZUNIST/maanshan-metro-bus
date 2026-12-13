@@ -10,6 +10,7 @@
   const ll = function (lat, lon) { return [+((lon - P.lon0) * P.kx).toFixed(2), +((P.lat0 - lat) * P.ky).toFixed(2)]; };
   const at = function (lat, lon, o) { const p = ll(lat, lon); return Object.assign({ x: p[0], y: p[1] }, o); };
   const seed = function (lat, lon) { const p = ll(lat, lon); return [+p[0].toFixed(1), +p[1].toFixed(1)]; };
+  const anchor = function (name, lat, lon, r) { const p = ll(lat, lon); return { name: name, x: p[0], y: p[1], r: r || 3 }; };
 
   // ---------------- 五城 ----------------
   // id 用于片区归属（region.account）与分城账本；名称按中文习惯
@@ -65,6 +66,8 @@
     R('os_senboku', '泉北·和泉', 34.5000, 135.4600, 'osaka', 'res'),
     R('os_kishiwada', '岸和田·贝冢', 34.4600, 135.3700, 'osaka', 'res'),
     R('os_sennan', '泉佐野·关西机场', 34.4200, 135.3200, 'osaka', 'ind'),
+    // 梦洲：大阪湾填海人工岛，2025 年大阪·关西万博会场，之后建综合度假村（2015 年起可开发）
+    R('os_yumeshima', '大阪·梦洲', 34.6548, 135.4325, 'osaka', 'expo', { open: 2015, note: '2025 年大阪·关西万博会场，之后建综合度假村（估算）' }),
     R('os_kawachinagano', '河内长野', 34.4500, 135.5700, 'osaka', 'res'),
     R('os_ikoma', '生驹山地', 34.6800, 135.6800, 'osaka', 'res', { woodMin: 0.55 }),
     R('os_hokusetsu', '北摄山地', 34.8800, 135.4500, 'osaka', 'res', { woodMin: 0.6 }),
@@ -160,13 +163,167 @@
 
   // 城市特色（traits.js）：真实城市必须声明融资制度；其余条目按日本都市圈的实际情况取
   const traits = [
+    { use: 'rival', star: true, icon: 'train', label: '私铁与 JR 密布',
+      text: 'JR 西日本、阪急、阪神、京阪、近铁、南海、山阳与三市地铁已经在图上运营，地铁要和它们接驳、错开或竞争',
+      why: '京阪神是日本私铁最密集的都市圈之一：大阪的私铁终端围绕梅田与难波，京都、神户与奈良各有自己的私铁走廊。' },
+    { use: 'railProperty', level: 'light', label: '站城一体开发',
+      why: '阪急、阪神与近铁都以铁路带动沿线住宅、商场与新城开发，车站周边是关西城市增长的主要落点。' },
     { use: 'finance', flavor: 'jp' },
   ];
-;
+
+  // ---------------- 剧本：阶段、事件与任务 ----------------
+  // 阶段目标与历史任务都是「连接锚点 / 覆盖率 / 片区覆盖」三类可判定目标；完成时会带来沿线建成区增长。
+  const stages = [[2014, '万博前夜'], [2026, '万博之后'], [2036, '存量更新']];
+  const stageLast = '存量更新时期';
+  const eras = [
+    { id: 'os-e1', from: 2010, name: '震后与紧缩', tag: '史实',
+      summary: '史实：2010 年京阪神仍受全球金融危机余波影响，2011 年东日本大地震让关西的出行与消费短期下滑；大阪府、京都府、兵库东南、奈良县与和歌山县各自核算，轨道投资谨慎。'
+        + '估算：人口总量开始缓慢下降，岗位进一步向大阪站—梅田、京都站与三宫集中，郊区通勤距离偏长。',
+      demand: { decayHW: 1.1, sc: 0.95 },
+      corridors: [{ a: 'os_kita', b: 'os_namba', f: 1.12 }, { a: 'kb_sannomiya', b: 'kb_nada', f: 1.1 }] },
+    { id: 'os-e2', from: 2014, name: '万博前夜', tag: '史实',
+      summary: '史实：2014 年阿倍野 Harukas 开业，梦洲被选定为 2025 年大阪·关西万博会场，关西机场与伊丹机场的入境客流增长；2018 年大阪北部地震。'
+        + '估算：大阪湾岸与天王寺—阿倍野的商务、旅游出行增长最快，万博场馆周边开始成片开发。',
+      grow: { pop: { os_yumeshima: 1.2, os_namba: 1.08 }, jobs: { os_yumeshima: 1.35, os_tennoji: 1.15, os_konohana: 1.1 } },
+      demand: { lz: 1.05, hub: 1.05 },
+      corridors: [{ a: 'os_yumeshima', b: 'os_kita', f: 1.2 }, { a: 'os_konohana', b: 'os_namba', f: 1.1 }],
+      goals: [{ id: 'os-g1', type: 'connect', months: 84, reward: 90000, title: '万博进场线',
+        desc: '2025 年万博将在梦洲举办。把梦洲接到大阪站与难波，让湾岸的人工岛第一次连上轨道。',
+        anchors: [anchor('梦洲', 34.6548, 135.4325, 4), anchor('大阪站', 34.7025, 135.4959, 3), anchor('难波', 34.6660, 135.5000, 3)] }] },
+    { id: 'os-e3', from: 2026, name: '万博之后', tag: '模拟',
+      summary: '模拟：万博会场的后续利用（综合度假村与住宅）接续开发，京都、奈良与神户的旅游通勤继续增长；此后的线路走向不要求复刻现实。'
+        + '估算：大阪湾岸由会场转为居住与度假片区，京都站—宇治、神户三宫—西神走廊的客流更稳定。',
+      grow: { pop: { os_yumeshima: 1.25, os_konohana: 1.12, ky_uji: 1.1, kb_nishi: 1.08 }, jobs: { os_yumeshima: 1.2, ky_uji: 1.08, kb_sannomiya: 1.05 } },
+      demand: { hub: 1.05, lz: 1.05 },
+      corridors: [{ a: 'os_yumeshima', b: 'os_namba', f: 1.18 }, { a: 'ky_uji', b: 'ky_shimogyo', f: 1.12 }, { a: 'kb_nishi', b: 'kb_sannomiya', f: 1.12 }],
+      goals: [{ id: 'os-g2', type: 'connect', months: 72, reward: 70000, title: '宇治与京都站',
+        desc: '宇治川沿岸的住宅与大学城继续增长。把宇治、伏见与京都站接到同一张网上。',
+        anchors: [anchor('宇治', 34.8840, 135.8000, 4), anchor('伏见', 34.9350, 135.7600, 3), anchor('京都站', 34.9850, 135.7580, 3)] }] },
+    { id: 'os-e4', from: 2036, name: '存量更新', tag: '模拟',
+      summary: '模拟：京阪神人口总量进入长期下降，城市从向外扩张转向老城更新与换乘改善；新线的价值更多体现在缩短通勤与带动车站周边再开发。',
+      grow: { pop: { os_kita: 1.08, ky_nakagyo: 1.06, kb_sannomiya: 1.06, os_sennan: 0.9 }, jobs: { os_kita: 1.1, os_namba: 1.08, kb_sannomiya: 1.08 } },
+      demand: { decayHW: 1.15 },
+      goals: [{ id: 'os-g3', type: 'regionCov', regions: ['kb_nishi', 'kb_suma'], areaName: '神户西部', target: 0.45, months: 72, reward: 70000,
+        title: '神户西部的覆盖', desc: '神户市街沿六甲山脚东西展开，西神与须磨一带仍有大量步行不可达的居民。让这两片区域 45% 的人与岗位步行 15 分钟可达车站。' }] },
+  ];
+  const events = [
+    { y: 2010, m: 4, tag: '史实', title: '2010 年的京阪神',
+      desc: '大阪的御堂筋线每天挤过百万人，京都棋盘格下只有两条地铁，神户市营地铁沿六甲山脚向西延伸；奈良与和歌山还只有私铁和 JR。十家运营主体的线路已经按真实走向铺在图上，换乘要按各公司的站厅与协议处理。' },
+    { y: 2011, m: 3, tag: '史实', title: '东日本大地震',
+      desc: '关西的供电与消费短期受影响，出游与购物明显减少。',
+      fx: { demand: { sc: 0.88, sh: 0.9, lz: 0.8, months: 2, fade: 0.5 } } },
+    { y: 2014, m: 11, tag: '史实', title: '阿倍野 Harukas 开业',
+      desc: '高 300 米的阿倍野 Harukas 在大王寺—阿倍野一带开业，天王寺成为大阪新的商务门户。',
+      fx: { grow: { region: 'os_tennoji', jobs: 1.18, pop: 1.08, years: 6 } } },
+    { y: 2015, m: 10, tag: '史实', title: '梦洲选定为万博会场',
+      desc: '2025 年大阪·关西万博确定在梦洲举办，大阪湾的人工岛开始新一轮开发。',
+      fx: { grow: { region: 'os_yumeshima', jobs: 1.25, pop: 1.15, years: 9 } } },
+    { y: 2018, m: 6, tag: '史实', title: '大阪北部地震',
+      desc: '震源在大阪北部，茨木、高槻一带交通中断数日。',
+      fx: { demand: { sc: 0.9, months: 2, fade: 0.5 } } },
+    { y: 2025, m: 4, tag: '史实', title: '大阪·关西万博开幕',
+      desc: '梦洲会场半年内接待大量游客，关西机场与大阪站—难波一带客流明显上升。',
+      fx: { demand: { lz: 1.2, hub: 1.12, months: 6, fade: 1 } },
+      task: { id: 'os-ev1', type: 'facShare', fac: 'os_kix', target: 0.15, months: 36, rewardMonths: 1,
+        title: '万博的机场客', desc: '让经关西国际机场出行的旅客中有 15% 能坐上地铁。' } },
+    { y: 2027, m: 3, tag: '史实', title: '中央新干线东京—名古屋段开业',
+      desc: '新大阪以远的新干线能力提高，关西圈与中部的商务往来更密。',
+      fx: { demand: { hub: 1.06, months: 6, fade: 2 } } },
+    { y: 2031, m: 1, tag: '模拟', title: '梦洲后续开发',
+      desc: '万博会场拆除后，梦洲转向综合度假村与居住开发，湾岸形成新的通勤目的地。',
+      fx: { grow: { region: 'os_yumeshima', jobs: 1.35, pop: 1.3, years: 10 } } },
+    { y: 2040, m: 1, tag: '模拟', title: '进入模拟发展阶段',
+      desc: '此后的区域开放、人口与道路按模型推演，不代表真实历史。' },
+  ];
+  const histTasks = [
+    { id: 'os1', appear: [2010, 4], deadline: [2016, 12], type: 'connect', reward: 60000, title: '御堂筋的平行线',
+      desc: '大阪站—梅田—难波—天王寺是全市最挤的走廊。把大阪站、难波与天王寺接到同一条你能经营的轨道上。',
+      anchors: [anchor('大阪站', 34.7025, 135.4959, 3), anchor('难波', 34.6660, 135.5000, 3), anchor('天王寺', 34.6465, 135.5136, 3)] },
+    { id: 'os2', appear: [2012, 1], deadline: [2018, 12], type: 'connect', reward: 65000, title: '新大阪与京桥',
+      desc: '新干线的客流在新大阪换乘客运，京桥是通往东大阪的门户。把新大阪、大阪站与京桥接起来。',
+      anchors: [anchor('新大阪', 34.7335, 135.5003, 3), anchor('大阪站', 34.7025, 135.4959, 3), anchor('京桥', 34.6970, 135.5340, 3)] },
+    { id: 'ky1', appear: [2011, 1], deadline: [2018, 12], type: 'connect', reward: 60000, title: '京都的南北轴',
+      desc: '京都站、四条与出町柳之间每天有大量通学与通勤出行，棋盘格下的两条地铁不够用。把它们接成一条南北轴。',
+      anchors: [anchor('京都站', 34.9850, 135.7580, 3), anchor('四条', 35.0050, 135.7650, 3), anchor('出町柳', 35.0460, 135.7790, 3)] },
+    { id: 'kb1', appear: [2012, 1], deadline: [2020, 12], type: 'connect', reward: 60000, title: '神户的东西轴',
+      desc: '神户的市街沿六甲山脚呈带状展开。把三宫、新长田与西神中央串起来，让西神新城的居民直达市中心。',
+      anchors: [anchor('三宫', 34.6945, 135.1955, 3), anchor('新长田', 34.6420, 135.1700, 3), anchor('西神中央', 34.6800, 135.0100, 4)] },
+    { id: 'nr1', appear: [2015, 1], deadline: [2025, 12], type: 'connect', reward: 55000, title: '奈良盆地',
+      desc: '近铁已经把奈良接到大阪，盆地内部的东西往来仍靠公路。把近铁奈良、大和西大寺与生驹接起来。',
+      anchors: [anchor('近铁奈良', 34.6837, 135.8270, 3), anchor('大和西大寺', 34.6840, 135.7830, 3), anchor('生驹', 34.6830, 135.7200, 3)] },
+    { id: 'os3', appear: [2016, 1], deadline: [2025, 3], type: 'connect', reward: 90000, title: '万博前进场',
+      desc: '2025 年万博在梦洲开幕。在此之前把梦洲、此花与大阪站接进线网，让人工岛不再只能靠巴士进出。',
+      anchors: [anchor('梦洲', 34.6548, 135.4325, 4), anchor('此花', 34.6650, 135.4300, 3), anchor('大阪站', 34.7025, 135.4959, 3)] },
+    { id: 'wk1', appear: [2018, 1], deadline: [2030, 12], type: 'connect', reward: 55000, title: '和歌山北上',
+      desc: '南海与 JR 已经通到和歌山市，县北的岩出与桥本之间仍缺一条横向联系。把和歌山市、岩出与桥本接起来。',
+      anchors: [anchor('和歌山市', 34.2320, 135.1910, 3), anchor('岩出', 34.2600, 135.3100, 4), anchor('桥本', 34.3100, 135.6100, 4)] },
+    { id: 'ky2', appear: [2018, 1], deadline: [2028, 12], type: 'connect', reward: 60000, title: '宇治川沿线',
+      desc: '宇治川沿岸的住宅与大学城增长，伏见到京都站的通勤越来越拥挤。把宇治、伏见与京都站接起来。',
+      anchors: [anchor('宇治', 34.8840, 135.8000, 4), anchor('伏见', 34.9350, 135.7600, 3), anchor('京都站', 34.9850, 135.7580, 3)] },
+    { id: 'os4', appear: [2019, 1], deadline: [2029, 12], type: 'connect', reward: 70000, title: '关西机场进城',
+      desc: '关西机场在海湾对岸，进市中心要绕行。把关西机场、泉佐野与难波接到同一张网上。',
+      anchors: [anchor('关西机场', 34.4340, 135.2320, 4), anchor('泉佐野', 34.4200, 135.3200, 3), anchor('难波', 34.6660, 135.5000, 4)] },
+    { id: 'kb2', appear: [2022, 1], deadline: [2032, 12], type: 'connect', reward: 60000, title: '阪神间的另一条',
+      desc: '尼崎—三宫—明石之间阪神与 JR 平行线已经很挤。把尼崎、三宫与明石接到你能经营的轨道上。',
+      anchors: [anchor('尼崎', 34.7330, 135.4060, 3), anchor('三宫', 34.6945, 135.1955, 3), anchor('明石', 34.6550, 134.9970, 4)] },
+    { id: 'os5', appear: [2021, 1], deadline: [2032, 12], type: 'coverage', target: 0.32, reward: 70000,
+      title: '三成二人口可达', desc: '2032 年底前，步行 15 分钟可到达车站的人口不低于全图城镇人口的 32%。五城分散，只靠大阪的一两条线做不到。' },
+    { id: 'os6', appear: [2031, 1], deadline: [2044, 12], type: 'coverage', target: 0.45, reward: 85000,
+      title: '四成五人口可达', desc: '存量更新时期，步行 15 分钟可到达车站的人口不低于全图城镇人口的 45%。' },
+  ];
+  const dynTasks = [
+    { id: 'osd1', from: [2028, 1], to: [2038, 12], type: 'connect', months: 48, reward: 32000, title: '梦洲的居住区',
+      desc: '万博之后的梦洲转向居住与度假。把梦洲、此花与梅田接进线网。',
+      anchors: [anchor('梦洲', 34.6548, 135.4325, 4), anchor('此花', 34.6650, 135.4300, 3), anchor('梅田', 34.7025, 135.4959, 3)] },
+    { id: 'kbd1', from: [2025, 1], to: [2035, 12], type: 'connect', months: 48, reward: 30000, title: '神户北区的通勤',
+      desc: '北区住宅与宝塚的大学、商业之间往来增多。把神户北区、三宫与宝塚接起来。',
+      anchors: [anchor('神户北区', 34.7600, 135.1500, 4), anchor('三宫', 34.6945, 135.1955, 3), anchor('宝塚', 34.7900, 135.3900, 4)] },
+    { id: 'nrd1', from: [2030, 1], to: [2040, 12], type: 'connect', months: 48, reward: 30000, title: '奈良南部的就学',
+      desc: '橿原与五条之间的学生与老人出行距离长。把橿原神宫前、樱井与五条接起来。',
+      anchors: [anchor('橿原神宫前', 34.5100, 135.7900, 4), anchor('樱井', 34.5100, 135.8400, 4), anchor('五条', 34.3500, 135.6900, 4)] },
+  ];
+  const scenarios = [
+    { id: 'os-sc1', theme: '京阪神：万博会场', title: '把梦洲接进线网', type: 'budgetConnect', from: [2015, 1], to: [2030, 12], months: 84, rewardMonths: 4, budgetX: 1.25,
+      anchors: [['梦洲', 4], ['大阪站', 3], ['难波', 3]],
+      desc: '2025 年万博在梦洲举办。大阪湾的人工岛只有公路进出，用有限预算在开幕前把它接到大阪站与难波。',
+      tips: ['先连梦洲与此花，再向大阪站延伸', '湾岸的车站周边会带来大片新增建成区', '万博之后这里会变成居住与度假区，别只修临时线'] },
+    { id: 'os-sc2', theme: '京阪神：多中心', title: '京都北部的覆盖', type: 'regionCov', from: [2018, 1], to: [2035, 12], months: 72, rewardMonths: 3,
+      regions: ['ky_kamigyo', 'ky_sakyo', 'ky_kitayama'], areaName: '京都北部', target: 0.5,
+      desc: '京都北部被山地与右京的丘陵夹住，地铁只有南北两条。让上京、左京与北山一半的居民步行就能到车站。',
+      tips: ['先沿北大路—出町柳一带设站', '山地边缘用高架比地下便宜', '和乌丸线换乘比另修一条平行线更省'] },
+  ];
+  const briefing = {
+    lead: '2010 年的京阪神已经有一张极其密集的私铁与 JR 网：阪急、阪神、京阪、近铁、南海、山阳和三市的地铁都在运营。你接手的是其中十家公司；五座城市各自出钱、各自核算。真实的同站换乘按公司协议处理，要出闸的留下两座站，能直通运转的共用一座站。',
+    modes: [
+      ['train', '既有铁路', '42 条线、596 座车站按真实走向与站序在图上，分属十家运营主体。跨公司换乘按四档协议计算时间代价：直通运转 0 分钟、出站换乘 8 分钟；要出闸走一段的公司对是两座不同的车站。'],
+      ['coin', '五城分账', '大阪府、京都府、神户（兵库东南）、奈良县、和歌山县北部各自核算：建设、运营、票款、补贴与融资分开记账。'],
+      ['map', '真实地理', '路网、水系、绿地与市街密度来自 OpenStreetMap；地名与站名统一用中文。'],
+      ['road', '目标', '在私铁与 JR 之间找出地铁真正该去的地方：万博会场、关西机场、神户西神、宇治川、奈良盆地与和歌山都在等待接入。'],
+    ],
+  };
+  const dataNote = [
+    ['真实地理', 'hist', '海岸线、道路、铁路、水系、公园与林地、地名来自 OpenStreetMap（© OpenStreetMap 贡献者，ODbL），为现代数据，按 250 m 网格投影；地名与站名统一为中文。'],
+    ['史实参考', 'hist', '2010 年十家运营主体的线路、走向与站序、真实同站换乘与直通运转关系、机场与主要枢纽位置、万博会场、阿倍野 Harukas、关西机场与大阪北部地震的年份。'],
+    ['估算', 'est', '2010 年的人口与岗位分布、五城财政规模与拨款、人口曲线、出行率、时间价值、造价、票价与运营费用（日元）。'],
+    ['模拟', 'sim', '2014 年之后的发展、居民出行选择、道路拥堵、客流与财政结果。2026 年之后的任务与区域开放不要求复刻真实线路走向，只按现实需求设定目标。'],
+    ['', '', '模拟结果不得作为真实京阪神交通规划预测。'],
+  ];
 
   const data = {
     traits: traits,
     multiCity: multiCity,
+    stages: stages, stageLast: stageLast,
+    eras: eras,
+    events: events,
+    histTasks: histTasks,
+    dynTasks: dynTasks,
+    taskNote: '历史主题任务参考京阪神 2010 年之后的实际发展需求（万博会场、关西机场、京都南北轴、神户东西轴、奈良盆地、和歌山北上与覆盖率），不要求按真实线路走向建设，只需满足目标描述。',
+    scenarios: scenarios,
+    briefing: briefing,
+    dataNote: dataNote,
+    // 既有私铁与 JR 已作为可经营的线路进入线网，不另计背景交通；bg 只用于声明「rival」特色的展示口径。
+    bg: { name: '既有私铁与 JR（由十家公司经营）', share: [[2010, 0]], speed: [[2010, 30]], wait: [[2010, 8]], fare: [[2010, 150]] },
+    lineColorsNice: ['#e5171f', '#522886', '#0078ba', '#019a66', '#e44d93', '#814721', '#a9cc51', '#ee7b1a', '#00a040', '#00a0e9'],
     // ---------------- 既有铁路（2010 年 4 月） ----------------
     // 10 家运营主体，线路与站序见 data_os_lines.js（真实走向、真实站名）。
     // 换乘按现实：真实同站换乘的两家写同一个站名（大阪难波 阪神/近铁、天神桥筋六丁目 地铁/阪急、京都 JR/近铁/地铁），
@@ -175,7 +332,7 @@
     // 现实里京阪神是「改札を出る」换乘为主，只有真的相互直通运转的公司对才是 0 分钟。
     initialNetwork: {
       year: 2010,
-      note: '2010 年 4 月的京阪神既有线网（JR 西日本、9 家私铁与三市地铁）',
+      note: '2010 年 4 月的京阪神既有线网（JR 西日本、6 家私铁与三市地铁）',
       companies: [
         { key: 'osakametro', name: '大阪市高速电气轨道', color: '#e5171f' },
         { key: 'kobecity', name: '神户市交通局', color: '#00a040' },
@@ -188,7 +345,7 @@
         { key: 'sanyo', name: '山阳电气铁道', color: '#b21e2b' },
         { key: 'jrwest', name: 'JR 西日本', color: '#0072bc' },
       ],
-      coRule: { xfer: 2 },
+      coRule: { xfer: 2, subRate: 0.2 },   // 日本私铁以票款为主，运营补贴只补缺口的两成
       coTier: [
         // 直通运转（列车互相开进，不用下车）
         ['hankyu', 'osakametro', 0],      // 阪急千里线 ⇄ 堺筋线（天神桥筋六丁目）
@@ -218,9 +375,6 @@
       expo: { COM: 0.45, MIX: 0.25, RES: 0.3 },
       newtown: { RES: 0.45, MIX: 0.3, COM: 0.2, INST: 0.05 },
     },
-    // 历史任务与动态任务：待补（先给空表，任务页不会崩）
-    histTasks: [],
-    dynTasks: [],
     centers: (CM.OS_CENTERS || []).map(function (r) { return { x: r[0], y: r[1], pop: r[2], jobs: r[3], r: r[4] }; }),
     landmarks: landmarks,
     facilities: facilities,
@@ -235,7 +389,7 @@
     desc: '从 2010 年的京阪神开始：大阪、京都、神户、奈良、和歌山五座城市共用一张线网、各自独立核算。'
       + '大阪的环状市街、京都的棋盘格、神户的东西带状走廊、奈良与和歌山的盆地与平原都来自真实地理，'
       + '你要在既有的私铁与 JR 之间找出地铁该走的位置。',
-    facts: [['范围', '96 km × 111 km'], ['起始', '2010 年'], ['人口', '约 1540 万'], ['货币', '日元'], ['城市', '大阪·京都·神户·奈良·和歌山'], ['模式', '经营挑战 / 自由建造']],
+    facts: [['范围', '96 km × 111 km'], ['起始', '2010 年'], ['人口', '约 1550 万'], ['货币', '日元'], ['城市', '大阪·京都·神户·奈良·和歌山'], ['模式', '经营挑战 / 自由建造']],
     modes: ['challenge', 'free'], kind: 'real', mapVersion: 1,
     scenario: 'os-2010',
     region: '日本', tagline: '五城分账，在私铁与 JR 之间找位置', difficulty: 4,
@@ -245,10 +399,10 @@
       + '五座城市各自出钱、各自核算，你要在已经密布私铁与 JR 的走廊里，找出地铁真正该去的地方。',
     features: [
       ['coin', '五城分账', '大阪府、京都府、神户（兵库东南）、奈良县、和歌山县北部各自独立核算：建设、运营、票款、补贴、融资分开记账'],
-      ['train', '私铁与 JR 已在图上', '阪急、阪神、京阪、近铁、南海、山阳、阪堺等私铁与 JR 的线路按现实走向铺在图上，地铁要和它们接驳'],
+      ['train', '私铁与 JR 已在图上', 'JR 西日本、阪急、阪神、京阪、近铁、南海、山阳与三市地铁共 42 条线按现实走向铺在图上；真实同站换乘按公司协议处理'],
       ['map', '真实市街形态', '路网、水系、绿地与市街密度来自 OpenStreetMap，大阪环状市街与京都棋盘格都是真实的'],
     ],
-    highlights: [[2011, '东日本大地震，客流短期下滑'], [2018, '大阪北部地震'], [2025, '大阪·关西万博'], [2027, 'リニア中央新干线（东京—名古屋）开业，关西圈联动加强']],
+    highlights: [[2011, '东日本大地震，客流短期下滑'], [2018, '大阪北部地震'], [2025, '大阪·关西万博'], [2027, '中央新干线东京—名古屋段开业，关西圈联动加强']],
     geo: G, data: data,
     econ: { devOffset: 20, money: 1 },
     cfg: {
@@ -269,10 +423,14 @@
         demolishPerCell: 100000,
         inflation: INF,
       }),
-      ops: Object.assign({}, CM.CFG.ops, { carKmCost: 0.004, stationDaily: { S: 2.5, M: 4, L: 7 }, inflation: INF }),
-      fareDefault: { mode: 'flat', flat: 20 }, fareRange: { min: 0, max: 600, step: 10, scale: true },
+      // 2010 年日本私铁/地铁的运营成本按模型车队规模标定：车公里成本取 0.0012 万日元/车厢公里，避免既有 42 线开局即巨额亏损。
+      ops: Object.assign({}, CM.CFG.ops, { carKmCost: 0.0012, stationDaily: { S: 2.5, M: 4, L: 7 }, inflation: INF }),
+      // 2010 年关西私铁/地铁起步票价约 180 日元（ICOCA 按里程计价，这里用一票制近似）。
+      fareDefault: { mode: 'flat', flat: 180 }, fareRange: { min: 0, max: 1000, step: 10, scale: true },
+      // 时间价值按日元口径标定（默认 CFG.choice.vot 是人民币元/小时，直接用在日元图上会把 180 日元票折成 8 小时，客流归零）
+      choice: Object.assign({}, CM.CFG.choice, { vot: [[2010, 3000], [2020, 3600], [2030, 4300], [2050, 6200]] }),
       economy: Object.assign({}, CM.CFG.economy, {
-        startFunds: 1005000, grantBase: [[2010, 1030000], [2020, 1080000], [2040, 1150000], [2060, 1200000]],
+        startFunds: 1005000, grantBase: [[2010, 320000], [2020, 350000], [2040, 390000], [2060, 420000]],
         debtLimit: -1500000, rewardScale: 3.3,
         bonds: { local: { rate: [[2010, 0.012], [2016, 0.005], [2030, 0.008], [2050, 0.01]], quotaMonths: 6, capMonths: 30 }, ct: { spread: 0.012, quotaMonths: 4, capMonths: 18 }, term6: 0.003 },
       }),

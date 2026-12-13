@@ -87,4 +87,35 @@ for (const s of Object.values(net.stations)) {
   assert.ok(!kana.test(s.name), '站名不能含假名：' + s.name);
   assert.ok(!jp.test(s.name), '站名要用中文：' + s.name);
 }
-console.log('ok：42 条线 /', Object.keys(net.stations).length, '座车站 /', g.companies.length, '家公司');
+// 剧本：阶段、事件、任务链与锚点
+const D = CM.DATA;
+assert.equal(D.eras.length, 4, '四个历史阶段');
+assert.ok(D.histTasks.length >= 10 && D.dynTasks.length >= 3, '历史任务与动态任务已补齐');
+assert.ok(D.stages && D.stageLast && D.briefing && D.dataNote, '阶段说明、简报与数据说明齐全');
+const regionIds = new Set((D.regions || []).concat([D.defaultRegion]).map(r => r && r.id));
+for (const e of D.eras) for (const id of Object.keys((e.grow && e.grow.pop) || {}).concat(Object.keys((e.grow && e.grow.jobs) || {}))) {
+  assert.ok(regionIds.has(id), '阶段 ' + e.id + ' 的增长片区存在：' + id);
+}
+for (const e of D.events) {
+  if (!e.fx || !e.fx.grow) continue;
+  assert.ok(regionIds.has(e.fx.grow.region), '事件 ' + e.title + ' 的增长片区存在：' + e.fx.grow.region);
+  if (e.task) assert.equal(e.task.type, 'facShare', '事件任务类型正确');
+}
+for (const t of D.histTasks.concat(D.dynTasks)) {
+  assert.ok(typeof t.reward === 'number' && t.reward > 0, t.id + ' 有奖励');
+  for (const a of t.anchors || []) {
+    assert.ok(a.x >= 0 && a.x < CM.CFG.W && a.y >= 0 && a.y < CM.CFG.H, t.id + ' 锚点在图内：' + a.name);
+    assert.ok(a.name && !kana.test(a.name), '锚点名为中文：' + a.name);
+  }
+}
+for (const s of D.scenarios) for (const a of s.anchors || []) assert.ok(regionIds.size > 0 && a[0], '策略挑战锚点存在');
+// 经济：2010 年关西的票价与时间价值要用日元口径，默认人民币口径会把 180 日元票折成 8 小时
+const OS = CM.MAPS.os;
+assert.equal(OS.cfg.fareDefault.flat, 180, '起步票价 180 日元');
+assert.ok(OS.cfg.choice.vot.some(v => v[0] === 2010 && v[1] >= 2000), '时间价值按日元标定');
+assert.equal(OS.cfg.ops.carKmCost, 0.0012, '既有线规模下车公里成本已重新标定');
+assert.equal(OS.cfg.economy.grantBase[0][1], 320000, '年度拨款按五城规模标定');
+assert.equal(g.coRule.subRate, 0.2, '运营补贴补缺口的两成');
+
+console.log('ok：42 条线 /', Object.keys(net.stations).length, '座车站 /', g.companies.length, '家公司 /',
+  D.eras.length, '阶段 /', D.histTasks.length + D.dynTasks.length, '任务');
