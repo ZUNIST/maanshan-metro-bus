@@ -4311,8 +4311,6 @@
       const e = this.stationSprite(C, i, s, h, r, lw, rs.inter[i], lines, LS, serviced, rs);
       if (e) { const k = r / e.b, hw = e.half * k; ctx.drawImage(e.cv, e.sx, e.sy, e.sw, e.sh, p.x - hw, p.y - hw, hw * 2, hw * 2); }
       else this.paintStationCore(ctx, C, i, s, p, h, r, lw, inter, lines, LS, serviced);
-      const todLv = g.net.stations[s.id] ? g.net.stations[s.id].tod || 0 : 0;
-      if (todLv && serviced) this.drawTodMark(ctx, p.x, p.y, r, inter ? Math.max(2.2, r * 0.3) : Math.max(1.8, r * 0.36), todLv);
       if (lvs && lvs.length > 1 && serviced) levelBadge(ctx, p.x + r * 0.85, p.y - r * 0.85, Math.max(12, r * 1.4), lvs, TH.stInter);
     }
     ctx.globalAlpha = 1;

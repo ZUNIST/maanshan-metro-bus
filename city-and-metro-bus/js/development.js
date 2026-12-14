@@ -10,12 +10,15 @@
     return !!(g && !g.tutorial && !g.preview && g.econ && g.city);
   }
 
-  function parcel(city, bounds, legacy = false) {
+  function parcel(city, bounds, opt = false) {
     if (!Array.isArray(bounds) || bounds.length !== 4 || !bounds.every(Number.isInteger)) return [];
+    const legacy = opt === true || (opt && opt.legacy === true);
+    const limSide = (opt && typeof opt === 'object' && opt.maxSide > 0) ? opt.maxSide : (legacy ? 20 : maxSide);
+    const limArea = (opt && typeof opt === 'object' && opt.maxArea > 0) ? opt.maxArea : maxArea;
     const [x0, y0, x1, y1] = bounds;
     if (x0 < 0 || x1 >= city.W || y0 < 0 || y1 >= city.H ||
-        x1 <= x0 || y1 <= y0 || x1 - x0 >= (legacy ? 20 : maxSide) || y1 - y0 >= (legacy ? 20 : maxSide) ||
-        (!legacy && (x1 - x0 + 1) * (y1 - y0 + 1) > maxArea)) return [];
+        x1 <= x0 || y1 <= y0 || x1 - x0 >= limSide || y1 - y0 >= limSide ||
+        (!legacy && (x1 - x0 + 1) * (y1 - y0 + 1) > limArea)) return [];
     const cells = [];
     for (let y = y0; y <= y1; y++) {
       for (let x = x0; x <= x1; x++) {
@@ -234,7 +237,7 @@
         saved.bounds.length !== 4 || !saved.bounds.every(Number.isInteger)) return null;
     const [x0, y0, x1, y1] = saved.bounds;
     if (x0 < 0 || y0 < 0 || x1 >= city.W || y1 >= city.H || x1 <= x0 || y1 <= y0 ||
-        x1 - x0 >= 20 || y1 - y0 >= 20 || !Number.isInteger(saved.size) ||
+        x1 - x0 >= 32 || y1 - y0 >= 32 || !Number.isInteger(saved.size) ||
         saved.size < 4 || saved.size > (x1 - x0 + 1) * (y1 - y0 + 1)) return null;
     const renewal = saved.renewal === true;
     const cap = saved.phase < stages.length ? targets(saved.size, saved.phase, saved.type, renewal) : { pop: 0, jobs: 0 };

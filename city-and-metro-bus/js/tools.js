@@ -1069,12 +1069,14 @@
         this.ui.toast('已定第一个角，再点对角完成选区（按 Esc 取消）', 'info');
         return;
       }
-      // 每边最多 12 格：超出时以第一角为基准收窄
+      // 每边与面积上限随城市规模动态放宽（非单元圈地仍沿用 12 格 / 96 格）
+      const UG = CM.UrbanGrowth;
+      const limSide = (dp.mode === 'unit' && UG && UG.unitMaxSide) ? UG.unitMaxSide(g) : 12;
+      const limArea = (dp.mode === 'unit' && UG && UG.unitMaxCells) ? UG.unitMaxCells(g) : 96;
       const ax = dp.first[0], ay = dp.first[1];
       const x0 = Math.min(ax, cx), y0 = Math.min(ay, cy);
-      let x1 = Math.min(Math.max(ax, cx), x0 + 11), y1 = Math.min(Math.max(ay, cy), y0 + 11);
-      // 面积上限 96 格（development 的 parcel 会拒绝超过上限的选区，之前这里按 12×12 生成导致永远选不上）
-      const maxH = Math.max(1, Math.floor(96 / (x1 - x0 + 1)) - 1);
+      let x1 = Math.min(Math.max(ax, cx), x0 + limSide - 1), y1 = Math.min(Math.max(ay, cy), y0 + limSide - 1);
+      const maxH = Math.max(1, Math.floor(limArea / (x1 - x0 + 1)) - 1);
       if (y1 - y0 > maxH) y1 = y0 + maxH;
       this.developmentPick = null;
       R.developmentArea = { game: g, bounds: [x0, y0, x1, y1], until: performance.now() + 2400 };

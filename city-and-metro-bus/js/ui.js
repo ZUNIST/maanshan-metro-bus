@@ -1362,6 +1362,7 @@
       el.classList.remove('hidden');
       el.dataset.tool = 'unitpaint';
       el.innerHTML = '';
+      const maxU = (CM.UrbanGrowth && CM.UrbanGrowth.unitMaxCells) ? CM.UrbanGrowth.unitMaxCells(g) : 96;
       el.appendChild(h('div', { class: 'to-grp' },
         h('span', { class: 'to-k' }, '边界微调 · ' + UP.name),
         h('span', { class: 'tag' }, UP.count + ' 格'),
@@ -1372,8 +1373,8 @@
           S.tools.cancelUnitPaint();
           S.rerenderPage();
         }),
-        h('span', { class: 'tiny' + (UP.count >= 96 ? '' : ' muted'), style: UP.count >= 96 ? { color: '#b45309' } : null },
-          UP.count >= 96 ? '已满 96 格 · 先「剔除」再扩' : '3×3 笔刷 · 上限 96 格')));
+        h('span', { class: 'tiny' + (UP.count >= maxU ? '' : ' muted'), style: UP.count >= maxU ? { color: '#b45309' } : null },
+          UP.count >= maxU ? ('已满 ' + maxU + ' 格 · 先「剔除」再扩') : ('3×3 笔刷 · 上限 ' + maxU + ' 格'))));
       return;
     }
     // 规划范围选择（v5）：框选/画笔只服务规划层。这条操作条独立于工具，所以放在最前面。

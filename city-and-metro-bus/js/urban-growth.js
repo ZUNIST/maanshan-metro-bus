@@ -1953,7 +1953,16 @@
   UG.UNIT_R_PLAN = 4.4;         // 片区内：政府整备过，单元可以往外铺（约 1.1 km）
   UG.UNIT_R_KEY = 4.8;          // 重点片区：容积率上限更高，单元也更大
   UG.UNIT_CORE = 1.6;           // 400 m 核心环
-  UG.UNIT_MAX = 96;             // 单个单元格数上限（与旧开发项目的面积上限一致）
+  UG.UNIT_MAX = 96;             // 单个单元格数默认上限（实际随城市规模动态放大）
+  UG.unitMaxCells = function (g) {
+    const city = g && g.city;
+    if (!city || !UG.CITY_TIER_OF) return UG.UNIT_MAX;
+    const T = UG.CITY_TIER_OF(city);
+    return (T && T.unitMax) || UG.UNIT_MAX;
+  };
+  UG.unitMaxSide = function (g) {
+    return Math.max(12, Math.ceil(Math.sqrt(UG.unitMaxCells(g) * 1.5)));
+  };
   UG.UNIT_FAR0 = 1.5;           // 默认容积率
   UG.UNIT_FAR_CAP = { 1: 2.5, 2: 3.0, 3: 3.6, 4: 4.2 };   // 按枢纽能级封顶
   const UNIT_BAD = [5, 7, 8, 9, 10];      // 公园、水域、山地、机场、地标：不可开发
@@ -2021,10 +2030,11 @@
 
   // 边界微调：玩家用画笔在自动划定的单元上加减格（P4）。
   // 只存增量（add / del），不存整张格表，这样线网或地形一变，自动划定的部分仍然跟着更新。
-  const applyAdjust = function (city, id, cells, owner) {
+  const applyAdjust = function (city, id, cells, owner, maxCells) {
     const s = city && city._ugAdjust;
     const a = s && s[id];
     if (!a) return cells;
+    const lim = maxCells || UG.UNIT_MAX;
     let out = cells;
     if (a.del && a.del.length) {
       const d = new Set(a.del);
@@ -2032,7 +2042,7 @@
     }
     if (a.add && a.add.length) {
       out = out.slice();
-      for (let i = 0; i < a.add.length && out.length < UG.UNIT_MAX; i++) {
+      for (let i = 0; i < a.add.length && out.length < lim; i++) {
         const c = a.add[i];
         if (owner && owner.has(c)) continue;          // 已被别的单元占了
         if (out.indexOf(c) >= 0) continue;
@@ -2051,6 +2061,8 @@
     if (!city || !g.net || !g.net.stations) return [];
     const s = UG.ensure(g) || { unitMeta: {} };
     const W = city.W, H = city.H, RC = UG.UNIT_CORE;
+    const unitMax = UG.unitMaxCells(g);
+    const rAdd = (UG.CITY_TIER_OF(city).unitRAdd || 0);
     const rm = UG.regionMask ? UG.regionMask(g) : null;
     city._ugAdjust = s.unitAdjust || null;
     const sts = [];
@@ -2072,7 +2084,7 @@
       const c0 = (cx >= 0 && cy >= 0 && cx < W && cy < H) ? cy * W + cx : -1;
       const inRegion = !!(rm && c0 >= 0 && rm.big[c0]);
       const inKey = !!(rm && c0 >= 0 && rm.key[c0]);
-      const R = inRegion ? (inKey ? UG.UNIT_R_KEY : UG.UNIT_R_PLAN) : UG.UNIT_R;
+      const R = inRegion ? ((inKey ? UG.UNIT_R_KEY : UG.UNIT_R_PLAN) + rAdd) : UG.UNIT_R;
       const noRoadPen = inRegion ? 2.0 : 6.0;     // 无路格的排序罚分：片区外更重
       const core = [], outer = [];
       const x0 = Math.max(0, Math.floor(st.x - R)), x1 = Math.min(W - 1, Math.ceil(st.x + R));
@@ -2091,11 +2103,11 @@
       for (const [ring, list] of rings) {
         if (list.length < 4) continue;
         list.sort(function (a, b) { return a.sc - b.sc; });
-        const cut = Math.max(0, list.length - UG.UNIT_MAX);
-        const picked = list.slice(0, UG.UNIT_MAX);
+        const cut = Math.max(0, list.length - unitMax);
+        const picked = list.slice(0, unitMax);
         const id = 'u' + st.id + (ring === 'core' ? '.c' : '.o');
         let cells = picked.map(function (it) { return it.c; });
-        cells = applyAdjust(city, id, cells, owner);
+        cells = applyAdjust(city, id, cells, owner, unitMax);
         if (cells.length < 4) continue;
         for (let i = 0; i < cells.length; i++) owner.set(cells[i], 1);
         const mv = s.unitMeta[id] || null;
@@ -2128,7 +2140,7 @@
     if (!pv || !pv.regions || !pv.regions.length) return [];
     const rm = UG.regionMask(g);
     if (!rm) return [];
-    const W = city.W, H = city.H, N = city.N, MAX = UG.UNIT_MAX;
+    const W = city.W, H = city.H, N = city.N, MAX = UG.unitMaxCells(g);
     city._ugAdjust = s.unitAdjust || null;
     const out = [];
     // 每块的种子：片区质心（BFS 由中心向外填，块才成型）
@@ -2176,7 +2188,7 @@
         for (let i = 0; i < cells.length; i++) avail.delete(cells[i]);
         if (cells.length < 4) continue;
         const id = 'p' + reg.id + '.' + (++seq);
-        const adj = applyAdjust(city, id, cells, blocked);
+        const adj = applyAdjust(city, id, cells, blocked, MAX);
         if (adj.length < 4) continue;
         let ax = 0, ay = 0;
         for (let i = 0; i < adj.length; i++) { ax += (adj[i] % W) + 0.5; ay += (((adj[i] / W) | 0) + 0.5); }
@@ -2224,7 +2236,7 @@
       if (cells.length < 9) continue;
       // 独立地块也支持边界微调（P4）：玩家圈完地还想补两格时不用重新圈。
       city._ugAdjust = s.unitAdjust || null;
-      const adj = applyAdjust(city, it.id, cells, null);
+      const adj = applyAdjust(city, it.id, cells, null, UG.unitMaxCells(g));
       if (adj.length < 9) continue;
       let ax = 0, ay = 0;
       for (let k = 0; k < adj.length; k++) { const x2 = adj[k] % city.W; ax += x2 + 0.5; ay += ((adj[k] - x2) / city.W) + 0.5; }
@@ -2281,14 +2293,15 @@
   };
   UG.nearestStationDist = nearestStationDist;
 
-  // 圈地生成 B 类单元：每 12 格耗 1 点指标，至少 9 格，每边最多 12 格（复用 Development.parcel 的可用地判定）
+  // 圈地生成 B 类单元：每 12 格耗 1 点指标，至少 9 格，面积与边长上限随城市规模动态放宽（复用 Development.parcel 的可用地判定）
   UG.addStandalone = function (g, bounds) {
     const s = UG.ensure(g);
     const city = g && g.city;
     if (!s || !city) return { ok: false, why: '城市数据未就绪' };
     if (!CM.Development || !CM.Development.parcel) return { ok: false, why: '地块判定不可用' };
-    const raw = CM.Development.parcel(city, bounds) || [];
-    if (raw.length < 9) return { ok: false, why: '至少需要 9 格可用用地（每边最多 12 格、总计最多 96 格）' };
+    const maxArea = UG.unitMaxCells(g), maxSide = UG.unitMaxSide(g);
+    const raw = CM.Development.parcel(city, bounds, { maxSide: maxSide, maxArea: maxArea }) || [];
+    if (raw.length < 9) return { ok: false, why: '至少需要 9 格可用用地（每边最多 ' + maxSide + ' 格、总计最多 ' + maxArea + ' 格）' };
     const used = new Set();
     const all = UG.unitsOf(g);
     for (let i = 0; i < all.length; i++) for (let k = 0; k < all[i].cells.length; k++) used.add(all[i].cells[k]);
@@ -2451,12 +2464,13 @@
     const a = adjustOf(s, id, true);
     const cur = new Set(u.cells);
     let changed = 0, full = false;
+    const maxCells = UG.unitMaxCells(g);
     for (let i = 0; i < cells.length; i++) {
       const c = cells[i];
       if (add) {
         if (cur.has(c)) continue;
         if (others.has(c)) continue;                       // 已被别的单元占了
-        if (cur.size >= UG.UNIT_MAX) { full = true; continue; }
+        if (cur.size >= maxCells) { full = true; continue; }
         if (!unitCellOK(city, c)) continue;
         const di = a.del.indexOf(c); if (di >= 0) a.del.splice(di, 1);
         if (a.add.indexOf(c) < 0) a.add.push(c);
@@ -2834,12 +2848,12 @@
   // city.growMonth 的容量（capR/capJ）上，人口岗位才会往片区里落、street/urbanYear 才会长。
   // 分档口径取国务院城市规模分类（城区常住人口）；本作用全图人口近似，编制时锁档，周期内不漂移。
   UG.CITY_TIERS = [
-    { id: 'small', name: '小城市', pop: 0, regions: 1, key: 1, regionShare: 0.18, totalShare: 0.18 },
-    { id: 'mid', name: '中等城市', pop: 500000, regions: 2, key: 1, regionShare: 0.15, totalShare: 0.28 },
-    { id: 'large2', name: 'Ⅱ型大城市', pop: 1000000, regions: 3, key: 2, regionShare: 0.12, totalShare: 0.30 },
-    { id: 'large1', name: 'Ⅰ型大城市', pop: 3000000, regions: 4, key: 2, regionShare: 0.10, totalShare: 0.32 },
-    { id: 'mega', name: '特大城市', pop: 5000000, regions: 5, key: 3, regionShare: 0.08, totalShare: 0.34 },
-    { id: 'super', name: '超大城市', pop: 10000000, regions: 6, key: 4, regionShare: 0.07, totalShare: 0.36 }
+    { id: 'small',  name: '小城市',     pop: 0,        regions: 1, key: 1, regionShare: 0.22, totalShare: 0.25, regionBase: 220,  regionMax: 600,  unitMax: 120, unitRAdd: 0 },
+    { id: 'mid',    name: '中等城市',   pop: 500000,   regions: 2, key: 1, regionShare: 0.20, totalShare: 0.36, regionBase: 320,  regionMax: 900,  unitMax: 144, unitRAdd: 0.3 },
+    { id: 'large2', name: 'Ⅱ型大城市', pop: 1000000,  regions: 3, key: 2, regionShare: 0.18, totalShare: 0.42, regionBase: 480,  regionMax: 1400, unitMax: 180, unitRAdd: 0.6 },
+    { id: 'large1', name: 'Ⅰ型大城市', pop: 3000000,  regions: 4, key: 2, regionShare: 0.16, totalShare: 0.46, regionBase: 680,  regionMax: 2000, unitMax: 220, unitRAdd: 0.9 },
+    { id: 'mega',   name: '特大城市',   pop: 5000000,  regions: 5, key: 3, regionShare: 0.15, totalShare: 0.50, regionBase: 920,  regionMax: 2800, unitMax: 260, unitRAdd: 1.2 },
+    { id: 'super',  name: '超大城市',   pop: 10000000, regions: 6, key: 4, regionShare: 0.14, totalShare: 0.54, regionBase: 1250, regionMax: 3600, unitMax: 320, unitRAdd: 1.5 }
   ];
   UG.REGION_MIN_CELLS = 16;        // 小于 16 格不算一个片区
   UG.REGION_REVIEW_MONTHS = 30;    // 重点片区 2.5 年评审一次，不手动取消就默认续
@@ -2851,8 +2865,12 @@
     const pop = city && city.totals ? city.totals().pop : 0;
     let t = UG.CITY_TIERS[0];
     for (const x of UG.CITY_TIERS) if (pop >= x.pop) t = x;
-    return { id: t.id, name: t.name, pop: Math.round(pop), regions: t.regions, key: t.key,
-      regionShare: t.regionShare, totalShare: t.totalShare };
+    return {
+      id: t.id, name: t.name, pop: Math.round(pop), regions: t.regions, key: t.key,
+      regionShare: t.regionShare, totalShare: t.totalShare,
+      regionBase: t.regionBase, regionMax: t.regionMax,
+      unitMax: t.unitMax, unitRAdd: t.unitRAdd
+    };
   };
   // 建成区格数（street=1 的格子）：片区规模上限与达标验收都以它为基数
   UG.builtCells = function (city) {
@@ -2861,17 +2879,40 @@
     for (let c = 0; c < city.N; c++) if (city.street[c]) n++;
     return n;
   };
+  // 可用陆地格数（非山地/水域/公园/机场/地标且陆地占比 >= 0.35），国内外城市均按同一尺度折算
+  UG.usableLandCells = function (city) {
+    if (!city || !city.N) return 0;
+    const key = city.N + ':' + (city.geoVer || 0);
+    if (city._ugLandCells && city._ugLandCells.key === key) return city._ugLandCells.n;
+    let n = 0;
+    const luArr = city.lu, lfArr = city.landFrac;
+    for (let c = 0; c < city.N; c++) {
+      if (lfArr && lfArr[c] < 0.35) continue;
+      const lu = luArr ? luArr[c] : 0;
+      if (lu === 5 || lu === 7 || lu === 8 || lu === 9 || lu === 10) continue;
+      n++;
+    }
+    city._ugLandCells = { key: key, n: n };
+    return n;
+  };
   UG.regionCapCells = function (g, tier) {
     const city = g && g.city; if (!city) return 0;
     const T = tier || UG.CITY_TIER_OF(city);
-    const base = Math.max(200, UG.builtCells(city));
-    return Math.max(UG.REGION_MIN_CELLS * 2, Math.min(1500, Math.round(base * T.regionShare)));
+    const built = Math.max(200, UG.builtCells(city));
+    const land = Math.max(built, UG.usableLandCells(city));
+    const raw = Math.min(T.regionMax || 1500, Math.max(T.regionBase || 220, Math.round(built * T.regionShare)));
+    const landCap = Math.max(UG.REGION_MIN_CELLS * 2, Math.round(land * 0.18));
+    return Math.max(UG.REGION_MIN_CELLS * 2, Math.min(raw, landCap));
   };
   UG.planTotalCapCells = function (g, tier) {
     const city = g && g.city; if (!city) return 0;
     const T = tier || UG.CITY_TIER_OF(city);
-    const base = Math.max(200, UG.builtCells(city));
-    return Math.max(UG.REGION_MIN_CELLS * 2, Math.min(2400, Math.round(base * T.totalShare)));
+    const regCap = UG.regionCapCells(g, T);
+    const built = Math.max(200, UG.builtCells(city));
+    const land = Math.max(built, UG.usableLandCells(city));
+    const raw = Math.max(Math.round(regCap * Math.max(1.5, T.regions * 0.65)), Math.round(built * T.totalShare));
+    const hardMax = Math.min(regCap * Math.max(1, T.regions), Math.max(regCap, Math.round(land * 0.45)));
+    return Math.max(regCap, Math.min(raw, hardMax));
   };
   // 五年大方案（s.planV2）：惰性创建；旧档的 s.plans.big 折成一个片区，保证老存档读得出来
   UG.planV2 = function (g, create) {
@@ -2901,7 +2942,13 @@
     const pv = UG.planV2(g);
     const city = g && g.city;
     if (!pv || !city) return { tier: null, total: 0, key: 0, used: 0, usedKey: 0, left: 0, leftKey: 0, cells: 0, cellCap: 0 };
-    const tier = UG.CITY_TIERS.find(function (t) { return t.id === pv.tierId; }) || UG.CITY_TIER_OF(city);
+    const savedTier = UG.CITY_TIERS.find(function (t) { return t.id === pv.tierId; }) || UG.CITY_TIER_OF(city);
+    const curTier = UG.CITY_TIER_OF(city);
+    const tier = (curTier.pop >= (savedTier.pop || 0) && UG.CITY_TIERS.findIndex(function (t) { return t.id === curTier.id; }) > UG.CITY_TIERS.findIndex(function (t) { return t.id === savedTier.id; })) ? curTier : savedTier;
+    if (tier.id !== pv.tierId) {
+      pv.tierId = tier.id; pv.tierName = tier.name; pv.popAtCompile = curTier.pop || 0;
+      pv.quota = { total: tier.regions, key: tier.key };
+    }
     const W = city.W, N = city.N;
     let used = 0, usedKey = 0, cells = 0;
     for (const r of pv.regions) {
@@ -3154,6 +3201,10 @@
   UG.planCapCells = function (g, kind) {
     const city = g && g.city;
     if (!city) return 0;
+    if (kind === 'region') {
+      const q = UG.regionQuota(g);
+      return Math.max(UG.REGION_MIN_CELLS, Math.min(q.regionCap, Math.max(0, q.cellCap - q.cells)));
+    }
     const W = CFG.W;
     let open = 0;
     if (city.urbanYear) {
@@ -4116,6 +4167,7 @@
     const sum = UG.unitSummary(g, list);
     const ind = UG.indicInfo(g);
     const USE = { housing: '居住', jobs: '就业', mixed: '混合', industrial: '工业' };
+    const unitMax = UG.unitMaxCells(g), unitSide = UG.unitMaxSide(g);
     wrap.appendChild(h('div', { class: 'ug-hero' },
       h('div', { class: 'row between', style: { gap: '6px', flexWrap: 'wrap' } },
         h('b', null, '开发单元'),
@@ -4133,12 +4185,12 @@
           ui.closePanel();
           ui.tools.setTool('select');
           ui.tools.developmentPick = { game: g, first: null, mode: 'unit' };
-          ui.toast('点击第一个角，再点对角完成圈地（至少 9 格、每边最多 12 格；每 12 格耗 1 点指标，重点规划地区内六折）', 'info');
+          ui.toast('点击第一个角，再点对角完成圈地（至少 9 格、每边最多 ' + unitSide + ' 格、上限 ' + unitMax + ' 格；每 12 格耗 1 点指标，重点规划地区内六折）', 'info');
         } }, '圈地新建单元')),
       devShowBar(ui, h),
       h('div', { class: 'tiny muted', style: { marginTop: '6px' } },
         '每个已运营车站在 800 米内自动划定开发单元（400 米内为核心环，其余为外围环），用途按现有用地判定；' +
-        '片区内的成片空地会自动聚成「储备地块」（每块不超过 96 格），所以片区里没有车站的地方也长得出城区。' +
+        '片区内的成片空地会自动聚成「储备地块」（按当前城市规模每块不超过 ' + unitMax + ' 格），所以片区里没有车站的地方也长得出城区。' +
         '单元形状按现状路网与地形切分，不满意可以点「微调边界」用画笔增减格子。' +
         '调整用途与容积率会改变这片地能容纳的人口与岗位；全市人口总量仍按曲线增长，只是增长更愿意落在容量还有余量的地方。' +
         '容积率上限随枢纽能级提高（社区站 2.5 → 超级枢纽 4.2），所在规划地区还会再加 0.3–0.8；' +
