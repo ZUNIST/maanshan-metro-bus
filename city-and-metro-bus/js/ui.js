@@ -693,10 +693,18 @@
       if (now - this.lastAuto > 5 * 60 * 1000 && this.save.state !== 'saving' && !this.isSaved() && CM.Settings.get('autosave')) this.doAutosave();
     }
     const d = g.draft;
-    if (d && (d.pred.state === 'idle' || d.pred.state === 'stale') && !this.tools.drag && this.lastDraftChange && now - this.lastDraftChange > 1200 && d.autoVer !== d.ver && !g.jumping && !g.pending) {
+    const predDelay = (g.net && g.net.stations && Object.keys(g.net.stations).length >= 400) ? 2400 : 1200;
+    if (d && (d.pred.state === 'idle' || d.pred.state === 'stale') && !this.tools.drag && this.lastDraftChange && now - this.lastDraftChange > predDelay && d.autoVer !== d.ver && !g.jumping && !g.pending) {
       d.autoVer = d.ver;
       const ev = g.draftEval();
-      if (ev && ev.changed) g.requestPrediction();
+      const dn = d.net, gn = g.net;
+      // 仅刚落了尚未连线的孤立车站时不触发全网自动预测；实际改线/建段/建通道或调整编组发车后再算
+      const segKeys = dn && dn.segments ? Object.keys(dn.segments).length : 0;
+      const gSegKeys = gn && gn.segments ? Object.keys(gn.segments).length : 0;
+      const linkKeys = dn && dn.links ? Object.keys(dn.links).length : 0;
+      const gLinkKeys = gn && gn.links ? Object.keys(gn.links).length : 0;
+      const hasOps = ev && ((ev.ops && ev.ops.length > 0) || segKeys !== gSegKeys || linkKeys !== gLinkKeys || (ev.seg && ev.seg.length > 0));
+      if (ev && ev.changed && hasOps) g.requestPrediction();
     }
   };
   UI.prototype.drawOverlay = function (ctx, R) { this.tools.drawOverlay(ctx, R); if (this.tools.tagRect || this.tools.tagPrev) this.placeTip(this.tools.tagRect); if (CM.Corp) CM.Corp.drawOverlay(ctx, R, this); this.updateScale(R); };

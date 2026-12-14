@@ -221,13 +221,12 @@
       msg.roads = { cls: cls, flags: flags, synthetic: synthetic, wayRoad: wayRoad, wayGroup: wayGroup, extra: extra };
       s.roads = c.roadGroups; any = true;
     }
-    if (s.geoVer !== c.geoVer || s.terrainVer !== c.terrainVer) {
-      msg.terrain = { wmask: c.wmask, bmask: c.bmask, landFrac: c.landFrac, wood: c.wood, terrainVer: c.terrainVer, terrainYear: c.terrainYear, reclaim: c.reclaimWater ? c.reclaimWater() : [] };
-      if (s.terrainVer !== c.terrainVer) {
-        msg.terrain.wsdf = c.wsdf;
-        msg.terrain.roadReclaimMask = coastalReclaimMask(c);
-      }
-      s.geoVer = c.geoVer; s.terrainVer = c.terrainVer; any = true;
+    if (s.terrainVer !== c.terrainVer) {
+      msg.terrain = { wmask: c.wmask, bmask: c.bmask, landFrac: c.landFrac, wood: c.wood, wNear: c.wNear, wsdf: c.wsdf, roadReclaimMask: coastalReclaimMask(c), terrainVer: c.terrainVer, terrainYear: c.terrainYear, reclaim: c.reclaimWater ? c.reclaimWater() : [] };
+      s.terrainVer = c.terrainVer; s.geoVer = c.geoVer; any = true;
+    } else if (s.geoVer !== c.geoVer) {
+      msg.bmask = c.bmask;
+      s.geoVer = c.geoVer; any = true;
     }
     if (s.version !== c.version) {
       msg.cells = { version: c.version, lu: c.lu, street: c.street, taken: c.taken, bh: c.bh, pop: c.pop, jobs: c.jobs, urbanYear: c.urbanYear, protectedId: c.protectedId, landmarkOn: c.landmarkOn };
@@ -1065,57 +1064,66 @@
     const w = this._weld;
     if (w && w.city === city && w.ver === city.roadVersion && w.bc === bc) return w;
     const ways = city.roadWays || [], G = CM.Geo, CELL = 0.5;
-    const grid = new Map(), gk = function (i, j) { return i + ',' + j; };
+    const grid = new Map(), gk = function (i, j) { return (j + 32768) * 65536 + (i + 32768); };
     const ends = [];
     for (let k = 0; k < ways.length; k++) {
       const p = ways[k].p, n = p.length; if (n < 4) continue;
-      if (!city.roadsBuilt[ways[k].g]) continue;   // 未通车的路不参与焊接
-      for (const e of [0, n - 2]) {
+      if (!rb[ways[k].g]) continue;   // 未通车的路不参与焊接
+      for (let ei = 0; ei < 2; ei++) {
+        const e = ei === 0 ? 0 : n - 2;
         const x = p[e], y = p[e + 1], i = Math.floor(x / CELL), j = Math.floor(y / CELL), kk = gk(i, j);
         let a = grid.get(kk); if (!a) grid.set(kk, a = []);
         const rec = { x: x, y: y, w: k };
         a.push(rec); ends.push(rec);
       }
     }
-    const seen = new Set(), byCls = {};
+    const seen = new Set(), TILE = 16, TW = Math.ceil(city.W / TILE), TH = Math.ceil(city.H / TILE);
+    const buckets = new Array(TW * TH);
     const add = function (x1, y1, x2, y2, k) {
       // 跨水的补线一律不画：河两岸的端点离得近，但中间是江面，连起来就凭空多出一座桥
       const mc = city.cellAt((x1 + x2) / 2, (y1 + y2) / 2);
       if (mc < 0 || city.lu[mc] === LU.WATER || city.water && city.water[mc]) return;
-      const id = Math.round(x1 * 20) + ',' + Math.round(y1 * 20) + ',' + Math.round(x2 * 20) + ',' + Math.round(y2 * 20);
+      const id = ((Math.round(x1 * 20) + 16384) * 32768 + (Math.round(y1 * 20) + 16384)) * 1073741824 + ((Math.round(x2 * 20) + 16384) * 32768 + (Math.round(y2 * 20) + 16384));
       if (seen.has(id)) return; seen.add(id);
       const gr = city.roadGroups[ways[k].g]; if (!gr) return;
       const bucket = (gr.flags & 4) ? 'link' : (gr.flags & 2) ? 'tunnel' : (gr.cls || 2);
-      let P = byCls[bucket]; if (!P) byCls[bucket] = P = new Path2D();
+      const bi = U.clamp(Math.floor(((x1 + x2) * 0.5) / TILE), 0, TW - 1);
+      const bj = U.clamp(Math.floor(((y1 + y2) * 0.5) / TILE), 0, TH - 1);
+      const bIdx = bj * TW + bi;
+      let cell = buckets[bIdx]; if (!cell) cell = buckets[bIdx] = {};
+      let P = cell[bucket]; if (!P) P = cell[bucket] = new Path2D();
       P.moveTo(x1, y1); P.lineTo(x2, y2);
     };
-    for (const e of ends) {
+    for (let ei = 0; ei < ends.length; ei++) {
+      const e = ends[ei];
       const i0 = Math.floor(e.x / CELL), j0 = Math.floor(e.y / CELL);
       // ① 端点—端点：最近的另一条路端点（路口两段各自收头）
-      let best = null, bd = 0.42;
+      let best = null; const bd = 0.42; let bd2 = bd * bd;
       for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) {
         const a = grid.get(gk(i0 + di, j0 + dj)); if (!a) continue;
-        for (const o of a) {
+        for (let oi = 0; oi < a.length; oi++) {
+          const o = a[oi];
           if (o.w === e.w) continue;
-          const d = Math.hypot(o.x - e.x, o.y - e.y);
-          if (d > 0.02 && d < bd) { bd = d; best = o; }
+          const dx = o.x - e.x, dy = o.y - e.y, d2 = dx * dx + dy * dy;
+          if (d2 > 0.0004 && d2 < bd2) { bd2 = d2; best = o; }
         }
       }
       if (best) { add(e.x, e.y, best.x, best.y, e.w); continue; }
       // ② 端点—线段：T 字路口，支路尽头贴到干道中间
       const near = G.query(city.roadWayBk, e.x - 0.42, e.y - 0.42, e.x + 0.42, e.y + 0.42);
-      let bq = null, bqd = 0.24;
-      for (const k of near) {
+      let bqx = 0, bqy = 0, found2 = false; const bqd = 0.24; let bqd2 = bqd * bqd;
+      for (let ni = 0; ni < near.length; ni++) {
+        const k = near[ni];
         if (k === e.w) continue;
         const p = ways[k].p;
         for (let q = 0; q + 3 < p.length; q += 2) {
           const ax = p[q], ay = p[q + 1], dx = p[q + 2] - ax, dy = p[q + 3] - ay, L2 = dx * dx + dy * dy || 1;
           let t = ((e.x - ax) * dx + (e.y - ay) * dy) / L2; t = t < 0 ? 0 : t > 1 ? 1 : t;
-          const qx = ax + t * dx, qy = ay + t * dy, d = Math.hypot(e.x - qx, e.y - qy);
-          if (d > 0.02 && d < bqd) { bqd = d; bq = [qx, qy]; }
+          const qx = ax + t * dx, qy = ay + t * dy, rx = e.x - qx, ry = e.y - qy, d2 = rx * rx + ry * ry;
+          if (d2 > 0.0004 && d2 < bqd2) { bqd2 = d2; bqx = qx; bqy = qy; found2 = true; }
         }
       }
-      if (bq) { add(e.x, e.y, bq[0], bq[1], e.w); continue; }
+      if (found2) { add(e.x, e.y, bqx, bqy, e.w); continue; }
       // ③ 远一点但方向对齐的断头（v3.48）：0.9 格内最近的线段，只有当「连线方向」与断路末段方向大致一致时才连，
       //    避免把平行的两条街横着接起来。和县北部、当涂这类乡道断头往往差 0.5–0.8 格，只靠前两档补不上。
       const w0 = ways[e.w].p;
@@ -1123,24 +1131,38 @@
       const ex = rev ? w0[w0.length - 2] : w0[2], ey = rev ? w0[w0.length - 1] : w0[3];
       let dx0 = e.x - ex, dy0 = e.y - ey; const dl = Math.hypot(dx0, dy0) || 1; dx0 /= dl; dy0 /= dl;
       const near2 = G.query(city.roadWayBk, e.x - 0.9, e.y - 0.9, e.x + 0.9, e.y + 0.9);
-      let bq2 = null, bqd2 = 0.9;
-      for (const k of near2) {
+      let bqx2 = 0, bqy2 = 0, found3 = false, bqd3 = 0.9;
+      for (let ni = 0; ni < near2.length; ni++) {
+        const k = near2[ni];
         if (k === e.w) continue;
         const p = ways[k].p;
         for (let q = 0; q + 3 < p.length; q += 2) {
           const ax = p[q], ay = p[q + 1], dx = p[q + 2] - ax, dy = p[q + 3] - ay, L2 = dx * dx + dy * dy || 1;
           let t = ((e.x - ax) * dx + (e.y - ay) * dy) / L2; t = t < 0 ? 0 : t > 1 ? 1 : t;
           const qx = ax + t * dx, qy = ay + t * dy, d = Math.hypot(e.x - qx, e.y - qy);
-          if (d <= 0.02 || d >= bqd2) continue;
+          if (d <= 0.02 || d >= bqd3) continue;
           const ux = (qx - e.x) / d, uy = (qy - e.y) / d;
           if (ux * dx0 + uy * dy0 < 0.5) continue;   // 夹角 > 60°，不连
-          bqd2 = d; bq2 = [qx, qy];
+          bqd3 = d; bqx2 = qx; bqy2 = qy; found3 = true;
         }
       }
-      if (bq2) add(e.x, e.y, bq2[0], bq2[1], e.w);
+      if (found3) add(e.x, e.y, bqx2, bqy2, e.w);
     }
-    return (this._weld = { city: city, ver: city.roadVersion, bc: bc, byCls: byCls });
+    return (this._weld = { city: city, ver: city.roadVersion, bc: bc, tile: TILE, TW: TW, TH: TH, buckets: buckets });
   };
+
+  function bboxNearWater(city, bb) {
+    const near = city.wNear;
+    if (!near || !bb) return true;
+    const W = city.W, H = city.H;
+    const i0 = Math.max(0, Math.floor(bb[0])), i1 = Math.min(W - 1, Math.floor(bb[2]));
+    const j0 = Math.max(0, Math.floor(bb[1])), j1 = Math.min(H - 1, Math.floor(bb[3]));
+    for (let j = j0; j <= j1; j++) {
+      const row = j * W;
+      for (let i = i0; i <= i1; i++) if (near[row + i]) return true;
+    }
+    return false;
+  }
 
   // 道路压水面剔除（v3.48）：和县石杨、香泉一带的水库里画着路，和县一侧的长江里也有明显错位的路。
   // 成因是 OSM/高德补充路段与水面多边形不同源——路穿水库、或者路段坐标整体偏到江里。
@@ -1150,22 +1172,26 @@
   Renderer.prototype._roadWater = function (city) {
     const c = this._waterC;
     if (c && c.city === city && c.ver === city.roadVersion) return c.map;
-    const map = new Map(), ways = city.roadWays || [];
+    const map = new Map(), ways = city.roadWays || [], W = city.W, H = city.H, lu = city.lu;
     const isWater = function (x, y) {
-      const k = city.cellAt(x, y);
-      return k >= 0 && city.lu[k] === LU.WATER;
+      const i = Math.floor(x), j = Math.floor(y);
+      return i >= 0 && j >= 0 && i < W && j < H && lu[j * W + i] === LU.WATER;
     };
     for (let i = 0; i < ways.length; i++) {
       const w = ways[i], gr = city.roadGroups[w.g];
       if (!gr) continue;
+      if (!bboxNearWater(city, w.bbox)) continue;
       const p = w.p, n = (p.length / 2) | 0;
       if (n < 2) continue;
-      // 逐段判断中点是否落在水面
-      const wet = new Uint8Array(n - 1); let anyWet = false;
+      // 逐段判断中点是否落在水面（仅首次落水才分配 wet 数组）
+      let wet = null;
       for (let q = 0, s = 0; q + 3 < p.length; q += 2, s++) {
-        if (isWater((p[q] + p[q + 2]) / 2, (p[q + 1] + p[q + 3]) / 2)) { wet[s] = 1; anyWet = true; }
+        if (isWater((p[q] + p[q + 2]) * 0.5, (p[q + 1] + p[q + 3]) * 0.5)) {
+          if (!wet) wet = new Uint8Array(n - 1);
+          wet[s] = 1;
+        }
       }
-      if (!anyWet) continue;
+      if (!wet) continue;
       // 桥梁（flags & 1）：只裁掉伸进水里的断头（首尾连续的水段），中间真正跨水的桥段保留；
       // 非桥梁：水里的段一律不画（水库、江面上错位的路）。
       let a = 0, b = n - 2;
@@ -1197,6 +1223,11 @@
     }
     if (cache.ways.has(way)) return cache.ways.get(way);
     const p = way.p, spans = [], mask = cache.reclaim;
+    if ((city.roadGroups[way.g].flags & 3) || !city.wsdf || !bboxNearWater(city, way.bbox)) {
+      const res = [way];
+      cache.ways.set(way, res);
+      return res;
+    }
     const waterKind = function (x, y) {
       const depth = city.waterDistAt(x, y);
       if (depth >= -0.06) return 0;
@@ -1210,7 +1241,7 @@
       return depth < -0.12 ? 1 : 0;
     };
     // 匝道按地面规则处理，已通车的桥梁和隧道直接保留原线形。
-    if (!(city.roadGroups[way.g].flags & 3) && city.wsdf) {
+    if (spans.length === 0) {
       let span = null;
       for (let k = 0; k + 3 < p.length; k += 2) {
         const x = p[k], y = p[k + 1], dx = p[k + 2] - x, dy = p[k + 3] - y;
@@ -1250,11 +1281,12 @@
     const previous = this._roadGaps;
     if (previous && previous.city === city && previous.road === city.roadVersion && previous.terrain === city.terrainVer) return previous.groups;
     const groups = new Set(), endpoints = new Map(), pending = new Map();
-    const key = (x, y) => Math.floor(x / 0.08) + ',' + Math.floor(y / 0.08);
+    const key = (x, y) => (Math.floor(y / 0.08) + 65536) * 131072 + (Math.floor(x / 0.08) + 65536);
     const put = function (x, y) {
       const k = key(x, y);
-      if (!endpoints.has(k)) endpoints.set(k, []);
-      endpoints.get(k).push([x, y]);
+      let a = endpoints.get(k);
+      if (!a) endpoints.set(k, a = []);
+      a.push([x, y]);
     };
     for (const way of city.roadWays) {
       const p = way.p, group = city.roadGroups[way.g];
@@ -1269,7 +1301,9 @@
     const near = function (x, y) {
       const cx = Math.floor(x / 0.08), cy = Math.floor(y / 0.08);
       for (let j = cy - 1; j <= cy + 1; j++) for (let i = cx - 1; i <= cx + 1; i++) {
-        for (const p of endpoints.get(i + ',' + j) || []) if (Math.hypot(p[0] - x, p[1] - y) < 0.08) return true;
+        const list = endpoints.get((j + 65536) * 131072 + (i + 65536));
+        if (!list) continue;
+        for (let q = 0; q < list.length; q++) { const p = list[q]; if (Math.hypot(p[0] - x, p[1] - y) < 0.08) return true; }
       }
       return false;
     };
@@ -1344,21 +1378,41 @@
       for (let q = 0; q < 3; q++) if (any[q]) { ctx.fillStyle = 'rgba(255,190,110,' + [0.05, 0.09, 0.14][q] + ')'; ctx.fill(glow[q]); }
     }
     // 林地（真实范围）
-    ctx.fillStyle = GROUND.wood;
-    const wp = new Path2D();
-    for (const f of Geo.view('woods')) if (inBox(f.bbox, 0.5)) wp.addPath(this.featurePath(f, true));
-    ctx.fill(wp, 'nonzero');
+    const woods = Geo.view('woods');
+    if (woods.length) {
+      ctx.fillStyle = GROUND.wood;
+      const wp = new Path2D(), wBk = Geo.layerBuckets(woods, 8, W, H);
+      for (const k of Geo.query(wBk, X0 - 0.5, Y0 - 0.5, X1 + 0.5, Y1 + 0.5)) {
+        const f = woods[k];
+        if (inBox(f.bbox, 0.5)) wp.addPath(this.featurePath(f, true));
+      }
+      ctx.fill(wp, 'nonzero');
+    }
     // 风景区山体：雾蓝绿色
     // 逐个填充：风景区内常有嵌套的子景区，合在一条路径里用奇偶规则会互相抵消成空洞
-    ctx.fillStyle = GROUND.hill[0]; ctx.globalAlpha = 0.85;
-    for (const f of Geo.view('reserves')) if (inBox(f.bbox, 0.5)) ctx.fill(this.featurePath(f, true), 'evenodd');
-    ctx.globalAlpha = 1;
+    const reserves = Geo.view('reserves');
+    if (reserves.length) {
+      ctx.fillStyle = GROUND.hill[0]; ctx.globalAlpha = 0.85;
+      const rBk = Geo.layerBuckets(reserves, 8, W, H);
+      const rIds = Geo.query(rBk, X0 - 0.5, Y0 - 0.5, X1 + 0.5, Y1 + 0.5).sort(function (a, b) { return a - b; });
+      for (let ri = 0; ri < rIds.length; ri++) {
+        const f = reserves[rIds[ri]];
+        if (inBox(f.bbox, 0.5)) ctx.fill(this.featurePath(f, true), 'evenodd');
+      }
+      ctx.globalAlpha = 1;
+    }
     if (CM.Settings.get('lighting') !== false) this.drawTerrainLight(ctx);
     // 公园（真实范围）
-    const pp = new Path2D();
-    for (const f of Geo.view('parks')) if (inBox(f.bbox, 0.5)) pp.addPath(this.featurePath(f, true));
-    ctx.fillStyle = GROUND.park; ctx.fill(pp, 'nonzero');
-    if (lvl >= 16) { ctx.strokeStyle = GROUND.parkEdge; ctx.lineWidth = px * 1.2; ctx.stroke(pp); }
+    const parks = Geo.view('parks');
+    if (parks.length) {
+      const pp = new Path2D(), pBk = Geo.layerBuckets(parks, 8, W, H);
+      for (const k of Geo.query(pBk, X0 - 0.5, Y0 - 0.5, X1 + 0.5, Y1 + 0.5)) {
+        const f = parks[k];
+        if (inBox(f.bbox, 0.5)) pp.addPath(this.featurePath(f, true));
+      }
+      ctx.fillStyle = GROUND.park; ctx.fill(pp, 'nonzero');
+      if (lvl >= 16) { ctx.strokeStyle = GROUND.parkEdge; ctx.lineWidth = px * 1.2; ctx.stroke(pp); }
+    }
     // 旧机场跑道
     const ab = city.airportBox;
     let rw = D.airport && D.airport.runway;
@@ -1394,8 +1448,14 @@
       if (city.landmarkOn[k] && CM.Sites.complex(lm) && inBox([lm.x - Math.hypot(lm.w, lm.d) / CFG.CELL_M, lm.y - Math.hypot(lm.w, lm.d) / CFG.CELL_M, lm.x + Math.hypot(lm.w, lm.d) / CFG.CELL_M, lm.y + Math.hypot(lm.w, lm.d) / CFG.CELL_M], 0)) this.drawSiteFloor(ctx, lm);
     }
     // 水系（真实岸线）
-    const wpth = new Path2D(), bankPath = new Path2D();
-    for (const f of Geo.view('water')) if (inBox(f.bbox, 0.5)) { wpth.addPath(this.featurePath(f, true)); bankPath.addPath(this.bankPath(f)); }
+    const wpth = new Path2D(), bankPath = new Path2D(), water = Geo.view('water');
+    if (water.length) {
+      const wtBk = Geo.layerBuckets(water, 8, W, H);
+      for (const k of Geo.query(wtBk, X0 - 0.5, Y0 - 0.5, X1 + 0.5, Y1 + 0.5)) {
+        const f = water[k];
+        if (inBox(f.bbox, 0.5)) { wpth.addPath(this.featurePath(f, true)); bankPath.addPath(this.bankPath(f)); }
+      }
+    }
     ctx.lineJoin = 'round'; ctx.lineCap = 'round';
     // 历史海岸线：尚未填海成陆的区域仍画成水面（单独以 nonzero 填充，避免与海域多边形的奇偶规则抵消）
     // v2.1：填海范围按平滑后的实际水面（city.reclaimWater），岸线只描旧海岸一侧
@@ -1423,7 +1483,10 @@
       }
       ctx.stroke(); ctx.restore();
     }
-    for (const l of Geo.waterLines) {
+    const wlList = Geo.waterLines, wlPad = Math.max(1.5, px * 2);
+    const wlIds = wlList.length ? Geo.query(Geo.layerBuckets(wlList, 8, W, H), X0 - wlPad, Y0 - wlPad, X1 + wlPad, Y1 + wlPad) : [];
+    for (let wi = 0; wi < wlIds.length; wi++) {
+      const l = wlList[wlIds[wi]];
       const width = Math.max(l.w, px * 1.5);
       // 河道bbox仅覆盖中心线；裁剪必须包含描边半宽和抗锯齿，否则跨图块 / 条带的宽河道会被切成方块。
       if (!inBox(l.bbox, width / 2 + px)) continue;
@@ -1469,47 +1532,57 @@
       ctx.fill();
     }
     // 铁路
-    const RD = TH.road;
-    for (const r of Geo.rail) {
-      if (!inBox(r.bbox, 0.5)) continue;
-      if ((r.flags & 16) && g.clock.y < (D.hsrYear || 2009)) continue;   // 高速铁路按本地图的开通年份出现
-      if (r.year && g.clock.y < r.year) continue;
-      if (!Geo.railShown(r) || !CM.City.railActiveAt(r, g.clock.y)) continue;
-      // 隧道段（flags & 2）原先整段跳过，于是太湖山隧道两侧的商合杭高铁在图上直接断成两截
-      // （铜闸以西、吴山一带各一处断口，玩家会以为线没画完）。现在改画成虚线：线是连着的，
-      // 虚线本身就表达「这一段在山体里」。线宽比地面段细一档，颜色取铁路描边色。
-      if (r.flags & 2) {
-        const tunPath = this.featurePath(r, false);
-        ctx.strokeStyle = TH.road.railTunnel;
-        ctx.lineWidth = Math.max(0.03, px * ((r.flags & 16) ? 1.9 : 1.5));
-        ctx.setLineDash([0.3, 0.22]);
-        ctx.stroke(tunPath); ctx.setLineDash([]);
-        continue;
-      }      const railPath = this.featurePath(r, false);
-      // 高速铁路（flags & 16）比普速画得重一档：底图的铁路是「白芯 + 浅灰边」，在浅色地面上
-      // 远看几乎是隐形的——商合杭高铁在本图只是过境线、没有运营权的彩色覆盖，所以玩家会觉得「图里没有这条线」。
-      const hsr = !!(r.flags & 16);
-      ctx.strokeStyle = hsr ? RD.railHsrCase : RD.railCase;
-      ctx.lineWidth = Math.max(hsr ? 0.06 : 0.05, px * (hsr ? 3.5 : 2.6));
-      ctx.stroke(railPath);
-      ctx.strokeStyle = RD.rail; ctx.lineWidth = Math.max(0.025, px * (hsr ? 1.5 : 1.2));
-      if (lvl >= 32) ctx.setLineDash([0.06, 0.06]);
-      ctx.stroke(railPath); ctx.setLineDash([]);
+    const RD = TH.road, railList = Geo.rail;
+    if (railList.length) {
+      const rIds = Geo.query(Geo.layerBuckets(railList, 8, W, H), X0 - 0.5, Y0 - 0.5, X1 + 0.5, Y1 + 0.5).sort(function (a, b) { return a - b; });
+      for (let ri = 0; ri < rIds.length; ri++) {
+        const r = railList[rIds[ri]];
+        if (!inBox(r.bbox, 0.5)) continue;
+        if ((r.flags & 16) && g.clock.y < (D.hsrYear || 2009)) continue;   // 高速铁路按本地图的开通年份出现
+        if (r.year && g.clock.y < r.year) continue;
+        if (!Geo.railShown(r) || !CM.City.railActiveAt(r, g.clock.y)) continue;
+        // 隧道段（flags & 2）原先整段跳过，于是太湖山隧道两侧的商合杭高铁在图上直接断成两截
+        // （铜闸以西、吴山一带各一处断口，玩家会以为线没画完）。现在改画成虚线：线是连着的，
+        // 虚线本身就表达「这一段在山体里」。线宽比地面段细一档，颜色取铁路描边色。
+        if (r.flags & 2) {
+          const tunPath = this.featurePath(r, false);
+          ctx.strokeStyle = TH.road.railTunnel;
+          ctx.lineWidth = Math.max(0.03, px * ((r.flags & 16) ? 1.9 : 1.5));
+          ctx.setLineDash([0.3, 0.22]);
+          ctx.stroke(tunPath); ctx.setLineDash([]);
+          continue;
+        }
+        const railPath = this.featurePath(r, false);
+        // 高速铁路（flags & 16）比普速画得重一档：底图的铁路是「白芯 + 浅灰边」，在浅色地面上
+        // 远看几乎是隐形的——商合杭高铁在本图只是过境线、没有运营权的彩色覆盖，所以玩家会觉得「图里没有这条线」。
+        const hsr = !!(r.flags & 16);
+        ctx.strokeStyle = hsr ? RD.railHsrCase : RD.railCase;
+        ctx.lineWidth = Math.max(hsr ? 0.06 : 0.05, px * (hsr ? 3.5 : 2.6));
+        ctx.stroke(railPath);
+        ctx.strokeStyle = RD.rail; ctx.lineWidth = Math.max(0.025, px * (hsr ? 1.5 : 1.2));
+        if (lvl >= 32) ctx.setLineDash([0.06, 0.06]);
+        ctx.stroke(railPath); ctx.setLineDash([]);
+      }
     }
     // 隧道、有盖路段和很短的数据缺口处的连接段：线路不断开，长隧道画虚线（v2.9）
-    for (const r of Geo.railJoins()) {
-      if (!inBox(r.bbox, 0.5) || !CM.City.railActiveAt(r, g.clock.y)) continue;
-      const railPath = this.featurePath(r, false);
-      if (r.dash) {   // 长隧道：淡色虚线，只示意线路在地下继续
-        ctx.globalAlpha = 0.55; ctx.setLineDash([0.16, 0.12]);
-        ctx.strokeStyle = RD.railCase; ctx.lineWidth = Math.max(0.04, px * 2); ctx.stroke(railPath);
-        ctx.globalAlpha = 1; ctx.setLineDash([]);
-        continue;
+    const rJoins = Geo.railJoins();
+    if (rJoins.length) {
+      const rjIds = Geo.query(Geo.layerBuckets(rJoins, 8, W, H), X0 - 0.5, Y0 - 0.5, X1 + 0.5, Y1 + 0.5);
+      for (let ri = 0; ri < rjIds.length; ri++) {
+        const r = rJoins[rjIds[ri]];
+        if (!inBox(r.bbox, 0.5) || !CM.City.railActiveAt(r, g.clock.y)) continue;
+        const railPath = this.featurePath(r, false);
+        if (r.dash) {   // 长隧道：淡色虚线，只示意线路在地下继续
+          ctx.globalAlpha = 0.55; ctx.setLineDash([0.16, 0.12]);
+          ctx.strokeStyle = RD.railCase; ctx.lineWidth = Math.max(0.04, px * 2); ctx.stroke(railPath);
+          ctx.globalAlpha = 1; ctx.setLineDash([]);
+          continue;
+        }
+        ctx.strokeStyle = RD.railCase; ctx.lineWidth = Math.max(0.05, px * 2.6); ctx.stroke(railPath);
+        if (lvl >= 32) ctx.setLineDash([0.06, 0.06]);
+        ctx.strokeStyle = RD.rail; ctx.lineWidth = Math.max(0.025, px * 1.2); ctx.stroke(railPath);
+        ctx.setLineDash([]);
       }
-      ctx.strokeStyle = RD.railCase; ctx.lineWidth = Math.max(0.05, px * 2.6); ctx.stroke(railPath);
-      if (lvl >= 32) ctx.setLineDash([0.06, 0.06]);
-      ctx.strokeStyle = RD.rail; ctx.lineWidth = Math.max(0.025, px * 1.2); ctx.stroke(railPath);
-      ctx.setLineDash([]);
     }
     // 城墙（v3.1，D.walls）：砖石色的粗线，外侧一圈深色描边
     for (const w of D.walls || []) {
@@ -1576,13 +1649,20 @@
     ctx.lineWidth = Math.max(0.12, px * 3); ctx.stroke(P4);
     if (tunnels.length) { ctx.strokeStyle = RD.tunnel; ctx.lineWidth = Math.max(0.05, px * 1.6); ctx.setLineDash([0.12, 0.08]); ctx.stroke(PT); ctx.setLineDash([]); }
     if (lvl >= 32 && lay[4].length) { ctx.strokeStyle = RD.expLine; ctx.lineWidth = px; ctx.stroke(P4); }
-    // 端点焊接补线（v3.46）：与对应等级的路面同色同宽，把高德补充路段之间的缝隙连上
-    const rod = this._roadWeld(city).byCls;
-    if (rod) {
-      if (rod[2]) { ctx.strokeStyle = RD.coll; ctx.lineWidth = Math.max(0.055, px * 1.7); ctx.stroke(rod[2]); }
-      if (rod[3]) { ctx.strokeStyle = RD.art; ctx.lineWidth = Math.max(0.085, px * 2.3); ctx.stroke(rod[3]); }
-      if (rod[4]) { ctx.strokeStyle = RD.exp; ctx.lineWidth = Math.max(0.12, px * 3); ctx.stroke(rod[4]); }
-      if (rod.link) { ctx.strokeStyle = RD.exp; ctx.lineWidth = Math.max(0.04, px * 1.4); ctx.stroke(rod.link); }
+    // 端点焊接补线（v3.46）：按 16×16 空间桶只绘制当前图块附近的补线
+    const weld = this._roadWeld(city);
+    if (weld && weld.buckets) {
+      const wt = weld.tile, wTW = weld.TW, wTH = weld.TH;
+      const wi0 = U.clamp(Math.floor((X0 - 1) / wt), 0, wTW - 1), wi1 = U.clamp(Math.floor((X1 + 1) / wt), 0, wTW - 1);
+      const wj0 = U.clamp(Math.floor((Y0 - 1) / wt), 0, wTH - 1), wj1 = U.clamp(Math.floor((Y1 + 1) / wt), 0, wTH - 1);
+      for (let wj = wj0; wj <= wj1; wj++) for (let wi = wi0; wi <= wi1; wi++) {
+        const rod = weld.buckets[wj * wTW + wi];
+        if (!rod) continue;
+        if (rod[2]) { ctx.strokeStyle = RD.coll; ctx.lineWidth = Math.max(0.055, px * 1.7); ctx.stroke(rod[2]); }
+        if (rod[3]) { ctx.strokeStyle = RD.art; ctx.lineWidth = Math.max(0.085, px * 2.3); ctx.stroke(rod[3]); }
+        if (rod[4]) { ctx.strokeStyle = RD.exp; ctx.lineWidth = Math.max(0.12, px * 3); ctx.stroke(rod[4]); }
+        if (rod.link) { ctx.strokeStyle = RD.exp; ctx.lineWidth = Math.max(0.04, px * 1.4); ctx.stroke(rod.link); }
+      }
     }
     // 尚未填海成陆的区域盖回水面：伸向新土地的道路、桥梁与铁路在成陆前不显示
     if (anyRc) { ctx.fillStyle = GROUND.water; ctx.fill(rpth, 'nonzero'); }    // 地标占地（2D）
@@ -1633,7 +1713,8 @@
       lx.globalCompositeOperation = 'destination-out'; lx.fillStyle = '#000'; lx.fill(wpth, 'nonzero');
       if (anyRc) lx.fill(rpth, 'nonzero');
       lx.strokeStyle = '#000'; lx.lineCap = 'round'; lx.lineJoin = 'round';
-      for (const l of Geo.waterLines) {
+      for (let wi = 0; wi < wlIds.length; wi++) {
+        const l = wlList[wlIds[wi]];
         const width = Math.max(l.w, px * 1.5);
         if (!inBox(l.bbox, width / 2 + px)) continue;
         lx.lineWidth = width; lx.stroke(this.featurePath(l, false));

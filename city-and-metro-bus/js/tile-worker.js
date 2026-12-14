@@ -70,6 +70,7 @@ self.matchMedia = function () { return {matches:false}; };
       city.roadGroups = groups; city.roadWays = ways; city.roadWayBk = Geo.buckets(ways, 4, city.W, city.H);
     }
     if (m.terrain) { const t = m.terrain; reclaim = t.reclaim || []; delete t.reclaim; Object.assign(city, t); R.geoPaths = new WeakMap(); R._bankPaths = null; }
+    if (m.bmask) city.bmask = m.bmask;
     if (m.cells) Object.assign(city, m.cells);
     if (m.built) { city.roadsBuilt = m.built; city.roadVersion = m.roadVersion; city.roadGrowthVersion = m.roadGrowthVersion; }
     if (m.lock) LK = m.lock;

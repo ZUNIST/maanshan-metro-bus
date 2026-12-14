@@ -179,10 +179,14 @@
         xs.length = 0;
         for (let k = act.length - 1; k >= 0; k--) {
           const e = act[k];
-          if (e[1] <= cy) { act.splice(k, 1); continue; }
+          if (e[1] <= cy) { act[k] = act[act.length - 1]; act.pop(); continue; }
           if (e[0] <= cy) xs.push(e[2] + (cy - e[0]) * e[3]);
         }
-        xs.sort(function (a, b) { return a - b; });
+        for (let k = 1; k < xs.length; k++) {
+          const v = xs[k]; let j = k - 1;
+          while (j >= 0 && xs[j] > v) { xs[j + 1] = xs[j]; j--; }
+          xs[j + 1] = v;
+        }
         const row = y * FW;
         for (let k = 0; k + 1 < xs.length; k += 2) {
           const a = Math.max(0, Math.ceil(xs[k] - 0.5)), b = Math.min(FW - 1, Math.floor(xs[k + 1] - 0.5));
@@ -211,31 +215,93 @@
   };
   // 有符号距离场（倒角距离，单位：子像素）：陆地为正（到水面距离），水面为负（到岸距离）
   Geo.sdf = function (mask, FW, FH) {
-    const INF = 1e9, a = new Float32Array(FW * FH), b = new Float32Array(FW * FH);
-    for (let i = 0; i < a.length; i++) { const w = mask[i] > 0; a[i] = w ? 0 : INF; b[i] = w ? INF : 0; }
+    const N = FW * FH, INF = 1e9, a = new Float32Array(N), b = new Float32Array(N);
+    for (let i = 0; i < N; i++) {
+      if (mask[i] > 0) { a[i] = 0; b[i] = INF; }
+      else { a[i] = INF; b[i] = 0; }
+    }
+    const D1 = 1, D2 = 1.4142;
     const pass = function (d) {
-      const D1 = 1, D2 = 1.4142;
-      for (let y = 0; y < FH; y++) for (let x = 0; x < FW; x++) {
-        const i = y * FW + x; let v = d[i];
-        if (x > 0) v = Math.min(v, d[i - 1] + D1);
-        if (y > 0) { v = Math.min(v, d[i - FW] + D1); if (x > 0) v = Math.min(v, d[i - FW - 1] + D2); if (x < FW - 1) v = Math.min(v, d[i - FW + 1] + D2); }
-        d[i] = v;
+      // 首行
+      for (let x = 1; x < FW; x++) { const t = d[x - 1] + D1; if (t < d[x]) d[x] = t; }
+      // 中间行（无边界判断）
+      for (let y = 1; y < FH; y++) {
+        const row = y * FW, prev = row - FW;
+        let v = d[row], t = d[prev] + D1; if (t < v) v = t;
+        if (FW > 1) { t = d[prev + 1] + D2; if (t < v) v = t; }
+        d[row] = v;
+        for (let x = 1, end = FW - 1; x < end; x++) {
+          const i = row + x, p = prev + x;
+          v = d[i];
+          if (v === 0) continue;
+          t = d[i - 1] + D1; if (t < v) v = t;
+          t = d[p] + D1; if (t < v) v = t;
+          t = d[p - 1] + D2; if (t < v) v = t;
+          t = d[p + 1] + D2; if (t < v) v = t;
+          d[i] = v;
+        }
+        if (FW > 1) {
+          const i = row + FW - 1, p = prev + FW - 1;
+          v = d[i];
+          t = d[i - 1] + D1; if (t < v) v = t;
+          t = d[p] + D1; if (t < v) v = t;
+          t = d[p - 1] + D2; if (t < v) v = t;
+          d[i] = v;
+        }
       }
-      for (let y = FH - 1; y >= 0; y--) for (let x = FW - 1; x >= 0; x--) {
-        const i = y * FW + x; let v = d[i];
-        if (x < FW - 1) v = Math.min(v, d[i + 1] + D1);
-        if (y < FH - 1) { v = Math.min(v, d[i + FW] + D1); if (x < FW - 1) v = Math.min(v, d[i + FW + 1] + D2); if (x > 0) v = Math.min(v, d[i + FW - 1] + D2); }
-        d[i] = v;
+      // 反向末行
+      const lastRow = (FH - 1) * FW;
+      for (let x = FW - 2; x >= 0; x--) { const t = d[lastRow + x + 1] + D1; if (t < d[lastRow + x]) d[lastRow + x] = t; }
+      // 反向中间行
+      for (let y = FH - 2; y >= 0; y--) {
+        const row = y * FW, next = row + FW;
+        const ie = row + FW - 1, ne = next + FW - 1;
+        let v = d[ie], t = d[ne] + D1; if (t < v) v = t;
+        if (FW > 1) { t = d[ne - 1] + D2; if (t < v) v = t; }
+        d[ie] = v;
+        for (let x = FW - 2; x >= 1; x--) {
+          const i = row + x, n = next + x;
+          v = d[i];
+          if (v === 0) continue;
+          t = d[i + 1] + D1; if (t < v) v = t;
+          t = d[n] + D1; if (t < v) v = t;
+          t = d[n + 1] + D2; if (t < v) v = t;
+          t = d[n - 1] + D2; if (t < v) v = t;
+          d[i] = v;
+        }
+        if (FW > 1) {
+          const i = row, n = next;
+          v = d[i];
+          t = d[i + 1] + D1; if (t < v) v = t;
+          t = d[n] + D1; if (t < v) v = t;
+          t = d[n + 1] + D2; if (t < v) v = t;
+          d[i] = v;
+        }
       }
     };
     pass(a); pass(b);
-    const out = new Float32Array(FW * FH);
-    for (let i = 0; i < out.length; i++) out[i] = mask[i] > 0 ? -(b[i] - 0.5) : (a[i] - 0.5);
-    return out;
+    for (let i = 0; i < N; i++) a[i] = mask[i] > 0 ? -(b[i] - 0.5) : (a[i] - 0.5);
+    return a;
   };
   // 每格覆盖率（0..1）
   Geo.coverage = function (mask, FW, S, W, H, test) {
     const out = new Float32Array(W * H), n = S * S;
+    if (!test && S === 4) {
+      const inv = 1 / 16, FW2 = FW * 2, FW3 = FW * 3;
+      for (let j = 0; j < H; j++) {
+        const base = j * 4 * FW, rowOut = j * W;
+        for (let i = 0; i < W; i++) {
+          const p = base + i * 4;
+          let c = 0;
+          if (mask[p]) c++; if (mask[p + 1]) c++; if (mask[p + 2]) c++; if (mask[p + 3]) c++;
+          if (mask[p + FW]) c++; if (mask[p + FW + 1]) c++; if (mask[p + FW + 2]) c++; if (mask[p + FW + 3]) c++;
+          if (mask[p + FW2]) c++; if (mask[p + FW2 + 1]) c++; if (mask[p + FW2 + 2]) c++; if (mask[p + FW2 + 3]) c++;
+          if (mask[p + FW3]) c++; if (mask[p + FW3 + 1]) c++; if (mask[p + FW3 + 2]) c++; if (mask[p + FW3 + 3]) c++;
+          out[rowOut + i] = c * inv;
+        }
+      }
+      return out;
+    }
     for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) {
       let c = 0;
       for (let y = 0; y < S; y++) { const row = (j * S + y) * FW + i * S; for (let x = 0; x < S; x++) if (test ? test(mask[row + x]) : mask[row + x]) c++; }
@@ -253,16 +319,39 @@
       const j0 = U.clamp(Math.floor(bb[1] / tile), 0, TH - 1), j1 = U.clamp(Math.floor(bb[3] / tile), 0, TH - 1);
       for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) b[j * TW + i].push(idx);
     });
-    return { tile: tile, TW: TW, TH: TH, b: b };
+    return { tile: tile, TW: TW, TH: TH, b: b, n: items.length, _stamp: null, _gen: 0 };
   };
   // 查询范围内的要素序号（去重）
   Geo.query = function (bk, x0, y0, x1, y1, seen) {
-    const out = [], t = bk.tile;
+    const t = bk.tile;
     const i0 = U.clamp(Math.floor(x0 / t), 0, bk.TW - 1), i1 = U.clamp(Math.floor(x1 / t), 0, bk.TW - 1);
     const j0 = U.clamp(Math.floor(y0 / t), 0, bk.TH - 1), j1 = U.clamp(Math.floor(y1 / t), 0, bk.TH - 1);
+    if (!seen && i0 === i1 && j0 === j1) return bk.b[j0 * bk.TW + i0].slice();
+    const out = [];
+    if (!seen && bk.n >= 0) {
+      let st = bk._stamp;
+      if (!st || st.length < bk.n) st = bk._stamp = new Int32Array(bk.n);
+      let g = ++bk._gen;
+      if (g >= 0x7fffffff) { st.fill(0); g = bk._gen = 1; }
+      for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+        const arr = bk.b[j * bk.TW + i];
+        for (let q = 0; q < arr.length; q++) { const k = arr[q]; if (st[k] !== g) { st[k] = g; out.push(k); } }
+      }
+      return out;
+    }
     seen = seen || new Set();
     for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) for (const k of bk.b[j * bk.TW + i]) if (!seen.has(k)) { seen.add(k); out.push(k); }
     return out;
+  };
+  // 地面图层要素分桶缓存（按数组引用 WeakMap 缓存，供 render.js / tile-worker.js 复用）
+  const layerBkCache = new WeakMap();
+  Geo.layerBuckets = function (items, tile, W, H) {
+    if (!items || !items.length) return null;
+    const c = layerBkCache.get(items);
+    if (c && c.W === W && c.H === H && c.tile === tile && c.len === items.length) return c.bk;
+    const bk = Geo.buckets(items, tile, W, H);
+    layerBkCache.set(items, { bk: bk, W: W, H: H, tile: tile, len: items.length });
+    return bk;
   };
   // ---------- 铁路的显示规则与连续性（v2.9） ----------
   // 地铁线、主要走隧道的线路（规划中的城际等）不算地图上的铁路，地面图只有这些线路的地面段

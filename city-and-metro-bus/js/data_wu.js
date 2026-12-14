@@ -398,7 +398,7 @@
     geo: G, data: data,
     econ: { devOffset: -6, money: 0.85 },
     cfg: {
-      W: 504, H: 424, START: { y: 2000, m: 1, d: 1, minute: 360 },
+      W: 504, H: 424, ZONE: 8, streetZone: 4, START: { y: 2000, m: 1, d: 1, minute: 360 },
       systems: {
         list: ['metro', 'mono', 'tram', 'bus'],
         def: 'metro',

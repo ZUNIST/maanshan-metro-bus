@@ -176,14 +176,37 @@
   // 路网密度（5×5 格内的道路与街道总长，单位格）：只看地图数据、不看年份，片区设施的位置不随存档进度变化。快速路不能步行，桥隧不算
   function roadField(city) {
     if (city._roadField) return city._roadField;
-    const W = city.W, H = city.H, raw = new Float32Array(W * H), F = new Float32Array(W * H);
-    const add = function (p) { for (let q = 0; q + 3 < p.length; q += 2) { const i = Math.floor((p[q] + p[q + 2]) / 2), j = Math.floor((p[q + 1] + p[q + 3]) / 2); if (i >= 0 && j >= 0 && i < W && j < H) raw[j * W + i] += U.dist(p[q], p[q + 1], p[q + 2], p[q + 3]); } };
-    for (const w of city.roadWays || []) { const g = city.roadGroups[w.g]; if (g.cls !== 4 && !(g.flags & 3)) add(w.p); }
-    for (const s of (CM.Geo && CM.Geo.streets) || []) add(s.p);
-    for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) {
-      let v = 0;
-      for (let b = Math.max(0, j - 2); b <= Math.min(H - 1, j + 2); b++) for (let a = Math.max(0, i - 2); a <= Math.min(W - 1, i + 2); a++) v += raw[b * W + a];
-      F[j * W + i] = v;
+    const W = city.W, H = city.H, raw = new Float32Array(W * H), tmp = new Float32Array(W * H), F = new Float32Array(W * H);
+    const add = function (p) {
+      for (let q = 0; q + 3 < p.length; q += 2) {
+        const i = Math.floor((p[q] + p[q + 2]) / 2), j = Math.floor((p[q + 1] + p[q + 3]) / 2);
+        if (i >= 0 && j >= 0 && i < W && j < H) raw[j * W + i] += Math.hypot(p[q + 2] - p[q], p[q + 3] - p[q + 1]);
+      }
+    };
+    const ways = city.roadWays || [];
+    for (let wi = 0; wi < ways.length; wi++) { const w = ways[wi], g = city.roadGroups[w.g]; if (g.cls !== 4 && !(g.flags & 3)) add(w.p); }
+    const streets = (CM.Geo && CM.Geo.streets) || [];
+    for (let si = 0; si < streets.length; si++) add(streets[si].p);
+    // 横向 5 格滑动和
+    for (let j = 0; j < H; j++) {
+      const b = j * W;
+      let s = 0;
+      for (let i = 0; i <= 2 && i < W; i++) s += raw[b + i];
+      for (let i = 0; i < W; i++) {
+        tmp[b + i] = s;
+        if (i + 3 < W) s += raw[b + i + 3];
+        if (i - 2 >= 0) s -= raw[b + i - 2];
+      }
+    }
+    // 纵向 5 格滑动和
+    for (let i = 0; i < W; i++) {
+      let s = 0;
+      for (let j = 0; j <= 2 && j < H; j++) s += tmp[j * W + i];
+      for (let j = 0; j < H; j++) {
+        F[j * W + i] = s;
+        if (j + 3 < H) s += tmp[(j + 3) * W + i];
+        if (j - 2 >= 0) s -= tmp[(j - 2) * W + i];
+      }
     }
     return (city._roadField = F);
   }
@@ -220,26 +243,77 @@
     // 「谁的数组下标在前」——含山的商业中心/医院/公园因此落到了昭关的农田里（用户反馈的点位错）。
     // 这里用「周围 5 格内的建成中心数」当镇区规模，只在权重并列（±2%）时生效，权重确实不同的选区不受影响。
     const cellCnt = new Map();
-    for (const ct of D.centers || []) {
-      const kk = Math.floor(ct.x / 2) + ',' + Math.floor(ct.y / 2);
+    const centers = D.centers || [];
+    const cKey = function (bx, by) { return (by + 32768) * 65536 + (bx + 32768); };
+    for (let ci = 0; ci < centers.length; ci++) {
+      const ct = centers[ci], kk = cKey(Math.floor(ct.x / 2), Math.floor(ct.y / 2));
       cellCnt.set(kk, (cellCnt.get(kk) || 0) + 1);
     }
     const urbanScale = function (ct) {
       const bx = Math.floor(ct.x / 2), by = Math.floor(ct.y / 2);
       let n = 0;
-      for (let b = by - 2; b <= by + 2; b++) for (let a = bx - 2; a <= bx + 2; a++) n += cellCnt.get(a + ',' + b) || 0;
+      for (let b = by - 2; b <= by + 2; b++) for (let a = bx - 2; a <= bx + 2; a++) n += cellCnt.get(cKey(a, b)) || 0;
       return n;
-    };    regs.forEach(function (rg, k) {
-      if (rg.scenic || rg.hub || rg.noGen || rg.open == null || !rg.cells || rg.cx == null || rg === D.defaultRegion) return;   // 不含风景区、机场等枢纽、纯工业区（noGen，v2.8）、永久不开放的片区与「外围地区」
-      let ctAt = null, best = -1, bestSc = -1;
-      for (const ct of D.centers || []) {
-        const c = city.cellAt(ct.x, ct.y);
-        if (c < 0 || city.region[c] !== k) continue;
-        const w = ct.pop + ct.jobs, sc = urbanScale(ct);
-        if (w > best * 1.02) { ctAt = [ct.x, ct.y]; best = w; bestSc = sc; }
-        else if (w >= best * 0.98 && sc > bestSc) { ctAt = [ct.x, ct.y]; best = Math.max(best, w); bestSc = sc; }
+    };
+    const rn = regs.length;
+    const skip = new Uint8Array(rn), ctAtArr = new Array(rn);
+    const bestW = new Float64Array(rn).fill(-1), bestScArr = new Float64Array(rn).fill(-1);
+    for (let k = 0; k < rn; k++) {
+      const rg = regs[k];
+      if (rg.scenic || rg.hub || rg.noGen || rg.open == null || !rg.cells || rg.cx == null || rg === D.defaultRegion) skip[k] = 1;
+    }
+    for (let ci = 0; ci < centers.length; ci++) {
+      const ct = centers[ci], c = city.cellAt(ct.x, ct.y);
+      if (c < 0) continue;
+      const k = city.region[c];
+      if (skip[k]) continue;
+      const w = ct.pop + ct.jobs;
+      if (w > bestW[k] * 1.02) {
+        ctAtArr[k] = [ct.x, ct.y]; bestW[k] = w; bestScArr[k] = urbanScale(ct);
+      } else if (w >= bestW[k] * 0.98) {
+        const sc = urbanScale(ct);
+        if (sc > bestScArr[k]) { ctAtArr[k] = [ct.x, ct.y]; if (w > bestW[k]) bestW[k] = w; bestScArr[k] = sc; }
       }
-      const at = genSite(city, k, ctAt);
+    }
+    const W = city.W, N = city.N, F = roadField(city), reg = city.region, LM = city.landMax;
+    const mx = new Float64Array(rn), sx = new Float64Array(rn), sy = new Float64Array(rn), sw = new Float64Array(rn), cnt = new Int32Array(rn);
+    for (let c = 0; c < N; c++) {
+      if (LM[c] < 0.5) continue;
+      const k = reg[c];
+      if (skip[k]) continue;
+      const v = F[c], i = c % W + 0.5, j = ((c / W) | 0) + 0.5;
+      cnt[k]++;
+      if (v > mx[k]) mx[k] = v;
+      sx[k] += i * v; sy[k] += j * v; sw[k] += v;
+    }
+    const sites = new Array(rn), needScan = new Uint8Array(rn);
+    const rxArr = new Float64Array(rn), ryArr = new Float64Array(rn), sigArr = new Float64Array(rn), bestSite = new Float64Array(rn).fill(-1);
+    let anyScan = false;
+    for (let k = 0; k < rn; k++) {
+      if (skip[k] || mx[k] < GEN_MIN_ROAD) continue;
+      const ct = ctAtArr[k];
+      if (ct) {
+        const c0 = city.cellAt(ct[0], ct[1]);
+        if (c0 >= 0 && F[c0] >= mx[k] * 0.4 && LM[c0] >= 0.5) { sites[k] = ct; continue; }
+      }
+      rxArr[k] = ct ? ct[0] : sx[k] / sw[k];
+      ryArr[k] = ct ? ct[1] : sy[k] / sw[k];
+      sigArr[k] = ct ? 8 : Math.max(8, Math.sqrt(cnt[k]) * 0.6);
+      needScan[k] = 1; anyScan = true;
+    }
+    if (anyScan) {
+      for (let c = 0; c < N; c++) {
+        if (LM[c] < 0.5) continue;
+        const k = reg[c];
+        if (!needScan[k]) continue;
+        const i = c % W + 0.5, j = ((c / W) | 0) + 0.5;
+        const s = F[c] * Math.exp(-Math.hypot(i - rxArr[k], j - ryArr[k]) / sigArr[k]);
+        if (s > bestSite[k]) { bestSite[k] = s; sites[k] = [i, j]; }
+      }
+    }
+    regs.forEach(function (rg, k) {
+      if (skip[k]) return;   // 不含风景区、机场等枢纽、纯工业区（noGen，v2.8）、永久不开放的片区与「外围地区」
+      const at = sites[k];
       if (!at) return;
       // 名称取片区名去掉括注；机场旧址片区以括注中的新城名命名（如「白云新城」）
       const nm = String(rg.name), paren = /（([^（）·]+)）/.exec(nm), short = rg.id === 'airport' && paren ? paren[1] : nm.replace(/（.*）/, '');

@@ -304,9 +304,9 @@
   const OD_OUT = ['carDem', 'hasCar', 'S', 'pT', 'pM', 'zTrips', 'zMetro', 'zAccess', 'zCW', 'zCT', 'desTot', 'desMetro',
     'zDest', 'zDestM', 'fIn', 'fInM', 'fOut', 'fOutM', 'fP', 'fPM', 'DS', 'choices', 'chW', 'zBgR', 'zBgF', 'bgDS', 'bgS'];
   const OD_FIXED = ['Z', 'NZ', 'B', 'odStart', 'odDest', 't0', 't1', 't2', 't3', 't4', 't5', 'hostZ', 'nx', 'ny', 'kmPerCell', 'blocks', 'pkO', 'pkR', 'ckR', 'coN', 'coOf'];
-  const OD_MOVE = { gtS: 1, tmS: 1, kmS: 1, trS: 1, brS: 1 };
+  const OD_MOVE = { gtS: 1, tmS: 1, kmS: 1, trS: 1, brS: 1, coIdS: 1, coKmS: 1 };
   const OD_INPUT = ['N', 'co', 'cr', 'facW', 'facWe', 'odOk', 'skT', 'skK', 'zJ', 'cpk', 'park', 'vot', 'carAccess',
-    'walkW', 'occ', 'theta', 'fareFlat', 'fareKm0', 'fareStep', 'fareInc', 'fareCap', 'fareTab', 'fareFlatT', 'fareKm0T', 'fareStepT', 'fareIncT', 'fareCapT', 'fareTabT', 'fareFlatB', 'fareKm0B', 'fareStepB', 'fareIncB', 'fareCapB', 'fareTabB', 'bgShare', 'bgSpeed', 'bgWait', 'bgFare', 'roadKeep', 'bgRoad', 'bgSlow', 'accOk', 'gtS', 'tmS', 'kmS', 'trS', 'brS', 'coKm', 'perMin', 'capSh', 'capLz', 'habit', 'habAsc', 'habLite', 'hubAsc', 'hubFeed', 'hubEligible',
+    'walkW', 'occ', 'theta', 'fareFlat', 'fareKm0', 'fareStep', 'fareInc', 'fareCap', 'fareTab', 'fareFlatT', 'fareKm0T', 'fareStepT', 'fareIncT', 'fareCapT', 'fareTabT', 'fareFlatB', 'fareKm0B', 'fareStepB', 'fareIncB', 'fareCapB', 'fareTabB', 'bgShare', 'bgSpeed', 'bgWait', 'bgFare', 'roadKeep', 'bgRoad', 'bgSlow', 'accOk', 'gtS', 'tmS', 'kmS', 'trS', 'brS', 'coIdS', 'coKmS', 'perMin', 'capSh', 'capLz', 'habit', 'habAsc', 'habLite', 'hubAsc', 'hubFeed', 'hubEligible',
     'bgNB', 'bgG', 'bgA', 'bgF', 'bgKM', 'bgZs', 'bgZg', 'bgZt', 'bgMax', 'stTheta', 'stGap'];  function odWorkerMain() {
     let basis = null, id = 0, work = {};
     onmessage = function (e) {
@@ -422,8 +422,13 @@
           if (!r.alive()) r.failed = true;
           else for (const key of OD_OUT) if (m.out[key]) r.K[key].set(m.out[key]);
           const sk = r.K.skimStore;
-          if (sk) { sk.gt = m.input.gtS; sk.tm = m.input.tmS; sk.km = m.input.kmS; sk.tr = m.input.trS; sk.br = m.input.brS; }
+          if (sk) {
+            sk.gt = m.input.gtS; sk.tm = m.input.tmS; sk.km = m.input.kmS; sk.tr = m.input.trS; sk.br = m.input.brS;
+            if (m.input.coIdS) sk.coId = m.input.coIdS;
+            if (m.input.coKmS) sk.coKm = m.input.coKmS;
+          }
           delete m.input.gtS; delete m.input.tmS; delete m.input.kmS; delete m.input.trS; delete m.input.brS;
+          delete m.input.coIdS; delete m.input.coKmS;
           s.buffers = m.input;
           const transfer = OD_OUT.filter(key => m.out[key]).map(key => m.out[key].buffer);
           s.w.postMessage({ type: 'recycle', data: m.out }, transfer);
@@ -441,7 +446,14 @@
     let net = null, id = 0, heap = null, work = null;
     onmessage = function (e) {
       const m = e.data;
-      if (m.type === 'net') { net = m.net; id = m.id; heap = new Heap(1024); work = { dist: new Float64Array(net.nNodes), dtm: new Float32Array(net.nNodes), dkm: new Float32Array(net.nNodes), dtr: new Float32Array(net.nNodes), dbr: new Float32Array(net.nNodes), tw: loadTemp(net.nNodes, net.nE) }; return; }
+      if (m.type === 'net') {
+        net = m.net; id = m.id; heap = new Heap(1024);
+        const coN = net.coN | 0;
+        work = { dist: new Float64Array(net.nNodes), dtm: new Float32Array(net.nNodes), dkm: new Float32Array(net.nNodes), dtr: new Float32Array(net.nNodes), dbr: new Float32Array(net.nNodes), tw: loadTemp(net.nNodes, net.nE),
+          predU: coN > 1 ? new Int32Array(net.nNodes) : null, predE: coN > 1 ? new Int32Array(net.nNodes) : null,
+          dcoId: coN > 1 ? new Uint8Array(net.nNodes * 4) : null, dcoKm: coN > 1 ? new Float32Array(net.nNodes * 4) : null };
+        return;
+      }
       if (!net || id !== m.id) { postMessage({ req: m.req, part: m.part, stale: true }); return; }
       const N = net.N, nn = net.nNodes, n = m.s1 - m.s0;
       if (m.type === 'load') {
@@ -454,9 +466,14 @@
       if (m.type !== 'skim') return;
       // 上一轮的路径表还回来继续用：每轮不再重新申请上百 MB 内存
       const old = m.reuse, fit = old && old.dq && old.dq.length === n * nn, P16 = nn < 65535 && net.nE < 65535 ? Uint16Array : Int32Array;
-      const store = { gt: new Float32Array(n * N), tm: new Float32Array(n * N), km: new Float32Array(n * N), tr: new Float32Array(n * N), br: new Float32Array(n * N), dq: fit ? old.dq : new P16(n * nn), order: fit ? old.order : new P16(n * nn), nOrd: fit ? old.nOrd : new Int32Array(n) };
+      const coN = net.coN | 0;
+      const store = { gt: new Float32Array(n * N), tm: new Float32Array(n * N), km: new Float32Array(n * N), tr: new Float32Array(n * N), br: new Float32Array(n * N),
+        coId: coN > 1 ? new Uint8Array(n * N * 4) : null, coKm: coN > 1 ? new Float32Array(n * N * 4) : null,
+        dq: fit ? old.dq : new P16(n * nn), order: fit ? old.order : new P16(n * nn), nOrd: fit ? old.nOrd : new Int32Array(n) };
       for (let s = m.s0; s < m.s1; s++) metroTree(net, m.cost, m.tAct, s, work, store, heap, m.tpen, m.s0);
-      postMessage({ req: m.req, part: m.part, s0: m.s0, s1: m.s1, store: store }, [store.gt.buffer, store.tm.buffer, store.km.buffer, store.tr.buffer, store.br.buffer, store.dq.buffer, store.order.buffer, store.nOrd.buffer]);
+      const tr = [store.gt.buffer, store.tm.buffer, store.km.buffer, store.tr.buffer, store.br.buffer, store.dq.buffer, store.order.buffer, store.nOrd.buffer];
+      if (store.coId) tr.push(store.coId.buffer, store.coKm.buffer);
+      postMessage({ req: m.req, part: m.part, s0: m.s0, s1: m.s1, store: store }, tr);
     };
   }
   const SkimPool = {
@@ -531,7 +548,7 @@
         try {
           if (s.netId !== j.req.nid) {
             const n = j.req.net;
-            s.w.postMessage({ type: 'net', id: j.req.nid, net: { N: n.N, nNodes: n.nNodes, nE: n.nE, outStart: n.outStart, outEdge: n.outEdge, inStart: n.inStart, inEdge: n.inEdge, eTo: n.eTo, eKm: n.eKm, eFrom: n.eFrom, eTram: n.eTram, eBus: n.eBus, exits: n.exits } });
+            s.w.postMessage({ type: 'net', id: j.req.nid, net: { N: n.N, nNodes: n.nNodes, nE: n.nE, outStart: n.outStart, outEdge: n.outEdge, inStart: n.inStart, inEdge: n.inEdge, eTo: n.eTo, eKm: n.eKm, eFrom: n.eFrom, eTram: n.eTram, eBus: n.eBus, eCo: n.eCo, coN: n.coN | 0, exits: n.exits } });
             s.netId = j.req.nid;
           }
           if (j.type === 'load') { s.w.postMessage({ type: 'load', id: j.req.nid, req: j.req.id, part: j.part, s0: j.s0, s1: j.s1, D: j.D, dq: j.dq, order: j.order, nOrd: j.nOrd, cost: j.cost, th: j.th, gap: j.gap }, [j.D.buffer, j.dq.buffer, j.order.buffer, j.nOrd.buffer, j.cost.buffer]); j.D = j.dq = j.order = j.nOrd = j.cost = null; }
@@ -574,24 +591,30 @@
       return { fare: f, tab: tab[n > tabN ? tabN : n] };
     }
     // 各公司分开计价（v3.89）：地铁里程按公司拆开，各自按本公司的票制计费后相加。
-    // 跨公司出行因此每家各收一次起步价——这就是公司边界的真实代价，不再有「全网算完再按比例分」。
-    const CO_N = K.coN | 0, CO_KM = K.coKm;
-    const coScratch = CO_N > 1 ? new Float64Array(CO_N) : null;
-    const coAccum = CO_N > 1 ? new Float64Array(CO_N) : null;
-    let coHit = 0, coAny = 0;
+    // 采用每 OD 最多 4 家的紧凑扁平槽（coIdS/coKmS）+ 稀疏脏槽清理，避免每 OD 扫描全部公司。
+    const CO_N = K.coN | 0, CO_ID = K.coIdS, CO_KM = K.coKmS;
+    const coHitId = CO_N > 1 && CO_ID && CO_KM ? new Int32Array(4) : null;
+    const coHitFare = coHitId ? new Float64Array(4) : null;
+    const coAccum = coHitId ? new Float64Array(CO_N) : null;
+    const coDirty = coHitId ? new Int32Array(CO_N) : null;
+    const coSeen = coHitId ? new Uint8Array(CO_N) : null;
+    let coHitN = 0, coDirtyN = 0;
     const metroLeg = function (m, ob) {
-      coHit = 0;
-      if (!CO_KM || CO_N <= 1) return legFare(m, fareFlat, fareKm0, fareStep, fareInc, fareCap, fareTab, fareTabN);
-      let total = 0, tab = 0, n = 0;
-      for (let c = 0; c < CO_N; c++) {
-        const kc = CO_KM[c][ob];
-        if (kc > 0.0005) {
+      coHitN = 0;
+      if (!coHitId) return legFare(m, fareFlat, fareKm0, fareStep, fareInc, fareCap, fareTab, fareTabN);
+      const base4 = ob * 4;
+      let total = 0, tab = 0;
+      for (let slot = 0; slot < 4; slot++) {
+        const c = CO_ID[base4 + slot];
+        if (c === 255) break;
+        const kc = CO_KM[base4 + slot];
+        if (kc > 0.0005 && c < CO_N) {
           const g = legFare(kc, fareFlat, fareKm0, fareStep, fareInc, fareCap, fareTab, fareTabN);
-          coScratch[c] = g.fare; total += g.fare; tab += g.tab; n++;
-        } else coScratch[c] = 0;
+          coHitId[coHitN] = c; coHitFare[coHitN] = g.fare; coHitN++;
+          total += g.fare; tab += g.tab;
+        }
       }
-      if (!n) return legFare(m, fareFlat, fareKm0, fareStep, fareInc, fareCap, fareTab, fareTabN);
-      coHit = n;
+      if (!coHitN) return legFare(m, fareFlat, fareKm0, fareStep, fareInc, fareCap, fareTab, fareTabN);
       return { fare: total, tab: tab };
     };
     const bgShare = K.bgShare || 0, bgSpeed = K.bgSpeed, bgWait = K.bgWait, bgFare = K.bgFare, roadKeep = K.roadKeep || 0, bgRoad = K.bgRoad != null ? K.bgRoad : -1, bgSlow = K.bgSlow || 1;
@@ -624,7 +647,11 @@
         const isOut = dir === 0, o = isOut ? i : j, d = isOut ? j : i, F0 = isOut ? F1 : F2, comp = isOut ? cO : cR;
         // 逐公司票款是跨 OD / 跨方向复用的临时量：每个方向开头清零，否则本次没走到 metroLeg
         // 时会沿用上一次的 coHit/coScratch，把票款重复计到公司账上（分项合计 > 总票款）。
-        if (coScratch) { coHit = 0; coScratch.fill(0); coAny = 0; coAccum.fill(0); }
+        if (coAccum && coDirtyN) {
+          for (let qd = 0; qd < coDirtyN; qd++) { const c = coDirty[qd]; coAccum[c] = 0; coSeen[c] = 0; }
+          coDirtyN = 0;
+        }
+        coHitN = 0;
         if (F0 <= 0) continue;
         const ho = hostZ[o], hd = hostZ[d], pi = isOut ? pkO[k] : pkR[k];
         let ct = Math.abs(skT[pi]), ck = Math.abs(skK[pi]);
@@ -702,7 +729,7 @@
                 let mMet = km - mTr - mBus; if (mMet < 0) mMet = 0;
                 let totalFare = 0, totalMin = 0;
                 if (mMet > 0.001) { const g = metroLeg(mMet, ix); totalFare += g.fare; totalMin += g.tab; }
-                else if (coScratch) { coHit = 0; }
+                else { coHitN = 0; }
                 if (mTr > 0.001 && fareFlatT != null) { const g = legFare(mTr, fareFlatT, fareKm0T, fareStepT, fareIncT, fareCapT, fareTabT, fareTabTN); totalFare += g.fare; totalMin += g.tab; }
                 if (mBus > 0.001 && fareFlatB != null) { const g = legFare(mBus, fareFlatB, fareKm0B, fareStepB, fareIncB, fareCapB, fareTabB, fareTabBN); totalFare += g.fare; totalMin += g.tab; }
                 if (mMet <= 0.001 && mTr <= 0.001 && mBus <= 0.001) { totalFare = fareFlat; totalMin = fareTab[0]; }
@@ -711,8 +738,14 @@
                 const g = metroLeg(km, ix);
                 fr = g.fare; tabMin = g.tab;
               }
-              if (coAccum && coHit) {
-                for (let c = 0; c < CO_N; c++) if (coScratch[c] > 0) { coAccum[c] += w * coScratch[c]; coAny = 1; }
+              if (coAccum && coHitN) {
+                for (let h = 0; h < coHitN; h++) {
+                  const c = coHitId[h], fv = coHitFare[h];
+                  if (fv > 0) {
+                    if (!coSeen[c]) { coSeen[c] = 1; coDirty[coDirtyN++] = c; }
+                    coAccum[c] += w * fv;
+                  }
+                }
               }
               gtM += w * (walkW * (A.w + Bq.w) + gtS[ix] + tabMin);
               mKm += w * km; fare += w * fr; mTime += w * (A.w + Bq.w + tmS[ix]);
@@ -723,7 +756,7 @@
               if (sumP > 0 && Math.abs(sumP - 1) > 1e-9) {
                 gtM /= sumP; mKm /= sumP; fare /= sumP; mTime /= sumP;
                 for (let qq = 0; qq < nCh; qq++) chP[qq] /= sumP;
-                if (coAccum && coAny) for (let c = 0; c < CO_N; c++) coAccum[c] /= sumP;
+                if (coAccum && coDirtyN) for (let qd = 0; qd < coDirtyN; qd++) coAccum[coDirty[qd]] /= sumP;
               }
               pMc = 1 / (1 + Math.exp(theta * (gtM - gtCar - habAsc * hb)));
               q = fo * fd * pMc;
@@ -786,7 +819,14 @@
         S[6] += mW * fare + fM * fFare; S[7] += mW * mKm + fM * fKm; S[8] += car * ck; S[9] += onRoad / occ * ck * roadF;
         // 各公司自收票款（分开计价）：每家公司按本公司的乘车里程单独计费，不做全网分摊
         if (coAccum) {
-          if (coAny) for (let c = 0; c < CO_N; c++) if (coAccum[c] > 0) S[14 + c] += mW * coAccum[c];
+          if (coDirtyN) {
+            for (let qd = 0; qd < coDirtyN; qd++) {
+              const c = coDirty[qd], av = coAccum[c];
+              if (av > 0) S[14 + c] += mW * av;
+              coAccum[c] = 0; coSeen[c] = 0;
+            }
+            coDirtyN = 0;
+          }
           if (fM > 0) S[14] += fM * fFare;   // 枢纽接驳的票款归第一家公司（量很小）
         }
         const cw = comp[HW] / F0;
@@ -819,13 +859,15 @@
     const N = net.N, nn = net.nNodes, outStart = net.outStart, outEdge = net.outEdge, eTo = net.eTo, eKm = net.eKm;
     const gt = store.gt, tm = store.tm, km = store.km, tr = store.tr, br = store.br, dq = store.dq, order = store.order, nOrd = store.nOrd, eTram = net.eTram, eBus = net.eBus;
     const dist = work.dist, dtm = work.dtm, dkm = work.dkm, dtr = work.dtr, dbr = work.dbr, row = s - (r0 || 0);
-    // 各公司分开计价（v3.89）：沿最短路树同时累计「在本公司线路上坐了多少公里」。
-    // coN=1 时不启用，开销为零。
-    const coN = net.coN | 0, eCo = net.eCo, dco = coN > 1 ? work.dco : null, coStore = store.co;
+    // 各公司分开计价（v3.89）：Dijkstra 松弛时只记前驱边，结束后按拓扑序合并到紧凑 4 槽公司表（每 OD 最多 4 家公司），
+    // 消除内层 O(coN) 向量拷贝并支持多线程 Transfer。
+    const coN = net.coN | 0, eCo = net.eCo, predU = coN > 1 ? work.predU : null, predE = coN > 1 ? work.predE : null;
+    const dcoId = coN > 1 ? work.dcoId : null, dcoKm = coN > 1 ? work.dcoKm : null;
+    const coStoreId = store.coId || null, coStoreKm = store.coKm || null;
     dist.fill(INF);
     heap.clear();
     dist[s] = 0; dtm[s] = 0; dkm[s] = 0; dtr[s] = 0; dbr[s] = 0;
-    if (dco) for (let i = 0; i < coN; i++) dco[s * coN + i] = 0;
+    if (predU) { predU[s] = -1; predE[s] = -1; }
     const pb = row * nn;
     heap.push(0, s);
     let no = 0;
@@ -837,20 +879,49 @@
       for (let k = outStart[u]; k < outStart[u + 1]; k++) {
         const e = outEdge[k], v = eTo[e], nd = du + cost[e];
         if (nd < dist[v]) {
-          dist[v] = nd; dtm[v] = dtm[u] + tAct[e]; dkm[v] = dkm[u] + eKm[e]; dtr[v] = dtr[u] + (eTram[e] ? eKm[e] : 0); dbr[v] = dbr[u] + (eBus && eBus[e] ? eKm[e] : 0); heap.push(nd, v);
-          if (dco) { const ub = u * coN, vb = v * coN, c = eCo[e], l = eKm[e];
-            for (let i = 0; i < coN; i++) dco[vb + i] = dco[ub + i] + (i === c ? l : 0); }
+          dist[v] = nd; dtm[v] = dtm[u] + tAct[e]; dkm[v] = dkm[u] + eKm[e]; dtr[v] = dtr[u] + (eTram[e] ? eKm[e] : 0); dbr[v] = dbr[u] + (eBus && eBus[e] ? eKm[e] : 0);
+          if (predU) { predU[v] = u; predE[v] = e; }
+          heap.push(nd, v);
         }
       }
     }
     nOrd[row] = no;
+    if (coStoreId && coStoreKm && dcoId && dcoKm && predU) {
+      const s4 = s * 4;
+      dcoId[s4] = 255; dcoId[s4 + 1] = 255; dcoId[s4 + 2] = 255; dcoId[s4 + 3] = 255;
+      dcoKm[s4] = 0; dcoKm[s4 + 1] = 0; dcoKm[s4 + 2] = 0; dcoKm[s4 + 3] = 0;
+      for (let q = 1; q < no; q++) {
+        const v = order[pb + q], u = predU[v], e = predE[v];
+        const u4 = u * 4, v4 = v * 4;
+        dcoId[v4] = dcoId[u4]; dcoId[v4 + 1] = dcoId[u4 + 1]; dcoId[v4 + 2] = dcoId[u4 + 2]; dcoId[v4 + 3] = dcoId[u4 + 3];
+        dcoKm[v4] = dcoKm[u4]; dcoKm[v4 + 1] = dcoKm[u4 + 1]; dcoKm[v4 + 2] = dcoKm[u4 + 2]; dcoKm[v4 + 3] = dcoKm[u4 + 3];
+        const l = eKm[e];
+        if (l > 0) {
+          const c = eCo[e];
+          if (c >= 0 && c < 255) {
+            if (dcoId[v4] === c || dcoId[v4] === 255) { dcoId[v4] = c; dcoKm[v4] += l; }
+            else if (dcoId[v4 + 1] === c || dcoId[v4 + 1] === 255) { dcoId[v4 + 1] = c; dcoKm[v4 + 1] += l; }
+            else if (dcoId[v4 + 2] === c || dcoId[v4 + 2] === 255) { dcoId[v4 + 2] = c; dcoKm[v4 + 2] += l; }
+            else { if (dcoId[v4 + 3] === 255) dcoId[v4 + 3] = c; dcoKm[v4 + 3] += l; }
+          }
+        }
+      }
+    }
     const ob = row * N;
     for (let t = 0; t < N; t++) {
       const exit = net.exits[t];
       // 至少包含一段实际乘车（乘车里程 > 0）；只靠站外步行连通的路径不算地铁行程
-      if (dist[exit] >= INF || t === s || !(dkm[exit] > 0)) { gt[ob + t] = INF; tm[ob + t] = 0; km[ob + t] = 0; tr[ob + t] = 0; br[ob + t] = 0; if (coStore) for (let i = 0; i < coN; i++) coStore[i][ob + t] = 0; continue; }
+      if (dist[exit] >= INF || t === s || !(dkm[exit] > 0)) {
+        gt[ob + t] = INF; tm[ob + t] = 0; km[ob + t] = 0; tr[ob + t] = 0; br[ob + t] = 0;
+        if (coStoreId) { const ob4 = (ob + t) * 4; coStoreId[ob4] = 255; coStoreId[ob4 + 1] = 255; coStoreId[ob4 + 2] = 255; coStoreId[ob4 + 3] = 255; coStoreKm[ob4] = 0; coStoreKm[ob4 + 1] = 0; coStoreKm[ob4 + 2] = 0; coStoreKm[ob4 + 3] = 0; }
+        continue;
+      }
       gt[ob + t] = dist[exit] - tpen; tm[ob + t] = dtm[exit]; km[ob + t] = dkm[exit]; tr[ob + t] = dtr[exit]; br[ob + t] = dbr[exit];
-      if (coStore) { const eb = exit * coN; for (let i = 0; i < coN; i++) coStore[i][ob + t] = dco[eb + i]; }
+      if (coStoreId) {
+        const eb4 = exit * 4, ob4 = (ob + t) * 4;
+        coStoreId[ob4] = dcoId[eb4]; coStoreId[ob4 + 1] = dcoId[eb4 + 1]; coStoreId[ob4 + 2] = dcoId[eb4 + 2]; coStoreId[ob4 + 3] = dcoId[eb4 + 3];
+        coStoreKm[ob4] = dcoKm[eb4]; coStoreKm[ob4 + 1] = dcoKm[eb4 + 1]; coStoreKm[ob4 + 2] = dcoKm[eb4 + 2]; coStoreKm[ob4 + 3] = dcoKm[eb4 + 3];
+      }
     }
   }
   // 车站 s0..s1 出发的客流按快慢分摊到各区间（Dial 随机分配，#14）：沿越走越远的边按 exp(th * (dq[v]-dq[u]-cost)) 正向累计权重，再反向按入边权重分摊客流。
@@ -1743,6 +1814,18 @@
     const treeRules = maxM + ':' + xferM + ':' + CFG.CELL_M;
     if (this._treeWalk !== walk || this._treeRules !== treeRules) { this._treeWalk = walk; this._treeRules = treeRules; this._walkTrees = new Map(); }
     const treeCache = this._walkTrees;
+    // 站外换乘空间桶索引：把 O(N²) 全部站对扫描降为 O(N) 邻桶查询（1103 站从 ~121 万次降到几千次）
+    const bkStep = Math.max(1, Math.ceil((xferM + 150) / CFG.CELL_M));
+    const stBk = new Map();
+    for (let m2 = 0; m2 < N; m2++) {
+      if (C.serviced && !C.serviced[m2]) continue;
+      const s2 = C.stations[m2];
+      const bx = Math.floor(s2.x / bkStep), by = Math.floor(s2.y / bkStep);
+      const bkKey = bx * 4096 + by;
+      let arr = stBk.get(bkKey);
+      if (!arr) stBk.set(bkKey, arr = []);
+      arr.push(m2);
+    }
     for (let k = 0; k < N; k++) {
       if ((k & 31) === 31) yield;
       const st = C.stations[k];
@@ -1821,21 +1904,30 @@
           const e = m.get(k) || [0, 0]; e[0] += w; e[1] += w * cd; m.set(k, e);
         }
       }
-      // 站外换乘
-      for (let m2 = 0; m2 < N; m2++) {
-        if (m2 === k || (C.serviced && !C.serviced[m2])) continue;
-        const s2 = C.stations[m2];
-        if (U.dist(st.x, st.y, s2.x, s2.y) * CFG.CELL_M > xferM + 150) continue;
-        const c2 = city.cellAt(s2.x, s2.y); if (c2 < 0) continue;
-        const i2 = c2 % city.W, j2 = (c2 / city.W) | 0;
-        let best = INF;
-        for (const v of [j2 * VW + i2, j2 * VW + i2 + 1, (j2 + 1) * VW + i2, (j2 + 1) * VW + i2 + 1]) {
-          if (D_[v] >= INF) continue;
-          const dd = D_[v] + U.dist(s2.x, s2.y, city.vx[v], city.vy[v]) * CFG.CELL_M;
-          if (dd < best) best = dd;
+      // 站外换乘：仅查询 3×3 邻桶内的已服务车站，并按站号升序写入 transfers
+      const sxB = Math.floor(st.x / bkStep), syB = Math.floor(st.y / bkStep);
+      const xferCand = [];
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+        const arr = stBk.get((sxB + dx) * 4096 + (syB + dy));
+        if (!arr) continue;
+        for (let ai = 0; ai < arr.length; ai++) {
+          const m2 = arr[ai];
+          if (m2 === k) continue;
+          const s2 = C.stations[m2];
+          if (U.dist(st.x, st.y, s2.x, s2.y) * CFG.CELL_M > xferM + 150) continue;
+          const c2 = city.cellAt(s2.x, s2.y); if (c2 < 0) continue;
+          const i2 = c2 % city.W, j2 = (c2 / city.W) | 0;
+          let best = INF;
+          for (const v of [j2 * VW + i2, j2 * VW + i2 + 1, (j2 + 1) * VW + i2, (j2 + 1) * VW + i2 + 1]) {
+            if (D_[v] >= INF) continue;
+            const dd = D_[v] + U.dist(s2.x, s2.y, city.vx[v], city.vy[v]) * CFG.CELL_M;
+            if (dd < best) best = dd;
+          }
+          if (best <= xferM) xferCand.push({ a: k, b: m2, m: best });
         }
-        if (best <= xferM) transfers.push({ a: k, b: m2, m: best });
       }
+      if (xferCand.length > 1) xferCand.sort(function (a, b) { return a.b - b.b; });
+      for (let qi = 0; qi < xferCand.length; qi++) transfers.push(xferCand[qi]);
       for (const v of touched) D_[v] = INF;
     }
     yield;
@@ -2365,9 +2457,14 @@
     const N = net.N, nn = net.nNodes, nE = net.nE;
     let key=skimKeys.get(net);if(key===undefined){key=++skimSerial;skimKeys.set(net,key);}
     let work = store.work;
-    if (!work || work.cost.length !== nE || work.dist.length !== nn || work.open.length !== N) { store.valid=false; work = store.work = { cost: new Float32Array(nE), tAct: new Float32Array(nE), dist: new Float64Array(nn), dtm: new Float32Array(nn), dkm: new Float32Array(nn), dtr: new Float32Array(nn), dbr: new Float32Array(nn), dco: null, open: new Uint8Array(N) }; }
-    // 多公司：逐节点、逐公司的乘车里程累加器（coN 家公司）
-    if ((net.coN | 0) > 1) { const need = nn * net.coN; if (!work.dco || work.dco.length !== need) work.dco = new Float64Array(need); } else work.dco = null;
+    if (!work || work.cost.length !== nE || work.dist.length !== nn || work.open.length !== N) { store.valid=false; work = store.work = { cost: new Float32Array(nE), tAct: new Float32Array(nE), dist: new Float64Array(nn), dtm: new Float32Array(nn), dkm: new Float32Array(nn), dtr: new Float32Array(nn), dbr: new Float32Array(nn), predU: null, predE: null, dcoId: null, dcoKm: null, open: new Uint8Array(N) }; }
+    // 多公司：紧凑 4 槽公司表用的拓扑序合并缓冲（coN <= 1 时为空）
+    if ((net.coN | 0) > 1) {
+      if (!work.predU || work.predU.length !== nn) {
+        work.predU = new Int32Array(nn); work.predE = new Int32Array(nn);
+        work.dcoId = new Uint8Array(nn * 4); work.dcoKm = new Float32Array(nn * 4);
+      }
+    } else { work.predU = work.predE = work.dcoId = work.dcoKm = null; }
     const cost = work.cost, tAct = work.tAct, open = work.open;
     // 本时段没有列车的路线不能乘坐（代价 INF，最短路走不通，不是长时间候车）：按各方向的频率判断。环线只停一个方向时，停的方向不能乘车，另一个方向照常；
     // 没有任何路线开行的车站这一时段关站，不能进出，也不能借站外换乘穿过
@@ -2440,7 +2537,7 @@
     store.valid=false;
     // 工作线程分段计算（大线网，v2.3）：费用数组各段各拷一份交给线程，结果按行拷回
     // 多公司分开计价要逐 OD 记录各公司里程，工作线程的存储不参与这套累加，多公司时改走主线程
-    if (!this.syncSolve && N >= 48 && (net.coN | 0) <= 1 && SkimPool.ready()) {
+    if (!this.syncSolve && N >= 48 && SkimPool.ready()) {
       const reuse = store.parts; store.parts = null;
       const req = SkimPool.submit(net, cost.slice(), tAct.slice(), prm.xpen, reuse);
       yield* waitForWorker(SkimPool, req, () => req.left);
@@ -2448,6 +2545,7 @@
         for (const r of req.parts) {
           const a = r.store, s0 = r.s0;
           store.gt.set(a.gt, s0 * N); store.tm.set(a.tm, s0 * N); store.km.set(a.km, s0 * N); store.tr.set(a.tr, s0 * N); store.br.set(a.br, s0 * N);
+          if (a.coId && store.coId) { store.coId.set(a.coId, s0 * N * 4); store.coKm.set(a.coKm, s0 * N * 4); a.coId = a.coKm = null; }
           a.gt = a.tm = a.km = a.tr = a.br = null;   // 已拷入整表，不再占内存
           if ((r.part & 3) === 3) yield;
         }
@@ -2513,11 +2611,14 @@
   Model.prototype.allocSkimStore = function (net, buf) {
     const N = net.N, nn = net.nNodes, coN = net.coN | 0;
     const st = buf.skim;
-    // 多公司分开计价（v3.89）：每个 OD 上各公司各自的乘车里程（N×N×coN），只有一家公司时为空
+    // 多公司分开计价（v3.89）：每个 OD 最多保留 4 家公司的扁平紧凑数组（coId/coKm），
+    // 比 coN×N×N 省约 76% 内存并支持 OdPool 零拷贝 Transfer。
     const allocCo = function (s) {
       if (coN > 1) {
-        if (!s.co || s.co.length !== coN || !s.co[0] || s.co[0].length !== N * N) s.co = Array.from({ length: coN }, function () { return new Float32Array(N * N); });
-      } else s.co = null;
+        const need4 = N * N * 4;
+        if (!s.coId || s.coId.length !== need4) { s.coId = new Uint8Array(need4).fill(255); s.valid = false; }
+        if (!s.coKm || s.coKm.length !== need4) { s.coKm = new Float32Array(need4); s.valid = false; }
+      } else { s.coId = null; s.coKm = null; }
     };
     if (st && st.N === N && st.nn === nn) {
       if (st.gt.length !== N * N || !st.br) { st.gt = new Float32Array(N * N); st.tm = new Float32Array(N * N); st.km = new Float32Array(N * N); st.tr = new Float32Array(N * N); st.br = new Float32Array(N * N); st.valid = false; }   // 上次在方式选择线程手里被放弃
@@ -2525,7 +2626,7 @@
       return st;
     }
     // tr：最短路里的有轨电车里程；br：公交里程（v-bus）。km - tr - br 是地铁里程，三者各用各自票制计费
-    buf.skim = { N: N, nn: nn, gt: new Float32Array(N * N), tm: new Float32Array(N * N), km: new Float32Array(N * N), tr: new Float32Array(N * N), br: new Float32Array(N * N), dq: null, order: null, nOrd: null, parts: null, D: new Float32Array(N * N) };
+    buf.skim = { N: N, nn: nn, gt: new Float32Array(N * N), tm: new Float32Array(N * N), km: new Float32Array(N * N), tr: new Float32Array(N * N), br: new Float32Array(N * N), coId: null, coKm: null, dq: null, order: null, nOrd: null, parts: null, D: new Float32Array(N * N) };
     allocCo(buf.skim);
     return buf.skim;
   };
@@ -2663,7 +2764,7 @@
     const t = od.t;
     // 方式选择的输入与统计数组（每次迭代一次性组装，见 odOrigin）
     // S[0..13] 为原有统计；S[14+c] 记录第 c 家公司自己收到的票款（多公司分开计价，v3.89）
-    const S = new Float64Array(30), fp = Model.fareParams(this.fare), fpT = Model.fareParams(this.fareTram || CFG.tram.fareDefault), fpB = Model.fareParams(this.fareBus || CFG.bus.fareDefault), bg = CM.Eras ? CM.Eras.bg(this.year) : null;
+    const S = new Float64Array(14 + Math.max(16, net ? (net.coN | 0) : 0)), fp = Model.fareParams(this.fare), fpT = Model.fareParams(this.fareTram || CFG.tram.fareDefault), fpB = Model.fareParams(this.fareBus || CFG.bus.fareDefault), bg = CM.Eras ? CM.Eras.bg(this.year) : null;
     const K = { Z: Z, NZ: NZ, N: N, B: this.B, odStart: od.start, odDest: od.dest, t0: t[0], t1: t[1], t2: t[2], t3: t[3], t4: t[4], t5: t[5],
       co: co, cr: cr, cO: new Float64Array(NPK), cR: new Float64Array(NPK), facW: facW, facWe: facWe, odOk: od.F === F && od.key === fn.key,
       hostZ: hostZ, nx: nx, ny: ny, skT: skT, skK: skK, kmPerCell: kmPerCell, pkO: lay.pkO, pkR: lay.pkR, ckR: lay.ckR,
@@ -2674,7 +2775,7 @@
       bgShare: bg ? bg.share * (1 - (net && CM.Takeover ? CM.Takeover.bgCut(net.C.net, this.year) : 0)) : 0, bgSpeed: bg ? bg.speed : 1, bgWait: bg ? bg.wait : 0, bgFare: bg ? bg.fare : 0, roadKeep: bg ? bg.keep : 0, bgRoad: bg && bg.road != null ? bg.road : -1, bgSlow: bg ? bg.slow || 1 : 1,
       acc: acc, accOk: !!accOk, choices: choices, chW: chW, stTheta: CFG.choice.stTheta || 0.2, stGap: CFG.choice.stGap || 12, skimStore: store, gtS: store ? store.gt : null, tmS: store ? store.tm : null, kmS: store ? store.km : null, trS: store ? store.tr : null, brS: store ? store.br : null, DS: store ? store.D : null, perMin: IND.perMin, capSh: IND.cap.sh, capLz: IND.cap.lz,
       // 多公司分开计价（v3.89）：各 OD 上各公司的乘车里程，coN=1 时为 null
-      coN: net.coN | 0, coKm: store && store.co ? store.co : null, coOf: net.coOf || [0],
+      coN: net.coN | 0, coIdS: store && store.coId ? store.coId : null, coKmS: store && store.coKm ? store.coKm : null, coOf: net.coOf || [0],
       habit: this.habit && this.habit.length === Z ? this.habit : null, habAsc: CFG.habit ? CFG.habit.asc : 0, habLite: CFG.habit ? CFG.habit.carLite : 0, hubAsc: CFG.choice.hubAsc || 0, hubFeed: CFG.choice.hubFeed || null,
       hubEligible: Uint8Array.from(fn.list, f => f.T?.hub && !f.ext?.gate),
       carDem: carDem, hasCar: hasCar, S: S, pT: pT, pM: pM, zTrips: P.zTrips, zMetro: P.zMetro, zAccess: P.zAccess, zCW: P.zCW, zCT: P.zCT, zJ: this.zJobs, blocks: blocks, desTot: P.desTot, desMetro: P.desMetro,
@@ -2692,8 +2793,10 @@
       // 行程时间表在线程手里时出了错：重新算一遍，再在主线程做方式选择
       if (!odDone && store && !(store.gt.length === N * N)) {
         store.gt = new Float32Array(N * N); store.tm = new Float32Array(N * N); store.km = new Float32Array(N * N); store.tr = new Float32Array(N * N); store.br = new Float32Array(N * N); store.valid = false; store.parts = null;
+        if ((net.coN | 0) > 1) { store.coId = new Uint8Array(N * N * 4).fill(255); store.coKm = new Float32Array(N * N * 4); }
         yield* this.metroSkim(net, P, p, prm, store);
         K.gtS = store.gt; K.tmS = store.tm; K.kmS = store.km; K.trS = store.tr; K.brS = store.br;
+        K.coIdS = store.coId; K.coKmS = store.coKm;
       }
     }
     pmark(odDone ? 'iter:odpool' : 'iter:odmain');

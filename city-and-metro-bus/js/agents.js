@@ -182,8 +182,10 @@
       });
       this.fillPending = false;
     }
+    let needPrune = false;
     for (const t of this.trains) {
       t.alpha = t.dying ? Math.max(0, t.alpha - dt / 0.6) : Math.min(1, t.alpha + dt / 0.6);
+      if (t.dying && t.alpha <= 0) needPrune = true;
       if (t.dying || !t.g) continue;
       const g = t.g;
       let rem = dtv;
@@ -204,7 +206,11 @@
         }
       }
     }
-    this.trains = this.trains.filter(function (t) { return !(t.dying && t.alpha <= 0); });
+    if (needPrune) {
+      let w = 0;
+      for (let i = 0; i < this.trains.length; i++) { const t = this.trains[i]; if (!(t.dying && t.alpha <= 0)) this.trains[w++] = t; }
+      this.trains.length = w;
+    }
   };
   Agents.prototype.trainPos = function (t, out) {
     const g = t.g, L = g.legs[t.leg];
@@ -523,6 +529,7 @@
     this.tunCity = city;
     if (this.roadRef !== road) this.syncRoad(road, city);
     const show = R.agentsOn && R.layerFade < 0.95 && z >= 7 && R.cam.under < 0.95;
+    if (!show && !this.cars.length) return;
     const margin = 3;
     const inView = (L) => { const b = L.bbox; return b[2] >= v.x0 - margin && b[0] <= v.x1 + margin && b[3] >= v.y0 - margin && b[1] <= v.y1 + margin ; };
     const kmh2cell = 1 / 3.6 / CFG.CELL_M;
@@ -883,16 +890,23 @@
     const model = game.model, net = model.net, city = game.city;
     const z = R.z, v = R.view;
     const show = R.agentsOn && R.layerFade < 0.95 && z >= 18 && R.cam.under < 0.9;
+    if (!show && !this.peds.length && !this.walkers.length) return;
     const tier=R.detail?R.detail.tier:0,maxPeds=Math.round(CFG.perf.maxPeds*(tier===2?.55:tier===1?.8:1));let activePeds=0;
     const mps2cell = 1 / CFG.CELL_M;
     this.pal = this.palette(game.clock);
+    let prunePed = false;
     for (const p of this.peds) {
       if(!p.dying&&++activePeds>maxPeds)p.dying=true;
       p.alpha = p.dying ? p.alpha - dt / 0.4 : Math.min(1, p.alpha + dt / 0.5);
+      if (p.dying && p.alpha <= 0) prunePed = true;
       p.s += p.v * dtv;
       if (p.s >= p.len) { p.s = p.len; p.dying = true; }
     }
-    this.peds = this.peds.filter(function (p) { return !(p.dying && p.alpha <= 0); });
+    if (prunePed) {
+      let w = 0;
+      for (let i = 0; i < this.peds.length; i++) { const p = this.peds[i]; if (!(p.dying && p.alpha <= 0)) this.peds[w++] = p; }
+      this.peds.length = w;
+    }
     this.updateWalkers(dtv, dt, game, R, show && z >= 22);
     if (!show) { for (const p of this.peds) p.dying = true; return; }
     if (!net) return;

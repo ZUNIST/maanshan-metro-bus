@@ -92,21 +92,31 @@
     yield;
     cp(0.30);
 
-    // 开局人口与就业（估算）
+    // 开局人口与就业（估算）：按发展中心反向累加到有效半径内的格子，避免 N×centers 全量扫描
     const hills = this.hillLimits();
     let sumP = 0, sumJ = 0;
-    // 中心分桶索引（仅中心数量很大时建立，见下面的累加循环）
-    // 大半径中心（r > 0.4，如宁马双城中南京的宏观中心）单独保留全量遍历，避免被 4 格桶截断。
-    let cbk = null, bigCenters = null;
-    if (D.centers && D.centers.length > 700) {
-      const T = 4, TW = Math.ceil(W / T), TH = Math.ceil(H / T);
-      cbk = { T: T, TW: TW, TH: TH, b: new Array(TW * TH) };
-      for (let q = 0; q < cbk.b.length; q++) cbk.b[q] = [];
-      bigCenters = [];
-      for (const ct of D.centers) {
-        if (ct.r > 0.4) { bigCenters.push(ct); continue; }
-        const bi = U.clamp(Math.floor(ct.x / T), 0, TW - 1), bj = U.clamp(Math.floor(ct.y / T), 0, TH - 1);
-        cbk.b[bj * TW + bi].push(ct);
+    const pAcc = new Float64Array(N), jAcc = new Float64Array(N);
+    const centers = D.centers || [], denseCenters = centers.length > 700;
+    for (let qi = 0; qi < centers.length; qi++) {
+      const ct = centers[qi], s = ct.r * 4;
+      if (!(s > 0)) continue;
+      const invS2 = 1 / (s * s);
+      const cut2 = (denseCenters && ct.r <= 0.4) ? 9 : 16;
+      const R = (cut2 === 9 ? 3 : 4) * s;
+      const i0 = Math.max(0, Math.floor(ct.x - R)), i1 = Math.min(W - 1, Math.ceil(ct.x + R));
+      const j0 = Math.max(0, Math.floor(ct.y - R)), j1 = Math.min(H - 1, Math.ceil(ct.y + R));
+      const pop = ct.pop, jobs = ct.jobs, cx0 = ct.x, cy0 = ct.y;
+      for (let j = j0; j <= j1; j++) {
+        const dy = j + 0.5 - cy0, dy2 = dy * dy;
+        if (dy2 * invS2 >= cut2) continue;
+        const row = j * W;
+        for (let i = i0; i <= i1; i++) {
+          const dx = i + 0.5 - cx0, k = (dx * dx + dy2) * invS2;
+          if (k < cut2) {
+            const w = Math.exp(-k), c = row + i;
+            pAcc[c] += pop * w; jAcc[c] += jobs * w;
+          }
+        }
       }
     }
     for (let c = 0; c < N; c++) {
@@ -119,28 +129,7 @@
       // 扩图的新增范围可以单独压低乡村底数（v2.9）
       const rOut = D.rural.out;
       if (rOut && (i < rOut.box[0] || j < rOut.box[1] || i >= rOut.box[0] + rOut.box[2] || j >= rOut.box[1] + rOut.box[3])) { p *= rOut.k; jb *= rOut.k; }
-      // 社区版（马鞍山）：中心数量很大时（按 250 m 格生成的城市掩膜，> 700 个）用 4 格分桶索引，
-      // 只累加附近的中心。半径很小时 3 格以外的权重可忽略；大半径中心与中心少的地图仍走全量循环
-      if (cbk) {
-        const tj0 = Math.max(0, (j >> 2) - 1), tj1 = Math.min(cbk.TH - 1, (j >> 2) + 1);
-        const ti0 = Math.max(0, (i >> 2) - 1), ti1 = Math.min(cbk.TW - 1, (i >> 2) + 1);
-        for (let tj = tj0; tj <= tj1; tj++) for (let ti = ti0; ti <= ti1; ti++) {
-          const arr = cbk.b[tj * cbk.TW + ti];
-          for (let q = 0; q < arr.length; q++) {
-            const ct = arr[q], d = U.dist(cx, cy, ct.x, ct.y) / (ct.r * 4);
-            if (d < 3) { const w = Math.exp(-d * d); p += ct.pop * w; jb += ct.jobs * w; }
-          }
-        }
-        for (let q = 0; q < bigCenters.length; q++) {
-          const ct = bigCenters[q], d = U.dist(cx, cy, ct.x, ct.y) / (ct.r * 4);
-          if (d < 4) { const w = Math.exp(-d * d); p += ct.pop * w; jb += ct.jobs * w; }
-        }
-      } else {
-        for (const ct of D.centers) {
-          const d = U.dist(cx, cy, ct.x, ct.y) / (ct.r * 4);
-          const w = Math.exp(-d * d);
-          p += ct.pop * w; jb += ct.jobs * w;
-        }      }
+      p += pAcc[c]; jb += jAcc[c];
       p *= 0.7 + 0.6 * U.fbm(cx * 0.3, cy * 0.3, seed + 3);
       jb *= 0.65 + 0.7 * U.hash2(i, j, seed + 5);
       // 林地与未开放区域人口较少
@@ -733,12 +722,23 @@
       sx[k] += i + 0.5; sy[k] += j + 0.5; sn[k]++;
       const b = bb[k]; if (i < b[0]) b[0] = i; if (j < b[1]) b[1] = j; if (i + 1 > b[2]) b[2] = i + 1; if (j + 1 > b[3]) b[3] = j + 1;
     }
+    const rcX = new Float64Array(regions.length), rcY = new Float64Array(regions.length);
+    const bestD = new Float64Array(regions.length).fill(Infinity);
+    const bxArr = new Float64Array(regions.length), byArr = new Float64Array(regions.length);
+    for (let k = 0; k < regions.length; k++) {
+      rcX[k] = sn[k] ? sx[k] / sn[k] : W / 2;
+      rcY[k] = sn[k] ? sy[k] / sn[k] : H / 2;
+      bxArr[k] = rcX[k]; byArr[k] = rcY[k];
+    }
+    for (let c = 0; c < N; c++) {
+      if (LM[c] < 0.5) continue;
+      const k = self.region[c], px = c % W + 0.5, py = ((c / W) | 0) + 0.5;
+      const dx = px - rcX[k], dy = py - rcY[k], d2 = dx * dx + dy * dy;
+      if (d2 < bestD[k]) { bestD[k] = d2; bxArr[k] = px; byArr[k] = py; }
+    }
     regions.forEach(function (rg, k) {
       // 标注点取离质心最近的本区域格，避免落在别的区域上
-      let cx = sn[k] ? sx[k] / sn[k] : W / 2, cy = sn[k] ? sy[k] / sn[k] : H / 2;
-      let best = 1e9, bx = cx, by = cy;
-      for (let c = 0; c < N; c++) if (self.region[c] === k && LM[c] >= 0.5) { const d = U.dist(c % W + 0.5, ((c / W) | 0) + 0.5, cx, cy); if (d < best) { best = d; bx = c % W + 0.5; by = ((c / W) | 0) + 0.5; } }
-      rg.cx = bx; rg.cy = by; rg.bbox = bb[k]; rg.cells = sn[k];
+      rg.cx = bxArr[k]; rg.cy = byArr[k]; rg.bbox = bb[k]; rg.cells = sn[k];
     });
     const ak = regions.findIndex(function (r) { return r.id === 'airport'; });
     this.airportBox = D.airport && ak >= 0 && sn[ak] ? regions[ak].bbox : null;
@@ -969,47 +969,80 @@
   //  · 被可建设范围完全包围的未开放小块（未迁走的水厂、运营中的旧机场等规划用地）可以建设，城市开发仍按参考年份进行。
   // 结果按区域开放状态缓存：mask 为 1 的陆地格不能建设；year 为按参考年份推演的预计开放年份（0 为不开放）
   const LOCK_BRIDGE = 10;
-  City.prototype.lockMaskFor = function (open) {
-    const W = this.W, N = this.N, reg = this.region, R = this.regions, LF = this.landFrac, host = this.scenicHost, y0 = CFG.START.y;
+  City.prototype.lockMaskFor = function (open, scratch) {
+    const W = this.W, H = this.H, N = this.N, reg = this.region, R = this.regions, LF = this.landFrac, host = this.scenicHost, y0 = CFG.START.y;
     const air = !!(D.airport && D.airport.buildable);
-    const el = new Uint8Array(N), seed = new Uint8Array(N);
+    const sc = scratch || {
+      el: new Uint8Array(N), seed: new Uint8Array(N), vis: new Uint8Array(N),
+      comp: new Int32Array(N), out: new Uint8Array(N), q: new Int32Array(N),
+      wrGen: new Uint16Array(N), wrDist: new Uint8Array(N), gen: 0, lockReg: null
+    };
+    const el = sc.el, seed = sc.seed, vis = sc.vis, comp = sc.comp, out = sc.out, q = sc.q, wrGen = sc.wrGen, wrDist = sc.wrDist;
+    let lockReg = sc.lockReg;
+    if (!lockReg) {
+      lockReg = sc.lockReg = new Uint8Array(N);
+      for (let c = 0; c < N; c++) { const k0 = reg[c]; lockReg[c] = R[k0].scenic && host && host[c] !== 255 ? host[c] : k0; }
+    }
+    el.fill(0); seed.fill(0); vis.fill(0); comp.fill(-1); out.fill(0);
     for (let c = 0; c < N; c++) {
       if (LF[c] < 0.5) continue;
-      const k0 = reg[c], k = R[k0].scenic && host && host[c] !== 255 ? host[c] : k0, rg = R[k];
+      const k0 = reg[c], k = lockReg[c], rg = R[k];
       if (rg.scenic) continue;
       const hub = rg.hub || (air && rg.id === 'airport');
       if (open[k] || hub) el[c] = 1;
       if (!R[k0].scenic && !hub && rg.open != null && rg.open <= y0) seed[c] = 1;
     }
-    // 广度优先：陆地格按 pass 通行，水面最多连续跨越 LOCK_BRIDGE 格（wr 记该水面格到岸的最短跨越格数）
-    const bfs = function (q, pass, vis, wr) {
-      for (let h = 0; h < q.length; h++) {
-        const c = q[h], i = c % W, r = LF[c] >= 0.5 ? 0 : wr[c];
-        for (let t = 0; t < 4; t++) {
-          const v = t === 0 ? (i > 0 ? c - 1 : -1) : t === 1 ? (i < W - 1 ? c + 1 : -1) : t === 2 ? c - W : c + W;
-          if (v < 0 || v >= N) continue;
-          if (LF[v] >= 0.5) { if (!vis[v] && pass(v)) { vis[v] = 1; q.push(v); } }
-          else if (r + 1 <= LOCK_BRIDGE && (!wr[v] || r + 1 < wr[v])) { wr[v] = r + 1; q.push(v); }
+    // 广度优先：陆地格按 pass 通行，水面最多连续跨越 LOCK_BRIDGE 格（wrGen + wrDist 记当前遍历的最短跨越格数，免除每次清空全图）
+    const bfsEl = function (s0) {
+      let gen = ++sc.gen;
+      if (gen >= 65535) { wrGen.fill(0); gen = sc.gen = 1; }
+      let head = 0, tail = 1;
+      q[0] = s0; vis[s0] = 1;
+      while (head < tail) {
+        const c = q[head++], i = c % W, r = LF[c] >= 0.5 ? 0 : (wrGen[c] === gen ? wrDist[c] : 0);
+        if (i > 0) {
+          const v = c - 1;
+          if (LF[v] >= 0.5) { if (!vis[v] && el[v]) { vis[v] = 1; q[tail++] = v; } }
+          else if (r + 1 <= LOCK_BRIDGE && (wrGen[v] !== gen || r + 1 < wrDist[v])) { wrGen[v] = gen; wrDist[v] = r + 1; q[tail++] = v; }
+        }
+        if (i + 1 < W) {
+          const v = c + 1;
+          if (LF[v] >= 0.5) { if (!vis[v] && el[v]) { vis[v] = 1; q[tail++] = v; } }
+          else if (r + 1 <= LOCK_BRIDGE && (wrGen[v] !== gen || r + 1 < wrDist[v])) { wrGen[v] = gen; wrDist[v] = r + 1; q[tail++] = v; }
+        }
+        if (c >= W) {
+          const v = c - W;
+          if (LF[v] >= 0.5) { if (!vis[v] && el[v]) { vis[v] = 1; q[tail++] = v; } }
+          else if (r + 1 <= LOCK_BRIDGE && (wrGen[v] !== gen || r + 1 < wrDist[v])) { wrGen[v] = gen; wrDist[v] = r + 1; q[tail++] = v; }
+        }
+        if (c + W < N) {
+          const v = c + W;
+          if (LF[v] >= 0.5) { if (!vis[v] && el[v]) { vis[v] = 1; q[tail++] = v; } }
+          else if (r + 1 <= LOCK_BRIDGE && (wrGen[v] !== gen || r + 1 < wrDist[v])) { wrGen[v] = gen; wrDist[v] = r + 1; q[tail++] = v; }
         }
       }
+      return tail;
     };
     // 连片：从开局城区里种子格最多的一片出发（双城/多城模式各城市各自保留自身最大的开局连片）
-    const vis = new Uint8Array(N), wr = new Uint8Array(N), comp = new Int32Array(N).fill(-1);
     const multi = (D.multiCity && Array.isArray(D.multiCity.ids) && D.multiCity.ids.length > 1) ? D.multiCity
       : (D.dualCity && Array.isArray(D.dualCity.ids) && D.dualCity.ids.length > 1 ? D.dualCity : null);
     const dualIds = multi ? multi.ids : null;
     const bestByAcc = dualIds ? {} : null;
     let best = -1, bestN = 0, id = 0;
-    for (const useSeed of [true, false]) {
+    for (let passIdx = 0; passIdx < 2; passIdx++) {
+      const useSeed = passIdx === 0;
       for (let s = 0; s < N; s++) {
         if (!el[s] || vis[s] || (useSeed && !seed[s])) continue;
-        const q = [s]; vis[s] = 1; wr.fill(0); bfs(q, function (v) { return el[v]; }, vis, wr);
+        const tail = bfsEl(s);
         let ns = 0; const accCnt = bestByAcc ? {} : null;
-        for (const c of q) if (LF[c] >= 0.5) {
-          comp[c] = id;
-          if (!useSeed || seed[c]) {
-            ns++;
-            if (accCnt) { const a = R[reg[c]].account || dualIds[0]; accCnt[a] = (accCnt[a] || 0) + 1; }
+        for (let hi = 0; hi < tail; hi++) {
+          const c = q[hi];
+          if (LF[c] >= 0.5) {
+            comp[c] = id;
+            if (!useSeed || seed[c]) {
+              ns++;
+              if (accCnt) { const a = R[reg[c]].account || dualIds[0]; accCnt[a] = (accCnt[a] || 0) + 1; }
+            }
           }
         }
         if (ns > bestN) { bestN = ns; best = id; }
@@ -1023,34 +1056,64 @@
       if (best >= 0) break;
     }
     // 旧存档兼容：已有车站所在的连片同样可以建设（见 keepLegacyOpen）
-    const keep = new Set([best]);
-    if (bestByAcc) for (const a in bestByAcc) keep.add(bestByAcc[a].id);
+    const keepList = [];
+    if (best >= 0) keepList.push(best);
+    if (bestByAcc) for (const a in bestByAcc) keepList.push(bestByAcc[a].id);
     for (const c of this.legacySeeds || []) {
-      if (el[c] && comp[c] < 0) {   // 不含开局城区的连片在上面没有编号
-        const q = [c]; vis[c] = 1; wr.fill(0); bfs(q, function (v) { return el[v]; }, vis, wr);
-        for (const v of q) if (LF[v] >= 0.5) comp[v] = id;
+      if (el[c] && comp[c] < 0) {
+        const tail = bfsEl(c);
+        for (let hi = 0; hi < tail; hi++) { const v = q[hi]; if (LF[v] >= 0.5) comp[v] = id; }
         id++;
       }
-      if (comp[c] >= 0) keep.add(comp[c]);
+      if (comp[c] >= 0) keepList.push(comp[c]);
     }
     // island（v2.9）：离城区较远的离岛片区，开放后自成一片可以建设（要修过海隧道才能接上线网）
     for (let c = 0; c < N; c++) {
       if (!el[c] || !R[reg[c]].island) continue;
-      if (comp[c] < 0) { const q = [c]; vis[c] = 1; wr.fill(0); bfs(q, function (v) { return el[v]; }, vis, wr); for (const v of q) if (LF[v] >= 0.5) comp[v] = id; id++; }
-      keep.add(comp[c]);
+      if (comp[c] < 0) {
+        const tail = bfsEl(c);
+        for (let hi = 0; hi < tail; hi++) { const v = q[hi]; if (LF[v] >= 0.5) comp[v] = id; }
+        id++;
+      }
+      if (comp[c] >= 0) keepList.push(comp[c]);
     }
-    const inM = function (c) { return keep.has(comp[c]); };
+    const keepArr = new Uint8Array(Math.max(1, id));
+    for (let i = 0; i < keepList.length; i++) if (keepList[i] >= 0) keepArr[keepList[i]] = 1;
     // 从地图边缘出发、不经过可建设范围能到达的未开放格属于外围的一整块；到达不了的是被包围的小块（可以建设）
-    const out = new Uint8Array(N), q = [], H = this.H;
-    wr.fill(0);
+    let gen = ++sc.gen;
+    if (gen >= 65535) { wrGen.fill(0); gen = sc.gen = 1; }
+    let head = 0, tail = 0;
     for (let c = 0; c < N; c++) {
       const i = c % W, j = (c / W) | 0; if (i && j && i < W - 1 && j < H - 1) continue;
-      if (LF[c] >= 0.5) { if (!inM(c)) { out[c] = 1; q.push(c); } } else { wr[c] = 1; q.push(c); }
+      if (LF[c] >= 0.5) { const cp = comp[c]; if (cp < 0 || !keepArr[cp]) { out[c] = 1; q[tail++] = c; } }
+      else { wrGen[c] = gen; wrDist[c] = 1; q[tail++] = c; }
     }
-    bfs(q, function (v) { return !inM(v); }, out, wr);
+    while (head < tail) {
+      const c = q[head++], i = c % W, r = LF[c] >= 0.5 ? 0 : (wrGen[c] === gen ? wrDist[c] : 0);
+      if (i > 0) {
+        const v = c - 1;
+        if (LF[v] >= 0.5) { if (!out[v] && (comp[v] < 0 || !keepArr[comp[v]])) { out[v] = 1; q[tail++] = v; } }
+        else if (r + 1 <= LOCK_BRIDGE && (wrGen[v] !== gen || r + 1 < wrDist[v])) { wrGen[v] = gen; wrDist[v] = r + 1; q[tail++] = v; }
+      }
+      if (i + 1 < W) {
+        const v = c + 1;
+        if (LF[v] >= 0.5) { if (!out[v] && (comp[v] < 0 || !keepArr[comp[v]])) { out[v] = 1; q[tail++] = v; } }
+        else if (r + 1 <= LOCK_BRIDGE && (wrGen[v] !== gen || r + 1 < wrDist[v])) { wrGen[v] = gen; wrDist[v] = r + 1; q[tail++] = v; }
+      }
+      if (c >= W) {
+        const v = c - W;
+        if (LF[v] >= 0.5) { if (!out[v] && (comp[v] < 0 || !keepArr[comp[v]])) { out[v] = 1; q[tail++] = v; } }
+        else if (r + 1 <= LOCK_BRIDGE && (wrGen[v] !== gen || r + 1 < wrDist[v])) { wrGen[v] = gen; wrDist[v] = r + 1; q[tail++] = v; }
+      }
+      if (c + W < N) {
+        const v = c + W;
+        if (LF[v] >= 0.5) { if (!out[v] && (comp[v] < 0 || !keepArr[comp[v]])) { out[v] = 1; q[tail++] = v; } }
+        else if (r + 1 <= LOCK_BRIDGE && (wrGen[v] !== gen || r + 1 < wrDist[v])) { wrGen[v] = gen; wrDist[v] = r + 1; q[tail++] = v; }
+      }
+    }
     const mask = new Uint8Array(N);
     // 岛屿地图不豁免被包围的未开放片区。empty 表示开局空置：尚未开放的空置地也不享受豁免，按期开放或作为枢纽连通后可建设。
-    for (let c = 0; c < N; c++) if (LF[c] >= 0.5 && !inM(c) && (out[c] || D.lockEnclaves || R[reg[c]].empty)) mask[c] = 1;
+    for (let c = 0; c < N; c++) if (LF[c] >= 0.5 && (comp[c] < 0 || !keepArr[comp[c]]) && (out[c] || D.lockEnclaves || R[reg[c]].empty)) mask[c] = 1;
     return mask;
   };
   City.prototype.lockState = function () {
@@ -1058,21 +1121,26 @@
     if (lk && lk.v === this.lockVer && lk.t === this.terrainVer && lk.u === u && lk.reg === this.region) return lk;
     const R = this.regions, n = R.length, N = this.N, open = new Uint8Array(n);
     for (let k = 0; k < n; k++) open[k] = this.regionOpen[k] || (u && R[k].open != null && !R[k].lockNote && !R[k].scenic) ? 1 : 0;
-    const mask = this.lockMaskFor(open), year = new Uint16Array(N);
+    const scratch = {
+      el: new Uint8Array(N), seed: new Uint8Array(N), vis: new Uint8Array(N),
+      comp: new Int32Array(N), out: new Uint8Array(N), q: new Int32Array(N),
+      wrGen: new Uint16Array(N), wrDist: new Uint8Array(N), gen: 0, lockReg: null
+    };
+    const mask = this.lockMaskFor(open, scratch), year = new Uint16Array(N);
     // 预计开放年份：按尚未开放区域的参考年份依次推演（开放只会让可建设范围变大）
     const ys = Array.from(new Set(R.filter(function (rg, k) { return !open[k] && rg.open != null; }).map(function (rg) { return rg.open; }))).sort(function (a, b) { return a - b; });
     const sim = open.slice();
     for (const Y of ys) {
       for (let k = 0; k < n; k++) if (!sim[k] && R[k].open != null && R[k].open <= Y) sim[k] = 1;
-      const m = this.lockMaskFor(sim);
+      const m = this.lockMaskFor(sim, scratch);
       for (let c = 0; c < N; c++) if (mask[c] && !year[c] && !m[c]) year[c] = Y;
     }
     // 各区域的未开放部分：格数、可建设格数、标注点（离未开放部分质心最近的格）与最常见的预计开放年份
     const info = R.map(function () { return { n: 0, b: 0, sx: 0, sy: 0, years: new Map(), x: null, y: null, year: 0, bd: Infinity }; });
-    const W = this.W, LF = this.landFrac, rk = new Uint8Array(N);
+    const W = this.W, LF = this.landFrac, rk = scratch.lockReg;
     for (let c = 0; c < N; c++) {
       if (LF[c] < 0.5) continue;
-      const f = info[rk[c] = this.lockRegion(c)];
+      const f = info[rk[c]];
       if (!mask[c]) { f.b++; continue; }
       f.n++; f.sx += c % W + 0.5; f.sy += ((c / W) | 0) + 0.5; f.years.set(year[c], (f.years.get(year[c]) || 0) + 1);
     }
@@ -1524,13 +1592,34 @@
       for (let j = j0; j <= j1; j++) for (let ii = i0; ii <= i1; ii++) { const t = j * W + ii; (bk[t] || (bk[t] = [])).push(i); }
     }
     const R = { W: W, H: H, nWays: this.roadWays.length, n: n, ax: Float32Array.from(ax), ay: Float32Array.from(ay), bx: Float32Array.from(bx), by: Float32Array.from(by), fk: Int32Array.from(fk), kind: Uint8Array.from(kind), bk: bk };
+    const surfCellMask = new Uint8Array(W * H), surfCells = [];
+    let rx0 = 1e9, ry0 = 1e9, rx1 = -1e9, ry1 = -1e9;
+    for (let i = 0; i < n; i++) {
+      if (R.kind[i]) continue;
+      const x0 = R.ax[i], y0 = R.ay[i], x1 = R.bx[i], y1 = R.by[i];
+      const lx0 = x0 < x1 ? x0 : x1, lx1 = x0 > x1 ? x0 : x1;
+      const ly0 = y0 < y1 ? y0 : y1, ly1 = y0 > y1 ? y0 : y1;
+      if (lx0 < rx0) rx0 = lx0; if (lx1 > rx1) rx1 = lx1;
+      if (ly0 < ry0) ry0 = ly0; if (ly1 > ry1) ry1 = ly1;
+      const i0 = U.clamp(Math.floor(lx0), 0, W - 1), i1 = U.clamp(Math.floor(lx1), 0, W - 1);
+      const j0 = U.clamp(Math.floor(ly0), 0, H - 1), j1 = U.clamp(Math.floor(ly1), 0, H - 1);
+      for (let j = j0; j <= j1; j++) for (let ii = i0; ii <= i1; ii++) {
+        const t = j * W + ii;
+        if (!surfCellMask[t]) { surfCellMask[t] = 1; surfCells.push(t); }
+      }
+    }
     // 线段 (x0,y0)-(x1,y1) 与地面铁路的交点
     const surfHits = function (x0, y0, x1, y1, cb) {
-      const i0 = U.clamp(Math.floor(Math.min(x0, x1)), 0, W - 1), i1 = U.clamp(Math.floor(Math.max(x0, x1)), 0, W - 1);
-      const j0 = U.clamp(Math.floor(Math.min(y0, y1)), 0, H - 1), j1 = U.clamp(Math.floor(Math.max(y0, y1)), 0, H - 1);
+      if (surfCells.length === 0) return;
+      const lx0 = x0 < x1 ? x0 : x1, lx1 = x0 > x1 ? x0 : x1;
+      const ly0 = y0 < y1 ? y0 : y1, ly1 = y0 > y1 ? y0 : y1;
+      if (lx1 < rx0 || lx0 > rx1 || ly1 < ry0 || ly0 > ry1) return;
+      const i0 = U.clamp(Math.floor(lx0), 0, W - 1), i1 = U.clamp(Math.floor(lx1), 0, W - 1);
+      const j0 = U.clamp(Math.floor(ly0), 0, H - 1), j1 = U.clamp(Math.floor(ly1), 0, H - 1);
       for (let j = j0; j <= j1; j++) for (let ii = i0; ii <= i1; ii++) {
         const list = bk[j * W + ii]; if (!list) continue;
-        for (const s of list) {
+        for (let li = 0; li < list.length; li++) {
+          const s = list[li];
           if (R.kind[s]) continue;
           const t = segT(x0, y0, x1, y1, R.ax[s], R.ay[s], R.bx[s], R.by[s]);
           if (t >= 0) cb(x0 + (x1 - x0) * t, y0 + (y1 - y0) * t, s);
@@ -1540,21 +1629,75 @@
     R.surfHits = surfHits;
     // 合法通道：真实道路（g ≥ 0 为道路组）与街道（g = −1）跨越地面铁路的位置
     const cx = [], cy = [], cg = [];
-    const scan = function (p, g) { for (let q = 0; q + 3 < p.length; q += 2) surfHits(p[q], p[q + 1], p[q + 2], p[q + 3], function (x, y) { cx.push(x); cy.push(y); cg.push(g); }); };
-    for (const w of this.roadWays) scan(w.p, w.g);
-    for (const s of Geo.streets) scan(s.p, -1);
+    if (surfCells.length > 0) {
+      const scanPoly = function (p, g, bb) {
+        if (bb && (bb[2] < rx0 || bb[0] > rx1 || bb[3] < ry0 || bb[1] > ry1)) return;
+        for (let q = 0; q + 3 < p.length; q += 2) {
+          const x0 = p[q], y0 = p[q + 1], x1 = p[q + 2], y1 = p[q + 3];
+          const lx0 = x0 < x1 ? x0 : x1, lx1 = x0 > x1 ? x0 : x1;
+          const ly0 = y0 < y1 ? y0 : y1, ly1 = y0 > y1 ? y0 : y1;
+          if (lx1 < rx0 || lx0 > rx1 || ly1 < ry0 || ly0 > ry1) continue;
+          const i0 = U.clamp(Math.floor(lx0), 0, W - 1), i1 = U.clamp(Math.floor(lx1), 0, W - 1);
+          const j0 = U.clamp(Math.floor(ly0), 0, H - 1), j1 = U.clamp(Math.floor(ly1), 0, H - 1);
+          for (let j = j0; j <= j1; j++) for (let ii = i0; ii <= i1; ii++) {
+            const list = bk[j * W + ii]; if (!list) continue;
+            for (let li = 0; li < list.length; li++) {
+              const s = list[li];
+              if (R.kind[s]) continue;
+              const t = segT(x0, y0, x1, y1, R.ax[s], R.ay[s], R.bx[s], R.by[s]);
+              if (t >= 0) { cx.push(x0 + (x1 - x0) * t); cy.push(y0 + (y1 - y0) * t); cg.push(g); }
+            }
+          }
+        }
+      };
+      for (let wi = 0; wi < this.roadWays.length; wi++) { const w = this.roadWays[wi]; scanPoly(w.p, w.g, w.bbox); }
+      for (let si = 0; si < Geo.streets.length; si++) { const s = Geo.streets[si]; scanPoly(s.p, -1, s.bbox); }
+    }
     const cbk = new Array(W * H);
     for (let i = 0; i < cx.length; i++) { const t = U.clamp(Math.floor(cy[i]), 0, H - 1) * W + U.clamp(Math.floor(cx[i]), 0, W - 1); (cbk[t] || (cbk[t] = [])).push(i); }
     R.cross = { x: Float32Array.from(cx), y: Float32Array.from(cy), g: Int32Array.from(cg), bk: cbk };
-    // 格网边越过地面铁路的位置（每条边每条铁路线最多记一次）
-    const ee = [], ex = [], ey = [], ek = [];
-    const nTot = this.eCls.length, VW = this.VW;
-    for (let e = 0; e < nTot; e++) {
-      const uv = this.edgeVerts(e), x0 = uv[0] % VW, y0 = (uv[0] / VW) | 0, x1 = uv[1] % VW, y1 = (uv[1] / VW) | 0;
-      let lastK = -1;
-      surfHits(x0, y0, x1, y1, function (x, y, s) { const k = R.fk[s]; if (k === lastK) return; lastK = k; ee.push(e); ex.push(x); ey.push(y); ek.push(k); });
+    // 格网边越过地面铁路的位置（仅检查有地面铁路穿过或紧邻的格的 6 条边，避免全图百万条边全扫）
+    const edgeHits = [];
+    const nTot = this.eCls.length, VW = this.VW, eOff = this.eOff;
+    if (surfCells.length > 0) {
+      const tested = new Uint8Array(nTot);
+      const checkEdge = function (e, x0, y0, x1, y1) {
+        if (tested[e]) return;
+        tested[e] = 1;
+        const lx0 = x0 < x1 ? x0 : x1, lx1 = x0 > x1 ? x0 : x1;
+        const ly0 = y0 < y1 ? y0 : y1, ly1 = y0 > y1 ? y0 : y1;
+        const i0 = U.clamp(Math.floor(lx0), 0, W - 1), i1 = U.clamp(Math.floor(lx1), 0, W - 1);
+        const j0 = U.clamp(Math.floor(ly0), 0, H - 1), j1 = U.clamp(Math.floor(ly1), 0, H - 1);
+        let lastK = -1;
+        for (let j = j0; j <= j1; j++) for (let ii = i0; ii <= i1; ii++) {
+          const list = bk[j * W + ii]; if (!list) continue;
+          for (let li = 0; li < list.length; li++) {
+            const s = list[li];
+            if (R.kind[s]) continue;
+            const t = segT(x0, y0, x1, y1, R.ax[s], R.ay[s], R.bx[s], R.by[s]);
+            if (t >= 0) {
+              const k = R.fk[s];
+              if (k === lastK) continue;
+              lastK = k;
+              edgeHits.push({ e: e, x: x0 + (x1 - x0) * t, y: y0 + (y1 - y0) * t, k: k });
+            }
+          }
+        }
+      };
+      for (let sci = 0; sci < surfCells.length; sci++) {
+        const cell = surfCells[sci], i = cell % W, j = (cell / W) | 0;
+        checkEdge(eOff[0] + j * W + i, i, j, i + 1, j);
+        checkEdge(eOff[0] + (j + 1) * W + i, i, j + 1, i + 1, j + 1);
+        checkEdge(eOff[1] + j * VW + i, i, j, i, j + 1);
+        checkEdge(eOff[1] + j * VW + i + 1, i + 1, j, i + 1, j + 1);
+        checkEdge(eOff[2] + j * W + i, i, j, i + 1, j + 1);
+        checkEdge(eOff[3] + j * W + i, i + 1, j, i, j + 1);
+      }
+      edgeHits.sort(function (a, b) { return a.e - b.e; });
     }
-    R.edge = { e: Int32Array.from(ee), x: Float32Array.from(ex), y: Float32Array.from(ey), k: Int32Array.from(ek) };
+    const ee = new Int32Array(edgeHits.length), ex = new Float32Array(edgeHits.length), ey = new Float32Array(edgeHits.length), ek = new Int32Array(edgeHits.length);
+    for (let i = 0; i < edgeHits.length; i++) { ee[i] = edgeHits[i].e; ex[i] = edgeHits[i].x; ey[i] = edgeHits[i].y; ek[i] = edgeHits[i].k; }
+    R.edge = { e: ee, x: ex, y: ey, k: ek };
     RAIL_CACHE.set(Geo.rail, R);
     return R;
   };
@@ -1699,6 +1842,7 @@
     this.computeRailBlock();
     yield;
     const eRail = this.eRail, eDet = this.eRailDet;
+    const GW = this.W, eO1 = this.eOff[1], eO2 = this.eOff[2], eO3 = this.eOff[3];
     // ---- 步行 ----
     const wDeg = new Int32Array(V + 1);
     const walkable = new Uint8Array(nTot);
@@ -1708,7 +1852,12 @@
       if ((this.eBlock[e] && c < 3) || this.eBlock[e] === 2) continue;
       if (eRail[e] === 2 && c < 3) continue;
       walkable[e] = 1;
-      const uv = this.edgeVerts(e); wDeg[uv[0]]++; wDeg[uv[1]]++;
+      let a, b;
+      if (e < eO1) { const j = (e / GW) | 0, i = e - j * GW; a = j * VW + i; b = a + 1; }
+      else if (e < eO2) { const k = e - eO1, j = (k / VW) | 0, i = k - j * VW; a = j * VW + i; b = a + VW; }
+      else if (e < eO3) { const k = e - eO2, j = (k / GW) | 0, i = k - j * GW; a = j * VW + i; b = a + VW + 1; }
+      else { const k = e - eO3, j = (k / GW) | 0, i = k - j * GW; a = j * VW + i + 1; b = (j + 1) * VW + i; }
+      wDeg[a]++; wDeg[b]++;
     }
     const wStart = new Int32Array(V + 1);
     for (let v = 0; v < V; v++) wStart[v + 1] = wStart[v] + wDeg[v];
@@ -1716,7 +1865,11 @@
     const fill = new Int32Array(V);
     for (let e = 0; e < nTot; e++) {
       if (!walkable[e]) continue;
-      const uv = this.edgeVerts(e), a = uv[0], b = uv[1];
+      let a, b;
+      if (e < eO1) { const j = (e / GW) | 0, i = e - j * GW; a = j * VW + i; b = a + 1; }
+      else if (e < eO2) { const k = e - eO1, j = (k / VW) | 0, i = k - j * VW; a = j * VW + i; b = a + VW; }
+      else if (e < eO3) { const k = e - eO2, j = (k / GW) | 0, i = k - j * GW; a = j * VW + i; b = a + VW + 1; }
+      else { const k = e - eO3, j = (k / GW) | 0, i = k - j * GW; a = j * VW + i + 1; b = (j + 1) * VW + i; }
       const L = U.dist(vx[a], vy[a], vx[b], vy[b]) * CM_ + (this.eCls[e] < 3 ? eDet[e] : 0);
       wTo[wStart[a] + fill[a]] = b; wLen[wStart[a] + fill[a]] = L; fill[a]++;
       wTo[wStart[b] + fill[b]] = a; wLen[wStart[b] + fill[b]] = L; fill[b]++;
@@ -1742,9 +1895,21 @@
       const offCell = function (i, j) { if (i < 0 || j < 0 || i >= W || j >= H) return true; const c = j * W + i; return offR[this.region[c]] && this.landFrac[c] >= 0.5; }.bind(this);
       for (let v = 0; v < V; v++) { const i = v % VW, j = (v / VW) | 0; offV[v] = offCell(i - 1, j - 1) && offCell(i, j - 1) && offCell(i - 1, j) && offCell(i, j) ? 1 : 0; }
     }
+    const edgeA = function (e) {
+      if (e < eO1) { const j = (e / GW) | 0; return j * VW + (e - j * GW); }
+      if (e < eO2) { const k = e - eO1, j = (k / VW) | 0; return j * VW + (k - j * VW); }
+      if (e < eO3) { const k = e - eO2, j = (k / GW) | 0; return j * VW + (k - j * GW); }
+      const k = e - eO3, j = (k / GW) | 0; return j * VW + (k - j * GW) + 1;
+    };
+    const edgeB = function (e, a) {
+      if (e < eO1) return a + 1;
+      if (e < eO2) return a + VW;
+      if (e < eO3) return a + VW + 1;
+      return a + VW - 1;
+    };
     const carOn = function (e, c) {
       if (!(c >= 2 && this.eBlock[e] !== 2 && !(c < 3 && (this.eBlock[e] || eRail[e] === 2)))) return false;
-      if (offV) { const uv = this.edgeVerts(e); if (offV[uv[0]] && offV[uv[1]]) return false; }
+      if (offV) { const a = edgeA(e), b = edgeB(e, a); if (offV[a] && offV[b]) return false; }
       return true;
     }.bind(this);
     const detOf = function (e, c) { return c < 3 ? eDet[e] : 0; };
@@ -1760,16 +1925,16 @@
       const c = this.eCls[e];
       if (!carOn(e, c)) continue;
       carE.push(e);
-      const uv = this.edgeVerts(e); cDeg[uv[0]]++; cDeg[uv[1]]++;
+      const a = edgeA(e), b = edgeB(e, a); cDeg[a]++; cDeg[b]++;
     }
     const cStart = new Int32Array(V + 1);
     for (let v = 0; v < V; v++) cStart[v + 1] = cStart[v] + cDeg[v];
     const cEdge = new Int32Array(cStart[V]);
     const cf = new Int32Array(V);
-    for (const e of carE) {
-      const uv = this.edgeVerts(e);
-      cEdge[cStart[uv[0]] + cf[uv[0]]++] = e;
-      cEdge[cStart[uv[1]] + cf[uv[1]]++] = e;
+    for (let ci = 0; ci < carE.length; ci++) {
+      const e = carE[ci], a = edgeA(e), b = edgeB(e, a);
+      cEdge[cStart[a] + cf[a]++] = e;
+      cEdge[cStart[b] + cf[b]++] = e;
     }
     const forced = new Uint8Array(V);
     for (let v = 0; v < V; v++) {
@@ -1787,10 +1952,17 @@
       for (let zi = 0; zi < ZW; zi++) {
         const cx = zi * Z + Z / 2, cy = zj * Z + Z / 2;
         const cand = [];
-        for (let rad = 1; rad <= 9 && cand.length === 0; rad += (rad < 3 ? 2 : 3)) {
-          for (let j = Math.max(0, zj * Z - rad); j <= Math.min(this.H, zj * Z + Z + rad); j++) {
-            for (let i = Math.max(0, zi * Z - rad); i <= Math.min(this.W, zi * Z + Z + rad); i++) {
-              const v = j * VW + i;
+        for (let rad = 1, prevRad = -1; rad <= 9 && cand.length === 0; prevRad = rad, rad += (rad < 3 ? 2 : 3)) {
+          const j0 = Math.max(0, zj * Z - rad), j1 = Math.min(this.H, zj * Z + Z + rad);
+          const i0 = Math.max(0, zi * Z - rad), i1 = Math.min(this.W, zi * Z + Z + rad);
+          const pj0 = zj * Z - prevRad, pj1 = zj * Z + Z + prevRad;
+          const pi0 = zi * Z - prevRad, pi1 = zi * Z + Z + prevRad;
+          for (let j = j0; j <= j1; j++) {
+            const insideY = prevRad >= 0 && j >= pj0 && j <= pj1;
+            const row = j * VW;
+            for (let i = i0; i <= i1; i++) {
+              if (insideY && i >= pi0 && i <= pi1) continue;
+              const v = row + i;
               if (cDeg[v] > 0) cand.push([v, U.dist(vx[v], vy[v], cx, cy)]);
             }
           }
@@ -1883,9 +2055,9 @@
     this.nearArt = new Uint8Array(this.N);
     for (let e = 0; e < nTot; e++) {
       if (this.eCls[e] < 3) continue;
-      const uv = this.edgeVerts(e);
-      for (const v of uv) {
-        const i = v % VW, j = (v / VW) | 0;
+      const a = edgeA(e), b = edgeB(e, a);
+      for (let t = 0; t < 2; t++) {
+        const v = t === 0 ? a : b, i = v % VW, j = (v / VW) | 0;
         for (let dj = -1; dj <= 0; dj++) for (let di = -1; di <= 0; di++) {
           const ci = i + di, cj = j + dj;
           if (ci >= 0 && cj >= 0 && ci < this.W && cj < this.H) this.nearArt[cj * this.W + ci] = 1;
@@ -2059,7 +2231,21 @@
     // 让扩图新增的郊区按史实长起来；片区的 growK = [人口, 岗位] 是该片区固定的增长倍率。只改变增长落在哪里，全城总量仍按人口曲线
     const GO = D.growOut, gb = GO && GO.box, curveAt = function (v) { return v == null ? 1 : (typeof v === 'number' ? v : U.interp(v, year)); };
     const goP = GO ? curveAt(GO.pop) : 1, goJ = GO ? (GO.jobs == null ? goP : curveAt(GO.jobs)) : 1;
-    const wR = new Float32Array(N), wJ = new Float32Array(N), capR = new Float32Array(N), capJ = new Float32Array(N);
+    let gbBuf = this._growBuf;
+    if (!gbBuf || gbBuf.N !== N) {
+      gbBuf = this._growBuf = { N: N, wR: new Float32Array(N), wJ: new Float32Array(N), capR: new Float32Array(N), capJ: new Float32Array(N) };
+    } else {
+      gbBuf.wR.fill(0); gbBuf.wJ.fill(0); gbBuf.capR.fill(0); gbBuf.capJ.fill(0);
+    }
+    const wR = gbBuf.wR, wJ = gbBuf.wJ, capR = gbBuf.capR, capJ = gbBuf.capJ;
+    const rn = this.regions.length;
+    const regKR = new Float64Array(rn), regKJ = new Float64Array(rn);
+    for (let rk = 0; rk < rn; rk++) {
+      let rR = EF ? Math.pow(EF.pop[rk], flat) : 1, rJ = EF ? Math.pow(EF.jobs[rk], flat) : 1;
+      const rgk = this.regions[rk].growK;
+      if (rgk) { rR *= rgk[0]; rJ *= rgk[1] != null ? rgk[1] : rgk[0]; }
+      regKR[rk] = rR; regKJ[rk] = rJ;
+    }
     let sR = 0, sJ = 0;
     const mi = ctx.monthIndex, hills = this.hillLimits();
     const ug = ctx.urbanGrowth || null;
@@ -2119,9 +2305,7 @@
       }
       const rnd = 0.6 + 0.8 * U.hash2(c, mi, this.seed + 31);
       const remR = cr - this.pop[c], remJ = cj - this.jobs[c];
-      let kR = EF ? Math.pow(EF.pop[this.region[c]], flat) : 1, kJ = EF ? Math.pow(EF.jobs[this.region[c]], flat) : 1;
-      const rgk = this.regions[rk].growK;
-      if (rgk) { kR *= rgk[0]; kJ *= rgk[1] != null ? rgk[1] : rgk[0]; }
+      let kR = regKR[rk], kJ = regKJ[rk];
       if (ug) {
         // 片区内的空地给一点"引力"：政府推动的新城，增长会优先考虑这里（仍受全城总量约束）。
         // 倍率来自 ug.planK（基础 3，片区整备每级 +2），所以「投了整备费，增长真的往这边来」。
