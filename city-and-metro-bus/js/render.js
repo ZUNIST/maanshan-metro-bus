@@ -4233,9 +4233,10 @@
       if (on) { ctx.strokeStyle = 'rgba(30,136,229,0.8)'; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(p.x, p.y, r + 5, 0, Math.PI * 2); ctx.stroke(); }
     }
   };
-  Renderer.prototype.blitMetroLayer = function (ctx, C, ix, rs, lw, LS, hlLine, lyrDim) {
+  Renderer.prototype.blitMetroLayer = function (ctx, C, ix, rs, under, lw, LS, hlLine, lyrDim, draft) {
     const w = this.w, h = this.h, dpr = this.dpr, mx = Math.round(w * 0.18), my = Math.round(h * 0.18), z = this.z, ox = this.ox, oy = this.oy, cam = this.cam, now = performance.now();
-    const key = ix.seq + '|' + rs.sig + '|' + (hlLine || '') + '|' + (this.modeFilter || '') + '|' + (this.modeOtherSt === false ? 0 : 1) + '|' + Math.round(lyrDim * 40) + '|' + this.detail.tier + '|' + this.game.netVersion + '|' + (this.game.city.terrainVer || 0) + '|' + w + '|' + h + '|' + (rs.mnet ? rs.xLinks.length : -1);
+    const uKey = under >= 0.999 ? 1 : 0, dKey = draft && this.game.draft ? this.game.draft.ver : 0;
+    const key = ix.seq + '|' + rs.sig + '|' + (hlLine || '') + '|' + (this.modeFilter || '') + '|' + (this.modeOtherSt === false ? 0 : 1) + '|' + Math.round(lyrDim * 40) + '|' + this.detail.tier + '|' + this.game.netVersion + '|' + (this.game.city.terrainVer || 0) + '|' + w + '|' + h + '|' + (rs.mnet ? rs.xLinks.length : -1) + '|u:' + uKey + '|d:' + dKey;
     let L = this._mLayer, redo = !L || L.key !== key;
     if (!redo) {
       const k = z / L.z;
@@ -4255,7 +4256,7 @@
       const x = L.ctx || (L.ctx = L.cv.getContext('2d')), v = this.view;
       x.setTransform(1, 0, 0, 1, 0, 0); x.clearRect(0, 0, cw, ch); x.setTransform(dpr, 0, 0, dpr, mx * dpr, my * dpr);
       this._paintMg = Math.max(mx, my);
-      this.paintMetro(x, C, ix, rs, { x0: v.x0 - mx / z, y0: v.y0 - my / z, x1: v.x1 + mx / z, y1: v.y1 + my / z }, 0, 0, lw, LS, hlLine, lyrDim, null);
+      this.paintMetro(x, C, ix, rs, { x0: v.x0 - mx / z, y0: v.y0 - my / z, x1: v.x1 + mx / z, y1: v.y1 + my / z }, under, 0, lw, LS, hlLine, lyrDim, draft);
       this._paintMg = 0;
       L.key = key; L.z = z; L.ox = ox; L.oy = oy; L.at = now;
     }
@@ -4303,23 +4304,40 @@
       this.metroOrder = { C: C, seq: (this._metroSeq = (this._metroSeq || 0) + 1), order: order, grid: CM.Geo.buckets(order, 8, g.city.W, g.city.H), rs: null, changed: null };
     }
     const ix = this.metroOrder, rs = this.stationInfo(C, ix);
-    // 草案标记：与正式线网相比有变化的区段（每份草案只比较一次）
+    // 草案标记：与正式线网相比有变化的区段（每份草案只比较一次，避免对上千区段调用 JSON.stringify）
     if (draft && !ix.changed) {
       ix.changed = new Set();
+      const ptsSame = function (a, b) {
+        if (a === b) return true;
+        const la = a ? a.length : 0, lb = b ? b.length : 0;
+        if (la !== lb) return false;
+        for (let i = 0; i < la; i++) if (a[i][0] !== b[i][0] || a[i][1] !== b[i][1]) return false;
+        return true;
+      };
+      const arrSame = function (a, b) {
+        if (!a && !b) return true;
+        if (!a || !b || a.length !== b.length) return false;
+        for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+        return true;
+      };
+      const trSame = function (a, b) {
+        if (!a && !b) return true;
+        return !!(a && b && a.x === b.x && a.y === b.y && a.to === b.to);
+      };
       C.segs.forEach(function (cs) {
         const s = cs.seg, o = g.net.segments[s.id], A = C.net.stations[s.a], B = C.net.stations[s.b];
-        if (!o || o.type !== s.type || JSON.stringify(o.transition || null) !== JSON.stringify(s.transition || null) || JSON.stringify(o.tunnel || null) !== JSON.stringify(s.tunnel || null) || JSON.stringify(o.pts) !== JSON.stringify(s.pts) || g.net.stations[s.a].x !== A.x || g.net.stations[s.a].y !== A.y || !g.net.stations[s.b] || g.net.stations[s.b].x !== B.x || g.net.stations[s.b].y !== B.y) ix.changed.add(s.id);
+        const oA = o && g.net.stations[s.a], oB = o && g.net.stations[s.b];
+        if (!o || !oA || !oB || o.type !== s.type || !trSame(o.transition, s.transition) || !arrSame(o.tunnel, s.tunnel) || !ptsSame(o.pts, s.pts) || oA.x !== A.x || oA.y !== A.y || oB.x !== B.x || oB.y !== B.y) ix.changed.add(s.id);
       });
     }
     this.segPx.begin(C, ix, under, lw);
     this.updateStationPx(C, rs, under);
     // 走缓存层还是逐帧重描：看屏幕上的折线总长，而不是区段条数（v4.27）。
-    // 以前只有 150 段以上才缓存，可一条穿城而过的市域线（宁滁线 10 站、近 50 km）在近景下有上千个顶点，
-    // 每帧要描桥面、道床、栏杆、阴影十几遍，主体一帧就要 20–30 ms；贴一张缓存图只要一次 drawImage。
+    // 静止草案与地下视图（under === 1）同样走 blitMetroLayer 缓存，仅实时拖动控制点（liveSnap）或 2.5D/地下过渡期间直绘。
     let segPts = 0;
     if (C.segs.size >= 150) segPts = 1e9;
     else for (const cs of this.segPx.visible()) segPts += cs.g.pts.length;
-    if (!draft && under === 0 && t === 0 && segPts >= 900) this.blitMetroLayer(ctx, C, ix, rs, lw, LS, hlLine, lyrDim);
+    if (t === 0 && (under === 0 || under >= 0.999) && segPts >= 900 && !(g.draft && g.draft.liveSnap)) this.blitMetroLayer(ctx, C, ix, rs, under, lw, LS, hlLine, lyrDim, draft);
     else this.paintMetro(ctx, C, ix, rs, v, under, t, lw, LS, hlLine, lyrDim, draft);
     this.drawTransferLinks(ctx, C, under, lyrDim);
     // 选中的区段
@@ -6724,10 +6742,23 @@
       if (!p) continue;
       if (it.tag) {
         const T = it.tag, x = p.x + it.ox, y = p.y + it.oy;
-        ctx.globalAlpha = a; ctx.font = '800 11px ' + FONT; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-        ctx.beginPath(); if (ctx.roundRect) ctx.roundRect(x - T.w / 2, y - 9, T.w, 18, 6); else ctx.rect(x - T.w / 2, y - 9, T.w, 18);
-        ctx.fillStyle = T.col; ctx.fill(); ctx.strokeStyle = '#fff'; ctx.lineWidth = 2; ctx.stroke();
-        ctx.fillStyle = AX.ink(T.col); ctx.fillText(T.label, x, y + 0.5);
+        const tCache = this._tagSprCache || (this._tagSprCache = new Map());
+        const tKey = T.label + '|' + T.col + '|' + dpr;
+        let ts = tCache.get(tKey);
+        if (!ts) {
+          if (tCache.size >= 256) tCache.clear();
+          const pad = 4, cw = Math.ceil((T.w + pad * 2) * dpr), ch = Math.ceil((18 + pad * 2) * dpr);
+          const cv = makeCanvas(cw, ch), tc = cv.getContext('2d');
+          tc.setTransform(dpr, 0, 0, dpr, (T.w / 2 + pad) * dpr, (9 + pad) * dpr);
+          tc.font = '800 11px ' + FONT; tc.textAlign = 'center'; tc.textBaseline = 'middle';
+          tc.beginPath(); if (tc.roundRect) tc.roundRect(-T.w / 2, -9, T.w, 18, 6); else tc.rect(-T.w / 2, -9, T.w, 18);
+          tc.fillStyle = T.col; tc.fill(); tc.strokeStyle = '#fff'; tc.lineWidth = 2; tc.stroke();
+          tc.fillStyle = AX.ink(T.col); tc.fillText(T.label, 0, 0.5);
+          ts = { cv: cv, w: T.w + pad * 2, h: 18 + pad * 2, hw: T.w / 2 + pad, hh: 9 + pad };
+          tCache.set(tKey, ts);
+        }
+        ctx.globalAlpha = a;
+        ctx.drawImage(ts.cv, x - ts.hw, y - ts.hh, ts.w, ts.h);
         continue;
       }
       const e = it.e; if (e.dead) { L.more = true; continue; }
@@ -6864,7 +6895,16 @@
         for (const f of [0.5, 0.7, 0.3]) {
           const k = Math.round((arr.length / 2 - 1) * f), x = arr[k * 2], y = arr[k * 2 + 1];
           if (x < w || x > this.w - w || y < 15 || y > this.h - 15 || old.some(function (p) { return U.dist(x, y, p[0], p[1]) < 190; })) continue;
-          if (this.stPx && this.stPx.some(function (p) { return p && U.dist(x, y, p.x, p.y) < 26; })) continue;
+          let nearSt = false;
+          if (this.stPx) {
+            for (let si = 0; si < this.stPx.length; si++) {
+              const sp0 = this.stPx[si];
+              if (!sp0) continue;
+              const dx0 = x - sp0.x, dy0 = y - sp0.y;
+              if (dx0 * dx0 + dy0 * dy0 < 676) { nearSt = true; break; }
+            }
+          }
+          if (nearSt) continue;
           if (!fits(x - w / 2 - 3, y - 12, x + w / 2 + 3, y + 12)) continue;
           const wp = cs.g.pts[k], hh = cs.h[k] < 0 ? 0 : cs.h[k], p = this.P(wp[0], wp[1], hh, tmp);
           items.push({ e: null, st: -1, ax: wp[0], ay: wp[1], ah: hh, grp: 2, a: 1, ox: x - p.x, oy: y - p.y, lx: null, ly: null, tag: { label: label, w: w, col: col } });
@@ -7041,29 +7081,66 @@
     // 放大后除车站与地标外几乎看不到村名。z≥13 显示城镇名（level 1），z≥15 加上乡镇/村/小区名（level 2）；
     // 与区名、站名、地标共用避让网格（排在最后，优先级最低），全屏上限 90 个——超出时优先显示离视口中心近的
     if (mapOn && this.layer === 'none' && CM.Geo.ready && CM.Geo.places.length) {
-      // v3.37：车站/枢纽设施已经标出名字的地方，地名库里的同名点不再重复标。地名库本身就把「马鞍山南」
-      // 「当涂东」这类站名当 level-1 地名收着（OSM 的 railway=station 节点带 name），不滤会让每座站多一个标签
-      const siteNames = labeledSt.concat(hubShown.map(function (h) { return { n: String(h.name).replace(/站$/, ''), x: h.x, y: h.y }; }));
-      // v3.53：缩略视野（z<16）画着乡镇名标签，同名的 OSM place 节点（如「郑蒲港」在图上有两个节点）
-      // 会在几公里内重复标一次。缩略时把这些同名节点让给乡镇名标签，放大后（z≥16，乡镇名不画）照常显示。
-      const dlab = z < 16 ? (city.districtLabels || []).filter(function (d) { return typeof d[1] === 'number'; }) : [];
+      // 按 8 格分桶 + 名称哈希索引（WeakMap 缓存），避免在 2.7 万条地名图上每帧线性全扫与嵌套 .some()
+      const places = CM.Geo.places;
+      let pGrid = this._geoPlaceGrid && this._geoPlaceGrid.src === places ? this._geoPlaceGrid : null;
+      if (!pGrid) {
+        const CELL = 8, buckets = new Map();
+        for (let i = 0; i < places.length; i++) {
+          const p = places[i];
+          if (p[3] < 1 || p[3] > 2) continue;
+          const k = Math.floor(p[1] / CELL) + ',' + Math.floor(p[2] / CELL);
+          let arr = buckets.get(k);
+          if (!arr) buckets.set(k, arr = []);
+          arr.push(p);
+        }
+        pGrid = this._geoPlaceGrid = { src: places, CELL: CELL, buckets: buckets };
+      }
+      const siteMap = new Map();
+      for (const s of labeledSt) {
+        let a = siteMap.get(s.n);
+        if (!a) siteMap.set(s.n, a = []);
+        a.push(s);
+      }
+      for (const h of hubShown) {
+        const nm = String(h.name).replace(/站$/, '');
+        let a = siteMap.get(nm);
+        if (!a) siteMap.set(nm, a = []);
+        a.push(h);
+      }
+      const dlabMap = new Map();
+      if (z < 16) {
+        for (const d of city.districtLabels || []) {
+          if (typeof d[1] !== 'number') continue;
+          let a = dlabMap.get(d[0]);
+          if (!a) dlabMap.set(d[0], a = []);
+          a.push(d);
+        }
+      }
       const pd0 = this._placedD;
-      // v4.21：二级小地名（村、小区、自然村）从 z15 推迟到 z17，一级城镇名保持 z13——
-      // 缩略视野里先只留区县与大的次级中心，继续放大才补小地名，和区县名的分级衔接起来
       const maxL = z >= 17 ? 2 : (z >= 13 ? 1 : 0);
       if (maxL) {
-        const cand = [];
-        for (const p of CM.Geo.places) {
-          if (p[3] < 1 || p[3] > maxL) continue;
-          if (p[1] < v.x0 - 2 || p[1] > v.x1 + 2 || p[2] < v.y0 - 2 || p[2] > v.y1 + 2) continue;
-          if (siteNames.length) {
-            const nm = String(p[0]).replace(/站$/, '');
-            if (siteNames.some(function (s) { return s.n === nm && U.dist(s.x, s.y, p[1], p[2]) < 3; })) continue;
+        const cand = [], CELL = pGrid.CELL;
+        const bx0 = Math.floor((v.x0 - 2) / CELL), bx1 = Math.floor((v.x1 + 2) / CELL);
+        const by0 = Math.floor((v.y0 - 2) / CELL), by1 = Math.floor((v.y1 + 2) / CELL);
+        for (let by = by0; by <= by1; by++) for (let bx = bx0; bx <= bx1; bx++) {
+          const bucket = pGrid.buckets.get(bx + ',' + by);
+          if (!bucket) continue;
+          for (let bi = 0; bi < bucket.length; bi++) {
+            const p = bucket[bi];
+            if (p[3] > maxL) continue;
+            if (p[1] < v.x0 - 2 || p[1] > v.x1 + 2 || p[2] < v.y0 - 2 || p[2] > v.y1 + 2) continue;
+            if (siteMap.size) {
+              const nm = String(p[0]).replace(/站$/, ''), hit = siteMap.get(nm);
+              if (hit && hit.some(function (s) { return U.dist(s.x, s.y, p[1], p[2]) < 3; })) continue;
+            }
+            if (dlabMap.size) {
+              const dhit = dlabMap.get(p[0]);
+              if (dhit && dhit.some(function (d) { return U.dist(d[1], d[2], p[1], p[2]) < 25; })) continue;
+            }
+            if (pd0 && pd0.length && pd0.some(function (d) { return U.dist(d.x, d.y, p[1], p[2]) < 3; })) continue;
+            cand.push(p);
           }
-          if (dlab.length && dlab.some(function (d) { return d[0] === p[0] && U.dist(d[1], d[2], p[1], p[2]) < 25; })) continue;
-          // 刚刚标过区县／镇名的同一处（3 格内）不再用地名库的点重复标一次：定城镇 vs 定远 这类
-          if (pd0 && pd0.length && pd0.some(function (d) { return U.dist(d.x, d.y, p[1], p[2]) < 3; })) continue;
-          cand.push(p);
         }
         const cap = maxL === 2 ? 70 : 90;
         if (cand.length > cap) {
@@ -7107,6 +7184,14 @@
     tol = tol || 7;
     let best = null, bd = tol;
     this.segPx.forEach(function (arr, id) {
+      if (!arr || arr.length < 4) return;
+      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+      for (let i = 0; i + 1 < arr.length; i += 2) {
+        const px = arr[i], py = arr[i + 1];
+        if (px < x0) x0 = px; if (px > x1) x1 = px;
+        if (py < y0) y0 = py; if (py > y1) y1 = py;
+      }
+      if (sx < x0 - bd || sx > x1 + bd || sy < y0 - bd || sy > y1 + bd) return;
       for (let i = 0; i + 3 < arr.length; i += 2) {
         const d = U.distToSeg(sx, sy, arr[i], arr[i + 1], arr[i + 2], arr[i + 3]);
         if (d < bd) { bd = d; best = id; }

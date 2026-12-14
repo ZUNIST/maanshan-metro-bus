@@ -24,7 +24,9 @@ for (const [, src] of (await readFile(new URL('index.html', root), 'utf8')).matc
 }
 const { CM } = scope, M = CM.Metro;
 CM.useMap('os');
-const g = CM.Game.create({ mode: 'free', seed: 20100401 });
+const gen = CM.Game.createGen({ mode: 'free', seed: 20100401, deferSolve: true });
+let step; while (!(step = gen.next()).done) {}
+const g = step.value;
 const net = g.net;
 const lines = Object.values(net.lines);
 assert.equal(lines.length, 98, '京阪神既有线 98 条');
@@ -52,11 +54,15 @@ const nambaCos = cosAt(namba[0].id);
 assert.deepEqual([...nambaCos].sort(), [co('hanshin'), co('kintetsu')].sort(), '大阪难波 阪神/近铁共站');
 assert.equal(min('hanshin', 'kintetsu'), 0, '阪神—近铁 直通运转');
 
-// 同站：京都 JR 京都线/奈良线、近铁京都线、地铁乌丸线
+// 京都站：JR、近铁、京都市营三家独立站体按 <=150m 规则分开（不拉歪乌丸线/JR 干线），均在换乘通道或步行范围内
 const kyoto = byName('京都');
-assert.equal(kyoto.length, 1, '京都只有一座车站');
-const kyotoCos = cosAt(kyoto[0].id);
-assert.deepEqual([...kyotoCos].sort((a, b) => a - b), [co('kyotocity'), co('kintetsu'), co('jrwest')].sort((a, b) => a - b), '京都 三家共站（JR、近铁、京都市营）');
+assert.ok(kyoto.length >= 2 && kyoto.length <= 4, '京都拆分为独立站体（不强行拉歪主线）');
+const kyotoCos = new Set();
+for (const s of kyoto) for (const c of cosAt(s.id)) kyotoCos.add(c);
+assert.deepEqual([...kyotoCos].sort((a, b) => a - b), [co('kyotocity'), co('kintetsu'), co('jrwest')].sort((a, b) => a - b), '京都 覆盖三家（JR、近铁、京都市营）');
+for (let i = 0; i < kyoto.length; i++) for (let j = i + 1; j < kyoto.length; j++) {
+  assert.ok(CM.U.dist(kyoto[i].x, kyoto[i].y, kyoto[j].x, kyoto[j].y) < 1.5, '京都各站体均在步行换乘范围内');
+}
 
 // 同站：天神桥筋六丁目 地铁谷町线/堺筋线 + 阪急千里线（直通）
 const tenjin = byName('天神桥筋六丁目');
@@ -121,6 +127,44 @@ assert.ok(OS.cfg.choice.vot.some(v => v[0] === 2010 && v[1] >= 2000), '时间价
 assert.equal(OS.cfg.ops.carKmCost, 0.0012, '既有线规模下车公里成本已重新标定');
 assert.equal(OS.cfg.economy.grantBase[0][1], 320000, '年度拨款按五城规模标定');
 assert.equal(g.coRule.subRate, 0.2, '运营补贴补缺口的两成');
+assert.equal(M.costIndex(2010), 1, '2010 开局造价指数为 1');
+
+// 线形几何回归：御堂筋线、乌丸线、东西线、京津线控制点最大折角 <= 80°
+const maxCtrlTurn = (seg) => {
+  const ctrl = M.segControl(net, seg);
+  let mx = 0;
+  for (let i = 1; i + 1 < ctrl.length; i++) {
+    const ax = ctrl[i][0] - ctrl[i - 1][0], ay = ctrl[i][1] - ctrl[i - 1][1];
+    const bx = ctrl[i + 1][0] - ctrl[i][0], by = ctrl[i + 1][1] - ctrl[i][1];
+    const la = Math.hypot(ax, ay), lb = Math.hypot(bx, by);
+    if (la > 1e-6 && lb > 1e-6) mx = Math.max(mx, Math.acos(Math.max(-1, Math.min(1, (ax * bx + ay * by) / (la * lb)))) * 180 / Math.PI);
+  }
+  return mx;
+};
+M.withSegIndex([net], () => {
+  for (const [coKey, nm] of [['osakametro', '御堂筋线'], ['kyotocity', '乌丸线'], ['kyotocity', '东西线'], ['keihan', '京津线']]) {
+    const segs = Object.values(net.segments).filter(s => net.lines[s.line].name === nm && net.lines[s.line].coId === co(coKey));
+    assert.ok(segs.length > 0, nm + ' 存在区段');
+    for (const s of segs) assert.ok(maxCtrlTurn(s) <= 80, nm + ' 控制点折角 <= 80°');
+  }
+});
+
+// 挑战模式五城开局均可在本地新建车站并确认建设
+const genC = CM.Game.createGen({ mode: 'challenge', seed: 20100401, deferSolve: true });
+let stepC; while (!(stepC = genC.next()).done) {}
+const gc = stepC.value;
+for (const [label, x, y, type, size] of [
+  ['大阪', 202.5, 198.5, 'underground', 'M'],
+  ['京都', 298.5, 65.5, 'underground', 'M'],
+  ['神户', 87.0, 206.0, 'underground', 'M'],
+  ['奈良', 316.0, 206.0, 'underground', 'M'],
+  ['和歌山', 90.0, 408.0, 'elevated', 'S'],
+]) {
+  gc.draft = null;
+  gc.edit(n => M.addStation(n, x, y, { size, type }, gc.city));
+  const can = gc.canConfirm();
+  assert.ok(can.ok, label + '开局应可确认新建车站：' + (can.reason || ''));
+}
 
 console.log('ok：98 条线 /', Object.keys(net.stations).length, '座车站 /', g.companies.length, '家公司 /',
   D.eras.length, '阶段 /', D.histTasks.length + D.dynTasks.length, '任务');

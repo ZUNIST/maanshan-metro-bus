@@ -319,10 +319,11 @@
   };
 
   // ---------------- 建设费分摊 ----------------
-  const weightsAt = function (city, pts) {
+  const weightsAt = function (city, pts, i0, i1) {
     const c = cfgOf(), w = {};
     for (const id of c.ids) w[id] = 0;
-    for (let k = 1; k < pts.length; k++) {
+    const s = i0 || 0, e = i1 != null ? i1 : pts.length - 1;
+    for (let k = s + 1; k <= e; k++) {
       const p0 = pts[k - 1], p1 = pts[k];
       w[M.cityAt(city, (p0[0] + p1[0]) / 2, (p0[1] + p1[1]) / 2)] += U.dist(p0[0], p0[1], p1[0], p1[1]);
     }
@@ -453,6 +454,7 @@
 
   // ---------------- 票款/运营费按归属切账 ----------------
   const trafficCache = new WeakMap();
+  const routeWeightCache = new WeakMap();
   M.trafficWeights = function (g, dt) {
     const c = cfgOf(); if (!c) return L.trafficWeights(g, dt);
     const model = g.model, net = model.net, C = g.compiled, per = model.resultsFor(dt) && model.resultsFor(dt).per;
@@ -461,11 +463,15 @@
     if (hit && hit.net === net) return hit;
     const ids = c.ids, fare = {}, ops = {};
     for (const id of ids) { fare[id] = 0; ops[id] = 0; }
-    const byRoute = C.routes.map(function (r) {
-      return r.legLenM.map(function (_, k) {
-        return shareVec(weightsAt(g.city, r.pts.slice(r.stopPt[k], r.stopPt[k + 1] + 1)));
+    let byRoute = routeWeightCache.get(C);
+    if (!byRoute) {
+      byRoute = C.routes.map(function (r) {
+        return r.legLenM.map(function (_, k) {
+          return shareVec(weightsAt(g.city, r.pts, r.stopPt[k], r.stopPt[k + 1]));
+        });
       });
-    });
+      routeWeightCache.set(C, byRoute);
+    }
     const fleet = model.fleetOf ? model.fleetOf(net) : null;
     for (let p = 0; p < per.length; p++) {
       const P = per[p], h = model.pHours[p], passengerHours = h * (p === 3 ? 0.9 : 1), serviceHours = p === 3 ? 5 : h;

@@ -64,7 +64,7 @@
   };
 
   R.enabled = function (g) { return !!(g && g.companies && g.companies.length > 1); };
-  R.get = function (g, id) { return (g.companies || []).find(function (c) { return c.id === id; }) || g.companies[0] || DEFAULT[0]; };
+  R.get = function (g, id) { const list = (g && g.companies) || []; return list.find(function (c) { return c.id === id; }) || list[0] || DEFAULT[0]; };
   R.name = function (g, id) { return R.get(g, id).name; };
   R.color = function (g, id) { return R.get(g, id).color; };
   R.lineCo = function (L) { return (L && L.coId != null) ? L.coId : 0; };

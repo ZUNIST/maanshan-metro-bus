@@ -323,7 +323,8 @@
     }
     if (this.ptr) {
       const dx = e.clientX - this.ptr.x, dy = e.clientY - this.ptr.y;
-      if (!this.ptr.moved && Math.hypot(e.clientX - this.ptr.sx, e.clientY - this.ptr.sy) > (e.pointerType === 'touch' ? 10 : 4)) this.ptr.moved = true;
+      const moveTol = e.pointerType === 'touch' ? 10 : ((this.tool === 'station' || this.tool === 'line') && !this.drag && !this.ptr.extend ? 6 : 4);
+      if (!this.ptr.moved && Math.hypot(e.clientX - this.ptr.sx, e.clientY - this.ptr.sy) > moveTol) this.ptr.moved = true;
       if (this.drag) { if (this.ptr.moved) this.dragTo(e.clientX, e.clientY, e.shiftKey); }
       else if (this.ptr.paint) {
         this.paintZoningAt(e.clientX, e.clientY);
@@ -868,7 +869,7 @@
   Tools.prototype.previewName = function (x, y) {
     const g = this.game(), net = this.net(), hv = this.hover, seg = hv && hv.kind === 'seg' ? net.segments[hv.id] : null;
     const sys = this.tool === 'station' ? this.stationSys : this.newLineSys;   // 制式影响站名偏好（v3.28）
-    const key = [x.toFixed(3), y.toFixed(3), seg ? seg.id : '', this.portalHover || '', sys || '', g.draft ? g.draft.ver : g.netVersion, g.rev].join('|');
+    const key = [x.toFixed(1), y.toFixed(1), seg ? seg.id : '', this.portalHover || '', sys || '', g.draft ? g.draft.ver : g.netVersion, g.rev].join('|');
     if (this._pvName && this._pvName.key === key) return this._pvName.name;
     let name = '';
     const f = this.portalHover && CM.Fac ? CM.Fac.byId(this.portalHover) : null;

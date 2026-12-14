@@ -2537,11 +2537,8 @@
     const road = this.road, cached = net.surfaceRoad;
     if (cached && cached.road === road) return cached;
     const links = new Map(), buckets = new Map(), tracks = new Set(), size = 4;
-    const bucketsAt = (a, b, visit) => {
-      for (let y = Math.floor(Math.min(a[1], b[1]) / size); y <= Math.floor(Math.max(a[1], b[1]) / size); y++) {
-        for (let x = Math.floor(Math.min(a[0], b[0]) / size); x <= Math.floor(Math.max(a[0], b[0]) / size); x++) visit(x + ':' + y);
-      }
-    };
+    let minBx = 1e9, minBy = 1e9, maxBx = -1e9, maxBy = -1e9;
+    const keyOf = (x, y) => (x + 1024) * 4096 + (y + 1024);
     const M = CM.Metro, lines = net.C && net.C.net && net.C.net.lines;
     for (const { seg, g } of net.C.segs.values()) {
       const L = lines && lines[seg.line];
@@ -2554,30 +2551,47 @@
         const pts = part.g.pts;
         for (let i = 1; i < pts.length; i++) {
           const a = pts[i - 1], b = pts[i], piece = { a, b, track };
-          bucketsAt(a, b, key => {
-            if (!buckets.has(key)) buckets.set(key, []);
-            buckets.get(key).push(piece);
-          });
+          const x0 = Math.floor(Math.min(a[0], b[0]) / size), x1 = Math.floor(Math.max(a[0], b[0]) / size);
+          const y0 = Math.floor(Math.min(a[1], b[1]) / size), y1 = Math.floor(Math.max(a[1], b[1]) / size);
+          if (x0 < minBx) minBx = x0; if (x1 > maxBx) maxBx = x1;
+          if (y0 < minBy) minBy = y0; if (y1 > maxBy) maxBy = y1;
+          for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
+            const key = keyOf(x, y);
+            let arr = buckets.get(key);
+            if (!arr) buckets.set(key, arr = []);
+            arr.push(piece);
+          }
         }
       }
     }
+    const hits = new Set();
     for (const link of buckets.size ? road.links : []) {
       const group = this.city.roadGroups && this.city.roadGroups[link.name - 1];
       if (link.cls >= 4 || link.bridge || (group && (group.flags & 3))) continue;
-      const hits = new Set();
+      const bb = link.bbox;
+      if (bb) {
+        if (Math.floor(bb[2] / size) < minBx || Math.floor(bb[0] / size) > maxBx || Math.floor(bb[3] / size) < minBy || Math.floor(bb[1] / size) > maxBy) continue;
+      }
+      hits.clear();
       for (let i = 1; i < link.pts.length; i++) {
         const a = link.pts[i - 1], b = link.pts[i], dx = b[0] - a[0], dy = b[1] - a[1];
-        bucketsAt(a, b, key => {
-          for (const t of buckets.get(key) || []) {
+        const x0 = Math.floor(Math.min(a[0], b[0]) / size), x1 = Math.floor(Math.max(a[0], b[0]) / size);
+        const y0 = Math.floor(Math.min(a[1], b[1]) / size), y1 = Math.floor(Math.max(a[1], b[1]) / size);
+        if (x1 < minBx || x0 > maxBx || y1 < minBy || y0 > maxBy) continue;
+        for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
+          const arr = buckets.get(keyOf(x, y));
+          if (!arr) continue;
+          for (let k = 0; k < arr.length; k++) {
+            const t = arr[k];
             if (hits.has(t.track)) continue;
             const ex = t.b[0] - t.a[0], ey = t.b[1] - t.a[1];
             const det = dx * ey - dy * ex;
             if (Math.abs(det) < 1e-9) continue;
-            const x = t.a[0] - a[0], y = t.a[1] - a[1];
-            const r = (x * ey - y * ex) / det, q = (x * dy - y * dx) / det;
+            const px = t.a[0] - a[0], py = t.a[1] - a[1];
+            const r = (px * ey - py * ex) / det, q = (px * dy - py * dx) / det;
             if (r >= 0 && r <= 1 && q >= 0 && q <= 1) hits.add(t.track);
           }
-        });
+        }
       }
       if (hits.size) links.set(link.id, {
         delay: (link.cls >= 3 ? 0.25 : 3) * Math.min(3, hits.size),

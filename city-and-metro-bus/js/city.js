@@ -993,9 +993,11 @@
         }
       }
     };
-    // 连片：从开局城区里种子格最多的一片出发（双城模式各城市各自保留自身最大的开局连片）
+    // 连片：从开局城区里种子格最多的一片出发（双城/多城模式各城市各自保留自身最大的开局连片）
     const vis = new Uint8Array(N), wr = new Uint8Array(N), comp = new Int32Array(N).fill(-1);
-    const dualIds = D.dualCity && Array.isArray(D.dualCity.ids) && D.dualCity.ids.length > 1 ? D.dualCity.ids : null;
+    const multi = (D.multiCity && Array.isArray(D.multiCity.ids) && D.multiCity.ids.length > 1) ? D.multiCity
+      : (D.dualCity && Array.isArray(D.dualCity.ids) && D.dualCity.ids.length > 1 ? D.dualCity : null);
+    const dualIds = multi ? multi.ids : null;
     const bestByAcc = dualIds ? {} : null;
     let best = -1, bestN = 0, id = 0;
     for (const useSeed of [true, false]) {

@@ -314,21 +314,32 @@
     const width = U.clamp(z * 0.075, 2.4, 7.5);
     const v = R.view, hl = ui && ui.highlightLine, night = !!(R.th && R.th.night);
     const tier = R.detail ? R.detail.tier : 0, carLen = CAR_M / CFG.CELL_M, carGap = GAP_M / CFG.CELL_M;
+    const fastMode = !!(R.interacting || R._zoomingFast || tier >= 2);
     const showWin = z >= 22, showDoor = z >= 30, showPax = z >= 30 && tier < 2 && (!game || game.speed <= 2);
     let paxBudget = Math.round(CFG.perf.maxRiders * (tier === 1 ? 0.5 : 1));
     const UD = CM.RENDER_CONST.UNDER_DEPTH;
-    const joints = this._joints || (this._joints = []), batch = new Map();
+    const joints = this._joints || (this._joints = []), batch = new Map(), dotWhite = [], dotColors = new Map();
     const trainList=R.follow?[R.follow,...this.trains.filter(t=>t!==R.follow)]:this.trains;
     for (const t of trainList) {
       if (!t.g || t.alpha <= 0.01) continue;
       const rt = t.g.rt;
+      let rb = rt._bbox;
+      if (!rb) {
+        let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+        for (const p of rt.pts) {
+          if (p[0] < x0) x0 = p[0]; if (p[0] > x1) x1 = p[0];
+          if (p[1] < y0) y0 = p[1]; if (p[1] > y1) y1 = p[1];
+        }
+        rb = rt._bbox = [x0, y0, x1, y1];
+      }
+      if (R.follow !== t && (rb[2] < v.x0 - 1 || rb[0] > v.x1 + 1 || rb[3] < v.y0 - 1 || rb[1] > v.y1 + 1)) continue;
       this.trainPos(t, tmp);
       U.posAt(rt.pts, rt.cum, tmp.d, q);
       if (R.follow !== t && (q.x < v.x0 - 1 || q.x > v.x1 + 1 || q.y < v.y0 - 1 || q.y > v.y1 + 1)) continue;
       this.trainSpan(t, tmp, sp);
       const off = 0.055 * sp.dir;
       // 车厢接缝的屏幕坐标：沿实际轨道曲线取点，转弯时各节车厢分别转向
-      const allCars = z >= 14, nCar = allCars ? (t.cars || rt.cars) : 1, step = allCars ? carLen : sp.Lt;
+      const allCars = z >= 14 && !(fastMode && R.follow !== t), nCar = allCars ? (t.cars || rt.cars) : 1, step = allCars ? carLen : sp.Lt;
       for (let k = 0; k <= nCar; k++) {
         const dd = k === nCar ? sp.rear : sp.head - sp.dir * k * step;
         U.posAt(rt.pts, rt.cum, wrapD(dd, sp.total, sp.loop), q);
@@ -340,8 +351,10 @@
       const head = joints[0], tail = joints[nCar];
       if (R.follow !== t && (Math.max(head.x, tail.x) < -12 || Math.min(head.x, tail.x) > R.w + 12 || Math.max(head.y, tail.y) < -12 || Math.min(head.y, tail.y) > R.h + 12)) continue;
       t.sx = (head.x + tail.x) / 2; t.sy = (head.y + tail.y) / 2; t.drawn = R.frame;   // 点击列车（跟随模式）与声音用
-      if(!t.pickPath||t.pickPath.length!==(nCar+1)*2)t.pickPath=new Float32Array((nCar+1)*2);
-      for(let k=0;k<=nCar;k++){t.pickPath[k*2]=joints[k].x;t.pickPath[k*2+1]=joints[k].y;}
+      if (!fastMode || R.follow === t) {
+        if (!t.pickPath || t.pickPath.length !== (nCar + 1) * 2) t.pickPath = new Float32Array((nCar + 1) * 2);
+        for (let k = 0; k <= nCar; k++) { t.pickPath[k * 2] = joints[k].x; t.pickPath[k * 2 + 1] = joints[k].y; }
+      }
       let alpha = t.alpha;
       const seg = rt.segRefs[tmp.k], cs = net.C.segs.get(seg.id);
       const segType = cs ? cs.seg.type : 'underground';
@@ -349,9 +362,26 @@
       if (head.h < -0.01) alpha *= U.lerp(0.55, 1, under);
       else if (under > 0) alpha *= U.lerp(1, 0.4, under);
       if (hl && hl !== rt.lineId) alpha *= 0.3;
+      const anim = t.animation || (t.animation = {});
+      this.phase(t, anim);
+      t.door = anim.door; t.state = anim.state;
+      const L = t.g.legs[t.leg], lf = allCars && L ? this.legLoad(t, L, model, W) : 0, look = this.trainLook(t, R, lf);
+      if (z < 7 && R.follow !== t) {
+        dotWhite.push(head.x, head.y);
+        let arr = dotColors.get(look.color);
+        if (!arr) dotColors.set(look.color, arr = []);
+        arr.push(head.x, head.y);
+        continue;
+      }
       ctx.globalAlpha = alpha;
-      this.phase(t,t.animation||(t.animation={}));Object.assign(ph,t.animation);t.door=ph.door;t.state=ph.state;
-      const L=t.g.legs[t.leg],lf=z>=14&&L?this.legLoad(t,L,model,W):0,look=this.trainLook(t,R,lf);
+      if (R.follow !== t && nCar === 1 && !(look.glow && night)) {
+        const wb = width * (look.wf || 1), ed = look.era === 'current' ? look.color : look.band, key = ed + '|' + look.body + '|' + wb + '|' + Math.round(alpha * 8);
+        let b = batch.get(key);
+        if (!b) { b = { edge: ed, body: look.body, w: wb, a: Math.round(alpha * 8) / 8, p: [] }; batch.set(key, b); }
+        b.p.push(tail.x, tail.y, head.x, head.y);
+        continue;
+      }
+      Object.assign(ph, anim);
       const riders=t.riders||(t.riders=[]);riders.length=0;
       if(showPax&&paxBudget>0)this.trainRiders(t,ph,nCar,model,W,riders);
       if(riders.length>paxBudget)riders.length=paxBudget;paxBudget-=riders.length;t.riderFrame=R.frame;
@@ -364,14 +394,6 @@
       if (z < 7) {
         ctx.fillStyle = look.color; ctx.beginPath(); ctx.arc(head.x, head.y, 2.6, 0, Math.PI * 2); ctx.fill();
         ctx.strokeStyle = '#fff'; ctx.lineWidth = 1; ctx.stroke();
-        continue;
-      }
-      if (z < 14 && nCar === 1 && R.follow !== t && !(look.glow && night)) {
-        const wb = width * (look.wf || 1), ed = look.era === 'current' ? look.color : look.band, key = ed + '|' + look.body + '|' + wb + '|' + Math.round(alpha * 8);
-        let b = batch.get(key);
-        if (!b) { b = { edge: ed, body: look.body, w: wb, a: Math.round(alpha * 8) / 8, p: [] }; batch.set(key, b); }
-        b.p.push(tail.x, tail.y, head.x, head.y);
-        t.door = ph.door; t.state = ph.state;
         continue;
       }
       // 车体：外廓 + 线路色；近景各节车厢分开画（接缝留空）
@@ -443,6 +465,19 @@
         }
       }
       t.door = ph.door; t.state = ph.state;
+    }
+    if (dotWhite.length) {
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = '#fff';
+      ctx.beginPath();
+      for (let i = 0; i < dotWhite.length; i += 2) { ctx.moveTo(dotWhite[i] + 3.3, dotWhite[i + 1]); ctx.arc(dotWhite[i], dotWhite[i + 1], 3.3, 0, Math.PI * 2); }
+      ctx.fill();
+      for (const [col, arr] of dotColors) {
+        ctx.fillStyle = col;
+        ctx.beginPath();
+        for (let i = 0; i < arr.length; i += 2) { ctx.moveTo(arr[i] + 2.4, arr[i + 1]); ctx.arc(arr[i], arr[i + 1], 2.4, 0, Math.PI * 2); }
+        ctx.fill();
+      }
     }
     if (batch.size) {
       const seg = function (p) { ctx.beginPath(); for (let i = 0; i < p.length; i += 4) { ctx.moveTo(p[i], p[i + 1]); ctx.lineTo(p[i + 2], p[i + 3]); } ctx.stroke(); };

@@ -364,6 +364,8 @@
     facilities: facilities,
     // 2020 年之后东京口径的填海不再补充；京阪神的填海（住之江、南港、六甲人工岛、关西机场）已在 2010 年前完成
     places: (G.places || []).map(function (p) { return [p[0], p[1], p[2], p[3]]; }),
+    riverName: '淀川',
+    seaName: '大阪湾',
     stationNameCorrections: {},
   };
 
@@ -398,7 +400,7 @@
         jobsRatio: [[2010, 0.505], [2020, 0.512], [2040, 0.498]],
       }),
       money: { code: 'JPY', unit: '日元', wan: '万日元', yi: '亿日元', sym: '¥' },
-      econBase: 1950,
+      econBase: 2010,
       cost: Object.assign({}, CM.CFG.cost, {
         trackPerKm: { underground: 100000, surface: 20000, elevated: 40000 },
         riverPerKm: { underground: 70000, surface: 50000, elevated: 50000 },

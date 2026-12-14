@@ -616,17 +616,19 @@ function snapToTrack(sts, pools, tol) {
   return moved;
 }
 
-// 收尾：保证每一段的两个端点都严格落在它的起终站上。
-// 少数线的线名 way 没铺到站边（京阪宇治线的黄檗/六地藏），寻路够不到时这一段就短了一截，
-// 画面上是线在站前断掉。补一根到站的短接，比留一个缺口好。
-function closeSegs(stations) {
+// 收尾：M.segControl 会在两端自动生成约 80–120m 的站台直线段 [A, A+tA*Lp] 与 [B+tB*Lp, B]，
+// 所以 st[6] 只能保留区间内部折点，不能把起终站坐标或站台直线段内的点塞进去（否则会在站前形成 180° Z 字尖刺）。
+function trimSegEnds(stations) {
   for (let i = 1; i < stations.length; i++) {
     const s = stations[i], p = stations[i - 1];
-    let w = s[6]; if (!w || w.length < 2) continue;
+    let w = s[6]; if (!w || !w.length) continue;
+    const chord = D([p[1], p[2]], [s[1], s[2]]);
+    const pad = Math.min(0.38, chord * 0.25);
     w = w.map(q => [q[0], q[1]]);
-    if (D(w[0], [p[1], p[2]]) > 0.012) w.unshift([p[1], p[2]]);
-    if (D(w[w.length - 1], [s[1], s[2]]) > 0.012) w.push([s[1], s[2]]);
-    s[6] = w.map(q => [round2(q[0]), round2(q[1])]);
+    while (w.length && D(w[0], [p[1], p[2]]) < pad) w.shift();
+    while (w.length && D(w[w.length - 1], [s[1], s[2]]) < pad) w.pop();
+    if (w.length) s[6] = w.map(q => [round2(q[0]), round2(q[1])]);
+    else delete s[6];
   }
 }
 
@@ -950,7 +952,7 @@ for (const spec of LINES) {
   }
   if (process.env.CM_STAT) console.log('  →', JSON.stringify(stat), 'wps', out.filter(s => s[6]).length, '/', out.length);
   cleanGeometry(out);
-  closeSegs(out);
+  trimSegEnds(out);
   report.push({ spec, n: out.length, km, mx, pair, missFrom, missTo, src, wps: out.filter(s => s[6]).length });
   lines.push({ co: spec.co, name: spec.name, color: spec.color, type: spec.type, loop: !!spec.loop, stations: out, branches: [] });
 }

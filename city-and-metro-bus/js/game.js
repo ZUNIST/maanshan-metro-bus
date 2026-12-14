@@ -179,13 +179,30 @@
         net.lines[lid].coId = coId[L.co];
         net.lines[lid].coHist = [[0, coId[L.co]]];
       }
-      let prev = null, first = null, count = 0;
+      let prev = null, prevRaw = null, first = null, count = 0;
+      const lineCo = net.lines[lid].coId != null ? net.lines[lid].coId : 0;
+      const isThruCo = function (a, b) {
+        if (a === b) return true;
+        if (!g.companies || !CM.Companies || !CM.Companies.agreementTier) return false;
+        return CM.Companies.agreementTier(g, a, b) === 0;
+      };
       // st[5]：这一站与到这一站的区间的建设方式
-      // 同名且同址（1.0 格 ≈ 250 m 内）才算同一座车站：京都的「九条」与大阪的「九条」、阪急「吹田」与 JR「吹田」
-      // 是两座不同的车站，只有真的共站（大阪难波 阪神/近铁、天神桥筋六丁目 地铁/阪急、京都 JR/近铁/地铁）才合并。
-      // v5.30：车站坐标改用 OSM 停车点（在轨道中心线上），同一座车站各家站台相距 150–250 m，
-      // 0.6 格会把京都这样的共站拆成三座，放宽到 1.0 格。
-      const sameSite = function (sid, x, y) { const s = net.stations[sid]; return !!(s && U.dist(s.x, s.y, x, y) <= 1.0); };
+      // 同名且同址才合并为同一座车站：同公司或直通运转 <= 0.60 格（150m），非直通跨公司 <= 0.56 格（140m）。
+      // 超过约 150m 的独立站体（如京都站 JR/乌丸、长居 JR/御堂筋、本町 御堂筋/中央等）保留为两座车站，
+      // 不把主干线强行拉歪；同公司近邻拆分站自动补建既有换乘通道，跨公司则走站外步行换乘。
+      const sameSite = function (sid, x, y) {
+        const s = net.stations[sid];
+        if (!s) return false;
+        let maxD = 0.56;
+        if (!g.companies) maxD = 0.60;
+        else {
+          for (const lid0 of M.stationLines(net, sid)) {
+            const c0 = net.lines[lid0] && net.lines[lid0].coId != null ? net.lines[lid0].coId : 0;
+            if (isThruCo(c0, lineCo)) { maxD = 0.60; break; }
+          }
+        }
+        return U.dist(s.x, s.y, x, y) <= maxD;
+      };
       const stationOf = function (st) {
         let sid = 0;
         const list = byName[st[0]];
@@ -198,14 +215,41 @@
         }
         return sid;
       };
+      const cleanInitSegPts = function (sidA, rawA, sidB, rawB, rawPts) {
+        if (!rawPts || !rawPts.length) return [];
+        const A = net.stations[sidA], B = net.stations[sidB];
+        const chord = U.dist(A.x, A.y, B.x, B.y);
+        const shiftA = rawA ? U.dist(A.x, A.y, rawA[0], rawA[1]) : 0;
+        const shiftB = rawB ? U.dist(B.x, B.y, rawB[0], rawB[1]) : 0;
+        const padA = Math.min(chord * 0.35, Math.max(0.42, shiftA + 0.35));
+        const padB = Math.min(chord * 0.35, Math.max(0.42, shiftB + 0.35));
+        const pts = rawPts.map(function (p) { return [p[0], p[1]]; });
+        while (pts.length && U.dist(A.x, A.y, pts[0][0], pts[0][1]) < padA) pts.shift();
+        while (pts.length && U.dist(B.x, B.y, pts[pts.length - 1][0], pts[pts.length - 1][1]) < padB) pts.pop();
+        const turnDeg = function (p0, p1, p2) {
+          const ax = p1[0] - p0[0], ay = p1[1] - p0[1], bx = p2[0] - p1[0], by = p2[1] - p1[1];
+          const la = Math.hypot(ax, ay), lb = Math.hypot(bx, by);
+          if (la < 1e-6 || lb < 1e-6) return 180;
+          return Math.acos(U.clamp((ax * bx + ay * by) / (la * lb), -1, 1)) * 180 / Math.PI;
+        };
+        while (pts.length) {
+          const nextA = pts.length > 1 ? pts[1] : [B.x, B.y];
+          if (turnDeg([A.x, A.y], pts[0], nextA) > 85) { pts.shift(); continue; }
+          const prevB = pts.length > 1 ? pts[pts.length - 2] : [A.x, A.y];
+          if (turnDeg(prevB, pts[pts.length - 1], [B.x, B.y]) > 85) { pts.pop(); continue; }
+          break;
+        }
+        return pts;
+      };
       for (const st of L.stations) {
         const sid = stationOf(st);
+        const curRaw = [st[1], st[2]];
         // st[6]：可选折点（游戏格坐标）。接管线路需要保持真实线形但不在沿途每个地名设站时使用
         // st[7]：可选，这一站到上一站的区间单独指定建设方式（不给则同本站的 st[5]）。
         //        v3.34 加入：马郑线在马鞍山南站进出站要走地下以避开站房保护范围，而江心洲站本身仍是高架站。
-        if (prev) M.addSegment(net, lid, prev, sid, st[6] || [], st[7] || st[5] || L.type || 'underground');
+        if (prev) M.addSegment(net, lid, prev, sid, cleanInitSegPts(prev, prevRaw, sid, curRaw, st[6]), st[7] || st[5] || L.type || 'underground');
         if (!first) first = sid;
-        prev = sid;
+        prev = sid; prevRaw = curRaw;
       }
       if (L.loop && prev && first && prev !== first) M.addSegment(net, lid, prev, first, [], L.type || 'underground');   // 环线：首尾相连
       // 支线（v2.6）：从本线的某座车站分出去
@@ -217,6 +261,43 @@
       desc.push(net.lines[lid].name + (L.loop ? '（环线，' : ' ' + L.stations[0][0] + '—' + L.stations[L.stations.length - 1][0] + '（') + nSt + ' 站）');
     }
     M.normalizeLines(net);
+    // 为拆分后的同名近邻站（同公司且 <= 1.25 格）自动建立既有换乘通道，避免玩家手动补挖
+    if (M.addTransferLink) {
+      for (const nm in byName) {
+        const ids = byName[nm];
+        if (!ids || ids.length < 2) continue;
+        for (let i = 0; i < ids.length; i++) for (let j = i + 1; j < ids.length; j++) {
+          const sa = net.stations[ids[i]], sb = net.stations[ids[j]];
+          if (!sa || !sb || U.dist(sa.x, sa.y, sb.x, sb.y) > 1.25) continue;
+          const res = M.addTransferLink(g, net, ids[i], ids[j], 'wide');
+          if (res && res.ok && res.link) { res.link.built = [IN.year || CFG.START.y, 1]; res.link.inherited = true; }
+        }
+      }
+    }
+    // 站台切线护栏：合并或站间距较近时若控制点仍与站台切线产生 > 80° 尖刺，裁剪端头冲突折点让曲线顺直进出站
+    M.withSegIndex([net], function () {
+      const maxTurnAtEnds = function (ctrl) {
+        let maxDeg = 0, nearStart = true;
+        for (let i = 1; i + 1 < ctrl.length; i++) {
+          const ax = ctrl[i][0] - ctrl[i - 1][0], ay = ctrl[i][1] - ctrl[i - 1][1];
+          const bx = ctrl[i + 1][0] - ctrl[i][0], by = ctrl[i + 1][1] - ctrl[i][1];
+          const la = Math.hypot(ax, ay), lb = Math.hypot(bx, by);
+          if (la < 1e-6 || lb < 1e-6) continue;
+          const deg = Math.acos(U.clamp((ax * bx + ay * by) / (la * lb), -1, 1)) * 180 / Math.PI;
+          if (deg > maxDeg) { maxDeg = deg; nearStart = i <= ctrl.length / 2; }
+        }
+        return { maxDeg: maxDeg, nearStart: nearStart };
+      };
+      for (const id in net.segments) {
+        const seg = net.segments[id];
+        while (seg.pts && seg.pts.length) {
+          const ctrl = M.segControl(net, seg);
+          const info = maxTurnAtEnds(ctrl);
+          if (info.maxDeg <= 80) break;
+          if (info.nearStart) seg.pts.shift(); else seg.pts.pop();
+        }
+      }
+    });
     for (const id in net.segments) { net.segments[id].built = [IN.year || CFG.START.y, 1]; net.segments[id].inherited = true; }
     // 大线网（京阪神 42 条）不在开局弹窗里逐条列名，改由剧本给一句摘要，线路面板里可以看到全部线路
     if (IN.compact) desc.length = 0, desc.push(IN.compactNote || ('既有铁路 ' + IN.lines.length + ' 条线'));
