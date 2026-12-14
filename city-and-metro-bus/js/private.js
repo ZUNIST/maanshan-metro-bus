@@ -17,7 +17,11 @@
   P.SEED_MIN = 20000;      // 万元
   P.SEED_MAX = 4000000;
   P.MAX_SELF = 12;         // 单家私企自建线路上限
-  P.MAX_PRIVATE = 10;      // 单城最多私营交通公司数
+  P.MAX_PRIVATE = 20;      // 单城最多私营交通公司数（默认；单图可在 data_*.js 中用 maxPrivate 覆盖）
+  P.maxPrivate = function (g) {
+    const D = CM.DATA;
+    return (D && D.maxPrivate > 0) ? D.maxPrivate : P.MAX_PRIVATE;
+  };
   P.PROP_TTL = 12;         // 提案未批复超过 12 个月自动撤回
   P.VGF_MIN_SHARE = 0.35;  // 兼容字段
 
@@ -216,7 +220,7 @@
     if (!R || !P.enabled(g)) return null;
     R.ensure(g);
     const cur = P.orgs(g);
-    if (cur.length >= P.MAX_PRIVATE) return null;
+    if (cur.length >= P.maxPrivate(g)) return null;
     const s = P.ensure(g);
     const small = CM.AIRoute && CM.AIRoute.isSmallCity && CM.AIRoute.isSmallCity(g);
     const order = small

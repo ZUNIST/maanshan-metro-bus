@@ -854,7 +854,7 @@
       : ['#e4002b', '#0072ce', '#009a44', '#f0a500'];
     const autoCol = (pvOrg && pvOrg.color && M.pickSimilarColor)
       ? M.pickSimilarColor(net, pvOrg.color)
-      : (M.pickNewLineColor ? M.pickNewLineColor(net, n) : fbCols[(n - 1) % fbCols.length]);
+      : (M.pickNewLineColor ? M.pickNewLineColor(net, n, 0) : fbCols[(n - 1) % fbCols.length]);
     const color = this.newLineColor || autoCol;
     return raw ? color : AX.line({ num: n, color: color });
   };
@@ -1262,7 +1262,7 @@
       if (created) {
         const pvOrg = CM.Private && CM.Private.planOrg ? CM.Private.planOrg(g) : null;
         const autoNm = (pvOrg && CM.Private.autoLineName) ? CM.Private.autoLineName(g, net, pvOrg, self.newLineSys || 'metro') : null;
-        lid = M.newLine(net, autoNm, self.newLineSys);
+        lid = M.newLine(net, autoNm, self.newLineSys, pvOrg ? pvOrg.id : 0);
         if (pvOrg) {
           net.lines[lid].owner = pvOrg.id;
           net.lines[lid].coId = pvOrg.id;

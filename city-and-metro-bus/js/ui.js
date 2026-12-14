@@ -1287,12 +1287,17 @@
       if (popEl) { closePop(); return; }
       const g = self.g(), net = g ? (g.draft ? g.draft.net : g.net) : null;
       const exLid = opts && opts.lineId;
+      const lineCo = function (L) { return (CM.Companies && CM.Companies.lineCo) ? CM.Companies.lineCo(L) : ((L && L.coId) || 0); };
+      const pvOrg = g && CM.Private && CM.Private.planOrg ? CM.Private.planOrg(g) : null;
+      const targetCo = (exLid && net && net.lines && net.lines[exLid])
+        ? lineCo(net.lines[exLid])
+        : (pvOrg ? pvOrg.id : 0);
       const usedSet = new Set();
       if (net && net.lines) {
         for (const lid in net.lines) {
           if (exLid && lid === exLid) continue;
           const L = net.lines[lid];
-          if (L && L.color) usedSet.add(String(L.color).toLowerCase());
+          if (L && L.color && lineCo(L) === targetCo) usedSet.add(String(L.color).toLowerCase());
         }
       }
       const rawPool = (D.lineColorsNice || []).concat(UI.LINE_PALETTE || []);
@@ -2134,10 +2139,48 @@
   };
   UI.prototype.setLayer = function (id) {
     if (id === 'commute') id = 'flow';
-    const changed = id !== this.layer;
+    const prev = this.layer, changed = id !== prev;
     if (changed) snd('soft');
-    this.layer = id; this.R.layer = id; this.R.heatKey = ''; this.renderDock();
+    this.layer = id; this.R.layer = id; this.R.heatKey = '';
+    if (changed && (prev === 'co' || id === 'co')) {
+      if (this.R._mLayer) this.R._mLayer.key = '';
+      this.R.labelImage = null;
+    }
+    this.renderDock();
     if (changed && this.topIs(['metric']) && !this.right.classList.contains('closed')) this.rerenderPage();
+  };
+  // 公司归属图层按公司筛选（支持单选/多选；全部显示时首次点选即仅看该公司）
+  UI.prototype.toggleCoFilter = function (coId) {
+    const g = this.g(), CS = (g && g.companies) || [];
+    if (this.R._coFilterGame !== g) { this.R.coFilter = null; this.R._coFilterGame = g; }
+    let cur = this.R.coFilter;
+    if (!cur || !cur.size) {
+      cur = new Set([coId]);
+    } else {
+      cur = new Set(cur);
+      if (cur.has(coId)) cur.delete(coId); else cur.add(coId);
+      if (!cur.size || (CS.length > 0 && cur.size >= CS.length)) cur = null;
+    }
+    this.R.coFilter = cur;
+    this.R._coFilterGame = g;
+    if (this.R._mLayer) this.R._mLayer.key = '';
+    this.R.labelImage = null;
+    snd('toggle');
+    this.renderDock();
+  };
+  UI.prototype.clearCoFilter = function () {
+    this.R.coFilter = null;
+    if (this.R._mLayer) this.R._mLayer.key = '';
+    this.R.labelImage = null;
+    snd('soft');
+    this.renderDock();
+  };
+  UI.prototype.setCoOtherSt = function (on) {
+    this.R.coOtherSt = !!on;
+    if (this.R._mLayer) this.R._mLayer.key = '';
+    this.R.labelImage = null;
+    snd('toggle');
+    this.renderDock();
   };
   // 当前地图可选的制式：配置表 + 线网里实际用到的（兼容旧档的特殊线路），去重。
   // 顺序固定成「地铁 → 单轨 → 有轨电车 → 轻轨 → 快线 → 公交」，卡片上的按钮才不会随建线顺序乱跳。
@@ -2462,7 +2505,7 @@
     const li = function (col, text, kind) { col = AX.color(col); box.appendChild(h('div', { class: 'li' }, h('span', { class: kind === 'line' ? 'swatch' : (kind === 'ring' ? 'dot ring' : 'dot'), style: kind === 'ring' ? { borderColor: col } : { background: col } }), text)); };
     const opts = function (key, list) {
       const ctl = h('div', { class: 'seg-ctl sm', style: { margin: '2px 0 8px' } });
-      for (const o of list) ctl.appendChild(h('button', { class: R.layerOpt[key] === o[0] ? 'on' : '', 'data-silent': '1', onclick: function () { R.layerOpt[key] = o[0]; snd('soft'); self.renderDock(); } }, o[1]));
+      for (const o of list) ctl.appendChild(h('button', { class: R.layerOpt[key] === o[0] ? 'on' : '', 'data-silent': '1', onclick: function () { R.layerOpt[key] = o[0]; if (R._mLayer) R._mLayer.key = ''; R.labelImage = null; snd('soft'); self.renderDock(); } }, o[1]));
       box.appendChild(ctl);
     };
     const CC = AX.enabled() ? AX.statuses() : CM.Renderer.CONG_COLS;
@@ -2506,15 +2549,50 @@
       }
       case 'co': {
         const g = self.g(), CS = g && g.companies || [];
+        if (R._coFilterGame && R._coFilterGame !== g) { R.coFilter = null; R._coFilterGame = g; }
         if (CS.length > 1) {
+          const validIds = new Set(CS.map(function (c) { return c.id; }));
+          if (R.coFilter && R.coFilter.size) {
+            for (const fid of Array.from(R.coFilter)) if (!validIds.has(fid)) R.coFilter.delete(fid);
+            if (!R.coFilter.size) R.coFilter = null;
+          }
+          const selSet = R.coFilter && R.coFilter.size ? R.coFilter : null;
+          const active = !!selSet;
+          opts('coColor', [['co', '按公司配色'], ['line', '按线路本色']]);
           const led = CM.CompaniesUI && CM.CompaniesUI.ledger(g);
+          const head = h('div', { class: 'lg-co-head' },
+            h('span', { class: 'tiny muted' }, active ? ('已选 ' + selSet.size + ' / ' + CS.length + ' 家') : ('全部 ' + CS.length + ' 家 · 点选筛选')),
+            active ? h('button', { type: 'button', class: 'btn xs ghost', 'data-silent': '1', onclick: function () { self.clearCoFilter(); } }, '显示全部') : null);
+          box.appendChild(head);
+          if (active) {
+            const stCtl = h('div', { class: 'seg-ctl sm', style: { margin: '2px 0 6px', display: 'flex' } });
+            stCtl.appendChild(h('button', { class: !R.coOtherSt ? 'on' : '', 'data-silent': '1', style: { flex: '1 1 0' },
+              'data-tip': '只显示所选公司的车站，其它公司车站一并隐藏', onclick: function () { self.setCoOtherSt(false); } }, '只看选中站点'));
+            stCtl.appendChild(h('button', { class: R.coOtherSt ? 'on' : '', 'data-silent': '1', style: { flex: '1 1 0' },
+              'data-tip': '保留其它公司车站圆点，方便查看换乘关系', onclick: function () { self.setCoOtherSt(true); } }, '保留其它站点'));
+            box.appendChild(stCtl);
+          }
+          const listEl = h('div', { class: 'lg-co-list' });
           CS.forEach(function (c) {
             const L = led && led[c.id];
-            box.appendChild(h('div', { class: 'li' }, h('span', { class: 'swatch', style: { background: c.color } }),
-              c.name + (L ? ' · ' + L.lines + ' 线 / ' + (L.len || 0).toFixed(0) + ' km' : '')));
+            const isSel = !active || selSet.has(c.id);
+            const item = h('button', {
+              type: 'button',
+              class: 'lg-co-item' + (active ? (isSel ? ' sel' : ' dim') : ''),
+              'data-silent': '1',
+              'aria-pressed': isSel ? 'true' : 'false',
+              'data-tip': active ? (isSel ? '点击取消显示「' + c.name + '」' : '点击叠加显示「' + c.name + '」') : ('点击只看「' + c.name + '」的线路'),
+              onclick: function () { self.toggleCoFilter(c.id); }
+            },
+              h('span', { class: 'lg-co-chk' }, active && isSel ? '✓' : ''),
+              h('span', { class: 'swatch', style: { background: c.color } }),
+              h('span', { class: 'lg-co-name' }, c.name),
+              h('span', { class: 'lg-co-meta' }, L ? (L.lines + ' 线 / ' + (L.len || 0).toFixed(0) + ' km') : ''));
+            listEl.appendChild(item);
           });
+          box.appendChild(listEl);
         } else li('#888', '只有一家公司：在任务面板「公司」里拆分公司后这里会显示各自版图');
-        note = '线路按运营公司着色，车站沿用原线路色。跨公司换乘壁垒可在任务面板「公司」里调整；只有一家公司时本图层不生效。'; break;
+        note = '点选一家公司可单独查看其线路，再点其它公司可多选叠加；再次点击已选项可取消，或点「显示全部」恢复。可切换「按公司配色 / 按线路本色」。'; break;
       }
       case 'jobs': li('#f0963c', '以住宅为主'); li('#9aa0b0', '职住混合'); li('#3468d6', '以就业岗位为主'); note = '颜色越深，人口与岗位越密集。'; break;
       case 'land': {

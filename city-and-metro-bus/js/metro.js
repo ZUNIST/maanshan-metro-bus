@@ -915,16 +915,24 @@
     }
     return M.pickNewLineColor ? M.pickNewLineColor(net, usedCols.length + 1) : base;
   };
-  M.pickNewLineColor = function (net, num) {
+  M.pickNewLineColor = function (net, num, coId, excludeLid) {
+    const lineCo = function (L) { return (CM.Companies && CM.Companies.lineCo) ? CM.Companies.lineCo(L) : ((L && L.coId) || 0); };
+    const targetCo = coId != null ? coId : 0;
     const usedCols = new Set();
+    let coCount = 0;
     if (net && net.lines) {
       for (const lid in net.lines) {
+        if (excludeLid && lid === excludeLid) continue;
         const L = net.lines[lid];
-        if (L && L.color) usedCols.add(String(L.color).toLowerCase());
+        if (!L || lineCo(L) !== targetCo) continue;
+        coCount++;
+        if (L.color) usedCols.add(String(L.color).toLowerCase());
       }
     }
     const cols = (D && D.lineColorsNice && D.lineColorsNice.length) ? D.lineColorsNice : FALLBACK_PALETTE;
-    const startIdx = Math.max(0, ((num || 1) - 1)) % cols.length;
+    const startIdx = targetCo === 0
+      ? Math.max(0, ((num || 1) - 1)) % cols.length
+      : (targetCo * 3 + coCount) % cols.length;
     for (let i = 0; i < cols.length; i++) {
       const c = cols[(startIdx + i) % cols.length];
       if (c && !usedCols.has(c.toLowerCase())) return c.toLowerCase();
@@ -935,20 +943,21 @@
       if (c && !usedCols.has(c.toLowerCase())) return c.toLowerCase();
     }
     for (let k = 0; k < 48; k++) {
-      const h = ((num || 1) * 137.508 + k * 29) % 360;
+      const h = ((targetCo * 5 + coCount + 1) * 137.508 + k * 29) % 360;
       const c = hslToHex(h, 68, 46);
       if (!usedCols.has(c)) return c;
     }
     return cols[startIdx];
   };
-  M.newLine = function (net, name, sys) {
+  M.newLine = function (net, name, sys, coId) {
     const used = new Set(Object.values(net.lines).map(function (l) { return l.num; }));
     let num = 1; while (used.has(num)) num++;
     const id = M.newId(net, 'l');
+    const cid = coId != null ? coId : 0;
     const prefix = { tram: '有轨', bus: '公交' }[sys];
     const suffix = sys === 'bus' ? '路' : '号线';
     const auto = prefix ? prefix + M.lineNumberFor(net, sys) + suffix : (num + ' 号线');
-    net.lines[id] = { id: id, num: num, name: name || auto, color: M.pickNewLineColor(net, num), root: null, coId: 0, coHist: [[0, 0]] };
+    net.lines[id] = { id: id, num: num, name: name || auto, color: M.pickNewLineColor(net, num, cid), root: null, coId: cid, coHist: [[0, cid]] };
     if (prefix) {
       const cfg = CFG[sys];
       net.lines[id].sys = sys; net.lines[id].grade = cfg.defaultGrade; net.lines[id].speed = cfg.defaultSpeed;

@@ -8,7 +8,7 @@
   const R = CM.Companies = {};
 
   const DEFAULT = [{ id: 0, name: '城市地铁', color: '#2b7ea8' }];
-  const MAX = 24;
+  const MAX = 30;
   const PALETTE = ['#2b7ea8', '#d4537e', '#ba7517', '#1d9e75', '#7f77dd', '#d85a30', '#639922', '#993556', '#0f6e56', '#854f0b', '#3b82f6', '#e11d48', '#0891b2', '#9333ea'];
   // 公司对换乘协议（v3.90）：四档，逐对设定，不再全局统一。
   // 时间代价是「广义分钟」，加在换乘边的 eT0 上，直接改变路径选择与方式分担。
@@ -70,9 +70,13 @@
   R.lineCo = function (L) { return (L && L.coId != null) ? L.coId : 0; };
 
   R.MAX = MAX;
+  R.maxFor = function (g) {
+    const D = CM.DATA;
+    return Math.max(MAX, (D && D.maxPrivate > 20) ? D.maxPrivate + 10 : MAX);
+  };
   R.add = function (g, name) {
     R.ensure(g);
-    if (g.companies.length >= MAX) return -1;
+    if (g.companies.length >= R.maxFor(g)) return -1;
     let id = 0; while (g.companies.some(function (c) { return c.id === id; })) id++;
     g.companies.push({ id: id, name: String(name || ('第 ' + (id + 1) + ' 公司')).slice(0, 16), color: PALETTE[id % PALETTE.length] });
     return id;

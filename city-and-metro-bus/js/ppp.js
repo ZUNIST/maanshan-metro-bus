@@ -548,7 +548,7 @@
     hero.appendChild(h('div', { class: 'pv-stat-grid' },
       h('div', { class: 'pv-stat' },
         h('small', null, '市场化私营主体'),
-        h('b', null, privList.length + ' / ' + (PV ? PV.MAX_PRIVATE : 10) + ' 家')),
+        h('b', null, privList.length + ' / ' + (PV ? (PV.maxPrivate ? PV.maxPrivate(g) : PV.MAX_PRIVATE) : 10) + ' 家')),
       h('div', { class: 'pv-stat' },
         h('small', null, '私营运营线路'),
         h('b', null, (pMetro + pTram + pBus) + ' 条（铁' + pMetro + ' · 电' + pTram + ' · 巴' + pBus + '）')),
@@ -716,19 +716,20 @@
     // 3) 市场化私营交通主体卡片区（最多 10 家，含快速按类型引入）
     if (privOn) {
       const addStyle = s._addStyle || '';
+      const maxPriv = PV.maxPrivate ? PV.maxPrivate(g) : PV.MAX_PRIVATE;
       const headRow = h('div', { class: 'pv-hero', style: { padding: '9px 11px' } },
         h('div', { class: 'row between', style: { gap: '6px', flexWrap: 'wrap' } },
-          h('b', { class: 'tiny' }, '市场化私营交通主体（' + privList.length + ' / ' + PV.MAX_PRIVATE + ' 家）'),
-          privList.length < PV.MAX_PRIVATE ? h('div', { class: 'row', style: { gap: '6px', flexWrap: 'wrap' } },
+          h('b', { class: 'tiny' }, '市场化私营交通主体（' + privList.length + ' / ' + maxPriv + ' 家）'),
+          privList.length < maxPriv ? h('div', { class: 'row', style: { gap: '6px', flexWrap: 'wrap' } },
             h('select', { 'aria-label': '新私企定位', style: { fontSize: '11.5px', padding: '2px 6px' }, onchange: function (e) { s._addStyle = e.target.value; } },
               h('option', { value: '', selected: !addStyle ? 'selected' : null }, '智能匹配定位'),
               ...PV.STYLES.map(function (st) { return h('option', { value: st.id, selected: addStyle === st.id ? 'selected' : null }, st.name); })),
             h('button', { class: 'btn xs primary', onclick: function () {
               const added = PV.addPrivate(g, s._addStyle || undefined);
-              if (!added) return self.toast('已达到最多 ' + PV.MAX_PRIVATE + ' 家私企上限', 'bad');
+              if (!added) return self.toast('已达到最多 ' + maxPriv + ' 家私企上限', 'bad');
               g.touch(); self.markUnsaved(); rerender();
               self.toast('已引入「' + added.name + '」（' + PV.styleOf(added).name + '）', 'good');
-            } }, '+ 引入私企')) : h('span', { class: 'pv-chip pv-c-good' }, '已满 10 家')));
+            } }, '+ 引入私企')) : h('span', { class: 'pv-chip pv-c-good' }, '已满 ' + maxPriv + ' 家')));
       body.appendChild(headRow);
 
       for (const org of privList) {

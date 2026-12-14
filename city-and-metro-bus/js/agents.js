@@ -323,6 +323,8 @@
     for (const t of trainList) {
       if (!t.g || t.alpha <= 0.01) continue;
       const rt = t.g.rt;
+      const tLine = (net.lines && net.lines[rt.lineId]) || rt.line;
+      if (tLine && R.lineVisible && !R.lineVisible(tLine)) continue;
       let rb = rt._bbox;
       if (!rb) {
         let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;

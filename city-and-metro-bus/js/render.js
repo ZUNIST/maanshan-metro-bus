@@ -103,7 +103,7 @@
     this.ground = new Map(); this.iso = new Map(); this.cachePx = 0;
     this.overview = null; this.overviewStale = true; this.overviewAt = 0;
     this.frame = 0; this.time = 0;
-    this.layer = 'none'; this.modeFilter = null; this.modeOtherSt = true; this.layerOpt = { shareDt: 'wd', cong: 'now', flow: 'all', station: 'all', stView: 'flow', stDt: 'avg', cover: 'time', facP: 'all', facDt: 'wd', gapDt: 'wd', devK: 'pop', devB: 'era', bgK: 'rail', bgDt: 'avg', econK: 'gdp', econLines: 0 };
+    this.layer = 'none'; this.modeFilter = null; this.modeOtherSt = true; this.coFilter = null; this.coOtherSt = false; this._coFilterGame = null; this.layerOpt = { shareDt: 'wd', cong: 'now', flow: 'all', station: 'all', stView: 'flow', stDt: 'avg', cover: 'time', facP: 'all', facDt: 'wd', gapDt: 'wd', devK: 'pop', devB: 'era', bgK: 'rail', bgDt: 'avg', econK: 'gdp', econLines: 0, coColor: 'co' };
     this.heat = null; this.heatKey = '';
     this.bFade = 0; this.roadVer = -1;
     this.labelsOn = true;
@@ -4065,13 +4065,37 @@
   // 线路制式：绝大多数地图数据不写 line.sys（缺省就是地铁），所以判断必须走 Metro.sysOf，
   // 之前直接比 line.sys 会让「选地铁」把整张图的线路全过滤掉。
   const sysOfLine = function (L) { return (CM.Metro && CM.Metro.sysOf) ? CM.Metro.sysOf(L) : ((L && L.sys) || 'metro'); };
-  // 只显示所选制式的站点（modeOtherSt=false 时）：只属于其它制式的站，圆点与站名一起跳过。
+  const coOfLine = function (L) { return (CM.Companies && CM.Companies.lineCo) ? CM.Companies.lineCo(L) : ((L && L.coId) || 0); };
+  Renderer.prototype.coFilterActive = function () {
+    if (this._coFilterGame && this._coFilterGame !== this.game) { this.coFilter = null; this._coFilterGame = this.game; }
+    return this.layer === 'co' && !!(this.coFilter && this.coFilter.size > 0);
+  };
+  Renderer.prototype.coFilterSig = function () {
+    if (!this.coFilterActive()) return '';
+    return Array.from(this.coFilter).sort(function (a, b) { return a - b; }).join(',') + ':' + (this.coOtherSt ? 1 : 0);
+  };
+  Renderer.prototype.lineVisible = function (line) {
+    if (!line) return false;
+    const mf = this.modeFilter && ((CM.CFG.systems && CM.CFG.systems.list) || ['metro', 'tram', 'bus']).indexOf(this.modeFilter) >= 0 ? this.modeFilter : null;
+    if (mf && sysOfLine(line) !== mf) return false;
+    if (this.coFilterActive() && !this.coFilter.has(coOfLine(line))) return false;
+    return true;
+  };
+  // 只显示所选制式或所选公司的站点：只属于其它制式/公司的站，圆点与站名一起跳过。
   Renderer.prototype.stationHidden = function (C, i) {
     const mf = this.modeFilter;
-    if (!mf || this.modeOtherSt !== false) return false;
+    const hideByMode = !!(mf && this.modeOtherSt === false);
+    const hideByCo = !!(this.coFilterActive() && !this.coOtherSt);
+    if (!hideByMode && !hideByCo) return false;
     const ls = C.stationLines && C.stationLines[i];
     if (!ls || !ls.size) return false;
-    for (const lid of ls) { const L = C.net.lines[lid]; if (L && sysOfLine(L) === mf) return false; }
+    for (const lid of ls) {
+      const L = C.net.lines[lid];
+      if (!L) continue;
+      if (hideByMode && sysOfLine(L) !== mf) continue;
+      if (hideByCo && !this.coFilter.has(coOfLine(L))) continue;
+      return false;
+    }
     return true;
   };
   // 轨道与车站（不含选中与草案标记）。v：参与绘制的世界范围（缓存图比屏幕大一圈）
@@ -4088,7 +4112,7 @@
       for (const q of list) {
         const cs = order[q].cs, s = cs.seg, bb = order[q].bbox;
         if (!C.net.lines[s.line] || (hlLine && hlLine !== s.line)) continue;
-        if (mf && sysOfLine(C.net.lines[s.line]) !== mf) continue;
+        if (!this.lineVisible(C.net.lines[s.line])) continue;
         if (bb[2] < v.x0 - 6 || bb[0] > v.x1 + 6 || bb[3] < v.y0 - 6 || bb[1] > v.y1 + 6) continue;
         const d = this.segDeco(cs);
         if (!d.water.length) continue;
@@ -4119,13 +4143,13 @@
     for (const q of list) {
       const cs = order[q].cs, s = cs.seg, line = C.net.lines[s.line];
       if (!line) continue;
-      if (mf && sysOfLine(line) !== mf) continue;
+      if (!this.lineVisible(line)) continue;
       const bb = order[q].bbox;   // 粗略裁剪
       if (bb[2] < v.x0 - 6 || bb[0] > v.x1 + 6 || bb[3] < v.y0 - 6 || bb[1] > v.y1 + 6) continue;
       let col = AX.line(line);
-      // 公司归属图层：按运营公司给线路着色（线路本色保留在其他图层，避免破坏辨识）
-      if (this.layer === 'co' && CM.Companies && C.net && C.net.companies && C.net.companies.length > 1) {
-        const c = CM.Companies.get({ companies: C.net.companies }, line.coId);
+      // 公司归属图层：按运营公司给线路着色（可切换为线路本色）
+      if (this.layer === 'co' && this.layerOpt.coColor !== 'line' && CM.Companies && C.net && C.net.companies && C.net.companies.length > 1) {
+        const c = CM.Companies.get({ companies: C.net.companies }, coOfLine(line));
         if (c && c.color) col = c.color;
       }
       let alpha = 1, width = lw;
@@ -4158,7 +4182,10 @@
     if (rs.xLinks.length && lyrDim > 0.01) {
       ctx.strokeStyle = TH.stInter; ctx.globalAlpha = 0.55 * lyrDim; ctx.lineWidth = Math.max(2, lw * 0.45); ctx.setLineDash([3, 4]); ctx.lineCap = 'round';
       ctx.beginPath();
-      for (const l of rs.xLinks) { const A = C.stations[l[0]], B = C.stations[l[1]]; if (!A || !B) continue; const pa = this.P(A.x, A.y, stH(A)), pb = this.P(B.x, B.y, stH(B)); ctx.moveTo(pa.x, pa.y); ctx.lineTo(pb.x, pb.y); }
+      for (const l of rs.xLinks) {
+        if (this.stationHidden(C, l[0]) || this.stationHidden(C, l[1])) continue;
+        const A = C.stations[l[0]], B = C.stations[l[1]]; if (!A || !B) continue; const pa = this.P(A.x, A.y, stH(A)), pb = this.P(B.x, B.y, stH(B)); ctx.moveTo(pa.x, pa.y); ctx.lineTo(pb.x, pb.y);
+      }
       ctx.stroke(); ctx.setLineDash([]); ctx.globalAlpha = 1;
     }
     // 车站
@@ -4236,7 +4263,8 @@
   Renderer.prototype.blitMetroLayer = function (ctx, C, ix, rs, under, lw, LS, hlLine, lyrDim, draft) {
     const w = this.w, h = this.h, dpr = this.dpr, mx = Math.round(w * 0.18), my = Math.round(h * 0.18), z = this.z, ox = this.ox, oy = this.oy, cam = this.cam, now = performance.now();
     const uKey = under >= 0.999 ? 1 : 0, dKey = draft && this.game.draft ? this.game.draft.ver : 0;
-    const key = ix.seq + '|' + rs.sig + '|' + (hlLine || '') + '|' + (this.modeFilter || '') + '|' + (this.modeOtherSt === false ? 0 : 1) + '|' + Math.round(lyrDim * 40) + '|' + this.detail.tier + '|' + this.game.netVersion + '|' + (this.game.city.terrainVer || 0) + '|' + w + '|' + h + '|' + (rs.mnet ? rs.xLinks.length : -1) + '|u:' + uKey + '|d:' + dKey;
+    const coKey = this.layer === 'co' ? (this.layerOpt.coColor || 'co') + ':' + this.coFilterSig() : '';
+    const key = ix.seq + '|' + rs.sig + '|' + (hlLine || '') + '|' + (this.modeFilter || '') + '|' + (this.modeOtherSt === false ? 0 : 1) + '|' + coKey + '|' + Math.round(lyrDim * 40) + '|' + this.detail.tier + '|' + this.game.netVersion + '|' + (this.game.city.terrainVer || 0) + '|' + w + '|' + h + '|' + (rs.mnet ? rs.xLinks.length : -1) + '|u:' + uKey + '|d:' + dKey;
     let L = this._mLayer, redo = !L || L.key !== key;
     if (!redo) {
       const k = z / L.z;
@@ -4284,7 +4312,7 @@
       g.compiled.segs.forEach((cs, id) => {
         if (draft.segs.has(id)) return;
         const dl = g.compiled.net.lines[cs.seg.line];
-        if (dmf && dl && sysOfLine(dl) !== dmf) return;
+        if (dl && !this.lineVisible(dl)) return;
         let inBase = false;
         draft.segs.forEach(function (d) { if (d.seg.base && d.seg.base.indexOf(id) >= 0) inBase = true; });
         if (inBase) return;
@@ -6723,7 +6751,7 @@
     this.labA = U.clamp((this.labA == null ? (this.labelsOn ? 1 : 0) : this.labA) + (this.labelsOn ? step : -step), 0, 1);
     this.mapLabA = U.clamp((this.mapLabA == null ? (this.mapLabelsOn !== false ? 1 : 0) : this.mapLabA) + (this.mapLabelsOn !== false ? step : -step), 0, 1);
     if (this.labA < 0.01 && this.mapLabA < 0.01 && !this.labelsOn && this.mapLabelsOn === false && this.layer === 'none') { this.labelImage = null; return; }
-    const sig = [this.w, this.h, this.dpr, this.cam.under, this.tEase > 0.5, this.bFade > 0.5, g.city.version, g.clock.y, g.clock.m, g.netVersion, this.layer, AX.flag(), this.themeName, document.fonts ? document.fonts.status : '', this.layerSig(), !!this.labelsOn, this.mapLabelsOn !== false, !!CM.Settings.get('lineTags')].join('|');
+    const sig = [this.w, this.h, this.dpr, this.cam.under, this.tEase > 0.5, this.bFade > 0.5, g.city.version, g.clock.y, g.clock.m, g.netVersion, this.layer, this.modeFilter || '', this.modeOtherSt === false ? 0 : 1, this.coFilterSig(), this.layer === 'co' ? (this.layerOpt.coColor || 'co') : '', AX.flag(), this.themeName, document.fonts ? document.fonts.status : '', this.layerSig(), !!this.labelsOn, this.mapLabelsOn !== false, !!CM.Settings.get('lineTags')].join('|');
     const camKey = this.z + ':' + this.ox + ':' + this.oy + ':' + this.hs + ':' + this.projKey, now = performance.now(), moving = camKey !== this._lblCam;
     this._lblCam = camKey;
     let L = this.labelImage;
@@ -6888,7 +6916,7 @@
       const seen = new Map(); let count = 0;
       for (const [id, arr] of this.segPx) {
         const cs = C.segs.get(id), line = cs && C.net.lines[cs.seg.line];
-        if (!line || arr.length < 4 || count >= 48) continue;
+        if (!line || !this.lineVisible(line) || arr.length < 4 || count >= 48) continue;
         const old = seen.get(line.id) || [];
         if (old.length >= 3 || U.dist(arr[0], arr[1], arr[arr.length - 2], arr[arr.length - 1]) < 70) continue;
         const label = AX.enabled() ? AX.number(line) : CM.Metro.lineBadge(line), w = Math.max(22, this.textW('800 11px ' + FONT, label) + 10), col = AX.line(line);
