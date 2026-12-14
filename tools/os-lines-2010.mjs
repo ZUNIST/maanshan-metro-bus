@@ -59,12 +59,12 @@ export const LINES = [
   { co: 'jrwest', name: 'JR 嵯峨野线', color: '#6366f1', type: 'surface', ways: ['JR山陰線', '山陰本線'], from: '京都', to: '園部', big: ['京都', '嵯峨嵐山', '園部'], avoid: '大阪' },
   { co: 'jrwest', name: 'JR 宝塚线', color: '#ea580c', type: 'surface', ways: ['JR福知山線', '福知山線'], from: '大阪', to: '篠山口', big: ['大阪', '尼崎', '宝塚'] },
   { co: 'jrwest', name: 'JR 关西机场线', color: '#0f766e', type: 'surface', ways: ['JR関西空港線'], from: '日根野', to: '関西空港' },
-  { co: 'jrwest', name: 'JR 和歌山线', color: '#ca8a04', type: 'surface', ways: ['JR和歌山線'], from: '王寺', to: '和歌山', big: ['王寺', '高田', '和歌山'] },
+  { co: 'jrwest', name: 'JR 和歌山线', color: '#ca8a04', type: 'surface', stops: ['王寺','畠田','志都美','香芝','JR五位堂','高田','大和新庄','御所','玉手','掖上','吉野口','北宇智','五条','大和二見','隅田','下兵庫','橋本','紀伊山田','高野口','中飯降','妙寺','大谷','笠田','西笠田','名手','粉河','紀伊長田','打田','下井阪','岩出','船戸','紀伊小倉','布施屋','千旦','田井ノ瀬','和歌山'], ways: ['JR和歌山線'], from: '王寺', to: '和歌山', big: ['王寺', '高田', '和歌山'] },
   { co: 'jrwest', name: 'JR 樱井线', color: '#991b1b', type: 'surface', ways: ['JR万葉まほろば線(桜井線)'], from: '奈良', to: '高田', big: ['奈良', '天理', '桜井', '高田'] },
-  // 纪势本线从和歌山往南沿海走：宮前、紀三井寺、黒江、海南。
+  // 纪势本线从和歌山市经纪和、和歌山往南沿海走：宮前、紀三井寺、黒江、海南。
   // 原先的站序把貴志川線的竈山/岡崎前/吉礼/伊太祈曽/山東/大池遊園/貴志 当成了纪势线的站，
   // 线路为了够到这些站会在紀三井寺南边掉头折返 2.8 km，看起来就是「和歌山地区线路是乱的」。
-  { co: 'jrwest', name: 'JR 纪势线', color: '#94a3b8', type: 'surface', stops: ['和歌山','宮前','紀三井寺','黒江','海南'], ways: ['JR紀勢線'], from: '和歌山', to: '海南', big: ['和歌山'], avoid: '大阪' },
+  { co: 'jrwest', name: 'JR 纪势线', color: '#94a3b8', type: 'surface', stops: ['和歌山市','紀和','和歌山','宮前','紀三井寺','黒江','海南'], ways: ['JR紀勢線'], from: '和歌山市', to: '海南', big: ['和歌山', '和歌山市'], avoid: '大阪' },
   { co: 'jrwest', name: '和田岬线', color: '#3f6212', type: 'surface', ways: ['山陽本線（和田岬線）'], from: '兵庫', to: '和田岬' },
 
   // ---------------- 大阪市交通局（大阪市营地下鉄） ----------------
@@ -75,7 +75,7 @@ export const LINES = [
   { co: 'osakametro', name: '千日前线', color: '#e44d93', type: 'underground', ways: ['Osaka Metro千日前線'], big: ['難波', '鶴橋'] },
   { co: 'osakametro', name: '堺筋线', color: '#814721', type: 'underground', ways: ['Osaka Metro堺筋線'], from: '天神橋筋六丁目', to: '天下茶屋', big: ['天神橋筋六丁目', '日本橋'] },
   { co: 'osakametro', name: '长堀鹤见绿地线', color: '#a9cc51', type: 'underground', ways: ['Osaka Metro長堀鶴見緑地線'], big: ['心斎橋', '京橋'] },
-  { co: 'osakametro', name: '南港港城线', color: '#00a0de', type: 'elevated', ways: ['Osaka Metroニュートラム', 'Osaka Metro南港ポートタウン線'] },
+  { co: 'osakametro', name: '南港港城线', sys: 'lrt', color: '#00a0de', type: 'elevated', ways: ['Osaka Metroニュートラム', 'Osaka Metro南港ポートタウン線'] },
   { co: 'osakametro', name: '今里筋线', color: '#ee7b1a', type: 'underground', ways: ['Osaka Metro今里筋線'] },
 
   // ---------------- 神户市交通局 ----------------
@@ -93,7 +93,7 @@ export const LINES = [
   { co: 'hankyu', name: '千里线', color: '#21ab36', type: 'surface', ways: ['阪急電鉄千里線'], from: '天神橋筋六丁目', to: '北千里', big: ['天神橋筋六丁目', '北千里'] },
   { co: 'hankyu', name: '岚山线', color: '#31b781', type: 'surface', ways: ['阪急電鉄嵐山線'], from: '桂', to: '嵐山' },
   { co: 'hankyu', name: '甲阳线', color: '#007ac4', type: 'surface', ways: ['阪急電鉄甲陽線'], from: '夙川', to: '甲陽園' },
-  { co: 'hankyu', name: '今津线', color: '#007ac4', type: 'surface', ways: ['阪急電鉄今津線'], big: ['西宮北口', '宝塚'] },
+  { co: 'hankyu', name: '今津线', color: '#007ac4', type: 'surface', stops: ['宝塚','宝塚南口','逆瀬川','小林','仁川','甲東園','門戸厄神','西宮北口','阪神国道','今津'], ways: ['阪急電鉄今津線'], from: '宝塚', to: '今津', big: ['西宮北口', '宝塚'] },
   { co: 'hankyu', name: '伊丹线', color: '#007ac4', type: 'surface', ways: ['阪急電鉄伊丹線'], from: '塚口', to: '伊丹' },
   // 阪急箕面线站序是 石桥阪大前 → 桜井 → 牧落 → 箕面（原先 牧落/桜井 写反，线在站台上折返）
   { co: 'hankyu', name: '箕面线', color: '#f26627', type: 'surface', stops: ['石橋阪大前','桜井','牧落','箕面'], ways: ['阪急電鉄箕面線'], from: '石橋阪大前', to: '箕面' },
@@ -104,30 +104,31 @@ export const LINES = [
   { co: 'hanshin', name: '本线', color: '#0a2f6b', type: 'surface', ways: ['阪神電気鉄道本線'], from: '大阪梅田', to: '元町', big: ['大阪梅田', '尼崎', '甲子園', '神戸三宮'] },
   { co: 'hanshin', name: '难波线', color: '#0a2f6b', type: 'surface', ways: ['阪神電気鉄道なんば線'], from: '大阪難波', to: '尼崎', big: ['大阪難波', '尼崎'] },
   { co: 'hanshin', name: '武库川线', color: '#0a2f6b', type: 'surface', stops: ['武庫川','東鳴尾','洲先','武庫川団地前'], ways: ['阪神電気鉄道武庫川線'], from: '武庫川', to: '武庫川団地前' },
+  { co: 'hanshin', name: '神户高速线', color: '#0a2f6b', type: 'underground', stops: ['元町','西元町','高速神戸','新開地','大開','高速長田','西代'], ways: ['阪神電気鉄道神戸高速線'], from: '元町', to: '西代', big: ['新開地', '高速神戸'] },
 
   // ---------------- 京阪电铁 ----------------
   { co: 'keihan', name: '本线', color: '#009944', type: 'surface', exclude: ['大阪城北詰'], ways: ['京阪電気鉄道京阪本線'], from: '淀屋橋', to: '三条', big: ['京橋', '枚方市', '三条'] },
   { co: 'keihan', name: '鸭东线', color: '#009944', type: 'surface', ways: ['京阪電気鉄道鴨東線'], from: '三条', to: '出町柳' },
   { co: 'keihan', name: '中之岛线', color: '#009944', type: 'underground', stops: ['中之島','渡辺橋','大江橋','なにわ橋','天満橋'], ways: ['京阪電気鉄道中之島線'], from: '中之島', to: '天満橋' },
-  { co: 'keihan', name: '宇治线', color: '#5ba094', type: 'surface', ways: ['京阪電気鉄道宇治線'], from: '中書島', to: '宇治' },
-  { co: 'keihan', name: '交野线', color: '#5ba094', type: 'surface', ways: ['京阪電気鉄道交野線'], from: '枚方市', to: '私市' },
-  { co: 'keihan', name: '京津线', color: '#009944', type: 'surface', stops: ['びわ湖浜大津','上栄町','大谷','追分','京阪山科','御陵','蹴上','三条京阪'], ways: ['京阪電気鉄道京津線'], from: '三条京阪', to: '浜大津' },
-  { co: 'keihan', name: '石山坂本线', color: '#009944', type: 'surface', stops: ['石山寺','唐橋前','石山','京阪石山','粟津','瓦ヶ浜','中ノ庄','錦','石場','島ノ関','びわ湖浜大津','三井寺','大津市役所前','京阪大津京','近江神宮前','穴太','松ノ馬場','坂本比叡山口'], ways: ['京阪電気鉄道石山坂本線', '石山坂本線'], from: '石山寺', to: '坂本' },
+  { co: 'keihan', name: '宇治线', color: '#5ba094', type: 'surface', stops: ['中書島','観月橋','桃山南口','六地蔵','木幡','黄檗','三室戸','宇治'], ways: ['京阪電気鉄道宇治線'], from: '中書島', to: '宇治' },
+  { co: 'keihan', name: '交野线', color: '#5ba094', type: 'surface', stops: ['枚方市','宮之阪','星ヶ丘','村野','郡津','交野市','河内森','私市'], ways: ['京阪電気鉄道交野線'], from: '枚方市', to: '私市' },
+  { co: 'keihan', name: '京津线', sys: 'tram', color: '#009944', type: 'surface', stops: ['びわ湖浜大津','上栄町','大谷','追分','京阪山科','御陵'], ways: ['京阪電気鉄道京津線'], from: 'びわ湖浜大津', to: '御陵' },
+  { co: 'keihan', name: '石山坂本线', sys: 'tram', color: '#009944', type: 'surface', stops: ['石山寺','唐橋前','京阪石山','粟津','瓦ヶ浜','中ノ庄','錦','石場','島ノ関','びわ湖浜大津','三井寺','大津市役所前','京阪大津京','近江神宮前','穴太','松ノ馬場','坂本比叡山口'], ways: ['京阪電気鉄道石山坂本線', '石山坂本線'], from: '石山寺', to: '坂本' },
 
   // ---------------- 近畿日本铁道 ----------------
-  { co: 'kintetsu', name: '难波线', color: '#c8102e', type: 'surface', ways: ['近畿日本鉄道難波線'], from: '大阪難波', to: '大阪上本町' },
+  { co: 'kintetsu', name: '难波线', color: '#c8102e', type: 'underground', ways: ['近畿日本鉄道難波線'], from: '大阪難波', to: '大阪上本町' },
   { co: 'kintetsu', name: '奈良线', color: '#c8102e', type: 'surface', ways: ['近畿日本鉄道奈良線'], from: '布施', to: '近鉄奈良', big: ['鶴橋', '生駒', '近鉄奈良'] },
   { co: 'kintetsu', name: '大阪线', color: '#4694d1', type: 'surface', ways: ['近畿日本鉄道大阪線'], from: '大阪上本町', to: '伊勢中川', big: ['大阪上本町', '鶴橋', '大和八木'] },
   { co: 'kintetsu', name: '京都线', color: '#fab202', type: 'surface', ways: ['近畿日本鉄道京都線'], from: '京都', to: '大和西大寺', big: ['京都', '竹田', '大和西大寺'] },
   { co: 'kintetsu', name: '南大阪线', color: '#028e46', type: 'surface', ways: ['近畿日本鉄道南大阪線'], from: '大阪阿部野橋', to: '橿原神宮前', big: ['大阪阿部野橋', '藤井寺', '橿原神宮前'] },
   { co: 'kintetsu', name: '吉野线', color: '#028e46', type: 'surface', ways: ['近畿日本鉄道吉野線'], from: '橿原神宮前', to: '吉野', big: ['橿原神宮前', '吉野'] },
-  { co: 'kintetsu', name: '橿原线', color: '#028e46', type: 'surface', ways: ['近畿日本鉄道橿原線'], from: '大和西大寺', to: '橿原神宮前', big: ['大和西大寺', '橿原神宮前'] },
-  { co: 'kintetsu', name: 'けいはんな线', color: '#65c03a', type: 'underground', ways: ['近畿日本鉄道けいはんな線'], from: '長田', to: '学研奈良登美ヶ丘', big: ['生駒'] },
+  { co: 'kintetsu', name: '橿原线', color: '#028e46', type: 'surface', stops: ['大和西大寺','尼ヶ辻','西ノ京','九条','近鉄郡山','筒井','平端','ファミリー公園前','結崎','石見','田原本','笠縫','新ノ口','大和八木','八木西口','畝傍御陵前','橿原神宮前'], ways: ['近畿日本鉄道橿原線'], from: '大和西大寺', to: '橿原神宮前', big: ['大和西大寺', '橿原神宮前'] },
+  { co: 'kintetsu', name: 'けいはんな线', color: '#65c03a', type: 'underground', stops: ['長田','荒本','吉田','新石切','生駒','白庭台','学研北生駒','学研奈良登美ヶ丘'], ways: ['近畿日本鉄道けいはんな線'], from: '長田', to: '学研奈良登美ヶ丘', big: ['生駒'] },
   { co: 'kintetsu', name: '天理线', color: '#028e46', type: 'surface', ways: ['近畿日本鉄道天理線'], from: '平端', to: '天理' },
-  { co: 'kintetsu', name: '田原本线', color: '#028e46', type: 'surface', ways: ['近畿日本鉄道田原本線'], from: '新王寺', to: '西田原本' },
+  { co: 'kintetsu', name: '田原本线', color: '#028e46', type: 'surface', stops: ['新王寺','大輪田','佐味田川','池部','箸尾','但馬','黒田','西田原本'], ways: ['近畿日本鉄道田原本線'], from: '新王寺', to: '西田原本' },
   { co: 'kintetsu', name: '生驹线', color: '#028e46', type: 'surface', ways: ['近畿日本鉄道生駒線'], from: '王寺', to: '生駒' },
   { co: 'kintetsu', name: '信贵线', color: '#028e46', type: 'surface', ways: ['近畿日本鉄道信貴線'], from: '河内山本', to: '信貴山口' },
-  { co: 'kintetsu', name: '长野线', color: '#028e46', type: 'surface', ways: ['近畿日本鉄道長野線'], from: '古市', to: '河内長野' },
+  { co: 'kintetsu', name: '长野线', color: '#028e46', type: 'surface', stops: ['古市','喜志','富田林','富田林西口','川西','滝谷不動','汐ノ宮','河内長野'], ways: ['近畿日本鉄道長野線'], from: '古市', to: '河内長野' },
   { co: 'kintetsu', name: '道明寺线', color: '#028e46', type: 'surface', ways: ['近畿日本鉄道道明寺線'], from: '柏原', to: '道明寺' },
   { co: 'kintetsu', name: '御所线', color: '#028e46', type: 'surface', ways: ['近畿日本鉄道御所線'], from: '尺土', to: '近鉄御所' },
 
@@ -138,7 +139,7 @@ export const LINES = [
   { co: 'nankai', name: '多奈川线', color: '#0065af', type: 'surface', ways: ['南海電気鉄道多奈川線'], from: 'みさき公園', to: '多奈川' },
   { co: 'nankai', name: '加太线', color: '#0065af', type: 'surface', ways: ['南海電気鉄道加太線'], from: '和歌山市', to: '加太' },
   { co: 'nankai', name: '高师浜线', color: '#0065af', type: 'surface', ways: ['南海電気鉄道高師浜線'], from: '羽衣', to: '高師浜' },
-  { co: 'nankai', name: '汐见桥线', color: '#009a41', type: 'surface', ways: ['南海電気鉄道汐見橋線'], from: '汐見橋', to: '岸里玉出' },
+  { co: 'nankai', name: '汐见桥线', color: '#009a41', type: 'surface', stops: ['汐見橋','芦原町','木津川','津守','西天下茶屋','岸里玉出'], ways: ['南海電気鉄道汐見橋線', '南海電気鉄道汐見橋線（高野線）'], from: '汐見橋', to: '岸里玉出' },
   { co: 'nankai', name: '和歌山港线', color: '#0065af', type: 'surface', ways: ['南海電気鉄道和歌山港線'], from: '和歌山市', to: '和歌山港' },
 
   // ---------------- 泉北高速铁道 ----------------
@@ -151,7 +152,7 @@ export const LINES = [
   { co: 'shintetsu', name: '有马线', color: '#d0021b', type: 'surface', ways: ['神戸電鉄有馬線'], from: '新開地', to: '有馬温泉', big: ['新開地', '有馬温泉'] },
   { co: 'shintetsu', name: '三田线', color: '#d0021b', type: 'surface', ways: ['神戸電鉄三田線'], from: '有馬口', to: '三田', big: ['三田'] },
   { co: 'shintetsu', name: '粟生线', color: '#d0021b', type: 'surface', ways: ['神戸電鉄粟生線'], from: '鈴蘭台', to: '粟生' },
-  { co: 'shintetsu', name: '公园都市线', color: '#d0021b', type: 'surface', ways: ['神戸電鉄公園都市線'], from: '三田', to: 'ウッディタウン中央' },
+  { co: 'shintetsu', name: '公园都市线', color: '#d0021b', type: 'surface', stops: ['三田','三田本町','フラワータウン','南ウッディタウン','ウッディタウン中央'], ways: ['神戸電鉄公園都市線'], from: '三田', to: 'ウッディタウン中央' },
 
   // ---------------- 能势电铁 ----------------
   { co: 'nose', name: '妙见线', color: '#451c1d', type: 'surface', ways: ['能勢電鉄妙見線'], from: '川西能勢口', to: '妙見口' },
@@ -161,23 +162,23 @@ export const LINES = [
   { co: 'hokushin', name: '南北线', color: '#1d9e75', type: 'underground', ways: ['北大阪急行電鉄南北線'], from: '江坂', to: '千里中央' },
 
   // ---------------- 大阪单轨 ----------------
-  { co: 'osakamono', name: '本线', color: '#d4537e', type: 'elevated', ways: ['大阪モノレール本線'], from: '大阪空港', to: '門真市', big: ['大阪空港', '万博記念公園', '門真市'] },
-  { co: 'osakamono', name: '彩都线', color: '#d4537e', type: 'elevated', ways: ['大阪モノレール国際文化公園都市モノレール線'], from: '万博記念公園', to: '彩都西' },
+  { co: 'osakamono', name: '本线', sys: 'mono', color: '#d4537e', type: 'elevated', ways: ['大阪モノレール本線'], from: '大阪空港', to: '門真市', big: ['大阪空港', '万博記念公園', '門真市'] },
+  { co: 'osakamono', name: '彩都线', sys: 'mono', color: '#d4537e', type: 'elevated', ways: ['大阪モノレール国際文化公園都市モノレール線'], from: '万博記念公園', to: '彩都西' },
 
   // ---------------- 神户新交通 ----------------
-  { co: 'kobeshin', name: '港岛线', color: '#3573bd', type: 'elevated', ways: ['ポートライナー'], from: '三宮', to: '神戸空港' },
-  { co: 'kobeshin', name: '六甲岛线', color: '#3e754e', type: 'elevated', ways: ['六甲ライナー'], from: '住吉', to: 'マリンパーク' },
+  { co: 'kobeshin', name: '港岛线', sys: 'lrt', color: '#3573bd', type: 'elevated', ways: ['ポートライナー'], from: '三宮', to: '神戸空港' },
+  { co: 'kobeshin', name: '六甲岛线', sys: 'lrt', color: '#3e754e', type: 'elevated', ways: ['六甲ライナー'], from: '住吉', to: 'マリンパーク' },
 
   // ---------------- 阪堺电气轨道 ----------------
-  { co: 'hankai', name: '阪堺线', color: '#854f0b', type: 'surface', stops: ['恵美須町','今池','今船','松田町','北天下茶屋','聖天坂','天神ノ森','東玉出','塚西','東粉浜','住吉','住吉鳥居前','細井川','安立町','我孫子道','大和川','高須神社','綾ノ町','神明町','妙国寺前','花田口','大小路','宿院','寺地町','御陵前','東湊','石津北','石津','船尾','浜寺駅前'], ways: ['阪堺電車阪堺線'], from: '恵美須町', to: '浜寺駅前', big: ['恵美須町', '浜寺駅前'] },
-  { co: 'hankai', name: '上町线', color: '#854f0b', type: 'surface', stops: ['天王寺駅前','阿倍野','松虫','東天下茶屋','北畠','姫松','帝塚山三丁目','帝塚山四丁目','神ノ木','住吉'], ways: ['阪堺電車上町線', '阪堺電車上町線 (Hankai densha Uemachi-sen)'], from: '天王寺駅前', to: '住吉' },
+  { co: 'hankai', name: '阪堺线', sys: 'tram', color: '#854f0b', type: 'surface', stops: ['恵美須町','今池','今船','松田町','北天下茶屋','聖天坂','天神ノ森','東玉出','塚西','東粉浜','住吉','住吉鳥居前','細井川','安立町','我孫子道','大和川','高須神社','綾ノ町','神明町','妙国寺前','花田口','大小路','宿院','寺地町','御陵前','東湊','石津北','石津','船尾','浜寺駅前'], ways: ['阪堺電車阪堺線'], from: '恵美須町', to: '浜寺駅前', big: ['恵美須町', '浜寺駅前'] },
+  { co: 'hankai', name: '上町线', sys: 'tram', color: '#854f0b', type: 'surface', stops: ['天王寺駅前','阿倍野','松虫','東天下茶屋','北畠','姫松','帝塚山三丁目','帝塚山四丁目','神ノ木','住吉'], ways: ['阪堺電車上町線', '阪堺電車上町線 (Hankai densha Uemachi-sen)'], from: '天王寺駅前', to: '住吉' },
 
   // ---------------- 京福电铁 ----------------
-  { co: 'keifuku', name: '岚山本线', color: '#b8193f', type: 'surface', ways: ['京福電気鉄道嵐山本線'], from: '四条大宮', to: '嵐山' },
-  { co: 'keifuku', name: '北野线', color: '#406681', type: 'surface', ways: ['京福電気鉄道北野線'], from: '北野白梅町', to: '帷子ノ辻' },
+  { co: 'keifuku', name: '岚山本线', sys: 'tram', color: '#b8193f', type: 'surface', ways: ['京福電気鉄道嵐山本線'], from: '四条大宮', to: '嵐山' },
+  { co: 'keifuku', name: '北野线', sys: 'tram', color: '#406681', type: 'surface', ways: ['京福電気鉄道北野線'], from: '北野白梅町', to: '帷子ノ辻' },
 
   // ---------------- 叡山电铁 ----------------
-  { co: 'eizan', name: '叡山本线', color: '#11961440', type: 'surface', ways: ['叡山電鉄叡山本線'], from: '出町柳', to: '八瀬比叡山口' },
+  { co: 'eizan', name: '叡山本线', color: '#119614', type: 'surface', stops: ['出町柳','元田中','茶山・京都芸術大学','一乗寺','修学院','宝ヶ池','三宅八幡','八瀬比叡山口'], ways: ['叡山電鉄叡山本線'], from: '出町柳', to: '八瀬比叡山口' },
   { co: 'eizan', name: '鞍马线', color: '#d91235', type: 'surface', ways: ['叡山電鉄鞍馬線'], from: '宝ヶ池', to: '鞍馬' },
 
   // ---------------- 和歌山电铁 ----------------

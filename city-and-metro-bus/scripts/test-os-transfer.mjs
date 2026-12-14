@@ -22,6 +22,8 @@ for (const [, src] of (await readFile(new URL('index.html', root), 'utf8')).matc
   vm.runInContext(await readFile(new URL(src, root), 'utf8'), scope, { filename: src });
   if (src === 'js/save.js') break;
 }
+scope.CM.UI = scope.CM.UI || function () {};
+vm.runInContext(await readFile(new URL('js/fleet.js', root), 'utf8'), scope, { filename: 'js/fleet.js' });
 const { CM } = scope, M = CM.Metro;
 CM.useMap('os');
 const gen = CM.Game.createGen({ mode: 'free', seed: 20100401, deferSolve: true });
@@ -29,7 +31,7 @@ let step; while (!(step = gen.next()).done) {}
 const g = step.value;
 const net = g.net;
 const lines = Object.values(net.lines);
-assert.equal(lines.length, 98, '京阪神既有线 98 条');
+assert.equal(lines.length, 99, '京阪神既有线 99 条');
 assert.equal(g.companies.length, 21, '21 家运营主体');
 
 // 车站 → 服务它的线路（反向查每段的端点站）
@@ -43,8 +45,8 @@ const cosAt = (sid) => new Set([...(stLines.get(sid) || [])].map(lid => net.line
 const coOf = (n) => g.companies.find(c => c.name === n).id;
 const co = (key) => { const k = { osakametro: '大阪市交通局', kobecity: '神户市交通局', kyotocity: '京都市交通局',
   hankyu: '阪急电铁', hanshin: '阪神电铁', keihan: '京阪电铁', kintetsu: '近畿日本铁道', nankai: '南海电铁',
-  sanyo: '山阳电铁', jrwest: 'JR 西日本', shintetsu: '神户电铁', hankai: '阪堺电气轨道', senboku: '泉北高速铁道',
-  osakamono: '大阪单轨', kobeshin: '神户新交通', hokushin: '北大阪急行' }[key]; return coOf(k); };
+  sanyo: '山阳电铁', jrwest: 'JR 西日本', shintetsu: '神户电铁', hankai: '阪堺电气轨道', keifuku: '京福电铁',
+  senboku: '泉北高速铁道', osakamono: '大阪单轨', kobeshin: '神户新交通', hokushin: '北大阪急行' }[key]; return coOf(k); };
 const min = (a, b) => CM.Companies.agreementMin(g, co(a), co(b));
 
 // 同站：大阪难波 阪神/近铁共用一座（直通运转）
@@ -166,5 +168,63 @@ for (const [label, x, y, type, size] of [
   assert.ok(can.ok, label + '开局应可确认新建车站：' + (can.reason || ''));
 }
 
-console.log('ok：98 条线 /', Object.keys(net.stations).length, '座车站 /', g.companies.length, '家公司 /',
+// 制式分类与配车校验
+const lineBy = (coKey, nm) => lines.find(l => l.coId === co(coKey) && l.name === nm);
+for (const [coKey, nm, expSys] of [
+  ['hankai', '阪堺线', 'tram'], ['hankai', '上町线', 'tram'],
+  ['keifuku', '岚山本线', 'tram'], ['keifuku', '北野线', 'tram'],
+  ['keihan', '京津线', 'tram'], ['keihan', '石山坂本线', 'tram'],
+  ['osakamono', '本线', 'mono'], ['osakamono', '彩都线', 'mono'],
+  ['osakametro', '南港港城线', 'lrt'], ['kobeshin', '港岛线', 'lrt'], ['kobeshin', '六甲岛线', 'lrt'],
+]) {
+  const L = lineBy(coKey, nm);
+  assert.ok(L, coKey + ' ' + nm + ' 存在');
+  assert.equal(M.systemId(L), expSys, nm + ' 制式应为 ' + expSys);
+  const rec = CM.Fleet.recommend('os', 2010, L.speed || 60, expSys);
+  assert.ok(rec && CM.Fleet.sysOfModel(rec) === expSys, nm + ' 应能推荐同制式车型：' + (rec && rec.id));
+}
+
+// 关键支线/干线共站接续校验
+const lineStations = (coKey, nm) => {
+  const L = lineBy(coKey, nm);
+  assert.ok(L, coKey + ' ' + nm + ' 存在');
+  const sids = new Set();
+  for (const seg of Object.values(net.segments)) if (seg.line === L.id) { sids.add(seg.a); sids.add(seg.b); }
+  return sids;
+};
+const shareStation = (a, b, stName) => {
+  const sa = lineStations(a[0], a[1]), sb = lineStations(b[0], b[1]);
+  return [...sa].some(id => sb.has(id) && net.stations[id] && net.stations[id].name === stName);
+};
+for (const [a, b, stName] of [
+  [['keihan', '交野线'], ['keihan', '本线'], '枚方市'],
+  [['keihan', '中之岛线'], ['keihan', '本线'], '天满桥'],
+  [['kintetsu', '长野线'], ['kintetsu', '南大阪线'], '古市'],
+  [['kintetsu', '橿原线'], ['kintetsu', '南大阪线'], '橿原神宫前'],
+  [['kintetsu', '橿原线'], ['kintetsu', '吉野线'], '橿原神宫前'],
+  [['kintetsu', '难波线'], ['kintetsu', '大阪线'], '大阪上本町'],
+  [['jrwest', 'JR 嵯峨野线'], ['jrwest', 'JR 京都线'], '京都'],
+  [['jrwest', 'JR 和歌山线'], ['jrwest', 'JR 阪和线'], '和歌山'],
+  [['jrwest', 'JR 纪势线'], ['jrwest', 'JR 阪和线'], '和歌山'],
+  [['nankai', '汐见桥线'], ['nankai', '本线'], '岸里玉出'],
+  [['hanshin', '本线'], ['hanshin', '神户高速线'], '元町'],
+  [['hanshin', '神户高速线'], ['sanyo', '本线'], '西代'],
+  [['hankyu', '今津线'], ['hankyu', '宝塚线'], '宝冢'],
+  [['hankyu', '今津线'], ['hankyu', '神户线'], '西宫北口'],
+]) {
+  assert.ok(shareStation(a, b, stName), `${a[1]} ↔ ${b[1]} 应在「${stName}」共站接续`);
+}
+assert.ok(shareStation(['jrwest', 'JR 纪势线'], ['nankai', '本线'], '和歌山市'), 'JR 纪势线与南海本线在「和歌山市」共站接续');
+assert.ok([...lineStations('jrwest', 'JR 纪势线')].some(id => net.stations[id].name === '和歌山市'), 'JR 纪势线包含和歌山市');
+assert.ok([...lineStations('kintetsu', '田原本线')].some(id => net.stations[id].name === '西田原本'), '近铁田原本线包含西田原本');
+assert.ok([...lineStations('hankai', '上町线')].some(id => net.stations[id].name === '天王寺站前'), '阪堺上町线包含天王寺站前');
+assert.ok([...lineStations('keihan', '宇治线')].some(id => net.stations[id].name === '宇治'), '京阪宇治线包含宇治');
+assert.ok([...lineStations('shintetsu', '公园都市线')].some(id => net.stations[id].name === '伍迪镇中央'), '神户电铁公园都市线包含伍迪镇中央');
+
+// 全网无 tramShare 冲突（通过 M.evaluate 检查）
+const vres = M.evaluate(net, net, g.city, 2010);
+const issues = [...(vres.conflicts || []), ...(vres.warnings || [])];
+assert.equal(issues.filter(x => x.type === 'tramShare').length, 0, '不应存在电车与地铁共站(tramShare)冲突');
+
+console.log('ok：99 条线 /', Object.keys(net.stations).length, '座车站 /', g.companies.length, '家公司 /',
   D.eras.length, '阶段 /', D.histTasks.length + D.dynTasks.length, '任务');

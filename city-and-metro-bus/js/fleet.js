@@ -180,6 +180,10 @@
     M({ id: 'ld-dlr-p86', maps: ['ld'], sys: 'lrt', name: '码头区轻轨 P86 型（约克）', short: 'P86', from: 1984, to: 1995, cap: 170, price: 240, ops: 1, life: 25, max: 3, kmh: 80, look: 'paint', lookX: { body: '#e21836', band: '#1d1d1b' }, desc: '1987 年通车时的第一批无人驾驶轻轨车，红色车身，单节运行' }),
     M({ id: 'ld-dlr-b90', maps: ['ld'], sys: 'lrt', name: '码头区轻轨 B90 型（BN）', short: 'B90', from: 1991, to: 9999, cap: 180, price: 260, ops: 0.9, max: 3, kmh: 80, look: 'paint', lookX: { body: '#e21836', band: '#1d1d1b' }, desc: '延伸到银行与贝克顿时增购的车，2011 年起三节连挂' }),
     M({ id: 'ld-dlr-b07', maps: ['ld'], sys: 'lrt', name: '码头区轻轨 B2007 型（庞巴迪）', short: 'B2007', from: 2007, to: 9999, cap: 190, price: 280, ops: 0.85, max: 3, kmh: 80, look: 'whiteNew', lookX: { band: '#00a4a7' }, desc: '为奥运与三节编组增购的新车' }),
+    // 京阪神单轨与新交通（AGT）车型
+    M({ id: 'os-mono-1000', maps: ['os'], sys: 'mono', name: '大阪单轨 1000 系', short: '1000 系', from: 1990, to: 2018, cap: 150, price: 320, ops: 0.94, life: 32, max: 6, kmh: 75, look: 'white', lookX: { band: '#0068b7' }, desc: '大阪单轨开业以来的 4–6 节跨座式单轨主力列车' }),
+    M({ id: 'os-mono-3000', maps: ['os'], sys: 'mono', name: '大阪单轨 3000 系', short: '3000 系', from: 2018, to: 9999, cap: 155, price: 350, ops: 0.86, max: 8, kmh: 80, look: 'whiteNew', lookX: { band: '#d4537e' }, desc: '新一代跨座式单轨列车，加速更平顺、车厢更宽敞' }),
+    M({ id: 'os-agt-2000', maps: ['os'], sys: 'lrt', name: '新交通 2000 型（港岛线 / 南港）', short: '新交通 2000 型', from: 1981, to: 9999, cap: 100, price: 250, ops: 0.88, life: 30, max: 6, kmh: 70, look: 'whiteNew', lookX: { band: '#00a0de' }, desc: '大阪南港港城线与神户港岛线/六甲岛线使用的胶轮导轨全自动新交通列车' }),
   ];
   // 始终保留原文，交给共享翻译层显示，切换语言后可恢复且不改存档。
   F.nameOf = function (m) { return m.name; };

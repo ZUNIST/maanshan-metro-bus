@@ -193,12 +193,23 @@
       const sameSite = function (sid, x, y) {
         const s = net.stations[sid];
         if (!s) return false;
+        const lineLight = M.isLight(net.lines[lid]);
+        const lineSys = M.systemId(net.lines[lid]);
         let maxD = 0.56;
-        if (!g.companies) maxD = 0.60;
-        else {
+        if (!g.companies) {
           for (const lid0 of M.stationLines(net, sid)) {
-            const c0 = net.lines[lid0] && net.lines[lid0].coId != null ? net.lines[lid0].coId : 0;
-            if (isThruCo(c0, lineCo)) { maxD = 0.60; break; }
+            const L0 = net.lines[lid0];
+            if (!L0) continue;
+            if (M.isLight(L0) !== lineLight || M.systemId(L0) !== lineSys) return false;
+          }
+          maxD = 0.60;
+        } else {
+          for (const lid0 of M.stationLines(net, sid)) {
+            const L0 = net.lines[lid0];
+            if (!L0) continue;
+            if (M.isLight(L0) !== lineLight || M.systemId(L0) !== lineSys) return false;
+            const c0 = L0.coId != null ? L0.coId : 0;
+            if (isThruCo(c0, lineCo)) maxD = 0.60;
           }
         }
         return U.dist(s.x, s.y, x, y) <= maxD;

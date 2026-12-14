@@ -12,11 +12,13 @@
 import { readFile as readF, writeFile } from 'node:fs/promises';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { COMPANIES, CO_TIER, LINES } from './os-lines-2010.mjs';
 import { toZH } from './os-zh.mjs';
 
+const HERE = path.dirname(fileURLToPath(import.meta.url));
 const CACHE = process.env.CM_OSDATA || 'C:/Users/zuni/WorkBuddy/2026-11-15-15-18-24/osm-cache-os/osdata';
-const OUT = process.env.CM_OUT || 'C:/Users/zuni/WorkBuddy/2026-11-15-15-18-24/maanshan-metro-repo/city-and-metro-bus/js/data_os_lines.js';
+const OUT = process.env.CM_OUT || path.resolve(HERE, '../city-and-metro-bus/js/data_os_lines.js');
 
 const B = { s: 34.15, w: 134.95, n: 35.15, e: 136.00 };
 const W = 384, H = 444;
@@ -38,6 +40,15 @@ for (const e of (await load('stations2.json')).elements) {
   const p = P(e.lat, e.lon);
   if (p[0] < 0 || p[1] < 0 || p[0] >= W || p[1] >= H) continue;
   stationPts.push({ name: nm, x: p[0], y: p[1] });
+}
+const EXTRA_STATIONS = {
+  '天王寺駅前': [34.6463, 135.5137],
+  '大和新庄': [34.4889, 135.7364],
+};
+for (const [nm, [lat, lon]] of Object.entries(EXTRA_STATIONS)) {
+  if (stationPts.some(s => s.name === nm)) continue;
+  const p = P(lat, lon);
+  if (p[0] >= 0 && p[1] >= 0 && p[0] < W && p[1] < H) stationPts.push({ name: nm, x: p[0], y: p[1] });
 }
 const SC = 0.5;
 const sIdx = new Map();
@@ -864,6 +875,7 @@ for (const spec of LINES) {
       const a = arc.pos[k];
       if (a == null) continue;
       const q = pointAtArc(chain, arc.ar, a);
+      if (D([sts[k].x, sts[k].y], q) > 0.6) { arc.pos[k] = null; continue; }
       sts[k].x = q[0]; sts[k].y = q[1];
     }
   }
@@ -954,7 +966,49 @@ for (const spec of LINES) {
   cleanGeometry(out);
   trimSegEnds(out);
   report.push({ spec, n: out.length, km, mx, pair, missFrom, missTo, src, wps: out.filter(s => s[6]).length });
-  lines.push({ co: spec.co, name: spec.name, color: spec.color, type: spec.type, loop: !!spec.loop, stations: out, branches: [] });
+  lines.push({ co: spec.co, name: spec.name, ...(spec.sys ? { sys: spec.sys } : {}), color: spec.color, type: spec.type, loop: !!spec.loop, stations: out, branches: [] });
+}
+
+// 同公司或直通（CO_TIER === 0）且同制式的端点接续对齐：
+// 避免支线终点（如天满桥、大阪上本町、JR 嵯峨野线京都等）与主干线同名站相距 150~312 m 时被游戏引擎拆成孤立两站。
+{
+  const thruPairs = new Set();
+  for (const [a, b, tier] of CO_TIER) {
+    if (tier === 0) { thruPairs.add(a + '|' + b); thruPairs.add(b + '|' + a); }
+  }
+  const sameCoOrThru = (a, b) => a === b || thruPairs.has(a + '|' + b);
+  const sysOf = (l) => l.sys || 'metro';
+  const movedLines = new Set();
+  for (let li = 0; li < lines.length; li++) {
+    const L = lines[li];
+    if (L.loop || L.stations.length < 2) continue;
+    for (const endIdx of [0, L.stations.length - 1]) {
+      const st = L.stations[endIdx];
+      let best = null;
+      for (let mi = 0; mi < lines.length; mi++) {
+        if (mi === li) continue;
+        const M = lines[mi];
+        if (sysOf(L) !== sysOf(M) || !sameCoOrThru(L.co, M.co)) continue;
+        for (let mj = 0; mj < M.stations.length; mj++) {
+          const ms = M.stations[mj];
+          if (ms[0] !== st[0]) continue;
+          const d = D([st[1], st[2]], [ms[1], ms[2]]);
+          if (d <= 0.01 || d > 1.6) continue;
+          const isMid = mj > 0 && mj < M.stations.length - 1;
+          const isMain = isMid || M.stations.length > L.stations.length || (M.stations.length === L.stations.length && mi < li);
+          if (!isMain) continue;
+          if (!best || (isMid && !best.isMid) || (isMid === best.isMid && d < best.d)) {
+            best = { x: ms[1], y: ms[2], d, isMid };
+          }
+        }
+      }
+      if (best) {
+        st[1] = best.x; st[2] = best.y;
+        movedLines.add(L);
+      }
+    }
+  }
+  for (const L of movedLines) trimSegEnds(L.stations);
 }
 
 // 站点等级：剧本点名的大站、三条以上线路共用的站 = L

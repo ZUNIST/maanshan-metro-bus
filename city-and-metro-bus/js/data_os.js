@@ -393,6 +393,12 @@
     econ: { devOffset: 20, money: 1 },
     cfg: {
       W: 384, H: 444, START: { y: 2010, m: 4, d: 1, minute: 360 },
+      systems: Object.assign({}, CM.CFG.systems, {
+        list: ['metro', 'mono', 'lrt', 'tram', 'bus'],
+        def: 'metro',
+        mono: { name: '跨座式单轨', short: '单轨', tip: '高架跨座式单轨（大阪单轨）：只能建高架或地下，爬坡与小半径过弯能力强，最长 8 节、每节约 150 人，最高 80 km/h', from: 1990, types: ['elevated', 'underground'], carsBySize: { S: 4, M: 6, L: 8, XL: 8 }, carCap: 150, vmaxK: 0.85, dwell: 30, maxKmh: 80, track: { elevated: 0.6, underground: 0.9 }, station: { elevated: 0.55, underground: 0.9 }, stationOps: 0.7, minRK: 0.5, maxGrade: 0.06 },
+        lrt: { name: '新交通', short: '新交通', tip: '全自动胶轮导轨新交通（南港港城线、神户港岛线/六甲岛线）：可走高架/地面/地下，造价与运营费低，最长 6 节、每节约 100 人，最高 70 km/h', from: 1981, types: ['elevated', 'surface', 'underground'], carsBySize: { S: 4, M: 4, L: 6, XL: 6 }, carCap: 100, vmaxK: 0.8, dwell: 22, maxKmh: 70, track: { elevated: 0.55, surface: 0.5, underground: 0.85 }, station: { elevated: 0.45, surface: 0.4, underground: 0.85 }, stationOps: 0.45, minRK: 0.35, maxGrade: 0.06 },
+      }),
       workWeek: { sat: [[2010, 0.08]], school: [[2010, 0]] },
       growth: Object.assign({}, CM.CFG.growth, {
         popCurve: [[2010, 15.5e6], [2015, 15.4e6], [2020, 15.3e6], [2025, 15.1e6], [2030, 14.9e6], [2040, 14.3e6], [2060, 13.3e6], [2300, 12.4e6]],
