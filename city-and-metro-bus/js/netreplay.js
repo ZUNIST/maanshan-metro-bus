@@ -32,9 +32,30 @@
       const s = net.stations[id], former = gone.stations[id];
       stations[id] = M.isVirt(s) && former && !M.isVirt(former) ? { ...former, virtualAfter: s } : s;
     }
+    const ymToBuilt = function (ym) {
+      if (!Number.isFinite(ym) || ym <= 0) return null;
+      return [Math.floor(ym / 12), (ym % 12) + 1];
+    };
+    const lineBuilt = new Map();
+    if (g.ppp && Array.isArray(g.ppp.contracts)) {
+      for (const c of g.ppp.contracts) {
+        if (!c || !c.lineId) continue;
+        const b = ymToBuilt(c.doneYm != null ? c.doneYm : ((c.start || 0) + (c.buildMonths || 0)));
+        if (b) lineBuilt.set(c.lineId, b);
+      }
+    }
+    for (const lid in lines) {
+      const L = lines[lid];
+      if (!L || lineBuilt.has(lid)) continue;
+      if (L.planted > 0) {
+        const b = ymToBuilt(L.planted);
+        if (b) lineBuilt.set(lid, b);
+      }
+    }
     const add = function (s, t1) {
       if (!stations[s.a] || !stations[s.b]) return;
-      const t0 = timeOf(s.replayFrom || s.built, CM.CFG.START.y); if (t0 < T0) T0 = t0;
+      const fallbackBuilt = lineBuilt.get(s.line);
+      const t0 = timeOf(s.replayFrom || s.built || fallbackBuilt, CM.CFG.START.y); if (t0 < T0) T0 = t0;
       const cuts = (s.lh || []).map(function (c) { return { t: timeOf(c, t0), line: c[2] }; });
       let from = t0;
       cuts.concat([{ t: t1, line: s.line, last: true }]).forEach(function (c, k) {

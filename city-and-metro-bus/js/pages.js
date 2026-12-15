@@ -438,6 +438,25 @@
     const desc = function (x, n) { return CFG.metro.sizeName[x.size] + ' · ' + (x.lv ? M.levelsText(M.stationLevels(n, id)) : CFG.metro.typeName[x.type]); };
     const lines = M.stationLines(net, id).map(function (l) { return net.lines[l]; }).filter(Boolean);
     el.appendChild(h('div', { class: 'row', style: { flexWrap: 'wrap', marginBottom: '8px' } }, lines.length ? lines.map(function (l) { return h('span', { class: 'tag', style: { background: AX.line(l) + '22', color: AX.line(l) } }, '● ' + l.name); }) : h('span', { class: 'tag' }, '未接入线路'), lines.length > 1 ? h('span', { class: 'tag xfer' }, s.lv ? '⇄ 天地换乘' : '⇄ 换乘站') : null, h('span', { class: 'tag' }, desc(s, net)), !official ? h('span', { class: 'tag info' }, '草案中（未建成）') : null, s.tk && CM.Takeover && CM.Takeover.byId(s.tk) ? h('button', { class: 'tag info', 'data-tip': '接管的既有铁路车站：沿用原有站址，不能拆除或移动', onclick: function () { self.openPage('takeover', s.tk); } }, '接管 · ' + CM.Takeover.byId(s.tk).short) : null, h('span', { class: 'grow' }), this.favBtn('stations', id)));
+    if (CM.Private && CM.Private.isPrivate && self.enterPrivPlan) {
+      const pvSet = new Map();
+      for (const l of lines) {
+        if (!l || l.rail) continue;
+        const ow = l.owner != null ? l.owner : (CM.Companies ? CM.Companies.lineCo(l) : 0);
+        if (CM.Private.isPrivate(g, ow)) {
+          const co = CM.Companies && CM.Companies.get ? CM.Companies.get(g, ow) : null;
+          if (co && !(co.fin && co.fin.distress)) pvSet.set(co.id, { co: co, lineId: l.id });
+        }
+      }
+      if (pvSet.size === 1) {
+        const entry = pvSet.values().next().value;
+        const curPv = CM.Private.planOrg ? CM.Private.planOrg(g) : null;
+        if (!curPv || curPv.id !== entry.co.id) {
+          el.appendChild(h('div', { class: 'row', style: { gap: '6px', marginBottom: '8px', flexWrap: 'wrap' } },
+            h('button', { class: 'btn xs primary', onclick: function () { self.enterPrivPlan(entry.co.id, { lineId: entry.lineId }); self.renderPage(false); } }, '以【' + entry.co.name + '】规划延长')));
+        }
+      }
+    }
     // 分页（v2.1 第二轮）：「概况」只看客流与服务，「建设」集中规模、站台、方向、绘线与拆除；名称点标题修改。草案中的新站只有建设页
     const tab = !official ? 'build' : ((this._tab && this._tab.station) || 'info');
     if (official) el.appendChild(this.pageTabs([['info', '概况', 'chart'], ['build', '建设', 'hammer']], tab, function (t) { self._tab = self._tab || {}; self._tab.station = t; self.renderPage(false); }));
@@ -873,6 +892,31 @@
     const radiusTip = M.isBus(line) ? '，沿城市道路转弯、不设最小曲线半径' : '，最小转弯半径 ' + M.minRadius(line) + ' m';
     el.appendChild(h('div', { class: 'row', style: { marginBottom: '8px', flexWrap: 'wrap' } }, h('span', { class: 'swatch', style: { background: AX.line(line), width: '22px', height: '8px' } }), h('span', { class: 'tag' }, M.TOPO_NAME[tp.topo]), (M.isLight(line) ? h('span', { class: 'tag info', 'data-tip': M.sysName(line) + ' · ' + (M.sysGrade(line) || {}).name + '：标称 ' + M.lineKmh(line) + ' km/h' + radiusTip }, M.sysName(line) + ' · ' + (M.sysGrade(line) || {}).name) : null),
       h('span', { class: 'tag', 'data-tip': '运行速度：' + (M.isBus(line) ? '公交沿道路转弯，无半径限制' : '最小转弯半径 ' + M.minRadius(line) + ' m') }, M.lineKmh(line) + ' km/h'), h('span', { class: 'tag' }, U.fmtKm(len)), h('span', { class: 'tag' }, tp.stations.length + ' 站'), !g.net.lines[lid] ? h('span', { class: 'tag info' }, '草案中') : null, h('span', { class: 'grow' }), this.favBtn('lines', lid)));
+    if (!line.rail && CM.Private && CM.Private.isPrivate && self.enterPrivPlan) {
+      const ow = line.owner != null ? line.owner : (CM.Companies ? CM.Companies.lineCo(line) : 0);
+      if (CM.Private.isPrivate(g, ow)) {
+        const co = CM.Companies && CM.Companies.get ? CM.Companies.get(g, ow) : null;
+        const curPv = CM.Private.planOrg ? CM.Private.planOrg(g) : null;
+        const inCo = !!(curPv && curPv.id === ow);
+        if (co && !(co.fin && co.fin.distress)) {
+          el.appendChild(h('div', { class: 'row', style: { gap: '6px', marginBottom: '8px', flexWrap: 'wrap' } },
+            h('span', { class: 'tag', style: { borderLeft: '3px solid ' + (co.color || '#d4537e') } }, '私营 · ' + co.name),
+            h('button', {
+              class: 'btn xs primary',
+              onclick: function () {
+                if (inCo) {
+                  if (self.tools) { self.tools.lineChoice = lid; self.tools.lineLock = true; self.tools.chain = null; self.tools.setTool('line'); self.renderToolOpts(); }
+                  self.toast('已选中「' + line.name + '」，在地图上点击端点站即可继续延长', 'info');
+                } else {
+                  self.enterPrivPlan(co.id, { lineId: lid });
+                  self.renderPage(false);
+                }
+              },
+            }, inCo ? '延长/修改本线' : ('以【' + co.name + '】规划并延长本线')),
+            inCo ? h('button', { class: 'btn xs ghost', onclick: function () { self.exitPrivPlan && self.exitPrivPlan(); self.renderPage(false); } }, '退出回政府') : null));
+        }
+      }
+    }
     // 分页（v2.1 第二轮）：「概况」看客流、运营与车站，「编辑」集中颜色、贯通与拆开、区段与拆除；名称点标题修改，颜色也可点标题前的彩色徽标
     let tab = !g.net.lines[lid] ? 'build' : ((this._tab && this._tab.line) || 'info');
     if (tab === 'ops' && !(g.fleet && CM.Fleet)) tab = 'info';

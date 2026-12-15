@@ -5808,8 +5808,8 @@
         for (let x = 0; x < W; x++) {
           const c = y * W + x;
           let col = null;
-          if (rm) { if (rm.key[c]) col = 'rgba(217,119,6,0.26)'; else if (rm.big[c]) col = 'rgba(37,99,235,0.24)'; }
-          else { const b = mask.big[c], sm = mask.small[c]; if (sm) col = 'rgba(16,145,105,0.34)'; else if (b) col = 'rgba(37,99,235,0.24)'; }
+          if (rm) { if (rm.key[c]) col = 'rgba(245,158,11,0.09)'; else if (rm.big[c]) col = 'rgba(96,165,250,0.08)'; }
+          else { const b = mask.big[c], sm = mask.small[c]; if (sm) col = 'rgba(52,211,153,0.10)'; else if (b) col = 'rgba(96,165,250,0.08)'; }
           if (!col) continue;
           pctx.fillStyle = col;
           pctx.fillRect(x, y, 1, 1);
@@ -5860,7 +5860,7 @@
       if (!arr.length) return;
       ctx.save();
       ctx.strokeStyle = color;
-      ctx.lineWidth = 1.8; ctx.lineJoin = 'round';
+      ctx.lineWidth = 1.35; ctx.lineJoin = 'round';
       ctx.beginPath();
       for (let i = 0; i < arr.length; i += 4) {
         this.P(arr[i], arr[i + 1], 0, q); this.P(arr[i + 2], arr[i + 3], 0, r);
@@ -5869,8 +5869,8 @@
       ctx.stroke();
       ctx.restore();
     }.bind(this);
-    stroke(sil.e, rm ? 'rgba(37,99,235,0.92)' : 'rgba(37,99,235,0.92)');
-    if (sil.k) stroke(sil.k, 'rgba(217,119,6,0.95)');
+    stroke(sil.e, 'rgba(59,130,246,0.48)');
+    if (sil.k) stroke(sil.k, 'rgba(217,119,6,0.52)');
 
     // 片区名：屏幕像素字，随缩放不糊
     if (sil.names && sil.names.length && this.z >= 9) {
@@ -5881,9 +5881,9 @@
         const p = this.P(nm.x, nm.y, 0, q);
         if (p.x < -80 || p.y < -30 || p.x > (this.w || 1e9) + 80 || p.y > (this.h || 1e9) + 30) continue;
         const tw = ctx.measureText(nm.name).width + 16;
-        ctx.fillStyle = 'rgba(17,24,39,0.80)';
+        ctx.fillStyle = 'rgba(17,24,39,0.52)';
         ctx.beginPath(); ctx.roundRect(p.x - tw / 2, p.y - 10, tw, 20, 10); ctx.fill();
-        ctx.fillStyle = nm.key ? '#fed7aa' : '#bfdbfe';
+        ctx.fillStyle = nm.key ? 'rgba(254,215,170,0.92)' : 'rgba(191,219,254,0.92)';
         ctx.fillText(nm.name, p.x, p.y + 0.5);
       }
       ctx.restore();
@@ -5910,7 +5910,7 @@
     }
     if (this._pickDrawn < pp.cells.length) {
       const pctx = this._pickCv.getContext('2d');
-      pctx.fillStyle = green ? 'rgba(16,145,105,0.36)' : 'rgba(37,99,235,0.28)';
+      pctx.fillStyle = green ? 'rgba(52,211,153,0.14)' : 'rgba(96,165,250,0.12)';
       for (let i = this._pickDrawn; i < pp.cells.length; i++) {
         const c = pp.cells[i];
         pctx.fillRect(c % W, (c / W) | 0, 1, 1);
@@ -6051,17 +6051,16 @@
     const show = ui && ui._devShow;
     if (!show || show.unit === false || show.unit === 'off') return;   // 与片区框同一条规则：进过开发页、开关没关就画
     if ((this.z || 0) < 11) return;                     // 远景看不清，省掉这几千条线
-    // 三档：全部 / 仅片区 / 关闭。仅片区时只画 inRegion 的单元，
-    // 片区外那一大片车站周边与独立地块不画（城区大了以后那层线会糊满屏）。
-    const inOnly = show.unit === 'in';
+    // 三档：全部 / 仅片区 / 关闭。默认仅片区（片区外不显示），保留切换按钮。
+    const inOnly = show.unit !== 'all';
     const s = g.urbanGrowth;
     const pv = UG.planV2 ? UG.planV2(g, false) : null;
     const key = 'U' + (g.netVersion || 0) + ':' + (s ? (s.unitVer || 0) : 0) + ':' + (g.city.N || 0) + ':' + (pv ? (pv.ver || 1) : 0) + ':' + (inOnly ? 'in' : 'all');
     if (!this._unitOut || this._unitOut.key !== key) {
       const list = UG.unitsOf(g), W = g.city.W, H = g.city.H;
-      // 线色避开地铁线路的常用色（紫、蓝、橙），混合用地改青绿，否则和 3 号线叠在一起看不出哪条是单元边界
-      const cols = { housing: 'rgba(37,99,235,0.95)', jobs: 'rgba(180,83,9,0.95)', mixed: 'rgba(13,148,136,0.92)', industrial: 'rgba(68,64,60,0.92)' };
-      const fills = { housing: 'rgba(37,99,235,0.15)', jobs: 'rgba(180,83,9,0.15)', mixed: 'rgba(13,148,136,0.14)', industrial: 'rgba(68,64,60,0.12)' };
+      // 线色避开地铁线路的常用色，调淡透明度减少对底图与路网的遮挡
+      const cols = { housing: 'rgba(59,130,246,0.52)', jobs: 'rgba(217,119,6,0.52)', mixed: 'rgba(20,184,166,0.50)', industrial: 'rgba(100,116,139,0.48)' };
+      const fills = { housing: 'rgba(96,165,250,0.06)', jobs: 'rgba(245,158,11,0.06)', mixed: 'rgba(45,212,191,0.06)', industrial: 'rgba(148,163,184,0.05)' };
       const groups = {};
       for (let i = 0; i < list.length; i++) {
         const u = list[i];
@@ -7189,19 +7188,83 @@
     // 与区名、站名、地标共用避让网格（排在最后，优先级最低），全屏上限 90 个——超出时优先显示离视口中心近的
     if (mapOn && this.layer === 'none' && CM.Geo.ready && CM.Geo.places.length) {
       // 按 8 格分桶 + 名称哈希索引（WeakMap 缓存），避免在 2.7 万条地名图上每帧线性全扫与嵌套 .some()
+      // 同时对日式「几丁目」二级地名做预抽稀（保留基础地名与搜索完整数据，仅在绘制层降密）
       const places = CM.Geo.places;
+      const CHOME_RE = /[一二三四五六七八九十〇零０-９0-9]+丁目$/;
+      const chomeBaseOf = function (name) { return String(name || '').replace(CHOME_RE, ''); };
       let pGrid = this._geoPlaceGrid && this._geoPlaceGrid.src === places ? this._geoPlaceGrid : null;
       if (!pGrid) {
         const CELL = 8, buckets = new Map();
-        for (let i = 0; i < places.length; i++) {
-          const p = places[i];
-          if (p[3] < 1 || p[3] > 2) continue;
+        const nonChomeByName = new Map();
+        const chomeRaw = [];
+        const pushBucket = function (p) {
           const k = Math.floor(p[1] / CELL) + ',' + Math.floor(p[2] / CELL);
           let arr = buckets.get(k);
           if (!arr) buckets.set(k, arr = []);
           arr.push(p);
+        };
+        for (let i = 0; i < places.length; i++) {
+          const p = places[i];
+          if (p[3] < 1 || p[3] > 2) continue;
+          const nm = String(p[0] || '');
+          if (p[3] === 2 && CHOME_RE.test(nm)) {
+            chomeRaw.push(p);
+            continue;
+          }
+          pushBucket(p);
+          let list = nonChomeByName.get(nm);
+          if (!list) nonChomeByName.set(nm, list = []);
+          list.push(p);
         }
-        pGrid = this._geoPlaceGrid = { src: places, CELL: CELL, buckets: buckets };
+        // 丁目抽稀：优先保留一丁目/1丁目，同基础地名在 8 格粗网格内只留 1 个，且彼此至少间隔 3.0 格
+        const chomeRank = function (nm) {
+          if (/(?:一|1|１)丁目$/.test(nm)) return 0;
+          if (/(?:二|2|２)丁目$/.test(nm)) return 1;
+          if (/(?:三|3|３)丁目$/.test(nm)) return 2;
+          return 3;
+        };
+        chomeRaw.sort(function (a, b) {
+          const ra = chomeRank(a[0]), rb = chomeRank(b[0]);
+          if (ra !== rb) return ra - rb;
+          return a[0].length - b[0].length;
+        });
+        const seenBaseCell = new Set();
+        const keptChomeGrid = new Map();
+        const chomeSet = new Set();
+        const chomeBaseMap = new Map();
+        const MIN_DIST = 3.0, CCELL = 4;
+        for (let i = 0; i < chomeRaw.length; i++) {
+          const p = chomeRaw[i];
+          const base = chomeBaseOf(p[0]);
+          if (base) {
+            const non = nonChomeByName.get(base);
+            if (non && non.some(function (q) { return U.dist(q[1], q[2], p[1], p[2]) < 6; })) continue;
+            const bk = base + '@' + Math.floor(p[1] / 8) + ',' + Math.floor(p[2] / 8);
+            if (seenBaseCell.has(bk)) continue;
+            seenBaseCell.add(bk);
+          }
+          const gx = Math.floor(p[1] / CCELL), gy = Math.floor(p[2] / CCELL);
+          let tooClose = false;
+          for (let dy = -1; dy <= 1 && !tooClose; dy++) {
+            for (let dx = -1; dx <= 1; dx++) {
+              const nb = keptChomeGrid.get((gx + dx) + ',' + (gy + dy));
+              if (!nb) continue;
+              for (let k = 0; k < nb.length; k++) {
+                if (U.dist(nb[k][1], nb[k][2], p[1], p[2]) < MIN_DIST) { tooClose = true; break; }
+              }
+              if (tooClose) break;
+            }
+          }
+          if (tooClose) continue;
+          const ck = gx + ',' + gy;
+          let kl = keptChomeGrid.get(ck);
+          if (!kl) keptChomeGrid.set(ck, kl = []);
+          kl.push(p);
+          chomeSet.add(p);
+          chomeBaseMap.set(p, base);
+          pushBucket(p);
+        }
+        pGrid = this._geoPlaceGrid = { src: places, CELL: CELL, buckets: buckets, chomeSet: chomeSet, chomeBaseMap: chomeBaseMap };
       }
       const siteMap = new Map();
       for (const s of labeledSt) {
@@ -7226,8 +7289,9 @@
       }
       const pd0 = this._placedD;
       const maxL = z >= 17 ? 2 : (z >= 13 ? 1 : 0);
+      const allowChome = z >= 26;
       if (maxL) {
-        const cand = [], CELL = pGrid.CELL;
+        const cand = [], CELL = pGrid.CELL, chomeSet = pGrid.chomeSet, chomeBaseMap = pGrid.chomeBaseMap;
         const bx0 = Math.floor((v.x0 - 2) / CELL), bx1 = Math.floor((v.x1 + 2) / CELL);
         const by0 = Math.floor((v.y0 - 2) / CELL), by1 = Math.floor((v.y1 + 2) / CELL);
         for (let by = by0; by <= by1; by++) for (let bx = bx0; bx <= bx1; bx++) {
@@ -7236,10 +7300,17 @@
           for (let bi = 0; bi < bucket.length; bi++) {
             const p = bucket[bi];
             if (p[3] > maxL) continue;
+            const isChome = chomeSet && chomeSet.has(p);
+            if (isChome && !allowChome) continue;
             if (p[1] < v.x0 - 2 || p[1] > v.x1 + 2 || p[2] < v.y0 - 2 || p[2] > v.y1 + 2) continue;
             if (siteMap.size) {
               const nm = String(p[0]).replace(/站$/, ''), hit = siteMap.get(nm);
               if (hit && hit.some(function (s) { return U.dist(s.x, s.y, p[1], p[2]) < 3; })) continue;
+              if (isChome) {
+                const base = chomeBaseMap && chomeBaseMap.get(p);
+                const bhit = base ? siteMap.get(base) : null;
+                if (bhit && bhit.some(function (s) { return U.dist(s.x, s.y, p[1], p[2]) < 4; })) continue;
+              }
             }
             if (dlabMap.size) {
               const dhit = dlabMap.get(p[0]);
@@ -7252,16 +7323,26 @@
         const cap = maxL === 2 ? 70 : 90;
         if (cand.length > cap) {
           const cx = (v.x0 + v.x1) / 2, cy = (v.y0 + v.y1) / 2;
-          cand.sort(function (a, b) { return U.dist(a[1], a[2], cx, cy) - U.dist(b[1], b[2], cx, cy); });
+          cand.sort(function (a, b) {
+            const ca = chomeSet && chomeSet.has(a) ? 1 : 0;
+            const cb = chomeSet && chomeSet.has(b) ? 1 : 0;
+            if (ca !== cb) return ca - cb;
+            return U.dist(a[1], a[2], cx, cy) - U.dist(b[1], b[2], cx, cy);
+          });
           cand.length = cap;
         }
+        let chomeDrawn = 0;
         for (const p of cand) {
+          const isChome = chomeSet && chomeSet.has(p);
+          if (isChome && chomeDrawn >= 12) continue;
           const pt = this.P(p[1], p[2], 0, tmp), px = pt.x, py = pt.y;
           if (px < -10 || py < -10 || px > this.w + 10 || py > this.h + 10) continue;
           const major = p[3] === 1;
           const font = major ? TYPE.place : TYPE.road;
           const tw = this.textW(font, p[0]);
-          if (!fits(px - tw / 2 - 2, py - 9, px + tw / 2 + 2, py + 5)) continue;
+          const padX = isChome ? 22 : 2, padY = isChome ? 14 : 0;
+          if (!fits(px - tw / 2 - padX, py - 9 - padY, px + tw / 2 + padX, py + 5 + padY)) continue;
+          if (isChome) chomeDrawn++;
           put(p[0], px, py - 2, font, major ? TH.district : TH.roadInk, true, 1, 1, -1, p[1], p[2], 0);
         }
       }

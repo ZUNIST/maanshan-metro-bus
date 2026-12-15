@@ -224,8 +224,8 @@
     const s = P.ensure(g);
     const small = CM.AIRoute && CM.AIRoute.isSmallCity && CM.AIRoute.isSmallCity(g);
     const order = small
-      ? ['bus', 'tram', 'bus', 'tram', 'feeder', 'bus', 'tram', 'suburb', 'bus', 'tram']
-      : ['trunk', 'bus', 'tram', 'suburb', 'bus', 'tram', 'feeder', 'bus', 'tram', 'suburb'];
+      ? ['tram', 'feeder', 'trunk', 'tram', 'feeder', 'suburb', 'tram', 'feeder']
+      : ['trunk', 'tram', 'feeder', 'suburb', 'tram', 'feeder', 'tram', 'suburb'];
     const pickStyle = styleId || order[cur.length % order.length];
     const st = P.STYLES.find(function (x) { return x.id === pickStyle; }) || P.STYLES[cur.length % P.STYLES.length];
     const nm = P.nameFor(g, s.seq, st.sys);
@@ -355,11 +355,11 @@
     P.org(g);   // 确保至少有 1 家私铁
     const ym = typeof g.ym === 'function' ? g.ym() : 0;
     const small = CM.AIRoute && CM.AIRoute.isSmallCity && CM.AIRoute.isSmallCity(g);
-    // 开局半年自动引入第 2 家（中小城优先公交、大城优先有轨电车），满一年半引入第 3 家互补（电车/公交），提升轻量制式盈利比重
+    // 开局半年自动引入第 2 家（优先有轨电车/城郊线），满一年半引入第 3 家（干线/有轨电车），优先铺设非巴士线路
     if (P.orgs(g).length < 2 && ym - s.base >= 6) {
-      P.addPrivate(g, small ? 'bus' : 'tram');
+      P.addPrivate(g, small ? 'tram' : 'suburb');
     } else if (P.orgs(g).length < 3 && ym - s.base >= 18) {
-      P.addPrivate(g, small ? 'tram' : 'bus');
+      P.addPrivate(g, small ? 'trunk' : 'tram');
     }
     const list = P.orgs(g);
     for (const c of list) P.settle(g, c);
@@ -391,14 +391,16 @@
     const st = P.styleOf(c);
     const lossStreak = (c.fin && c.fin.lossStreak) || 0;
     let pick = A.choose(g, c.id, { tryN: 8, style: st.id, sys: st.sys === 'auto' ? undefined : st.sys });
-    // 若主营地铁连续亏损，或主制式未能找到达标走廊，则尝试低投入高回收率的有轨电车/公交线改善盈利
+    // 若主营地铁连续亏损，或主制式未能找到达标走廊，优先尝试有轨电车等非巴士线路；只有非巴士都不可行时才最后退回公交
     if ((lossStreak >= 2 && st.sys === 'metro') || !pick || !pick.ok) {
       const altTram = (st.sys !== 'tram') ? A.choose(g, c.id, { tryN: 8, style: 'tram', sys: 'tram' }) : null;
-      const altBus = (st.sys !== 'bus') ? A.choose(g, c.id, { tryN: 8, style: 'bus', sys: 'bus' }) : null;
-      const alt = (altTram && altTram.ok && altBus && altBus.ok)
-        ? ((altTram.est.cover >= altBus.est.cover) ? altTram : altBus)
-        : ((altTram && altTram.ok) ? altTram : ((altBus && altBus.ok) ? altBus : (altTram || altBus)));
-      if (alt && (alt.ok || !pick || !pick.ok)) pick = alt;
+      if (altTram && altTram.ok) {
+        pick = altTram;
+      } else {
+        const altBus = (st.sys !== 'bus') ? A.choose(g, c.id, { tryN: 8, style: 'bus', sys: 'bus' }) : null;
+        if (altBus && altBus.ok && (!pick || !pick.ok)) pick = altBus;
+        else if (!pick) pick = altTram || altBus;
+      }
     }
     if (!pick || !pick.ok) {
       P.note(g, c, ym, '本次未发现达标走廊（密度、覆盖或区域开放限制），半年后再看。');
@@ -783,6 +785,16 @@
           return { ok: true, adoptedOrg: targetOrg };
         }
       }
+    } else if (privOwners.size === 1 && pubLines.length === 0) {
+      const onlyId = privOwners.keys().next().value;
+      const targetOrg = CM.Companies && CM.Companies.get ? CM.Companies.get(g, onlyId) : null;
+      const coName = (targetOrg && targetOrg.name) || ((CM.Companies && CM.Companies.name) ? CM.Companies.name(g, onlyId) : '私营公司');
+      const healthy = targetOrg && targetOrg.kind === 'private' && !(targetOrg.fin && targetOrg.fin.distress);
+      return {
+        ok: false,
+        canAdoptOrg: healthy ? targetOrg : null,
+        reason: '草案修改了私营线路「' + privOwners.get(onlyId) + '」，请先切换至【' + coName + '】规划模式或收购国有化',
+      };
     } else if (privOwners.size > 0) {
       const onlyId = privOwners.keys().next().value;
       const coName = (CM.Companies && CM.Companies.name) ? CM.Companies.name(g, onlyId) : '私营公司';

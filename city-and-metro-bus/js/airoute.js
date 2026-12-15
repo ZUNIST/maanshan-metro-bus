@@ -23,20 +23,22 @@
     return sum > 0 && sum < 3000000;
   };
   A.preferSys = function (g, style) {
-    if (style === 'bus') return 'bus';
-    if (style === 'tram') return 'tram';
-    if (style === 'feeder') {
-      let busN = 0, tramN = 0;
-      for (const lid in (g && g.net && g.net.lines || {})) {
-        const L = g.net.lines[lid];
-        if (!L || L.rail) continue;
-        const s = CM.Metro && CM.Metro.sysOf ? CM.Metro.sysOf(L) : 'metro';
-        if (s === 'bus') busN++;
-        else if (s === 'tram') tramN++;
-      }
-      return busN <= tramN ? 'bus' : 'tram';
+    const M = CM.Metro, y = g && g.clock ? g.clock.y : 2020;
+    const canTram = !M || !M.systemOpen || M.systemOpen('tram', y);
+    const canMetro = !M || !M.systemOpen || M.systemOpen('metro', y);
+    if (style === 'tram' || style === 'feeder') {
+      if (canTram) return 'tram';
+      if (canMetro) return 'metro';
+      return 'bus';
     }
-    return 'metro';
+    if (style === 'bus') {
+      if (canTram) return 'tram';
+      if (canMetro) return 'metro';
+      return 'bus';
+    }
+    if (canMetro) return 'metro';
+    if (canTram) return 'tram';
+    return 'bus';
   };
   function stationSys(net, sid) {
     if (!net || !net.segments || !CM.Metro || !CM.Metro.sysOf) return null;
@@ -634,13 +636,18 @@
       if (gd && gd.defaultSpeed) L.speed = gd.defaultSpeed;
     }
     L.planted = g.ym ? g.ym() : 0;
+    const builtAt = (opt.built && Array.isArray(opt.built) && opt.built.length >= 2)
+      ? [opt.built[0], opt.built[1]]
+      : (g && g.clock ? [g.clock.y, g.clock.m] : null);
     const defType = sys === 'bus' ? 'surface' : (opt.type || route.type || 'underground');
     const defSize = opt.size || route.size || 'M';
     let reused = 0;
     const ids = route.stations.map(function (s) {
       const ex = A.nearStation(net, s.x, s.y, opt.reuseR, sys);
       if (ex) { reused++; return ex; }
-      return M.addStation(net, s.x, s.y, { size: defSize, type: sys === 'bus' ? 'surface' : (s.type || defType), sys: sys }, city);
+      const sid = M.addStation(net, s.x, s.y, { size: defSize, type: sys === 'bus' ? 'surface' : (s.type || defType), sys: sys }, city);
+      if (sid && builtAt && net.stations[sid]) net.stations[sid].built = builtAt.slice();
+      return sid;
     });
     const segIds = [];
     let shared = 0;
@@ -654,7 +661,11 @@
         shared++;
         const hp = (host.pts || []).map(function (p) { return [p[0], p[1]]; });
         const r = M.addSegment(net, lid, ids[i - 1], ids[i], host.a === ids[i - 1] ? hp : hp.reverse(), host.type);
-        if (r && r.id) { segIds.push(r.id); if (host.curve) net.segments[r.id].curve = host.curve; }
+        if (r && r.id) {
+          segIds.push(r.id);
+          if (host.curve) net.segments[r.id].curve = host.curve;
+          if (builtAt) net.segments[r.id].built = builtAt.slice();
+        }
         continue;
       }
       const segType = sys === 'bus' ? 'surface' : ((a.type === 'underground' && b.type === 'underground') ? 'underground' : defType);
@@ -662,6 +673,7 @@
       if (r && r.id) {
         segIds.push(r.id);
         if (bends.length) net.segments[r.id].curve = 'smooth';
+        if (builtAt) net.segments[r.id].built = builtAt.slice();
       }
     }
     return { ok: true, lineId: lid, stations: ids, segments: segIds, reused: reused, shared: shared };
@@ -1132,29 +1144,33 @@
       return best;
     };
 
-    if (!o.sys && style === 'feeder') {
-      const bCand = runFor('bus');
-      const tCand = runFor('tram');
-      if (bCand && tCand) {
-        const bVal = bCand.score * (0.7 + Math.min(1.5, bCand.est.cover));
-        const tVal = tCand.score * (0.7 + Math.min(1.5, tCand.est.cover));
-        if (bCand.ok && (!tCand.ok || bVal >= tVal)) return bCand;
-        if (tCand.ok) return tCand;
-        return bVal >= tVal ? bCand : tCand;
+    const M = CM.Metro, y = g && g.clock ? g.clock.y : 2020;
+    const isSysOpen = function (sys) { return !M || !M.systemOpen || M.systemOpen(sys, y); };
+    if (o.sys) {
+      let best = runFor(o.sys);
+      if ((!best || !best.ok) && o.sys !== 'bus') {
+        const alt = o.sys === 'metro' ? (isSysOpen('tram') ? runFor('tram') : null) : (isSysOpen('metro') ? runFor('metro') : null);
+        if (alt && alt.ok) return alt;
+        if (!best) best = alt;
       }
-      return bCand || tCand;
+      return best;
     }
 
-    let best = runFor(wantSys);
-    // 任意规模城市若地铁走廊密度/盈利不达标，自动降级尝试有轨电车与骨干公交，避免卡死或亏钱硬上地铁
-    if ((!best || !best.ok) && !o.sys && wantSys === 'metro') {
-      const altTram = runFor('tram');
-      if (altTram && altTram.ok) return altTram;
-      const altBus = runFor('bus');
-      if (altBus && altBus.ok) return altBus;
-      if (!best) best = altTram || altBus;
+    // 严格非巴士优先：先尝试首选非巴士制式，再尝试其他可用非巴士制式，只有全部不可行才退回 bus 兜底
+    const nonBusOrder = (wantSys === 'tram') ? ['tram', 'metro'] : ['metro', 'tram'];
+    let fallbackBest = null;
+    for (const sys of nonBusOrder) {
+      if (!isSysOpen(sys)) continue;
+      const cand = runFor(sys);
+      if (cand && cand.ok) return cand;
+      if (!fallbackBest && cand) fallbackBest = cand;
     }
-    return best;
+    if (isSysOpen('bus')) {
+      const busCand = runFor('bus');
+      if (busCand && busCand.ok) return busCand;
+      if (!fallbackBest) fallbackBest = busCand;
+    }
+    return fallbackBest;
   };
 
   // ---------------- 走廊建议 ----------------

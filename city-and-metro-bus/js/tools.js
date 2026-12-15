@@ -809,7 +809,7 @@
     let n = 1; while (used.has(n)) n++;
     return n + ' 号线（新）';
   };
-  // 前置产权检查：政府模式不可直接延长/修改私铁线，私铁模式不可修改公营线
+  // 前置产权检查：无未提交草案时自动切换归属主体，仅在草案跨公司冲突或公司危机时才拦截提示
   Tools.prototype.checkOwnerBlock = function (lid) {
     if (!lid || lid === 'new') return false;
     const g = this.game(), net = this.net(), ui = this.ui;
@@ -820,24 +820,28 @@
     const ow = L.owner != null ? L.owner : (CM.Companies ? CM.Companies.lineCo(L) : 0);
     const isPriv = !!(CM.Private && CM.Private.isPrivate && CM.Private.isPrivate(g, ow));
     const curPv = (CM.Private && CM.Private.planOrg) ? CM.Private.planOrg(g) : null;
+    const evNow = g && g.draft && g.draftEval ? g.draftEval() : null;
+    const hasChg = !!(evNow && evNow.changed);
     if (!curPv && isPriv) {
+      if (!hasChg && ui.enterPrivPlan && ui.enterPrivPlan(ow, { keepTool: true })) return false;
       const coName = (CM.Companies && CM.Companies.name) ? CM.Companies.name(g, ow) : '私营公司';
       ui.confirm(
         '政府模式无法延长私铁',
         '「' + L.name + '」归属私营公司【' + coName + '】，当前为政府规划模式，不能直接延长或修改私营线路。',
         '切换至【' + coName + '】规划',
-        function () { ui.enterPrivPlan && ui.enterPrivPlan(ow); },
+        function () { ui.enterPrivPlan && ui.enterPrivPlan(ow, { keepTool: true }); },
         false,
         'train'
       );
       return true;
     }
     if (curPv && !isPriv) {
+      if (!hasChg && ui.exitPrivPlan && ui.exitPrivPlan({ keepTool: true })) return false;
       ui.confirm(
         '私铁模式无法修改公营线路',
         '「' + L.name + '」为公营线路，当前处于【' + curPv.name + '】私铁规划模式，不能直接延长或修改公营线路。',
         '退出回政府模式',
-        function () { ui.exitPrivPlan && ui.exitPrivPlan(); },
+        function () { ui.exitPrivPlan && ui.exitPrivPlan({ keepTool: true }); },
         false,
         'route'
       );

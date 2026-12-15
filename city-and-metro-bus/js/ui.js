@@ -1791,14 +1791,21 @@
           this.tools.chain = null;
         }
       }
+      if (opt && opt.lineId && curNet && curNet.lines && curNet.lines[opt.lineId]) {
+        this.tools.lineChoice = opt.lineId;
+        this.tools.lineLock = true;
+        this.tools.chain = null;
+        this.tools.bends = [];
+      }
       if (!(opt && opt.keepTool)) {
-        if (this.tools.tool === 'select') this.tools.setTool('line');
-        if (st && (st.sys === 'bus' || st.sys === 'tram') && M.systemOpen(st.sys, g.clock.y)) {
-          const cfg = CFG[st.sys] || M.sysCfg(st.sys);
-          this.tools.newLineSys = st.sys;
+        if (this.tools.tool === 'select' || (opt && opt.lineId)) this.tools.setTool('line');
+        if (st && st.sys === 'tram' && M.systemOpen('tram', g.clock.y)) {
+          const cfg = CFG.tram || M.sysCfg('tram');
+          this.tools.newLineSys = 'tram';
           this.tools.newLineSpeed = cfg && (cfg.defaultSpeed || cfg.defaultKmh) ? (cfg.defaultSpeed || cfg.defaultKmh) : null;
           this.tools.newLineGrade = cfg && cfg.grades ? cfg.defaultGrade : null;
-          if (st.sys === 'bus') this.tools.buildType = 'surface';
+        } else if (st && st.sys === 'metro' && this.tools.newLineSys === 'bus') {
+          this.tools.newLineSys = 'metro';
         }
       }
     }
@@ -1806,7 +1813,7 @@
     this.toast((opt && opt.keepTool ? '已自动切换至【' : '已进入【') + org.name + '】规划模式（可用资金 ' + U.fmtMoney((org.fin && org.fin.cash) || 0) + '）', 'good');
     return true;
   };
-  UI.prototype.exitPrivPlan = function () {
+  UI.prototype.exitPrivPlan = function (opt) {
     const g = this.g(); if (!g || !CM.Private || !CM.Private.exitPlan) return false;
     const r = CM.Private.exitPlan(g, false);
     if (!r.ok) { this.toast(r.why, 'bad'); return false; }
@@ -1825,7 +1832,7 @@
       }
     }
     this.renderPrivPlanBar(); this.renderToolbar(); this.renderDraftbar(); this.renderToolOpts();
-    this.toast('已退出私铁规划，切回政府自建模式', 'info');
+    if (!(opt && opt.silent)) this.toast('已退出私铁规划，切回政府自建模式', 'info');
     return true;
   };
   UI.prototype.togglePrivPlan = function () {
@@ -1862,6 +1869,16 @@
       h('span', { class: 'pv-plan-title' }, '私铁规划'),
       sel,
       h('span', { class: 'pv-plan-meta' }, st.name),
+      h('button', { class: 'btn xs primary', 'data-tip': '为该公司新建一条线路并切换到绘线工具', onclick: function () {
+        if (self.tools) {
+          self.tools.lineChoice = 'new';
+          self.tools.lineLock = false;
+          self.tools.chain = null;
+          self.tools.bends = [];
+          self.tools.setTool('line');
+        }
+        self.renderToolOpts();
+      } }, '新建线路'),
       h('button', { class: 'btn xs ghost', onclick: function () { self.exitPrivPlan(); } }, '退出回政府')
     );
   };
@@ -1930,6 +1947,13 @@
         if (can.ok) confirmTip = tip;
       }
     }
+    const adoptBtn = (!activePvOrg && can && can.canAdoptOrg)
+      ? h('button', {
+        class: 'btn sm',
+        'data-tip': '当前草案修改了【' + can.canAdoptOrg.name + '】的线路，点击直接切换为该公司主体提交，无需放弃重画',
+        onclick: function () { self.enterPrivPlan(can.canAdoptOrg.id, { keepTool: true }); },
+      }, '切至' + can.canAdoptOrg.name.slice(0, 5) + '提交')
+      : null;
     bar.append.apply(bar, [
       h('button', { class: 'db-main', 'data-tip': '查看草案详情：变更、费用与效果预测', onclick: function () { self.openPage('build', null, { root: true }); } },
         h('span', { class: 'pulse' }), h('b', null, '草案'), h('span', { class: 'muted' }, n + ' 项'), h('span', { class: 'cost' }, ic('coin'), U.fmtMoney(ev.total)), pvChip, (!activePvOrg && CM.Guangfo && CM.Guangfo.draftChip) ? CM.Guangfo.draftChip(g, ev) : null, CM.Twin && CM.Twin.draftChip ? CM.Twin.draftChip(g) : null),
@@ -1940,6 +1964,7 @@
       h('span', { class: 'db-sep' }),
       h('button', { class: 'iconbtn', 'data-tip': '撤销', 'data-act': 'build.undo', onclick: function () { self.undo(); }, disabled: !g.draft.undo.length }, ic('undo')),
       h('button', { class: 'iconbtn', 'data-tip': '重做', 'data-act': 'build.redo', onclick: function () { self.redo(); }, disabled: !g.draft.redo.length }, ic('redo')),
+      adoptBtn,
       h('button', { class: 'btn sm ghost danger', 'data-tip': '放弃全部修改（不产生费用）', onclick: function () { self.discardDraft(); } }, '放弃'),
       h('button', { class: 'btn sm primary', 'data-tip': confirmTip, 'data-act': can.ok ? 'build.confirm' : null, disabled: !can.ok, onclick: function () { self.confirmDraft(); } }, ic('hammer'), confirmLabel)
     ].filter(Boolean));
@@ -2049,14 +2074,20 @@
           const ow = ln.owner != null ? ln.owner : (CM.Companies ? CM.Companies.lineCo(ln) : 0);
           const isPriv = CM.Private.isPrivate && CM.Private.isPrivate(g, ow);
           const curPv = CM.Private.planOrg ? CM.Private.planOrg(g) : null;
+          const evNow = g.draft && g.draftEval ? g.draftEval() : null;
+          const hasChg = !!(evNow && evNow.changed);
           if (!curPv && isPriv) {
-            const coName = (CM.Companies && CM.Companies.name) ? CM.Companies.name(g, ow) : '私营公司';
-            this.confirm('政府模式无法拆除私铁', '「' + ln.name + '」归属私营公司【' + coName + '】，当前为政府规划模式，不能直接拆除私营线路。', '切换至【' + coName + '】规划', function () { self.enterPrivPlan && self.enterPrivPlan(ow); }, false, 'train');
-            return;
+            if (hasChg || !this.enterPrivPlan || !this.enterPrivPlan(ow, { keepTool: true })) {
+              const coName = (CM.Companies && CM.Companies.name) ? CM.Companies.name(g, ow) : '私营公司';
+              this.confirm('政府模式无法拆除私铁', '「' + ln.name + '」归属私营公司【' + coName + '】，当前为政府规划模式，不能直接拆除私营线路。', '切换至【' + coName + '】规划', function () { self.enterPrivPlan && self.enterPrivPlan(ow, { keepTool: true }); }, false, 'train');
+              return;
+            }
           }
           if (curPv && !isPriv) {
-            this.confirm('私铁模式无法拆除公营线路', '「' + ln.name + '」为公营线路，当前处于【' + curPv.name + '】私铁规划模式，不能直接拆除公营线路。', '退出回政府模式', function () { self.exitPrivPlan && self.exitPrivPlan(); }, false, 'route');
-            return;
+            if (hasChg || !this.exitPrivPlan || !this.exitPrivPlan({ keepTool: true })) {
+              this.confirm('私铁模式无法拆除公营线路', '「' + ln.name + '」为公营线路，当前处于【' + curPv.name + '】私铁规划模式，不能直接拆除公营线路。', '退出回政府模式', function () { self.exitPrivPlan && self.exitPrivPlan({ keepTool: true }); }, false, 'route');
+              return;
+            }
           }
         }
       }

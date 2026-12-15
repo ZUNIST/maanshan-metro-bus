@@ -1056,6 +1056,12 @@
     // 把按 drawn 画好的图挪到 view 的位置：屏幕坐标 = 平移 + 缩放 × 已画坐标（变换原点在 SVG 左上角，SVG 左上角在画布 (-cw/2, -ch/2)）
     const cw = b.width, ch = b.height, k = Math.min(cw / view.w, ch / view.h), A = k / drawn.k;
     const bx = (cw - view.w * k) / 2 + k * (drawn.x - view.x) + cw / 2, by = (ch - view.h * k) / 2 + k * (drawn.y - view.y) + ch / 2;
+    const left = bx - cw / 2, top = by - ch / 2;
+    const right = left + 2 * cw * A, bottom = top + 2 * ch * A;
+    if (left > 2 || top > 2 || right < cw - 2 || bottom < ch - 2 || A < 0.55 || A > 2.2) {
+      commitView(svg);
+      return;
+    }
     svg.style.transform = 'translate(' + bx.toFixed(2) + 'px,' + by.toFixed(2) + 'px) scale(' + A.toFixed(5) + ')';
     clearTimeout(settle); settle = setTimeout(function () { settle = 0; if (drawn && drawn.svg === svg && svg.isConnected) commitView(svg); }, 150);
   }
