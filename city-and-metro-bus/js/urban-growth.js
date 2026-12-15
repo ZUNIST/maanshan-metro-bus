@@ -4117,11 +4117,11 @@
         subWrap.appendChild(fRow);
 
         if (vacant.length) {
-          let sumAuction = 0, sumState = 0, privReady = 0;
+          let sumAuction = 0, sumState = 0;
           for (const u of vacant) {
-            sumAuction += UG.landPrice(g, u) || 0;
-            sumState += UG.stateCost(g, u) || 0;
-            if (UG.nearestPrivate && UG.nearestPrivate(g, u)) privReady++;
+            const p = UG.unitPrice(g, u) || 0;
+            sumAuction += p;
+            sumState += Math.round(p * UG.UNIT_STATE_COST);
           }
           const runBatch = function (mode) {
             let okN = 0, totalAmt = 0, lastWhy = '';
@@ -4142,24 +4142,25 @@
               ui.toast(lastWhy || '暂无可批量处理的待开发单元', 'warn');
             }
           };
+          const useNames = { housing: '居住', jobs: '就业', mixed: '混合', industrial: '工业' };
           subWrap.appendChild(h('div', { class: 'row', style: { gap: '4px', flexWrap: 'wrap', marginBottom: '5px' } },
             h('button', { class: 'btn xs primary', title: '将本片区全部待开发单元挂牌出让（预计合计底价 ' + U.fmtMoney(sumAuction) + '）', onclick: function () { runBatch('auction'); } }, '全部挂牌 (' + vacant.length + ')'),
             h('button', { class: 'btn xs', title: '由政府出资自持开发本片区全部待开发单元（预计合计 ' + U.fmtMoney(sumState) + '）', onclick: function () { runBatch('state'); } }, '全部自持 (' + vacant.length + ')'),
-            privReady > 0 ? h('button', { class: 'btn xs ghost', title: '把符合沿线条件的 ' + privReady + ' 个单元交由附近私铁开发', onclick: function () { runBatch('private'); } }, '全部交私铁 (' + privReady + ')') : null));
+            (CM.Private && CM.Private.enabled && CM.Private.enabled(g)) ? h('button', { class: 'btn xs ghost', title: '尝试将本片区待开发单元交由附近私铁开发（无合适私铁的将跳过）', onclick: function () { runBatch('private'); } }, '全部交私铁') : null));
           subWrap.appendChild(h('div', { class: 'row', style: { gap: '4px', flexWrap: 'wrap', marginBottom: '6px' } },
             h('span', { class: 'tiny muted' }, '统一配置:'),
             ...['housing', 'jobs', 'mixed', 'industrial'].map(function (uk) {
               return h('button', { class: 'btn xs ghost', onclick: function () {
                 let n = 0;
-                for (const u of vacant) if (UG.setUnitSpec(g, u.id, uk, u.far).ok) n++;
-                if (n) { g.touch(); ui.markUnsaved(); ui.rerenderPage(); ui.toast('已将 ' + n + ' 个待开发单元用途设为' + (UG.USE_LABEL[uk] || uk), 'info'); }
-              } }, (UG.USE_LABEL[uk] || uk).slice(0, 2));
+                for (const u of vacant) if (UG.planUnit(g, u.id, { use: uk }).ok) n++;
+                if (n) { g.touch(); ui.markUnsaved(); ui.rerenderPage(); ui.toast('已将 ' + n + ' 个待开发单元用途设为' + useNames[uk], 'info'); }
+              } }, useNames[uk]);
             }),
             h('button', { class: 'btn xs ghost', title: '将本片区全部待开发单元容积率拉至当前上限', onclick: function () {
               let n = 0;
               for (const u of vacant) {
-                const mx = UG.unitMaxFar(g, u);
-                if (UG.setUnitSpec(g, u.id, u.use, mx).ok) n++;
+                const mx = UG.unitFarCap(g, u);
+                if (UG.planUnit(g, u.id, { far: mx }).ok) n++;
               }
               if (n) { g.touch(); ui.markUnsaved(); ui.rerenderPage(); ui.toast('已将 ' + n + ' 个待开发单元容积率拉满', 'info'); }
             } }, '容积率拉满')));

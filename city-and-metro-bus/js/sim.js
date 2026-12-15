@@ -1785,9 +1785,12 @@
       while(heap.n){const u=heap.pop(),du=heap.lastKey;if(du>dist.get(u))continue;for(let e=walk.start[u];e<walk.start[u+1];e++){const v=walk.to[e],nd=du+walk.len[e];if(nd<=limit&&nd<(dist.get(v)??Infinity)){dist.set(v,nd);pred.set(v,u);heap.push(nd,v);}}}
       tree={dist,pred};if(this._hintTrees.size>=64)this._hintTrees.delete(this._hintTrees.keys().next().value);this._hintTrees.set(key,tree);
     }
+    const directLimit = Math.min(250, limit);
     const links=[];for(const s of targets){const c2=city.cellAt(s.x,s.y);if(c2<0)continue;let best=Infinity,end=-1;
       for(const v of corners(c2)){const d=(tree.dist.get(v)??Infinity)+U.dist(s.x,s.y,city.vx[v],city.vy[v])*scale;if(d<best){best=d;end=v;}}
-      if(best>limit)continue;const path=[];let v=end,guard=0;while(v>=0&&guard++<city.V){path.push([city.vx[v],city.vy[v]]);v=tree.pred.get(v)??-1;}path.reverse();path.unshift([from.x,from.y]);path.push([s.x,s.y]);links.push({station:s.id,metres:best,path});
+      if(best<=limit){const path=[];let v=end,guard=0;while(v>=0&&guard++<city.V){path.push([city.vx[v],city.vy[v]]);v=tree.pred.get(v)??-1;}path.reverse();path.unshift([from.x,from.y]);path.push([s.x,s.y]);links.push({station:s.id,metres:best,path});continue;}
+      const dm=U.dist(from.x,from.y,s.x,s.y)*scale;
+      if(dm<=directLimit){let dry=true;for(let q=0.25;q<1;q+=0.25)if(city.waterDistAt(from.x+(s.x-from.x)*q,from.y+(s.y-from.y)*q)<0){dry=false;break;}if(dry&&dm*1.25<=limit)links.push({station:s.id,metres:dm*1.25,path:[[from.x,from.y],[s.x,s.y]]});}
     }return links;
   };
   // 小区与重要设施节点的接驳表：可步行到达的车站（最多 ACC_MAX 个，v2.9 由 4 个增至 6 个）、覆盖比例与平均步行时间
@@ -1837,8 +1840,9 @@
       heap.clear(); touched.length = 0;
       const treeKey = st.x + ':' + st.y;
       const cachedTree = treeCache.get(treeKey);
+      let hasWalkTree = false;
       if (cachedTree) {
-        trees[k] = cachedTree.tree; accessible[k] = 1;
+        trees[k] = cachedTree.tree; accessible[k] = 1; hasWalkTree = true;
         for (let q = 0; q < cachedTree.tree.verts.length; q++) { const v = cachedTree.tree.verts[q]; touched.push(v); D_[v] = cachedTree.exact[q]; }
       } else {
         const corners = [cj * VW + ci, cj * VW + ci + 1, (cj + 1) * VW + ci, (cj + 1) * VW + ci + 1];
@@ -1859,54 +1863,60 @@
           for (let q = 0.25; q < 1; q += 0.25) if (city.waterDistAt(st.x + (x - st.x) * q, st.y + (y - st.y) * q) < 0) { dry = false; break; }
           if (dry) { if (D_[v] >= INF) touched.push(v); D_[v] = d0; pred[v] = -1; heap.push(d0, v); }
         }
-        if (!heap.n) continue;
-        accessible[k] = 1;
-        while (heap.n) {
-          const u = heap.pop(), du = heap.lastKey;
-          if (du > D_[u]) continue;
-          for (let e = walk.start[u]; e < walk.start[u + 1]; e++) {
-            const v = walk.to[e], nd = du + walk.len[e];
-            if (nd < D_[v] && nd <= limit) {
-              if (D_[v] >= INF) touched.push(v);
-              D_[v] = nd; pred[v] = u; heap.push(nd, v);
+        if (heap.n) {
+          hasWalkTree = true;
+          accessible[k] = 1;
+          while (heap.n) {
+            const u = heap.pop(), du = heap.lastKey;
+            if (du > D_[u]) continue;
+            for (let e = walk.start[u]; e < walk.start[u + 1]; e++) {
+              const v = walk.to[e], nd = du + walk.len[e];
+              if (nd < D_[v] && nd <= limit) {
+                if (D_[v] >= INF) touched.push(v);
+                D_[v] = nd; pred[v] = u; heap.push(nd, v);
+              }
             }
           }
+          // 行人路径树（未通车站也保留，用于详情中的“接入线路后的潜在覆盖”）
+          const tv = Int32Array.from(touched), td = new Float32Array(tv.length), tp = new Int32Array(tv.length);
+          for (let q = 0; q < tv.length; q++) { td[q] = D_[tv[q]]; tp[q] = pred[tv[q]]; }
+          trees[k] = { verts: tv, dist: td, pred: tp };
+          const exact = new Float64Array(tv.length);
+          for (let q = 0; q < tv.length; q++) exact[q] = D_[tv[q]];
+          // 上限须高于大型线网的车站数（v2.3）：原先 512，六百多座车站时每次改线都清空重算全部步行树
+          if (treeCache.size >= Math.max(2048, N * 2)) treeCache.clear();
+          treeCache.set(treeKey, { tree: trees[k], exact: exact });
         }
-        // 行人路径树（未通车站也保留，用于详情中的“接入线路后的潜在覆盖”）
-        const tv = Int32Array.from(touched), td = new Float32Array(tv.length), tp = new Int32Array(tv.length);
-        for (let q = 0; q < tv.length; q++) { td[q] = D_[tv[q]]; tp[q] = pred[tv[q]]; }
-        trees[k] = { verts: tv, dist: td, pred: tp };
-        const exact = new Float64Array(tv.length);
-        for (let q = 0; q < tv.length; q++) exact[q] = D_[tv[q]];
-        // 上限须高于大型线网的车站数（v2.3）：原先 512，六百多座车站时每次改线都清空重算全部步行树
-        if (treeCache.size >= Math.max(2048, N * 2)) treeCache.clear();
-        treeCache.set(treeKey, { tree: trees[k], exact: exact });
       }
       // 只有接入运营线路的车站提供服务：未通车站不计覆盖、不参与接驳与站外换乘
       if (C.serviced && !C.serviced[k]) { for (const v of touched) D_[v] = INF; continue; }
-      // 覆盖格
-      for (let j = Math.max(0, cj - 6); j <= Math.min(city.H - 1, cj + 6); j++) {
-        for (let i = Math.max(0, ci - 6); i <= Math.min(city.W - 1, ci + 6); i++) {
-          const v0 = j * VW + i;
-          const cd = Math.min(D_[v0], D_[v0 + 1], D_[v0 + VW], D_[v0 + VW + 1]) + extra;
-          if (cd > myMax) continue;
-          const c = j * city.W + i;
-          if (cd < cellWalk[c]) { cellWalk[c] = cd; cellStation[c] = k; cellMax[c] = myMax; }
-          // 重要设施的场地格：按格计（设施本身可能没有居住人口）
-          const fl = cellFac && cellFac.get(c);
-          if (fl) for (const f of fl) { let m = fMap.get(f); if (!m) { m = new Map(); fMap.set(f, m); } const e = m.get(k) || [0, 0]; e[0] += 1; e[1] += cd; m.set(k, e); }
-          const rl = ringFac && ringFac.get(c);
-          if (rl) for (const f of rl) { let m = eMap.get(f); if (!m) { m = new Map(); eMap.set(f, m); } const d0 = m.get(k); if (d0 === undefined || cd < d0) m.set(k, cd); }
-          const w = city.pop[c] + city.jobs[c];
-          if (w <= 0) continue;
-          if (cd <= Math.min(750, myMax)) catchPop[k] += city.pop[c] + city.jobs[c];          const z = city.zoneOf(c);
-          let m = zMap.get(z); if (!m) { m = new Map(); zMap.set(z, m); }
-          const e = m.get(k) || [0, 0]; e[0] += w; e[1] += w * cd; m.set(k, e);
+      // 覆盖格（仅当附近存在步行路网时计算）
+      if (hasWalkTree) {
+        for (let j = Math.max(0, cj - 6); j <= Math.min(city.H - 1, cj + 6); j++) {
+          for (let i = Math.max(0, ci - 6); i <= Math.min(city.W - 1, ci + 6); i++) {
+            const v0 = j * VW + i;
+            const cd = Math.min(D_[v0], D_[v0 + 1], D_[v0 + VW], D_[v0 + VW + 1]) + extra;
+            if (cd > myMax) continue;
+            const c = j * city.W + i;
+            if (cd < cellWalk[c]) { cellWalk[c] = cd; cellStation[c] = k; cellMax[c] = myMax; }
+            // 重要设施的场地格：按格计（设施本身可能没有居住人口）
+            const fl = cellFac && cellFac.get(c);
+            if (fl) for (const f of fl) { let m = fMap.get(f); if (!m) { m = new Map(); fMap.set(f, m); } const e = m.get(k) || [0, 0]; e[0] += 1; e[1] += cd; m.set(k, e); }
+            const rl = ringFac && ringFac.get(c);
+            if (rl) for (const f of rl) { let m = eMap.get(f); if (!m) { m = new Map(); eMap.set(f, m); } const d0 = m.get(k); if (d0 === undefined || cd < d0) m.set(k, cd); }
+            const w = city.pop[c] + city.jobs[c];
+            if (w <= 0) continue;
+            if (cd <= Math.min(750, myMax)) catchPop[k] += city.pop[c] + city.jobs[c];          const z = city.zoneOf(c);
+            let m = zMap.get(z); if (!m) { m = new Map(); zMap.set(z, m); }
+            const e = m.get(k) || [0, 0]; e[0] += w; e[1] += w * cd; m.set(k, e);
+          }
         }
       }
-      // 站外换乘：仅查询 3×3 邻桶内的已服务车站，并按站号升序写入 transfers
+      // 站外换乘：仅查询 3×3 邻桶内的已服务车站，并按站号升序写入 transfers；
+      // 若郊区/非建成区步行路网未覆盖到近邻车站（≤250 m 且无水面阻隔），按直线 × 1.25 兜底，避免巴士/单轨无法换乘
       const sxB = Math.floor(st.x / bkStep), syB = Math.floor(st.y / bkStep);
       const xferCand = [];
+      const directMax = Math.min(250, xferM);
       for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
         const arr = stBk.get((sxB + dx) * 4096 + (syB + dy));
         if (!arr) continue;
@@ -1914,14 +1924,24 @@
           const m2 = arr[ai];
           if (m2 === k) continue;
           const s2 = C.stations[m2];
-          if (U.dist(st.x, st.y, s2.x, s2.y) * CFG.CELL_M > xferM + 150) continue;
+          const dm = U.dist(st.x, st.y, s2.x, s2.y) * CFG.CELL_M;
+          if (dm > xferM + 150) continue;
           const c2 = city.cellAt(s2.x, s2.y); if (c2 < 0) continue;
           const i2 = c2 % city.W, j2 = (c2 / city.W) | 0;
           let best = INF;
-          for (const v of [j2 * VW + i2, j2 * VW + i2 + 1, (j2 + 1) * VW + i2, (j2 + 1) * VW + i2 + 1]) {
-            if (D_[v] >= INF) continue;
-            const dd = D_[v] + U.dist(s2.x, s2.y, city.vx[v], city.vy[v]) * CFG.CELL_M;
-            if (dd < best) best = dd;
+          if (heap.n || cachedTree) {
+            for (const v of [j2 * VW + i2, j2 * VW + i2 + 1, (j2 + 1) * VW + i2, (j2 + 1) * VW + i2 + 1]) {
+              if (D_[v] >= INF) continue;
+              const dd = D_[v] + U.dist(s2.x, s2.y, city.vx[v], city.vy[v]) * CFG.CELL_M;
+              if (dd < best) best = dd;
+            }
+          }
+          if (best > xferM && dm <= directMax) {
+            let dry = true;
+            for (let q = 0.25; q < 1; q += 0.25) {
+              if (city.waterDistAt(st.x + (s2.x - st.x) * q, st.y + (s2.y - st.y) * q) < 0) { dry = false; break; }
+            }
+            if (dry) best = dm * 1.25;
           }
           if (best <= xferM) xferCand.push({ a: k, b: m2, m: best });
         }

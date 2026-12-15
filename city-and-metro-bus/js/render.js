@@ -4045,14 +4045,18 @@
   SegPx.prototype[Symbol.iterator] = function* () { for (const cs of this.visible()) yield [cs.seg.id, this.arr(cs)]; };
   // 每个编译结果的车站显示信息：是否换乘、线路颜色、站外换乘；颜色、主题或线路风格变化时重建
   Renderer.prototype.stationInfo = function (C, ix) {
-    const g = this.game, mnet = g.model && g.model.net, sig = this.themeName + '|' + 'standard' + '|' + AX.flag() + '|' + this.dpr;
+    const g = this.game, mnet = g.model && g.model.net, acc = mnet && mnet.acc ? mnet.acc : null;
+    const linksObj = C && C.net && C.net.links ? C.net.links : null;
+    const linksN = linksObj ? Object.keys(linksObj).length : 0;
+    const sig = this.themeName + '|' + 'standard' + '|' + AX.flag() + '|' + this.dpr;
     let rs = ix.rs;
-    if (rs && rs.mnet === mnet && rs.sig === sig) return rs;
-    // 站外换乘：两座不同线路的运营车站之间可步行换乘（虚线连接，两站都按换乘站标示）
+    if (rs && rs.mnet === mnet && rs.acc === acc && rs.links === linksObj && rs.linksN === linksN && rs.sig === sig) return rs;
+    // 站外换乘：两座不同线路的运营车站之间可步行换乘（虚线连接，两站都按换乘站标示）；
+    // 付费区换乘通道（net.links）两端同样标示为换乘站
     const xfer = new Set(), xLinks = [];
-    if (mnet && mnet.acc) {
+    if (mnet && acc) {
       const MC = mnet.C;
-      for (const tr of mnet.acc.transfers) {
+      for (const tr of acc.transfers) {
         if (tr.a > tr.b) continue;
         const ia = C.sIndex.get(MC.stations[tr.a].id), ib = C.sIndex.get(MC.stations[tr.b].id);
         if (ia === undefined || ib === undefined) continue;
@@ -4065,6 +4069,18 @@
         xfer.add(ia); xfer.add(ib); xLinks.push([ia, ib]);
       }
     }
+    if (linksObj) {
+      for (const lid in linksObj) {
+        const l = linksObj[lid];
+        if (!l) continue;
+        const ia = C.sIndex.get(l.a), ib = C.sIndex.get(l.b);
+        if (ia === undefined || ib === undefined) continue;
+        const la = C.stationLines[ia], lb = C.stationLines[ib];
+        if (!la.size || !lb.size) continue;
+        let share = false; la.forEach(function (x) { if (lb.has(x)) share = true; });
+        if (!share) { xfer.add(ia); xfer.add(ib); }
+      }
+    }
     const n = C.stations.length, inter = new Uint8Array(n), keys = new Array(n);
     for (let i = 0; i < n; i++) {
       const lines = C.stationLines[i], f = lines.size > 1 || xfer.has(i);
@@ -4073,7 +4089,7 @@
       lines.forEach(function (id) { const L = C.net.lines[id]; k += ',' + (L ? AX.line(L) : '#888888'); });
       keys[i] = k;
     }
-    return (ix.rs = { mnet: mnet, sig: sig, xfer: xfer, xLinks: xLinks, inter: inter, keys: keys, spr: new Array(n).fill(null) });
+    return (ix.rs = { mnet: mnet, acc: acc, links: linksObj, linksN: linksN, sig: sig, xfer: xfer, xLinks: xLinks, inter: inter, keys: keys, spr: new Array(n).fill(null) });
   };
   // 车站符号本体（不含选中、商业开发等叠加标记）：图集与直接绘制共用
   Renderer.prototype.paintStationCore = function (ctx, C, i, s, p, h, r, lw, inter, lines, LS, serviced) {
