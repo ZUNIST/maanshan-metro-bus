@@ -88,11 +88,11 @@
     return { ok: true, prop: prop, permit: true };
   };
 
-  // 在提案中切换合作方式（equity 一次性股权投资 / grant 单次建设拨款 / ppp 特许经营）
+  // 在提案中切换合作方式（equity 一次性股权投资 / grant 单次建设拨款 / ppp 特许经营 / rnp 以地补铁）
   P.setKind = function (g, prop, kind) {
     if (!prop || prop.kind === 'self') return false;
     const b = prop.bid || {};
-    const k = (kind === 'grant' || kind === 'ppp' || kind === 'vgf') ? kind : 'equity';
+    const k = (kind === 'grant' || kind === 'ppp' || kind === 'vgf' || kind === 'rnp') ? kind : 'equity';
     prop.kind = k;
     const E = g && g.econ;
     const freeMode = !E || (E.isFree && E.isFree());
@@ -113,6 +113,14 @@
       prop.apM = 0;
       prop.years = 0;
       prop.afford = freeMode || (activeCash() >= 0 && E.canAffordBuild(prop.upfront));
+    } else if (k === 'rnp') {
+      prop.upfront = 0;
+      prop.equityShare = 0;
+      prop.apM = 0;
+      prop.years = 0;
+      prop.rnpGrant = Math.max(0, Math.round(prop._rnpGrant != null ? prop._rnpGrant : (b.grantUpfront || b.equityUpfront || 0)));
+      const stCnt = (prop.route && prop.route.stations) ? prop.route.stations.length : 0;
+      prop.afford = stCnt >= 1;
     } else {
       prop.upfront = 0;
       prop.equityShare = 0;
@@ -246,7 +254,11 @@
       return { ok: false, withdrawn: true, why: '谈判破裂：对方撤回提议（撤回风险 ' + Math.round(risk * 100) + '%）' };
     }
     prop.haggle += 1;
-    if (prop.kind === 'equity' || prop.kind === 'grant') {
+    if (prop.kind === 'rnp') {
+      prop.rnpGrant = Math.round((prop.rnpGrant || 0) * (1 - P.HAGGLE));
+      prop._rnpGrant = prop.rnpGrant;
+      prop.afford = (prop.route && prop.route.stations ? prop.route.stations.length : 0) >= 1;
+    } else if (prop.kind === 'equity' || prop.kind === 'grant') {
       prop.upfront = Math.round(prop.upfront * (1 - P.HAGGLE));
       if (prop.kind === 'equity') prop._equityUpfront = prop.upfront;
       else prop._grantUpfront = prop.upfront;
@@ -335,6 +347,45 @@
         title: (prop.kind === 'equity' ? '签约股权投资项目' : '批复单次建设拨款') + (instant ? '（立即通车）' : ''),
         desc: c.title + ' 一次性出资 ' + U.fmtMoney(upfront) + '（中央配套 ' + U.fmtMoney(cGrant) + '），0 长期月付；' +
           (instant ? '已立即通车运营。' : ('预计 ' + c.buildMonths + ' 个月后通车。')),
+      });
+      return { ok: true, instant: instant, contract: c };
+    }
+
+    // 2.5) 以地补铁 R+P（本市 0 财政出资，授予私企等额站域地价授信）
+    if (prop.kind === 'rnp') {
+      const stCnt = (prop.route && prop.route.stations) ? prop.route.stations.length : 0;
+      if (stCnt < 1) return { ok: false, why: '「以地补铁」需至少包含 1 座车站用于站域土地授信' };
+      const rnpGrant = Math.max(0, Math.round(prop.rnpGrant != null ? prop.rnpGrant : (bid.grantUpfront || bid.equityUpfront || 0)));
+      const cGrant = Math.max(0, Math.round(bid.centralGrant || 0));
+      const orgShare = orgObj && orgObj.fin ? Math.min(Math.max(0, orgObj.fin.cash || 0) * 0.40, Math.max(0, (bid.netCapex || bid.capex || 0) - rnpGrant)) : 0;
+      if (orgObj && orgObj.fin) {
+        orgObj.fin.cash = (orgObj.fin.cash || 0) - orgShare;
+        orgObj.fin.centralTotal = (orgObj.fin.centralTotal || 0) + cGrant;
+        orgObj.fin.rnpCredit = (orgObj.fin.rnpCredit || 0) + rnpGrant;
+      }
+      if (CM.Private && CM.Private.ensure) CM.Private.ensure(g).centralTotal += cGrant;
+      const c = {
+        id: 'p' + prop.id, title: R.name(g, orgId) + ' · ' + prop.route.km.toFixed(1) + ' km',
+        orgId: orgId, apM: 0, ask: 0, years: 0, funded: 'rnp',
+        upfront: 0, equityShare: 0, rnpGrant: rnpGrant,
+        centralGrant: cGrant, sys: prop.route.sys || 'metro',
+        route: prop.route, km: prop.route.km, equity: bid.capex || 0, selfEquity: orgShare,
+        start: ym, buildMonths: prop.buildMonths, state: 'build',
+        lineId: null, paid: 0, dividendTotal: 0, haggle: prop.haggle,
+      };
+      s.props.splice(i, 1);
+      s.contracts.push(c);
+      s.cdUntil = ym + P.CD_MONTHS;
+      let instant = false;
+      if (c.buildMonths === 0 && P.finish(g, c)) {
+        c.state = 'run';
+        instant = true;
+        if (typeof g.refreshOperations === 'function') g.refreshOperations();
+      }
+      if (g.logEvent) g.logEvent({
+        tag: '建设',
+        title: '批复以地补铁 R+P' + (instant ? '（立即通车）' : ''),
+        desc: c.title + ' 本市 0 财政出资，授予私铁站域地价授信 ' + U.fmtMoney(rnpGrant) + '（中央配套 ' + U.fmtMoney(cGrant) + '）。',
       });
       return { ok: true, instant: instant, contract: c };
     }
@@ -601,16 +652,17 @@
               ? h('span', { class: 'pv-chip pv-c-good' }, '🛣 沿路减免 ' + Math.round(b.roadDiscount * 100) + '%（省 ' + U.fmtMoney(b.roadSaved) + '）')
               : null),
           h('span', { class: 'pv-chip ' + (isSelf ? 'pv-c-central' : (prop.afford ? 'pv-c-good' : 'pv-c-bad')) },
-            isSelf ? '自建规划审批' : (prop.kind === 'equity' ? '一次性股权投资' : (prop.kind === 'grant' ? '单次建设拨款' : '特许经营 PPP')))));
+            isSelf ? '自建规划审批' : (prop.kind === 'equity' ? '一次性股权投资' : (prop.kind === 'grant' ? '单次建设拨款' : (prop.kind === 'rnp' ? '以地补铁 R+P' : '特许经营 PPP'))))));
 
         card.appendChild(h('div', { class: 'tiny muted', style: { marginTop: '5px' } },
           (prop.route.stations || []).length + ' 站 · ' + typeLabel + ' · ' + (b.size || prop.route.size || 'M') + '型站 · 覆盖 ' + Math.round((b.cover || 0) * 100) + '% · 日密度 ' + Math.round(b.density || 0) + ' 人/km'));
 
-        // 3 种合作方式一键切换（非自建项目）
+        // 4 种合作方式一键切换（非自建项目）
         if (!isSelf) {
           const eqCost = prop._equityUpfront != null ? prop._equityUpfront : (b.equityUpfront || 0);
           const grCost = prop._grantUpfront != null ? prop._grantUpfront : (b.grantUpfront || 0);
           const pppM = prop._pppApM != null ? prop._pppApM : ((b.ask || 0) / 12);
+          const rnpVal = prop._rnpGrant != null ? prop._rnpGrant : (b.grantUpfront || b.equityUpfront || 0);
           card.appendChild(h('div', { class: 'pv-mode-tabs' },
             h('button', { class: 'pv-mode-tab' + (prop.kind === 'equity' ? ' on' : ''), onclick: function () { P.setKind(g, prop, 'equity'); rerender(); } },
               h('b', null, '一次性股权投资'),
@@ -620,12 +672,16 @@
               h('small', null, U.fmtMoney(grCost) + ' · 0月付 · 买断不管')),
             h('button', { class: 'pv-mode-tab' + (prop.kind === 'ppp' || prop.kind === 'vgf' ? ' on' : ''), onclick: function () { P.setKind(g, prop, 'ppp'); rerender(); } },
               h('b', null, '轻量化 PPP'),
-              h('small', null, '0首付 · ' + U.fmtMoney(pppM) + '/月'))));
+              h('small', null, '0首付 · ' + U.fmtMoney(pppM) + '/月')),
+            h('button', { class: 'pv-mode-tab' + (prop.kind === 'rnp' ? ' on' : ''), onclick: function () { P.setKind(g, prop, 'rnp'); rerender(); } },
+              h('b', null, '以地补铁 R+P'),
+              h('small', null, '0财政 · 授信 ' + U.fmtMoney(rnpVal)))));
         }
 
         // 4 格财务对照
         const myCostTxt = isSelf ? '0（私企自筹）'
-          : ((prop.kind === 'equity' || prop.kind === 'grant') ? ('一次 ' + U.fmtMoney(prop.upfront || 0)) : (U.fmtMoney(prop.apM || 0) + '/月'));
+          : (prop.kind === 'rnp' ? ('0（授信 ' + U.fmtMoney(prop.rnpGrant || 0) + '）')
+            : ((prop.kind === 'equity' || prop.kind === 'grant') ? ('一次 ' + U.fmtMoney(prop.upfront || 0)) : (U.fmtMoney(prop.apM || 0) + '/月')));
         card.appendChild(h('div', { class: 'pv-kpi-grid' },
           h('div', { class: 'pv-kpi' }, h('small', null, '工程总造价'), h('b', null, U.fmtMoney(b.capex || 0))),
           h('div', { class: 'pv-kpi' }, h('small', null, '中央财政配套（不扣本市）'), h('b', { style: { color: '#1d4ed8' } }, U.fmtMoney(b.centralGrant || 0))),
@@ -639,7 +695,9 @@
           prop.bids.forEach(function (it, idx) {
             const on = idx === (prop.bidIdx || 0);
             const priceTxt = prop.kind === 'equity' ? ('股权 ' + U.fmtMoney(it.equityUpfront))
-              : (prop.kind === 'grant' ? ('拨款 ' + U.fmtMoney(it.grantUpfront)) : (U.fmtMoney(it.apM) + '/月'));
+              : (prop.kind === 'grant' ? ('拨款 ' + U.fmtMoney(it.grantUpfront))
+                : (prop.kind === 'rnp' ? ('授信 ' + U.fmtMoney(it.grantUpfront || it.equityUpfront || 0))
+                  : (U.fmtMoney(it.apM) + '/月')));
             grid.appendChild(h('button', {
               class: 'pv-bid-item' + (on ? ' on' : ''),
               onclick: function () { P.selectBidder(g, prop, idx); rerender(); previewRoute(prop.route, it.name + ' 报价 · ' + prop.route.km.toFixed(1) + ' km', it.color); },
@@ -653,7 +711,8 @@
         const approveTxt = isSelf ? (prop.buildMonths === 0 ? '核发许可并立即通车' : '核发规划许可')
           : (prop.kind === 'equity' ? ('出资 ' + U.fmtMoney(prop.upfront || 0) + ' 参股' + (prop.buildMonths === 0 ? '并通车' : ''))
             : (prop.kind === 'grant' ? ('拨款 ' + U.fmtMoney(prop.upfront || 0) + (prop.buildMonths === 0 ? ' 并立即通车' : ' 建设'))
-              : ('批准 PPP · ' + U.fmtMoney(prop.apM || 0) + '/月')));
+              : (prop.kind === 'rnp' ? ('批准以地补铁（授信 ' + U.fmtMoney(prop.rnpGrant || 0) + '）')
+                : ('批准 PPP · ' + U.fmtMoney(prop.apM || 0) + '/月'))));
         const actions = [
           h('button', { class: 'btn sm', onclick: function () {
             previewRoute(prop.route, R.name(g, prop.orgId) + ' 拟建 · ' + (prop.route.km || 0).toFixed(1) + ' km · ' + (prop.route.stations || []).length + ' 站', orgColor);
@@ -670,7 +729,8 @@
           actions.push(h('button', { class: 'btn sm', title: '当前谈崩风险约 ' + riskPct + '%', onclick: function () {
             const r = P.haggle(g, prop);
             g.touch(); self.markUnsaved(); rerender();
-            const nowStr = (prop.kind === 'equity' || prop.kind === 'grant') ? U.fmtMoney(prop.upfront || 0) : (U.fmtMoney(prop.apM || 0) + '/月');
+            const nowStr = prop.kind === 'rnp' ? ('授信 ' + U.fmtMoney(prop.rnpGrant || 0))
+              : ((prop.kind === 'equity' || prop.kind === 'grant') ? U.fmtMoney(prop.upfront || 0) : (U.fmtMoney(prop.apM || 0) + '/月'));
             self.toast(r.ok ? '压价成功，现为 ' + nowStr : r.why, r.ok ? 'good' : (r.switched ? 'info' : 'bad'));
           } }, '压价 10%（风险 ' + riskPct + '%）'));
         }

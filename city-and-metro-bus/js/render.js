@@ -3858,6 +3858,7 @@
     this.drawDevelopmentArea(ctx, ui);
     this.drawHeritage(ctx, under);
     this.drawMetro(ctx, ui);
+    this.drawHubBadges(ctx, ui);
     if (t > 0.05 && this.layer === "none") this.drawStationModels(ctx, g.draft && g.draft.compiled || g.compiled, under);
     this.drawVirtualNodes(ctx, g.draft && g.draft.compiled || g.compiled, ui, under);
     CM.CityLink.draw(this, ctx, (1 - under) * (1 - this.layerFade));
@@ -5747,6 +5748,52 @@
     }
     this._scz = { key: key, list: list };
     return list;
+  };
+  // 2D 地图上绘制 Lv.3 / Lv.4 高能级轨交枢纽徽章与辐射圈（受 ui._devShow.hubs 开关控制）
+  Renderer.prototype.drawHubBadges = function (ctx, ui) {
+    if ((this.tEase || 0) > 0.5 || (this.z || 0) < 8) return;
+    const show = ui && ui._devShow;
+    if (show && show.hubs === false) return;
+    const g = this.game, ug = g && g.urbanGrowth;
+    if (!ug || !Array.isArray(ug.hubList) || !ug.hubList.length) return;
+    const v = this.view;
+    ctx.save();
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = 'bold 10px system-ui, -apple-system, sans-serif';
+    for (let i = 0; i < ug.hubList.length; i++) {
+      const hb = ug.hubList[i];
+      if (!hb || hb.lv < 3) continue;
+      if (v && (hb.x < v.x0 - 4 || hb.x > v.x1 + 4 || hb.y < v.y0 - 4 || hb.y > v.y1 + 4)) continue;
+      const p = this.P(hb.x, hb.y, 0, {});
+      const pr = this.P(hb.x + (hb.radius || 8), hb.y, 0, {});
+      const rPx = Math.hypot(pr.x - p.x, pr.y - p.y);
+      if (rPx > 12) {
+        ctx.save();
+        ctx.globalAlpha = 0.14;
+        ctx.strokeStyle = hb.lv >= 4 ? '#92400e' : '#d97706';
+        ctx.lineWidth = 1.5;
+        ctx.setLineDash([4, 4]);
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, rPx, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
+      const label = '★ Lv.' + hb.lv;
+      const w = Math.max(42, ctx.measureText(label).width + 10);
+      const bx = p.x - w / 2, by = p.y - 24;
+      ctx.fillStyle = hb.lv >= 4 ? '#92400e' : '#d97706';
+      ctx.beginPath();
+      if (ctx.roundRect) ctx.roundRect(bx, by, w, 16, 8);
+      else ctx.rect(bx, by, w, 16);
+      ctx.fill();
+      ctx.strokeStyle = '#fff';
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+      ctx.fillStyle = '#fff';
+      ctx.fillText(label, p.x, by + 8.5);
+    }
+    ctx.restore();
   };
   // 历史城区与地下保护范围（v2.6）：选址、绘线时用淡紫色标出——这里只能走地下，隧道、车站与拆迁都更贵
   Renderer.prototype.drawHeritage = function (ctx, under) {

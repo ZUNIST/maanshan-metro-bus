@@ -690,7 +690,7 @@
   P.setPlanCoPay = function (g, mode) {
     const cur = P.planState(g);
     if (!cur) return { ok: false, why: '当前不在私铁规划模式' };
-    if (mode !== 'equity' && mode !== 'grant' && mode !== 'ppp') return { ok: false, why: '无效的合作补差方式' };
+    if (mode !== 'equity' && mode !== 'grant' && mode !== 'ppp' && mode !== 'rnp') return { ok: false, why: '无效的合作补差方式' };
     cur.coPayMode = mode;
     if (g.emit) g.emit('draft');
     return { ok: true, mode: mode };
@@ -957,12 +957,16 @@
 
     const planSt = P.planState(g);
     const coPayMode = (planSt && planSt.coPayMode) || 'equity';
-    let govUpfront = 0, govApM = 0, equityShare = 0;
+    let govUpfront = 0, govApM = 0, equityShare = 0, rnpGrant = 0;
     if (gap > 0) {
       if (coPayMode === 'grant') {
         govUpfront = Math.round(gap * 0.88);
       } else if (coPayMode === 'ppp') {
         govApM = Math.max(1, Math.round(gap * 0.0085));
+      } else if (coPayMode === 'rnp') {
+        govUpfront = 0;
+        govApM = 0;
+        rnpGrant = gap;
       } else {
         govUpfront = gap;
         equityShare = U.clamp(netCapex > 0 ? (gap / netCapex) * 0.6 : 0.35, 0.20, 0.45);
@@ -971,6 +975,10 @@
 
     // 4) 校验本市财政可负担性（兼容双城嵌套账户，严格禁止负财政修建）
     let afford = true, reason = '';
+    if (gap > 0 && coPayMode === 'rnp' && stCount < 1) {
+      afford = false;
+      reason = '「以地补铁」需至少包含 1 座车站用于站域土地授信';
+    }
     let scaledAccounts = null;
     const freeMode = !!(g.econ && g.econ.isFree && g.econ.isFree());
     const rawAccounts = (g.econ && g.econ.cityAccounts && CM.Guangfo) ? CM.Guangfo.building(g, ev, targetNet) : null;
@@ -1069,7 +1077,7 @@
       rawCost: rawCost, styleSaved: styleSaved, roadDiscount: totalDisc,
       capex: capex, centralGrant: centralGrant, netCapex: netCapex,
       boardWilling: boardWilling, privPay: privPay, gap: gap,
-      coPayMode: coPayMode, govUpfront: govUpfront, govApM: govApM, equityShare: equityShare,
+      coPayMode: coPayMode, govUpfront: govUpfront, govApM: govApM, equityShare: equityShare, rnpGrant: rnpGrant, stCount: stCount,
       estDaily: estDaily, estFareY: estFareY, estOpexY: estOpexY, estIrr: estIrr, minIrr: minIrr,
       accounts: scaledAccounts, km: effKm,
     };
@@ -1083,6 +1091,7 @@
     if (org.fin) {
       org.fin.cash = (org.fin.cash || 0) - pv.privPay;
       org.fin.centralTotal = (org.fin.centralTotal || 0) + pv.centralGrant;
+      if (pv.rnpGrant > 0) org.fin.rnpCredit = (org.fin.rnpCredit || 0) + pv.rnpGrant;
     }
     ps.centralTotal = (ps.centralTotal || 0) + pv.centralGrant;
 
@@ -1151,7 +1160,9 @@
     if (org.fin) org.fin.built = (org.fin.built || 0) + newLineIds.length;
     const noteMsg = pv.gap === 0
       ? ('手动规划自筹 ' + U.fmtMoney(pv.privPay) + '（中央配套 ' + U.fmtMoney(pv.centralGrant) + '），本市 0 元落地。')
-      : ('手动规划自筹 ' + U.fmtMoney(pv.privPay) + ' + 本市补差 ' + U.fmtMoney(pv.govUpfront || pv.govApM) + (pv.coPayMode === 'ppp' ? '/月' : '') + '。');
+      : (pv.coPayMode === 'rnp' && pv.rnpGrant > 0
+        ? ('手动规划自筹 ' + U.fmtMoney(pv.privPay) + ' + 以地补铁授信 ' + U.fmtMoney(pv.rnpGrant) + '（本市 0 财政出资）。')
+        : ('手动规划自筹 ' + U.fmtMoney(pv.privPay) + ' + 本市补差 ' + U.fmtMoney(pv.govUpfront || pv.govApM) + (pv.coPayMode === 'ppp' ? '/月' : '') + '。'));
     P.note(g, org, ym, noteMsg);
 
     return { org: org, newLineIds: newLineIds, pv: pv };

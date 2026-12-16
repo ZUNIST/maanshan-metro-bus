@@ -1928,14 +1928,18 @@
           pvChip = h('span', { class: 'pv-db-chip good', 'data-tip': tip },
             '✅ ' + activePvOrg.name.slice(0, 6) + '全额自筹（本市 0 元）');
         } else {
-          const payStr = pv.coPayMode === 'ppp' ? (U.fmtMoney(pv.govApM) + '/月') : U.fmtMoney(pv.govUpfront);
-          pvChip = h('span', { class: 'pv-db-chip ' + (pv.afford ? 'warn' : 'bad'), 'data-tip': tip },
-            '⚖ 自筹 ' + U.fmtMoney(pv.privPay) + ' · 需本市 ' + payStr);
+          const payStr = pv.coPayMode === 'rnp' ? ('0（授信 ' + U.fmtMoney(pv.rnpGrant || 0) + '）')
+            : (pv.coPayMode === 'ppp' ? (U.fmtMoney(pv.govApM) + '/月') : U.fmtMoney(pv.govUpfront));
+          const chipTxt = pv.coPayMode === 'rnp'
+            ? ('⚖ 自筹 ' + U.fmtMoney(pv.privPay) + ' · 以地补铁 0 财政（授信 ' + U.fmtMoney(pv.rnpGrant || 0) + '）')
+            : ('⚖ 自筹 ' + U.fmtMoney(pv.privPay) + ' · 需本市 ' + payStr);
+          pvChip = h('span', { class: 'pv-db-chip ' + (pv.afford ? 'warn' : 'bad'), 'data-tip': tip }, chipTxt);
           pvModes = h('div', { class: 'pv-db-copay' },
             ...[
               ['equity', '股权'],
               ['grant', '拨款'],
               ['ppp', 'PPP'],
+              ['rnp', '以地补铁'],
             ].map(function (it) {
               return h('button', {
                 class: 'btn xs' + (pv.coPayMode === it[0] ? ' primary' : ' ghost'),
@@ -2855,7 +2859,7 @@
     }
     else if (key === 'development') {
       if (open && top.kind === 'development') { this.closePanel(); return; }
-      this.openPage('development', 'project', { root: true });
+      this.openPage('development', 'dev', { root: true });
     }
     else this.openPage('metric', key, { toggle: true, root: true });
   };

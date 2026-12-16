@@ -1588,7 +1588,7 @@
     const el = h('div');
     el.appendChild(this.pageTabs([
       ['dev', '城市开发', 'map'],
-      ['market', '土地市场', 'coin'],
+      ['market', '土地资产', 'coin'],
       ['city', '城市大势', 'flag']
     ], tab, next => {
       this.openPage('development', next, { replaceTop: true });
