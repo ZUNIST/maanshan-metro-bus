@@ -5,7 +5,7 @@
   const h = U.h, ic = CM.icon;
   const snd = function (name) { if (CM.Sound) CM.Sound.play(name); };
   const LEVEL = ['入门', '普通', '进阶', '挑战'];
-  const REGION_ORDER = ['中国内地', '中国香港', '中国台湾', '日本', '新加坡', '法国', '英国', '美国', '澳大利亚', '虚构'];
+  const REGION_ORDER = ['中国内地', '中国香港', '中国台湾', '日本', '新加坡', '法国', '英国', '美国', '澳大利亚', '南洋（架空）', '虚构'];
 
   // 公告是否已读（本机记录；无法访问本地存储时视为已读，不打扰）
   const NEWS_KEY = 'cm1.newsSeen';
@@ -159,6 +159,7 @@
       ny: ['ny', 'ny1900'],
       sg: ['sg', 'sg1980'],
       cz: ['cz', 'czc', 'cz27', 'czc27'],
+      jd: ['jd', 'jd2000'],
     };
     const SCENARIO_TAG = {
       ms: '无地铁开局', ms27: '宁马初通', ms30: '扩网模拟',
@@ -170,6 +171,7 @@
       sg: '社区剧本', sg1980: '原作者剧本',
       cz: '全域', czc: '市辖区',
       cz27: '全域 · 宁滁', czc27: '市辖区 · 宁滁',
+      jd: '1980 无地铁', jd2000: '2000 既有线网',
     };
     const cardOf = function (id) {
       for (const k in variants) if (variants[k].includes(id) && CM.MAPS[k]) return k;
