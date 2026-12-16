@@ -1696,6 +1696,7 @@
       g.ppp = s.ppp || null;
       g.priv = s.priv || null;
       if (CM.Companies) CM.Companies.ensure(g);   // 旧档兜底：默认单公司
+      if (CM.Private && CM.Private.recolorDuplicateLines) CM.Private.recolorDuplicateLines(g);
       g.railConcession = s.railConcession || null;   // 国铁运营权合同（v3.17，按线存储，兼容旧扁平格式）
       M.repairStationNames(g.net, g.city);
       // 扩图后旧接驳站保留在线网中。接驳口迁移或机场进入图内时，原站按普通车站运营。

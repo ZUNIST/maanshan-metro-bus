@@ -857,7 +857,7 @@
       ? CM.DATA.lineColorsNice
       : ['#e4002b', '#0072ce', '#009a44', '#f0a500'];
     const autoCol = (pvOrg && pvOrg.color && M.pickSimilarColor)
-      ? M.pickSimilarColor(net, pvOrg.color)
+      ? M.pickSimilarColor(net, pvOrg.color, null, pvOrg.id)
       : (M.pickNewLineColor ? M.pickNewLineColor(net, n, 0) : fbCols[(n - 1) % fbCols.length]);
     const color = this.newLineColor || autoCol;
     return raw ? color : AX.line({ num: n, color: color });
@@ -1275,7 +1275,7 @@
         }
         if (self.newLineColor) net.lines[lid].color = self.newLineColor;
         else if (pvOrg && pvOrg.color) {
-          net.lines[lid].color = M.pickSimilarColor ? M.pickSimilarColor(net, pvOrg.color, lid) : pvOrg.color;
+          net.lines[lid].color = M.pickSimilarColor ? M.pickSimilarColor(net, pvOrg.color, lid, pvOrg.id) : pvOrg.color;
         }
         if (M.isLight(net.lines[lid])) {
           if (self.newLineGrade) net.lines[lid].grade = self.newLineGrade;

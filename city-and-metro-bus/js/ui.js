@@ -1779,7 +1779,7 @@
     if (!r.ok) { this.toast(r.why, 'bad'); return false; }
     const org = r.org, st = CM.Private.styleOf ? CM.Private.styleOf(org) : null;
     if (this.tools) {
-      this.tools.newLineColor = org.color || null;
+      this.tools.newLineColor = null;
       const curNet = g.draft ? g.draft.net : g.net;
       const lc = this.tools.lineChoice;
       if (lc && lc !== 'new' && curNet && curNet.lines && curNet.lines[lc]) {
@@ -1875,6 +1875,7 @@
           self.tools.lineLock = false;
           self.tools.chain = null;
           self.tools.bends = [];
+          self.tools.newLineColor = null;
           self.tools.setTool('line');
         }
         self.renderToolOpts();

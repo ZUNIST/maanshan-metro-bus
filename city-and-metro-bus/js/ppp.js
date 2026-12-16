@@ -515,7 +515,7 @@
     if (!A || !A.apply || !c.route) return false;
     const sys = c.route.sys || c.sys || 'metro';
     const baseCol = R.color(g, c.orgId);
-    const color = (CM.Metro && CM.Metro.pickSimilarColor) ? CM.Metro.pickSimilarColor(g.net, baseCol) : baseCol;
+    const color = (CM.Metro && CM.Metro.pickSimilarColor) ? CM.Metro.pickSimilarColor(g.net, baseCol, null, c.orgId) : baseCol;
     const orgObj = R.get(g, c.orgId);
     const nm = (CM.Private && CM.Private.autoLineName)
       ? CM.Private.autoLineName(g, g.net, orgObj || { name: R.name(g, c.orgId) }, sys)

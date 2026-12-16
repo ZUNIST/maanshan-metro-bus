@@ -878,42 +878,64 @@
     const va = parseInt(ma[1], 16), vb = parseInt(mb[1], 16);
     return Math.hypot(((va >> 16) & 255) - ((vb >> 16) & 255), ((va >> 8) & 255) - ((vb >> 8) & 255), (va & 255) - (vb & 255));
   }
-  M.pickSimilarColor = function (net, baseHex, excludeLid) {
+  M.pickSimilarColor = function (net, baseHex, excludeLid, coId) {
     const base = /^#[0-9a-f]{6}$/i.test(String(baseHex || '')) ? String(baseHex).toLowerCase() : '#d4537e';
     const usedCols = [];
+    const sameCoCols = [];
     if (net && net.lines) {
       for (const lid in net.lines) {
         if (excludeLid && lid === excludeLid) continue;
         const L = net.lines[lid];
-        if (L && L.color) usedCols.push(String(L.color).toLowerCase());
+        if (!L || !L.color) continue;
+        const c = String(L.color).toLowerCase();
+        usedCols.push(c);
+        if (coId != null) {
+          const ow = L.owner != null ? L.owner : (L.coId != null ? L.coId : 0);
+          if (ow === coId) sameCoCols.push(c);
+        }
       }
     }
-    const okColor = function (c, minDist) {
+    const okColor = function (c, minAllDist, minCoDist) {
       if (usedCols.indexOf(c) >= 0) return false;
-      for (let i = 0; i < usedCols.length; i++) if (hexRgbDist(c, usedCols[i]) < minDist) return false;
+      for (let i = 0; i < usedCols.length; i++) if (hexRgbDist(c, usedCols[i]) < minAllDist) return false;
+      if (minCoDist > 0 && sameCoCols.length) {
+        for (let i = 0; i < sameCoCols.length; i++) if (hexRgbDist(c, sameCoCols[i]) < minCoDist) return false;
+      }
       return true;
     };
     const [h0, s0, l0] = hexToHsl(base);
-    // 同色系近似色偏移：[色相偏移°, 饱和度偏移%, 明度偏移%]，兼顾深浅底图辨识度
+    // 同色系近似色偏移：[色相偏移°, 饱和度偏移%, 明度偏移%]，兼顾深浅底图辨识度与同公司多线层次
     const offsets = [
-      [0, 0, 0], [12, 4, -8], [-12, 4, 8], [22, -6, 6], [-22, -6, -8],
-      [8, -12, 13], [-8, 8, -13], [30, 0, -5], [-30, 0, 7],
-      [17, 10, -14], [-17, 10, 12], [36, -8, 10], [-36, -8, -11],
+      [0, 0, 0], [14, 6, -9], [-14, 6, 9], [24, -6, 8], [-24, -6, -9],
+      [10, -14, 14], [-10, 10, -14], [34, 2, -6], [-34, 2, 7],
+      [18, 12, -16], [-18, 12, 13], [40, -10, 11], [-40, -10, -12],
+      [6, 14, -18], [-6, -16, 16], [28, 10, -13], [-28, 10, 14],
+      [44, 6, -8], [-44, 6, 10], [16, -20, 15], [-16, -18, -16],
+      [36, 14, -17], [-36, 14, 15], [22, -12, -18],
     ];
     for (const [dh, ds, dl] of offsets) {
       const cand = (dh === 0 && ds === 0 && dl === 0)
         ? base
-        : hslToHex((h0 + dh + 360) % 360, U.clamp(s0 + ds, 38, 86), U.clamp(l0 + dl, 30, 62));
-      if (okColor(cand, 26)) return cand;
+        : hslToHex((h0 + dh + 360) % 360, U.clamp(s0 + ds, 36, 92), U.clamp(l0 + dl, 26, 66));
+      if (okColor(cand, 30, 42)) return cand;
     }
-    for (let k = 1; k <= 32; k++) {
+    for (let k = 1; k <= 64; k++) {
       const sign = k % 2 ? 1 : -1;
-      const dh = sign * (6 + ((k * 11) % 36));
-      const dl = ((k % 5) - 2) * 7;
-      const cand = hslToHex((h0 + dh + 360) % 360, U.clamp(s0 + ((k % 3) - 1) * 10, 35, 88), U.clamp(l0 + dl, 28, 64));
-      if (okColor(cand, 16)) return cand;
+      const dh = sign * (8 + ((k * 13) % 37));
+      const dl = (((k * 3) % 7) - 3) * 6;
+      const ds = (((k * 5) % 5) - 2) * 8;
+      const cand = hslToHex((h0 + dh + 360) % 360, U.clamp(s0 + ds, 34, 92), U.clamp(l0 + dl, 24, 68));
+      if (okColor(cand, 20, 28)) return cand;
     }
-    return M.pickNewLineColor ? M.pickNewLineColor(net, usedCols.length + 1) : base;
+    for (let k = 1; k <= 64; k++) {
+      const sign = k % 2 ? 1 : -1;
+      const dh = sign * (5 + ((k * 17) % 41));
+      const dl = ((k % 9) - 4) * 5;
+      const ds = ((k % 5) - 2) * 9;
+      const cand = hslToHex((h0 + dh + 360) % 360, U.clamp(s0 + ds, 32, 92), U.clamp(l0 + dl, 22, 70));
+      if (okColor(cand, 12, 18)) return cand;
+    }
+    return M.pickNewLineColor ? M.pickNewLineColor(net, usedCols.length + 1, coId, excludeLid) : base;
   };
   M.pickNewLineColor = function (net, num, coId, excludeLid) {
     const lineCo = function (L) { return (CM.Companies && CM.Companies.lineCo) ? CM.Companies.lineCo(L) : ((L && L.coId) || 0); };

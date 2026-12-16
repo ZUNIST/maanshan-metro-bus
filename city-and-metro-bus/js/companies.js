@@ -111,6 +111,23 @@
     if (toPriv) {
       L.owner = coId;
       if (!L.funded) L.funded = 'transfer';
+      if (CM.Metro && CM.Metro.pickSimilarColor && g.net && g.net.lines) {
+        const curCol = L.color ? String(L.color).toLowerCase() : '';
+        let dup = !curCol;
+        if (!dup) {
+          for (const olid in g.net.lines) {
+            if (olid === lid) continue;
+            const oL = g.net.lines[olid];
+            if (!oL || !oL.color) continue;
+            const oOw = oL.owner != null ? oL.owner : (oL.coId != null ? oL.coId : 0);
+            if (oOw === coId && String(oL.color).toLowerCase() === curCol) { dup = true; break; }
+          }
+        }
+        if (dup) {
+          const org = R.get(g, coId);
+          L.color = CM.Metro.pickSimilarColor(g.net, (org && org.color) || '#d4537e', lid, coId);
+        }
+      }
       if (CM.Fleet && CM.Fleet.transferLineTrainsToPrivate) CM.Fleet.transferLineTrainsToPrivate(g, lid, coId);
       if (!wasPriv && CM.Private && CM.Private.note) {
         const org = R.get(g, coId);

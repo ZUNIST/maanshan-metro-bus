@@ -34,6 +34,49 @@
     { id: 'feeder', name: '加密接驳', short: '接驳', sys: 'auto',  color: '#7f56d9', irr: 0.054, icon: 'route', desc: '聚焦中短程空白片区加密，按城市规模自动选用合适制式' },
   ];
 
+  // 20 色高区分度私铁品牌色板（前 5 色与 STYLES 对应，后续覆盖蓝/红/青/紫/棕/橙/绿等独立色系）
+  P.ORG_PALETTE = [
+    '#d4537e', '#c46b1a', '#1f8f82', '#2e8b57', '#7f56d9',
+    '#2563eb', '#dc2626', '#0891b2', '#9333ea', '#b45309',
+    '#059669', '#e11d48', '#4f46e5', '#0284c7', '#65a30d',
+    '#c026d3', '#ea580c', '#0d9488', '#854d0e', '#475569',
+  ];
+  function rgbDist(a, b) {
+    const ma = /^#?([0-9a-f]{6})$/i.exec(a), mb = /^#?([0-9a-f]{6})$/i.exec(b);
+    if (!ma || !mb) return 999;
+    const va = parseInt(ma[1], 16), vb = parseInt(mb[1], 16);
+    return Math.hypot(((va >> 16) & 255) - ((vb >> 16) & 255), ((va >> 8) & 255) - ((vb >> 8) & 255), (va & 255) - (vb & 255));
+  }
+  P.pickOrgColor = function (g, styleId, excludeOrgId) {
+    const used = [];
+    if (g && Array.isArray(g.companies)) {
+      for (const c of g.companies) {
+        if (!c || (excludeOrgId != null && c.id === excludeOrgId) || !c.color) continue;
+        used.push(String(c.color).toLowerCase());
+      }
+    }
+    const st = P.STYLES.find(function (x) { return x.id === styleId; });
+    if (st && used.indexOf(st.color.toLowerCase()) < 0) return st.color;
+    let best = null, bestDist = -1;
+    for (const hex of P.ORG_PALETTE) {
+      const h = hex.toLowerCase();
+      if (used.indexOf(h) >= 0) continue;
+      let md = 999;
+      for (const u of used) md = Math.min(md, rgbDist(h, u));
+      if (md > bestDist) { bestDist = md; best = h; }
+    }
+    if (best) return best;
+    for (let k = 0; k < 32; k++) {
+      const h = ((used.length + 1 + k) * 137.508) % 360;
+      const s = 0.62, l = 0.46;
+      const a = s * Math.min(l, 1 - l);
+      const f = function (n) { const x = (n + h / 30) % 12; return Math.round(255 * (l - a * Math.max(-1, Math.min(x - 3, 9 - x, 1)))).toString(16).padStart(2, '0'); };
+      const cand = '#' + f(0) + f(8) + f(4);
+      if (used.indexOf(cand) < 0) return cand;
+    }
+    return (st && st.color) || '#d4537e';
+  };
+
   // 马鞍山、和县及其双城剧本的首家私营主体固定叫「宁马轨道交通」（现实投资主体）
   const MS_HX = { ms: 1, ms27: 1, ms30: 1, hx: 1, hx27: 1, mshx: 1, msnj: 1 };
   const MS_EXTRA = ['雨山', '采石', '当涂', '花山', '博望', '秀山', '慈湖', '诗城', '太白', '佳山', '向山', '姑孰'];
@@ -234,7 +277,7 @@
     const c = R.get(g, id);
     c.kind = 'private';
     c.style = st.id;
-    c.color = st.color;
+    c.color = P.pickOrgColor(g, st.id, c.id);
     c.fin = { cash: P.seed(g, cur.length), built: 0, lossStreak: 0, distress: false, centralTotal: 0, centralMonth: 0 };
     s.seq++;
     if (g.logEvent && !quiet) g.logEvent({
@@ -1123,6 +1166,20 @@
         L.coId = org.id;
         L.coHist = [[ym, org.id]];
         L.funded = fundedTag;
+        if (CM.Metro && CM.Metro.pickSimilarColor) {
+          const curCol = L.color ? String(L.color).toLowerCase() : '';
+          let dup = !curCol;
+          if (!dup) {
+            for (const olid in (targetNet.lines || {})) {
+              if (olid === lid) continue;
+              const oL = targetNet.lines[olid];
+              if (!oL || !oL.color) continue;
+              const oOw = oL.owner != null ? oL.owner : (oL.coId != null ? oL.coId : 0);
+              if (oOw === org.id && String(oL.color).toLowerCase() === curCol) { dup = true; break; }
+            }
+          }
+          if (dup) L.color = CM.Metro.pickSimilarColor(targetNet, org.color || '#d4537e', lid, org.id);
+        }
         newLineIds.push(lid);
       }
     }
@@ -1174,5 +1231,53 @@
     for (const lid of commitRes.newLineIds) {
       CM.Fleet.provisionPrivate(g, lid, commitRes.org, { km: commitRes.pv.km, charge: false, silent: true });
     }
+  };
+
+  // 自动修复旧存档中多家私铁共用品牌色或同一私铁下多条线路完全同色的问题（已互不相同的线保持原色不动）
+  P.recolorDuplicateLines = function (g) {
+    if (!g || !Array.isArray(g.companies)) return 0;
+    const seenOrgCols = new Set();
+    const recoloredOrgs = new Set();
+    for (const c of g.companies) {
+      if (!c || c.kind !== 'private') continue;
+      const col = c.color ? String(c.color).toLowerCase() : '';
+      if (!col || seenOrgCols.has(col)) {
+        const nextCol = P.pickOrgColor(g, c.style, c.id);
+        if (nextCol && nextCol.toLowerCase() !== col) {
+          c.color = nextCol;
+          recoloredOrgs.add(c.id);
+        }
+      }
+      if (c.color) seenOrgCols.add(String(c.color).toLowerCase());
+    }
+    if (!g.net || !g.net.lines || !CM.Metro || !CM.Metro.pickSimilarColor) return recoloredOrgs.size;
+    const byOrg = new Map();
+    for (const lid in g.net.lines) {
+      const L = g.net.lines[lid];
+      if (!L || L.rail) continue;
+      const ow = L.owner != null ? L.owner : (L.coId != null ? L.coId : 0);
+      if (!P.isPrivate(g, ow)) continue;
+      if (!byOrg.has(ow)) byOrg.set(ow, []);
+      byOrg.get(ow).push(L);
+    }
+    let fixed = 0;
+    for (const [ow, list] of byOrg.entries()) {
+      const org = CM.Companies && CM.Companies.get ? CM.Companies.get(g, ow) : null;
+      const baseCol = (org && org.color) || '#d4537e';
+      const seenLineCols = new Set();
+      const orgWasRecolored = recoloredOrgs.has(ow);
+      for (const L of list) {
+        const col = L.color ? String(L.color).toLowerCase() : '';
+        if (!col || seenLineCols.has(col) || orgWasRecolored) {
+          const next = CM.Metro.pickSimilarColor(g.net, baseCol, L.id, ow);
+          if (next) {
+            L.color = next;
+            fixed++;
+          }
+        }
+        if (L.color) seenLineCols.add(String(L.color).toLowerCase());
+      }
+    }
+    return fixed;
   };
 })(window.CM);
