@@ -526,6 +526,79 @@
     });
   };
 
+  // 云同步辅助：读取指定槽位的校验后原始信封文本与元信息
+  Save.readRawSlot = function (slotId) {
+    return readSlotText(slotId).then(function (r) {
+      const { env, payload } = readEnvelope(r.text, r.meta);
+      return { meta: Object.assign({}, r.meta), text: r.text, env: env, payload: payload };
+    });
+  };
+  // 云同步写入指定槽位（经由校验与串行队列，保留原始 slotId / gameId / savedAt）
+  Save.putSyncedSlot = function (text, targetMeta) {
+    let r;
+    try { r = Save.parseEnvelope(text, targetMeta); } catch (e) { return Promise.reject(e); }
+    return queueWrite(function () {
+      const idx = readIndex(true);
+      const p = r.payload, env = r.env;
+      const metaIn = targetMeta || {};
+      const gameId = metaIn.gameId || p.meta.gameId;
+      const kind = metaIn.kind === 'auto' ? 'auto' : 'manual';
+      let slotId = metaIn.slotId;
+      if (kind === 'auto') {
+        const a1 = idx.slots[gameId + '.a1'], a2 = idx.slots[gameId + '.a2'];
+        if (!slotId || !idx.slots[slotId]) {
+          slotId = !a1 ? gameId + '.a1' : (!a2 ? gameId + '.a2' : (a1.savedAt <= a2.savedAt ? gameId + '.a1' : gameId + '.a2'));
+        }
+      } else if (!slotId) {
+        slotId = gameId + '.m' + uniqueWriteId();
+      }
+      const old = idx.slots[slotId];
+      const name = (typeof metaIn.name === 'string' && metaIn.name) ? metaIn.name : p.meta.name;
+      const label = (typeof metaIn.label === 'string' && metaIn.label) ? metaIn.label : (kind === 'auto' ? '自动存档（云同步）' : '手动存档（云同步）');
+      const saveTime = savedAt(Math.max(env.savedAt || 0, metaIn.savedAt || 0));
+      const str = JSON.stringify(Object.assign({}, env, { savedAt: env.savedAt || saveTime }));
+      const key = P + 'slot.' + slotId + '.' + uniqueWriteId();
+      return putVerified(key, str).then(function (where) {
+        let idx2; try { idx2 = readIndex(true); } catch (e) { store.del(key, where); throw e; }
+        const prevG = idx2.games[gameId];
+        idx2.games[gameId] = {
+          gameId: gameId,
+          name: name,
+          mode: p.meta.mode,
+          map: p.meta.map || 'gz',
+          createdAt: (prevG && prevG.createdAt) || p.meta.createdAt || saveTime,
+          updatedAt: Math.max((prevG && prevG.updatedAt) || 0, saveTime),
+        };
+        idx2.slots[slotId] = {
+          slotId: slotId, key: key, store: where, gameId: gameId, kind: kind, label: label,
+          date: [p.clock.y, p.clock.m, p.clock.d], savedAt: saveTime, size: str.length,
+          mode: p.meta.mode, map: p.meta.map || 'gz', name: name,
+          stations: Object.values(p.net.stations || {}).filter(function (st) { return st && !st.v; }).length,
+          funds: p.econ.mode === 'free' ? null : p.econ.funds,
+        };
+        try { writeIndex(idx2); } catch (e) { store.del(key, where); throw new Error(errMsg(e)); }
+        if (old && old.key && old.key !== key) store.del(old.key, old.store);
+        return { ok: true, slotId: slotId, gameId: gameId, name: name, savedAt: saveTime, checksum: env.checksum };
+      }, function (e) { throw new Error(errMsg(e)); });
+    });
+  };
+  // 冲突副本：把另一方保存为同一进度下的独立手动槽，确保零丢档
+  Save.putConflictCopy = function (text, labelSuffix) {
+    let r;
+    try { r = Save.parseEnvelope(text); } catch (e) { return Promise.reject(e); }
+    const p = r.payload, env = r.env;
+    const gameId = p.meta.gameId;
+    const suffix = labelSuffix || '云同步冲突副本';
+    return Save.putSyncedSlot(text, {
+      gameId: gameId,
+      slotId: gameId + '.mc' + uniqueWriteId(),
+      kind: 'manual',
+      name: p.meta.name,
+      label: suffix + ' ' + p.clock.y + '年' + p.clock.m + '月',
+      savedAt: savedAt(),
+    });
+  };
+
   Save.usage = function () {
     let n = 0;
     for (const s of Object.values(readIndex().slots)) n += s.size || 0;

@@ -2982,10 +2982,15 @@
     const saved = this.isSaved();
     el.appendChild(h('div', { class: 'callout ' + (s.state === 'error' ? 'bad' : (saved ? 'good' : 'info')) }, s.state === 'error' ? '最近一次保存失败：' + s.msg + '。建议立即「导出当前进度」作为备份。' : this.saveStatusText() + (s.at ? '，保存于 ' + new Date(s.at).toLocaleString('zh-CN') : '') + (saved ? '' : '。')));
     el.appendChild(this.kv([['进度名称', g.name], ['游戏模式', g.mode === 'free' ? '自由建造' : '经营挑战'], ['游戏日期', g.clock.y + '年' + g.clock.m + '月' + g.clock.d + '日']]));
-    el.appendChild(h('div', { class: 'row', style: { margin: '10px 0', flexWrap: 'wrap' } },
+    el.appendChild(h('div', { class: 'row', style: { margin: '10px 0', flexWrap: 'wrap', gap: '6px' } },
       h('button', { class: 'btn sm primary', onclick: function () { self.manualSave(); } }, '手动保存'),
       h('button', { class: 'btn sm', onclick: function () { try { CM.Save.exportGame(g); self.toast('已导出存档文件', 'good'); } catch (e) { self.toast('导出失败：' + e.message, 'bad'); } } }, '导出当前进度'),
-      h('button', { class: 'btn sm', onclick: function () { self.showSaveManager(true); } }, '存档管理')));
+      h('button', { class: 'btn sm', onclick: function () { self.showSaveManager(true); } }, '存档管理'),
+      CM.CloudSync ? h('button', { class: 'btn sm', onclick: function () { self.showCloudSyncModal(true); } }, 'GitHub 云同步') : null));
+    if (CM.CloudSync) {
+      const cs = CM.CloudSync.statusSummary();
+      el.appendChild(h('div', { class: 'tiny muted', style: { marginBottom: '8px' } }, '云同步：' + cs.text));
+    }
     const games = CM.Save.list();
     const mine = games.find(function (x) { return x.gameId === g.id; });
     el.appendChild(this.sec('sv-list', '本进度的存档', mine ? mine.slots.length + ' 个' : '0 个', function () {

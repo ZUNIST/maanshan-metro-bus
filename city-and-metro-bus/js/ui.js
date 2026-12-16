@@ -3890,8 +3890,20 @@
         return out;
       },
       data: function () {
-        return [group('存档'), h('div', { class: 'set-note' }, '进度保存在当前浏览器、当前网址的站点数据（' + CM.Save.backend() + '）中；更换环境前请导出备份。')].concat(extra('data'), [
-          row('folder', '存档管理', h('button', { class: 'btn sm', onclick: function () { self.showSaveManager(inGame); } }, '打开'), '查看、改名、导入或导出全部进度与存档')]);
+        const csSum = CM.CloudSync ? CM.CloudSync.statusSummary() : { configured: false, text: '未启用' };
+        return [group('存档'), h('div', { class: 'set-note' }, '进度保存在当前浏览器、当前网址的站点数据（' + CM.Save.backend() + '）中；可配合 GitHub 私有仓库实现跨设备及本地单文件版云同步。')].concat(extra('data'), [
+          row('folder', '存档管理', h('button', { class: 'btn sm', onclick: function () { self.showSaveManager(inGame); } }, '打开'), '查看、改名、导入或导出全部进度与存档'),
+          CM.CloudSync ? row('upload', 'GitHub 云同步',
+            h('div', { class: 'row', style: { gap: '6px' } },
+              csSum.configured ? h('button', { class: 'btn sm primary', onclick: function () {
+                self.toast('正在执行 GitHub 云同步…', 'info');
+                CM.CloudSync.sync({ mode: 'both' }).then(function (r) {
+                  self.toast('云同步完成：' + r.msg, r.ok ? 'good' : 'warn');
+                  rerender();
+                }).catch(function (e) { self.toast('云同步失败：' + e.message, 'bad'); });
+              } }, '立即同步') : null,
+              h('button', { class: 'btn sm', onclick: function () { self.showCloudSyncModal(inGame, function () { self.showSettings('data'); }); } }, csSum.configured ? '设置' : '配置')),
+            csSum.text) : null].filter(Boolean));
       },
       about: function () {
         const doc = function (title, file) {
@@ -4090,10 +4102,185 @@
     this.screenRefresh = draw;
     const back = function () { if (onBack) onBack(); else if (inGame) self.closeScreen(); else if (mapId) self.showMapSelect(mapId); else self.showStart(); };
     const card = h('div', { class: 'card wide' }, this.cardHead('folder', 'b-blue', '读取存档' + (mapId && CM.MAPS[mapId] ? ' · ' + CM.MAPS[mapId].name : '')),
-      h('div', { class: 'note' }, '存档保存在当前浏览器、当前网址的站点数据中。每个进度相互独立；自动保存使用两个轮换槽位，手动存档最多 ' + CFG.saves.maxManual + ' 个。导入存档会新增槽位；同一进度已存在时创建独立副本。更换网址、浏览器或设备前请先导出备份。'),
+      h('div', { class: 'note' }, '存档保存在当前浏览器、当前网址的站点数据中。每个进度相互独立；自动保存使用两个轮换槽位，手动存档最多 ' + CFG.saves.maxManual + ' 个。导入存档会新增槽位；同一进度已存在时创建独立副本。更换网址、浏览器或设备前请先导出备份或开启 GitHub 云同步。'),
       list, fileIn,
-      h('div', { class: 'modal-actions' }, h('button', { class: 'btn', onclick: function () { fileIn.click(); } }, ic('import'), '导入存档文件'), h('button', { class: 'btn primary', onclick: back }, inGame ? '关闭' : '返回')));
+      h('div', { class: 'modal-actions' },
+        h('button', { class: 'btn', onclick: function () { fileIn.click(); } }, ic('import'), '导入存档文件'),
+        CM.CloudSync ? h('button', { class: 'btn', onclick: function () { self.showCloudSyncModal(inGame, function () { self.showSaveManager(inGame, mapId, onBack); }); } }, ic('upload'), 'GitHub 云同步') : null,
+        h('button', { class: 'btn primary', onclick: back }, inGame ? '关闭' : '返回')));
     this.openScreen(card, back);
+  };
+  UI.prototype.showCloudSyncModal = function (inGame, onBack) {
+    const self = this, CS = CM.CloudSync;
+    if (!CS) { this.toast('云同步模块未加载', 'bad'); return; }
+    const back = function () { if (onBack) onBack(); else if (inGame) self.closeScreen(); else self.showStart(); };
+    let busy = false;
+    let remoteState = null;
+
+    const renderModal = function () {
+      const cfg = CS.getConfig();
+      const st = CS.getState();
+      const isFile = CS.isFileProtocol && CS.isFileProtocol();
+
+      const repoIn = h('input', { type: 'text', value: cfg.repo, placeholder: '例如 ZUNIST/metro-saves', style: { width: '100%' } });
+      const branchIn = h('input', { type: 'text', value: cfg.branch, placeholder: 'main', style: { width: '100%' } });
+      const prefixIn = h('input', { type: 'text', value: cfg.prefix, placeholder: 'cmsave', style: { width: '100%' } });
+      const tokenIn = h('input', { type: 'password', value: cfg.token, placeholder: 'github_pat_... 或 ghp_...', style: { width: '100%' } });
+      const togglePw = h('button', { class: 'btn xs ghost', onclick: function () { tokenIn.type = tokenIn.type === 'password' ? 'text' : 'password'; togglePw.textContent = tokenIn.type === 'password' ? '显示' : '隐藏'; } }, '显示');
+      const autoManualChk = h('input', { type: 'checkbox', checked: cfg.autoOnManual ? 'checked' : null });
+      const autoAutoChk = h('input', { type: 'checkbox', checked: cfg.autoOnAutosave ? 'checked' : null });
+      const conflictSel = h('select', { style: { width: '100%' } },
+        h('option', { value: 'keep-both', selected: cfg.conflictPolicy === 'keep-both' ? 'selected' : null }, '保留双方（较旧方存为冲突副本，推荐）'),
+        h('option', { value: 'remote', selected: cfg.conflictPolicy === 'remote' ? 'selected' : null }, '以云端为准（覆盖本地）'),
+        h('option', { value: 'local', selected: cfg.conflictPolicy === 'local' ? 'selected' : null }, '以本地为准（覆盖云端）'));
+
+      const saveForm = function (enableFlag) {
+        return CS.setConfig({
+          enabled: enableFlag != null ? !!enableFlag : true,
+          repo: repoIn.value,
+          branch: branchIn.value || 'main',
+          prefix: prefixIn.value || 'cmsave',
+          token: tokenIn.value,
+          autoOnManual: !!autoManualChk.checked,
+          autoOnAutosave: !!autoAutoChk.checked,
+          conflictPolicy: conflictSel.value,
+        });
+      };
+
+      const statusBox = h('div', { class: 'callout ' + (st.lastStatus === 'error' ? 'bad' : (st.lastStatus === 'warn' ? 'warn' : (CS.isConfigured(cfg) ? 'good' : 'info'))) },
+        CS.isConfigured(cfg)
+          ? ('仓库：' + cfg.repo + '（' + cfg.branch + '/' + cfg.prefix + '）' + (st.lastSyncAt ? (' · 上次同步：' + new Date(st.lastSyncAt).toLocaleString('zh-CN') + ' · ' + st.lastMsg) : ' · 尚未同步'))
+          : '填写 GitHub 私有仓库与 Token 后即可在网页版与本地单文件版之间双向同步存档（默认同步全部手动存档 + 每个进度最新 1 个自动存档）。');
+
+      const progLine = h('div', { class: 'tiny muted', style: { marginTop: '6px', minHeight: '16px' } }, '');
+      const runSync = function (mode) {
+        if (busy) return;
+        const c = saveForm(true);
+        if (!CS.isConfigured(c)) { self.toast('请先填写仓库名（用户名/仓库名）和 Token', 'warn'); return; }
+        busy = true;
+        progLine.textContent = '正在准备同步…';
+        CS.sync({
+          mode: mode,
+          onProgress: function (txt, i, n) { progLine.textContent = txt + (n > 1 ? (' (' + i + '/' + n + ')') : ''); },
+        }).then(function (r) {
+          busy = false;
+          self.toast('云同步完成：' + r.msg, r.ok ? 'good' : 'warn');
+          if (self.rerenderPage) self.rerenderPage();
+          renderModal();
+        }).catch(function (e) {
+          busy = false;
+          progLine.textContent = '同步失败：' + e.message;
+          self.toast('云同步失败：' + e.message, 'bad');
+        });
+      };
+
+      const remoteBox = h('div', { style: { marginTop: '10px' } });
+      if (remoteState && remoteState.entries) {
+        remoteBox.appendChild(h('div', { class: 'tiny muted', style: { marginBottom: '6px' } },
+          '云端共 ' + remoteState.entries.length + ' 个存档' + (remoteState.updatedAt ? (' · 索引更新于 ' + new Date(remoteState.updatedAt).toLocaleString('zh-CN')) : '')));
+        if (!remoteState.entries.length) {
+          remoteBox.appendChild(h('div', { class: 'note' }, '云端仓库尚无存档。点击「立即双向同步」或「仅上传本地」即可初始化。'));
+        } else {
+          for (const ent of remoteState.entries) {
+            const d = ent.date || [0, 0, 0];
+            const mp = CM.MAPS && CM.MAPS[ent.map || 'gz'];
+            remoteBox.appendChild(h('div', { class: 'slot' },
+              h('div', { class: 'info' },
+                h('div', { class: 't' }, (ent.name || ent.gameId) + ' · ' + (ent.label || ent.kind)),
+                h('div', { class: 'tiny muted' }, (mp ? mp.name : ent.map) + ' · ' + d[0] + '年' + d[1] + '月 · ' + (ent.stations || 0) + ' 站 · ' + ((ent.gzSize || ent.size || 0) / 1024).toFixed(0) + ' KB · ' + new Date(ent.savedAt || 0).toLocaleString('zh-CN'))),
+              h('button', { class: 'btn sm', onclick: function () {
+                if (busy) return;
+                busy = true;
+                CS.pullOne(ent.syncKey).then(function () {
+                  busy = false;
+                  self.toast('已从云端拉取「' + (ent.name || ent.syncKey) + '」到本地', 'good');
+                  if (self.rerenderPage) self.rerenderPage();
+                }).catch(function (e) { busy = false; self.toast('拉取失败：' + e.message, 'bad'); });
+              } }, '拉取'),
+              h('button', { class: 'btn sm ghost danger', onclick: function () {
+                self.confirm('删除云端存档？', '将从 GitHub 仓库删除「' + (ent.name || ent.syncKey) + ' · ' + (ent.label || '') + '」，本地已有存档不受影响。', '删除云端', function () {
+                  CS.deleteRemote(ent.syncKey).then(function () {
+                    self.toast('已删除云端存档', 'info');
+                    return CS.listRemote();
+                  }).then(function (r2) { remoteState = r2; renderModal(); }).catch(function (e) { self.toast('删除失败：' + e.message, 'bad'); });
+                }, true);
+              } }, '删云端')));
+          }
+        }
+      }
+
+      const card = h('div', { class: 'card wide' },
+        self.cardHead('upload', 'b-blue', 'GitHub 私有仓库云同步'),
+        statusBox,
+        isFile ? h('div', { class: 'note', style: { marginTop: '8px' } },
+          '本地单文件版提示：当前运行在本地文件（file://），可直接联网同步。每次更新单文件版本（文件名变化时浏览器会视作新站点），可在旧版点「复制配置码」，在新版「导入配置码」后点「立即双向同步」秒级找回全部进度。') : null,
+        h('div', { class: 'field', style: { marginTop: '10px' } }, h('label', null, 'GitHub 私有仓库（用户名/仓库名）'), repoIn),
+        h('div', { class: 'row', style: { gap: '8px' } },
+          h('div', { class: 'field grow' }, h('label', null, '分支'), branchIn),
+          h('div', { class: 'field grow' }, h('label', null, '存档目录前缀'), prefixIn)),
+        h('div', { class: 'field' },
+          h('div', { class: 'row between' }, h('label', null, 'GitHub Token（Fine-grained PAT，仅需目标仓库 Contents 读写权限）'), togglePw),
+          tokenIn),
+        h('div', { class: 'field' }, h('label', null, '冲突处理策略'), conflictSel),
+        h('div', { class: 'row', style: { gap: '12px', flexWrap: 'wrap', margin: '6px 0' } },
+          h('label', { class: 'row', style: { gap: '6px', cursor: 'pointer' } }, autoManualChk, h('span', { class: 'small' }, '手动保存后自动同步')),
+          h('label', { class: 'row', style: { gap: '6px', cursor: 'pointer' } }, autoAutoChk, h('span', { class: 'small' }, '自动保存后台静默同步（≥5分钟一次）'))),
+        progLine,
+        h('div', { class: 'row', style: { gap: '6px', flexWrap: 'wrap', marginTop: '8px' } },
+          h('button', { class: 'btn sm primary', onclick: function () { runSync('both'); } }, '立即双向同步'),
+          h('button', { class: 'btn sm', onclick: function () { runSync('push'); } }, '仅上传本地'),
+          h('button', { class: 'btn sm', onclick: function () { runSync('pull'); } }, '仅从云端拉取'),
+          h('button', { class: 'btn sm ghost', onclick: function () {
+            const c = saveForm(true);
+            progLine.textContent = '正在测试连接…';
+            CS.testConnection(c).then(function (res) {
+              progLine.textContent = '连接成功：' + res.fullName + (res.isPrivate ? '（私有仓库）' : '（公开仓库，建议改为私有）') + (res.hasBranch ? '' : ' · 目标分支将在首次上传时建立');
+              self.toast('GitHub 连接测试成功', 'good');
+            }).catch(function (e) {
+              progLine.textContent = '连接失败：' + e.message;
+              self.toast('连接失败：' + e.message, 'bad');
+            });
+          } }, '保存并测试连接'),
+          h('button', { class: 'btn sm ghost', onclick: function () {
+            const c = saveForm(true);
+            if (!CS.isConfigured(c)) { self.toast('请先填好仓库与 Token', 'warn'); return; }
+            progLine.textContent = '正在拉取云端列表…';
+            CS.listRemote().then(function (r2) {
+              remoteState = r2;
+              renderModal();
+            }).catch(function (e) { progLine.textContent = e.message; self.toast('获取云端列表失败：' + e.message, 'bad'); });
+          } }, '查看云端存档')),
+        h('div', { class: 'row', style: { gap: '6px', flexWrap: 'wrap', marginTop: '8px' } },
+          h('button', { class: 'btn xs ghost', onclick: function () {
+            saveForm(cfg.enabled);
+            try {
+              const code = CS.exportConfigCode();
+              if (navigator.clipboard && navigator.clipboard.writeText) {
+                navigator.clipboard.writeText(code).then(function () { self.toast('已复制配置码到剪贴板', 'good'); }, function () { prompt('请复制以下配置码（含 Token，请勿外泄）：', code); });
+              } else { prompt('请复制以下配置码（含 Token，请勿外泄）：', code); }
+            } catch (e) { self.toast('导出失败：' + e.message, 'bad'); }
+          } }, '复制配置码（跨版/换机迁移）'),
+          h('button', { class: 'btn xs ghost', onclick: function () {
+            const raw = prompt('请粘贴旧版导出的配置码（cm-sync-v1:...）：');
+            if (!raw) return;
+            try {
+              CS.importConfigCode(raw);
+              self.toast('配置码已导入，可点击「立即双向同步」', 'good');
+              renderModal();
+            } catch (e) { self.toast('导入失败：' + e.message, 'bad'); }
+          } }, '导入配置码')),
+        remoteBox,
+        h('details', { style: { marginTop: '10px' } },
+          h('summary', { class: 'tiny muted', style: { cursor: 'pointer' } }, '如何 1 分钟配置 GitHub 私有云存档？'),
+          h('div', { class: 'note', style: { marginTop: '6px' } },
+            '1) 在 GitHub 新建一个私有仓库（Private），勾选 Add a README 以便初始化 main 分支；\n' +
+            '2) 进入 GitHub Settings → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token；\n' +
+            '3) Repository access 选择 Only select repositories → 选中刚才的私有仓库，Permissions → Repository permissions → Contents 设为 Read and write，生成后把 Token 粘贴到上方即可。')),
+        h('div', { class: 'modal-actions' },
+          h('button', { class: 'btn primary', onclick: back }, '返回')));
+      self.openScreen(card, back);
+    };
+    renderModal();
   };
   UI.prototype.importFile = function (file, keepScreen) {
     const self = this;
@@ -4229,7 +4416,7 @@
     this.saving = CM.Save.save(g, 'auto').then(function (r) {
       self.saving = null;
       if (self.g() !== g) return r;
-      if (r.ok) { if (self.saveSeq === ver) self.markSaved(g, r.savedAt, snap); }
+      if (r.ok) { if (self.saveSeq === ver) self.markSaved(g, r.savedAt, snap); if (CM.CloudSync) CM.CloudSync.onLocalSaved('auto'); }
       else { self.save = Object.assign({}, self.save, { state: 'error', at: Date.now(), msg: r.error }); self.toast('自动保存失败：' + r.error, 'bad'); }
       return r;
     });
@@ -4242,7 +4429,7 @@
     const self = this, snap = this.saveSnap(g);
     const pending = CM.Save.save(g, 'manual', { slotId: slotId, label: label || ('手动存档 ' + g.clock.y + '年' + g.clock.m + '月') }).then(function (r) {
       if (self.g() !== g) return r;
-      if (r.ok) { self.markSaved(g, r.savedAt, snap); self.toast('已保存到本地（' + (r.size / 1024).toFixed(0) + ' KB）', 'good'); }
+      if (r.ok) { self.markSaved(g, r.savedAt, snap); self.toast('已保存到本地（' + (r.size / 1024).toFixed(0) + ' KB）', 'good'); if (CM.CloudSync) CM.CloudSync.onLocalSaved('manual'); }
       else { self.save = Object.assign({}, self.save, { state: 'error', at: Date.now(), msg: r.error }); self.toast('保存失败：' + r.error, 'bad'); }
       self.rerenderPage();
       if (self.screenRefresh) self.screenRefresh();
