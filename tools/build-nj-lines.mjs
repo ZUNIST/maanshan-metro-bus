@@ -435,7 +435,7 @@ function stationsFromRelation(rel, isLoop) {
 }
 
 // 线名 way 拼折线：端点相同时按方向延续（不接受掉头，避免把复线的另一股接成一去一回）
-function stitchWays(pool, bridge) {
+function stitchWays(pool, bridge, rounds) {
   const BR = bridge == null ? 0.12 : bridge;
   const n = pool.length, used = new Uint8Array(n), chains = [];
   const idx = new Map();
@@ -505,7 +505,7 @@ function stitchWays(pool, bridge) {
   // 在最近顶点处顺着方向接下去。每轮只取“距离最近的合法搭接点”，避免先碰上别的长链被乱接。
   if (bridge != null) {
     const nrm = (dx, dy) => { const L = Math.hypot(dx, dy) || 1; return [dx / L, dy / L]; };
-    for (let round = 0; round < 4; round++) {
+    for (let round = 0; round < (rounds == null ? 4 : rounds); round++) {
       let best = null;
       for (let i = 0; i < chains.length; i++) for (let j = 0; j < chains.length; j++) {
         if (i === j) continue;
@@ -709,7 +709,7 @@ for (const spec of LINES) {
   }
   // geoStops：城际国铁没有 subway route 关系，直接用 [站名, 纬度, 经度] 手工站序（真实站点经纬度）。
   if (list.length < 2 && spec.geoStops) {
-    for (const g of spec.geoStops) { const p = P(g[1], g[2]); list.push({ name: g[0], x: p[0], y: p[1] }); }
+    for (const g of spec.geoStops) { const p = P(g[1], g[2]); list.push({ name: g[0], x: p[0], y: p[1], ox: p[0], oy: p[1] }); }
     src = 'geoStops';
   }
   if (!list.length) {
@@ -746,6 +746,7 @@ for (const spec of LINES) {
   {
     const pool = [];
     for (const nm of spec.ways) for (const pts of byName.get(nm) || []) pool.push(pts);
+    for (const pts of spec.links || []) pool.push(pts);
     for (const id of relMap[spec.co + '|' + spec.name] || []) {
       const rel = relGeom[id]; if (!rel) continue;
       for (const w of rel.ways || []) if (w && w.length > 1) pool.push(w.map(([la, lo]) => P(la, lo)));
@@ -786,7 +787,8 @@ for (const spec of LINES) {
     }
     const pool = [];
     for (const nm of spec.ways) for (const pts of byName.get(nm) || []) pool.push(pts);
-    if (pool.length) for (const c0 of stitchWays(pool, spec.bridge).slice(0, 24)) { if (c0.length <= 2) continue; const c = deLoop(c0, 0.5); if (c.length > 2) wayChains.push(c); }
+    for (const pts of spec.links || []) pool.push(pts.map(p => p.slice()));
+    if (pool.length) for (const c0 of stitchWays(pool, spec.bridge, spec.bridgeRounds).slice(0, 24)) { if (c0.length <= 2) continue; const c = deLoop(c0, 0.5); if (c.length > 2) wayChains.push(c); }
 
     // 全局最优地给车站定里程：每座车站在附近股道上有一组候选投影点，
     // 用动态规划在这些候选里挑一组**严格递增**的点，让总偏移最小。
@@ -1002,6 +1004,19 @@ for (const spec of LINES) {
   if (process.env.CM_STAT) console.log('  →', JSON.stringify(stat), 'wps', out.filter(s => s[6]).length, '/', out.length);
   cleanGeometry(out);
   closeSegs(out);
+  // pinStops：这些站是与其他既有线共用的客站（如巢马城际的马鞍山东与宁安城际同站换乘），
+  // 不能被本线联络线端点吸附挪走；生成后钉回 geoStops 的真实站点坐标并补齐末段短接。
+  if (spec.pinStops && spec.pinStops.length) {
+    let pinned = 0;
+    for (const nm of spec.pinStops) {
+      const item = list.find(s => s.name === nm);
+      if (!item || item.ox == null) continue;
+      const st = out.find(s => s[0] === nm);
+      if (!st) continue;
+      st[1] = round2(item.ox); st[2] = round2(item.oy); pinned++;
+    }
+    if (pinned) closeSegs(out);
+  }
   report.push({ spec, n: out.length, km, mx, pair, missFrom, missTo, src, wps: out.filter(s => s[6]).length });
   lines.push({ co: spec.co, name: spec.name, color: spec.color, type: spec.type, sys: spec.sys || 'metro', loop: !!spec.loop, stations: out, branches: [] });
 }

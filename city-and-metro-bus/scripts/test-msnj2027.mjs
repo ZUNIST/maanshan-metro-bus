@@ -1,4 +1,4 @@
-// 宁马双城 2027 既有线网回归：真实站序、5 家运营主体、私铁公司制、换乘站统一、线路颜色、滁州可建设、线路筛选。
+// 宁马双城 2027 既有线网回归：真实站序、5 家运营主体、7 条国铁/城际、宁芜归宁马、换乘站统一、线路颜色、滁州可建设。
 import { readFile } from 'node:fs/promises';
 import vm from 'node:vm';
 import assert from 'node:assert/strict';
@@ -26,25 +26,25 @@ CM.useMap('msnj2027');
 const g = CM.Game.create({ mode: 'free', seed: 20270101 });
 const net = g.net, lines = Object.values(net.lines);
 assert.equal(g.clock.y, 2027, '开局 2027 年');
-assert.equal(lines.length, 20, '20 条既有线');
+assert.equal(lines.length, 26, '26 条既有线');
 assert.equal(g.companies.length, 5, '5 家运营主体');
 const coNames = g.companies.map(c => c.name).sort().join(',');
 assert.equal(coNames, ['南京地铁集团', '宁马城际轨道公司', '滁州轨道交通公司', '南京公交集团', '国铁城际铁道'].sort().join(','), '五家公司名称');
 
-// 公司归属：南京地铁 14 / 南京公交 2 / 宁马城际轨道 1 / 滁州轨道 1 / 国铁城际 2
+// 公司归属：南京地铁 14 / 南京公交 2 / 宁马城际轨道 2 / 滁州轨道 1 / 国铁城际 7
 const coName = (id) => g.companies[id] && g.companies[id].name;
 const byCo = {};
 for (const l of lines) byCo[coName(l.coId)] = (byCo[coName(l.coId)] || 0) + 1;
 assert.equal(byCo['南京地铁集团'], 14, '南京地铁集团 14 线');
 assert.equal(byCo['南京公交集团'], 2, '南京公交集团 2 条有轨电车');
-assert.equal(byCo['宁马城际轨道公司'], 1, '宁马城际轨道公司 1 线');
+assert.equal(byCo['宁马城际轨道公司'], 2, '宁马城际轨道公司 2 线（宁马线 + 宁芜铁路）');
 assert.equal(byCo['滁州轨道交通公司'], 1, '滁州轨道交通公司 1 线');
-assert.equal(byCo['国铁城际铁道'], 2, '国铁城际铁道 2 线');
+assert.equal(byCo['国铁城际铁道'], 7, '国铁城际铁道 7 线');
 
-// 制式：18 metro + 2 tram（河西/麒麟有轨电车）
+// 制式：24 metro + 2 tram（河西/麒麟有轨电车）
 const sys = { metro: 0, tram: 0 };
 for (const l of lines) sys[M.sysOf(l)] = (sys[M.sysOf(l)] || 0) + 1;
-assert.deepEqual(sys, { metro: 18, tram: 2 }, '制式 metro 18 / tram 2');
+assert.deepEqual(sys, { metro: 24, tram: 2 }, '制式 metro 24 / tram 2');
 const ql = lines.find(l => l.name === '麒麟有轨电车'), hx = lines.find(l => l.name === '河西有轨电车');
 assert.equal(M.sysOf(ql), 'tram'); assert.equal(M.sysOf(hx), 'tram');
 assert.equal(coName(ql.coId), '南京公交集团'); assert.equal(coName(hx.coId), '南京公交集团');
@@ -83,12 +83,38 @@ assert.ok(s9Names.has('翔宇路南') && s9Names.has('高淳'), 'S9 含翔宇路
 // 宁滁线 8 站（补回琅琊山、花博园）
 const nccNames = new Set(stationsOf(lines.find(l => l.name === '宁滁线').id).map(sid => net.stations[sid].name));
 assert.ok(nccNames.has('琅琊山') && nccNames.has('花博园') && nccNames.size === 8, '宁滁线 8 站');
-// 巢马城际：马鞍山东应落在真实站址（约 265,411），不在马鞍山南旁边
-const cmSeg = Object.values(net.segments).filter(s => s.line === lines.find(l => l.name === '巢马城际').id);
-const cmNames = new Set(cmSeg.flatMap(s => [s.a, s.b]).map(sid => net.stations[sid].name));
-assert.ok(cmNames.has('马鞍山东') && cmNames.has('含山') && cmNames.has('郑蒲港') && cmNames.has('马鞍山南'), '巢马 4 站');
-const mas = Object.values(net.stations).find(s => s.name === '马鞍山东' && Math.abs(s.x - 265) < 2);
-assert.ok(mas && Math.abs(mas.y - 411) < 3, '马鞍山东站在真实站址附近');
+// 巢马城际：延长到巢湖东，且马鞍山东与宁安城际同站换乘（共用一座站）
+const cmLine = lines.find(l => l.name === '巢马城际');
+const cmSeg = Object.values(net.segments).filter(s => s.line === cmLine.id);
+const cmSids = new Set(cmSeg.flatMap(s => [s.a, s.b]));
+const cmNames = new Set([...cmSids].map(sid => net.stations[sid].name));
+assert.ok(cmNames.has('巢湖东') && cmNames.has('含山') && cmNames.has('郑蒲港') && cmNames.has('马鞍山南') && cmNames.has('马鞍山东'), '巢马 5 站（含巢湖东）');
+const masList = Object.values(net.stations).filter(s => s.name === '马鞍山东');
+assert.equal(masList.length, 1, '马鞍山东合并为一座换乘站');
+const mas = masList[0];
+assert.ok(Math.abs(mas.x - 265) < 2 && Math.abs(mas.y - 411) < 3, '马鞍山东站在真实站址附近');
+const naLine = lines.find(l => l.name === '宁安城际');
+const naSids = new Set(Object.values(net.segments).filter(s => s.line === naLine.id).flatMap(s => [s.a, s.b]));
+const naMas = [...naSids].map(sid => net.stations[sid]).find(s => s.name === '马鞍山东');
+assert.ok(naMas && naMas.id === mas.id, '巢马与宁安在同一座马鞍山东站换乘');
+
+// 用户选定的 6 条国铁/城际（宁淮城际因 OSM 无走线形状数据放弃）
+const lineBy = (nm) => lines.find(l => l.name === nm);
+const stNames = (nm) => { const l = lineBy(nm); assert.ok(l, nm + ' 存在'); const arr = Object.values(net.segments).filter(s => s.line === l.id).flatMap(s => [s.a, s.b]).map(sid => net.stations[sid].name); return arr.filter((x, i) => i === 0 || arr[i - 1] !== x); };
+assert.ok(!lineBy('宁淮城际铁路'), '宁淮城际铁路未加入（无走形数据）');
+assert.deepEqual(stNames('沪宁城际铁路'), ['南京', '仙林', '宝华山'], '沪宁城际 3 站');
+assert.deepEqual(stNames('沪宁沿江高速铁路'), ['南京南', '句容'], '沪宁沿江 2 站');
+assert.ok(['江宁', '句容西', '溧水'].every(n => stNames('宁杭高速铁路').includes(n)) && stNames('宁杭高速铁路').length === 4, '宁杭高铁 4 站');
+assert.deepEqual(stNames('宁启铁路'), ['林场', '六合', '仪征'], '宁启 3 站');
+assert.ok(['全椒', '黄庵'].every(n => stNames('宁合铁路').includes(n)) && stNames('宁合铁路').length === 3, '宁合 3 站');
+for (const nm of ['沪宁城际铁路', '沪宁沿江高速铁路', '宁杭高速铁路', '宁启铁路', '宁合铁路']) assert.equal(coName(lineBy(nm).coId), '国铁城际铁道', nm + ' 归国铁城际铁道');
+// 宁芜铁路 紫金山—塔桥独立成线，归宁马城际轨道公司
+const nw = lineBy('宁芜铁路'); assert.ok(nw, '宁芜铁路独立成线');
+assert.equal(coName(nw.coId), '宁马城际轨道公司', '宁芜铁路归宁马城际轨道公司');
+const nwNames = stNames('宁芜铁路');
+assert.equal(nwNames[0], '紫金山', '宁芜北端紫金山'); assert.equal(nwNames[nwNames.length - 1], '塔桥', '宁芜南端塔桥');
+assert.equal(nwNames.length, 16, '宁芜 16 站');
+assert.ok(['沧波门', '光华门', '中华门', '马鞍山', '当涂'].every(n => nwNames.includes(n)), '宁芜主要站');
 
 // 换乘站坐标统一：1号线与5号线的竹山路是同一座站（不再错位折角）
 const zsl = Object.values(net.stations).filter(s => s.name === '竹山路');
@@ -140,4 +166,4 @@ assert.ok(mc27.funds.cz > 0 && mc27.grants.cz.length >= 4 && mc27.debtLimit.cz <
 assert.ok(CM.DualCity && CM.DualCity.boundary(g.city, 'nj', 'ms', 'pair').length > 200, '宁马市界线段');
 assert.ok(CM.DualCity.boundary(g.city, 'nj', 'cz', 'pair').length > 200, '宁滁市界线段');
 
-console.log('PASS test-msnj2027: 20线/5公司/tram/官方色/竹山路/S9/宁滁8站/巢马/滁州可建/三城财政/建成区/宁滁市界');
+console.log('PASS test-msnj2027: 26线/5公司/7国铁/宁芜归宁马/巢马到巢湖东并同站马鞍山东/tram/官方色/竹山路/S9/宁滁8站/滁州可建/三城财政/建成区/宁滁市界');
