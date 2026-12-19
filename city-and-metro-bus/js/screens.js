@@ -159,6 +159,7 @@
       ny: ['ny', 'ny1900'],
       sg: ['sg', 'sg1980'],
       cz: ['cz', 'czc', 'cz27', 'czc27'],
+      msnj: ['msnj', 'msnj2027'],
       jd: ['jd', 'jd2000'],
     };
     const SCENARIO_TAG = {
@@ -171,6 +172,7 @@
       sg: '社区剧本', sg1980: '原作者剧本',
       cz: '全域', czc: '市辖区',
       cz27: '全域 · 宁滁', czc27: '市辖区 · 宁滁',
+      msnj: '2000 无地铁', msnj2027: '2027 既有线网',
       jd: '1980 无地铁', jd2000: '2000 既有线网',
     };
     const cardOf = function (id) {
