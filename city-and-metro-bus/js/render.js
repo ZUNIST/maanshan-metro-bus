@@ -103,6 +103,10 @@
     this.ground = new Map(); this.iso = new Map(); this.cachePx = 0;
     this.overview = null; this.overviewStale = true; this.overviewAt = 0;
     this.frame = 0; this.time = 0;
+    // 公司过滤：Set<公司 id>，列在这里的公司其线路与「只靠它们」的车站在图上不画（只影响显示与拾取）
+    this.coOff = null;
+    // 线路精选：Set<线路 id>，非空时只画这些线路（公司归属图层里按公司勾选具体线路）
+    this.lineSel = null;
     this.layer = 'none'; this.modeFilter = null; this.modeOtherSt = true; this.layerOpt = { shareDt: 'wd', cong: 'now', flow: 'all', station: 'all', stView: 'flow', stDt: 'avg', cover: 'time', facP: 'all', facDt: 'wd', gapDt: 'wd', devK: 'pop', devB: 'era', bgK: 'rail', bgDt: 'avg', econK: 'gdp', econLines: 0 };
     this.heat = null; this.heatKey = '';
     this.bFade = 0; this.roadVer = -1;
@@ -3955,7 +3959,7 @@
     const v = this.R.view, ix = this.ix, out = [];
     if (ix && v) for (const q of CM.Geo.query(ix.grid, v.x0 - 6, v.y0 - 6, v.x1 + 6, v.y1 + 6)) {
       const bb = ix.order[q].bbox;
-      if (bb[2] < v.x0 - 6 || bb[0] > v.x1 + 6 || bb[3] < v.y0 - 6 || bb[1] > v.y1 + 6 || !this.C.net.lines[ix.order[q].cs.seg.line]) continue;
+      if (bb[2] < v.x0 - 6 || bb[0] > v.x1 + 6 || bb[3] < v.y0 - 6 || bb[1] > v.y1 + 6 || !this.C.net.lines[ix.order[q].cs.seg.line] || this.R.lineHidden(this.C.net.lines[ix.order[q].cs.seg.line])) continue;
       out.push(ix.order[q].cs);
     }
     return (this.vis = out);
@@ -4065,13 +4069,46 @@
   // 线路制式：绝大多数地图数据不写 line.sys（缺省就是地铁），所以判断必须走 Metro.sysOf，
   // 之前直接比 line.sys 会让「选地铁」把整张图的线路全过滤掉。
   const sysOfLine = function (L) { return (CM.Metro && CM.Metro.sysOf) ? CM.Metro.sysOf(L) : ((L && L.sys) || 'metro'); };
-  // 只显示所选制式的站点（modeOtherSt=false 时）：只属于其它制式的站，圆点与站名一起跳过。
+  // 公司过滤（图例「公司归属」里的可见性开关）：只影响绘制与拾取，不动线网、列车和运营。
+  // coOff 是 Set<公司 id>；线路的归属走 CM.Companies.lineCo，因为产权会随时间转移（coId 只是初值）。
+  Renderer.prototype.lineCoOf = function (L) { return CM.Companies && CM.Companies.lineCo ? CM.Companies.lineCo(L) : (L && L.coId != null ? L.coId : 0); };
+  Renderer.prototype.coHidden = function (coId) { const s = this.coOff; return !!(s && s.size && s.has(coId | 0)); };
+  // lineSel（Set<线路 id>，v5.31）：非空时只显示集合内的线路，配合公司归属图层做「只看某几家私铁的某几条线」。
+  // 与 coOff 叠加：公司被隐藏、或线路不在 lineSel 里，都算隐藏。
+  Renderer.prototype.lineHidden = function (L) {
+    if (!L) return false;
+    if (this.coHidden(this.lineCoOf(L))) return true;
+    const sel = this.lineSel;
+    if (sel && sel.size && !sel.has(L.id)) return true;
+    return false;
+  };
+  Renderer.prototype.lineIdHidden = function (lid) {
+    const C = this.drawnC || (this.game && this.game.compiled);
+    const L = (C && C.net && C.net.lines[lid]) || (this.game && this.game.net && this.game.net.lines[lid]);
+    return !!L && this.lineHidden(L);
+  };
+  // 过滤状态的签名：缓存层（blitMetroLayer）靠它判断要不要重画
+  Renderer.prototype.coSig = function () {
+    const s = this.coOff, p = this.lineSel;
+    const a = (s && s.size) ? Array.from(s).sort(function (x, y) { return x - y; }).join(',') : '';
+    const b = (p && p.size) ? '|L' + Array.from(p).sort().join(',') : '';
+    return a + b;
+  };
+  // 只显示所选制式 / 所选公司的站点：只属于其它制式或只属于被隐藏公司的站，圆点与站名一起跳过。
   Renderer.prototype.stationHidden = function (C, i) {
-    const mf = this.modeFilter;
-    if (!mf || this.modeOtherSt !== false) return false;
     const ls = C.stationLines && C.stationLines[i];
     if (!ls || !ls.size) return false;
-    for (const lid of ls) { const L = C.net.lines[lid]; if (L && sysOfLine(L) === mf) return false; }
+    const mf = this.modeFilter, co = this.coOff;
+    const useMf = !!(mf && this.modeOtherSt === false), useCo = !!(co && co.size);
+    if (!useMf && !useCo) return false;
+    let okMf = !useMf, okCo = !useCo;
+    for (const lid of ls) {
+      const L = C.net.lines[lid];
+      if (!L) continue;
+      if (useMf && !okMf && sysOfLine(L) === mf) okMf = true;
+      if (useCo && !okCo && !this.lineHidden(L)) okCo = true;
+      if (okMf && okCo) return false;
+    }
     return true;
   };
   // 轨道与车站（不含选中与草案标记）。v：参与绘制的世界范围（缓存图比屏幕大一圈）
@@ -4089,6 +4126,7 @@
         const cs = order[q].cs, s = cs.seg, bb = order[q].bbox;
         if (!C.net.lines[s.line] || (hlLine && hlLine !== s.line)) continue;
         if (mf && sysOfLine(C.net.lines[s.line]) !== mf) continue;
+        if (this.lineHidden(C.net.lines[s.line])) continue;
         if (bb[2] < v.x0 - 6 || bb[0] > v.x1 + 6 || bb[3] < v.y0 - 6 || bb[1] > v.y1 + 6) continue;
         const d = this.segDeco(cs);
         if (!d.water.length) continue;
@@ -4119,6 +4157,7 @@
     for (const q of list) {
       const cs = order[q].cs, s = cs.seg, line = C.net.lines[s.line];
       if (!line) continue;
+      if (this.lineHidden(line)) continue;
       if (mf && sysOfLine(line) !== mf) continue;
       const bb = order[q].bbox;   // 粗略裁剪
       if (bb[2] < v.x0 - 6 || bb[0] > v.x1 + 6 || bb[3] < v.y0 - 6 || bb[1] > v.y1 + 6) continue;
@@ -4235,7 +4274,7 @@
   };
   Renderer.prototype.blitMetroLayer = function (ctx, C, ix, rs, lw, LS, hlLine, lyrDim) {
     const w = this.w, h = this.h, dpr = this.dpr, mx = Math.round(w * 0.18), my = Math.round(h * 0.18), z = this.z, ox = this.ox, oy = this.oy, cam = this.cam, now = performance.now();
-    const key = ix.seq + '|' + rs.sig + '|' + (hlLine || '') + '|' + (this.modeFilter || '') + '|' + (this.modeOtherSt === false ? 0 : 1) + '|' + Math.round(lyrDim * 40) + '|' + this.detail.tier + '|' + this.game.netVersion + '|' + (this.game.city.terrainVer || 0) + '|' + w + '|' + h + '|' + (rs.mnet ? rs.xLinks.length : -1);
+    const key = ix.seq + '|' + rs.sig + '|' + (hlLine || '') + '|' + (this.modeFilter || '') + '|' + (this.modeOtherSt === false ? 0 : 1) + '|' + this.coSig() + '|' + Math.round(lyrDim * 40) + '|' + this.detail.tier + '|' + this.game.netVersion + '|' + (this.game.city.terrainVer || 0) + '|' + w + '|' + h + '|' + (rs.mnet ? rs.xLinks.length : -1);
     let L = this._mLayer, redo = !L || L.key !== key;
     if (!redo) {
       const k = z / L.z;
@@ -6857,7 +6896,7 @@
       const seen = new Map(); let count = 0;
       for (const [id, arr] of this.segPx) {
         const cs = C.segs.get(id), line = cs && C.net.lines[cs.seg.line];
-        if (!line || arr.length < 4 || count >= 48) continue;
+        if (!line || this.lineHidden(line) || arr.length < 4 || count >= 48) continue;
         const old = seen.get(line.id) || [];
         if (old.length >= 3 || U.dist(arr[0], arr[1], arr[arr.length - 2], arr[arr.length - 1]) < 70) continue;
         const label = AX.enabled() ? AX.number(line) : CM.Metro.lineBadge(line), w = Math.max(22, this.textW('800 11px ' + FONT, label) + 10), col = AX.line(line);
@@ -7094,9 +7133,12 @@
     }
     if (node) return node;
     if (!this.stPx) return null;
+    const C = this.drawnC;
     let best = null, bd = 1e9;
-    for (const p of this.stPx) {
+    for (let i = 0; i < this.stPx.length; i++) {
+      const p = this.stPx[i];
       if (!p) continue;
+      if (C && this.stationHidden(C, i)) continue;
       const d = Math.hypot(p.x - sx, p.y - sy);
       if (d < p.r + 7 && d < bd) { bd = d; best = p.id; }
     }

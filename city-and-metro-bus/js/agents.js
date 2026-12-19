@@ -322,6 +322,8 @@
     for (const t of trainList) {
       if (!t.g || t.alpha <= 0.01) continue;
       const rt = t.g.rt;
+      // 公司过滤（图例「公司归属」）：被隐藏公司的线路不画轨道，也不画它们上面的车
+      if (R.follow !== t && R.lineIdHidden && R.lineIdHidden(rt.lineId)) continue;
       this.trainPos(t, tmp);
       U.posAt(rt.pts, rt.cum, tmp.d, q);
       if (R.follow !== t && (q.x < v.x0 - 1 || q.x > v.x1 + 1 || q.y < v.y0 - 1 || q.y > v.y1 + 1)) continue;

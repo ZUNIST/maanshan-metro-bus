@@ -2805,6 +2805,14 @@
         if (ls.length < 2 || M.isVirt(draft.stations[sid])) return;   // 虚拟节点处的弯道由区段线形与半径检查
         if (!touchedSt.has(sid) && !ls.some(function (s) { return touched.has(s.id); })) return;
         if (ls.every(s => retainedRail.has(s.id))) return;
+        // 剧本接管的既有站（inherited）没被玩家移动：它的站台方向是开局就定下的历史线形，
+        // 玩家只是在它的一侧接了一段新线，就把整站的前后夹角翻出来判「急转」——这是既存问题，
+        // 不该算到这次延长头上。新段自身的转弯半径另有检查，这里放行不会放掉真正的新问题。
+        // 若玩家移动了站（touchedSt）或改了经过它的既有段线形（touched），仍照常判。
+        if (off.stations[sid] && off.stations[sid].inherited && !touchedSt.has(sid)) {
+          const changedOld = ls.some(function (s) { return off.segments[s.id] && off.segments[s.id].inherited && touched.has(s.id); });
+          if (!changedOld) return;
+        }
         const S = draft.stations[sid];
         const dirs = ls.map(function (s) { const p = M.adjCtrl(draft, s, sid); const dx = p[0] - S.x, dy = p[1] - S.y, l = Math.hypot(dx, dy) || 1; return [dx / l, dy / l]; });
         let worst = 0;
@@ -2851,6 +2859,11 @@
       // v3.64：有轨电车不是全封闭系统，参与地面的十字交叉（含与地铁地面段）一律放行；同制式带 level 标记的轻轨（香港轻铁/悉尼轻轨）亦允许平交
       if (M.isTram(draft.lines[s1.line]) || M.isTram(draft.lines[s2.line])) continue;
       if (M.systemId(draft.lines[s1.line]) === M.systemId(draft.lines[s2.line]) && M.system(draft.lines[s1.line]) && M.system(draft.lines[s1.line]).level) continue;
+      // 两条都是剧本接管、且本次都没改线形的既有段：交叉在开局就存在，是既存平交。
+      // 只有其中一段被本次新建/改线（siteWork）时才算新引入的交叉，照常报。
+      const old1 = off.segments[s1.id] && off.segments[s1.id].inherited && !touched.has(s1.id);
+      const old2 = off.segments[s2.id] && off.segments[s2.id].inherited && !touched.has(s2.id);
+      if (old1 && old2) continue;
       conflict({ type: 'level', kind: 'seg', ref: works, x: hit[0], y: hit[1], msg: '两条地面轨道平面交叉（' + (draft.lines[s1.line] ? draft.lines[s1.line].name : '') + ' 与 ' + (draft.lines[s2.line] ? draft.lines[s2.line].name : '') + '）', how: '地铁不能平面交叉。把其中一段改为高架或地下形成立体交叉，或在交叉处设换乘站。', fixes: [{ label: '改为高架', op: 'segType', seg: works, value: 'elevated' }, { label: '改为地下', op: 'segType', seg: works, value: 'underground' }] });
     }
     // 线形调整：与“已付费长度”比较（旧存档没有记录时按已建长度），免费的小幅调整会累计，
@@ -2931,7 +2944,7 @@
           }
           fixes.push({ label: '调整新区段线形', op: 'editSeg', seg: cause.id });
         }
-        if (unchangedRail.has(id)) {
+        if (unchangedRail.has(id) || (off.segments[id] && off.segments[id].inherited)) {
           warn(lbl + '：' + msg + '，接管的既有铁路弯道半径约 ' + Math.round(g.minRadiusM) + ' m（' + M.minRadius(draft.lines[s.line]) + ' m 以下），列车在这里限速通过', p[0], p[1], id);
           continue;
         }

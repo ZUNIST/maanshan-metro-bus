@@ -1788,6 +1788,14 @@
         }
       }
     }
+    // v5.31：进入私铁规划联动「公司归属」图层只看这家，退出时恢复全公司；退出用的 exitPrivPlan 会清掉 coOff。
+    if (!(opt && opt.keepTool) && this.R) {
+      const off = this.R.coOff || (this.R.coOff = new Set());
+      off.clear();
+      if (this.R.lineSel) this.R.lineSel.clear();
+      (g.companies || []).forEach(function (c) { if (c.id !== org.id) off.add(c.id); });
+      this.setLayer('co');
+    }
     this.renderPrivPlanBar(); this.renderToolbar(); this.renderDraftbar(); this.renderToolOpts();
     this.toast((opt && opt.keepTool ? '已自动切换至【' : '已进入【') + org.name + '】规划模式（可用资金 ' + U.fmtMoney((org.fin && org.fin.cash) || 0) + '）', 'good');
     return true;
@@ -1810,6 +1818,9 @@
         }
       }
     }
+    // v5.31：退出私铁规划恢复所有公司的线路可见（进入时曾把其它公司折叠）
+    if (this.R && this.R.coOff && this.R.coOff.size) this.R.coOff.clear();
+    if (this.R && this.R.lineSel && this.R.lineSel.size) this.R.lineSel.clear();
     this.renderPrivPlanBar(); this.renderToolbar(); this.renderDraftbar(); this.renderToolOpts();
     this.toast('已退出私铁规划，切回政府自建模式', 'info');
     return true;
@@ -1827,11 +1838,27 @@
     const self = this;
     const st = CM.Private.styleOf ? CM.Private.styleOf(org) : { name: '私营' };
     const orgs = CM.Private.orgs ? CM.Private.orgs(g) : [org];
+    // v5.31：每家公司带线路数，切过去后联动「公司归属」图层只看这家，一眼看清能改哪几条
+    const netForBar = g && g.draft ? g.draft.net : (g && g.net);
+    const lineCount = {};
+    if (netForBar && netForBar.lines && CM.Companies) for (const lid in netForBar.lines) {
+      const L = netForBar.lines[lid]; if (!L) continue;
+      const ow = L.owner != null ? L.owner : CM.Companies.lineCo(L);
+      lineCount[ow] = (lineCount[ow] || 0) + 1;
+    }
+    const focusCo = function (coId) {
+      const off = self.R.coOff || (self.R.coOff = new Set());
+      off.clear();
+      if (self.R.lineSel) self.R.lineSel.clear();
+      (g.companies || []).forEach(function (c) { if (c.id !== coId) off.add(c.id); });
+      self.setLayer('co');
+    };
     const sel = h('select', {
       'aria-label': '切换规划的私营公司',
       onchange: function (e) {
         const id = +e.target.value;
-        if (!self.enterPrivPlan(id)) e.target.value = String(org.id);
+        if (!self.enterPrivPlan(id)) { e.target.value = String(org.id); return; }
+        focusCo(id);
       },
     }, ...orgs.map(function (o) {
       const dis = !!(o.fin && o.fin.distress);
@@ -1839,7 +1866,7 @@
         value: String(o.id),
         selected: o.id === org.id ? 'selected' : null,
         disabled: dis ? 'disabled' : null,
-      }, o.name + (dis ? '（危机）' : (' · 现金 ' + U.fmtMoney((o.fin && o.fin.cash) || 0))));
+      }, o.name + ' · ' + (lineCount[o.id] || 0) + ' 线' + (dis ? '（危机）' : (' · 现金 ' + U.fmtMoney((o.fin && o.fin.cash) || 0))));
     }));
     bar.classList.remove('hidden');
     bar.style.borderLeftColor = org.color || '#d4537e';
@@ -2137,6 +2164,12 @@
     const changed = id !== this.layer;
     if (changed) snd('soft');
     this.layer = id; this.R.layer = id; this.R.heatKey = ''; this.renderDock();
+    // 公司/线路过滤在离开「公司归属」后仍生效：不提示的话，玩家会以为线网少了线路
+    const coN = this.R.coOff ? this.R.coOff.size : 0, lnN = this.R.lineSel ? this.R.lineSel.size : 0;
+    if (changed && id !== 'co' && (coN || lnN) && id !== this._coHintFor) {
+      this._coHintFor = id;
+      this.toast(lnN ? ('已精选 ' + lnN + ' 条线路，可在「公司归属」图例里恢复') : ('已隐藏 ' + coN + ' 家公司的线路，可在「公司归属」图例里恢复'), 'info');
+    }
     if (changed && this.topIs(['metric']) && !this.right.classList.contains('closed')) this.rerenderPage();
   };
   // 当前地图可选的制式：配置表 + 线网里实际用到的（兼容旧档的特殊线路），去重。
@@ -2505,16 +2538,81 @@
         break;
       }
       case 'co': {
-        const g = self.g(), CS = g && g.companies || [];
+        const g = self.g(), CS = g && g.companies || [], off = R.coOff || (R.coOff = new Set());
+        const sel = R.lineSel || (R.lineSel = new Set());
         if (CS.length > 1) {
           const led = CM.CompaniesUI && CM.CompaniesUI.ledger(g);
+          // v5.31：公司级显隐 + 线路级精选。状态只影响绘制与拾取，不动线网与运营。
+          const apply = function () { snd('soft'); self.renderDock(); };
+          const clearSel = function () { sel.clear(); };
+          const clearAll = function () { off.clear(); sel.clear(); };
+          const setOnly = function (pick) { clearSel(); off.clear(); CS.forEach(function (c) { if (!pick(c)) off.add(c.id); }); apply(); };
+          const coLines = {};
+          if (g && g.net && g.net.lines) for (const lid in g.net.lines) {
+            const L = g.net.lines[lid]; if (!L) continue;
+            const ow = CM.Companies ? CM.Companies.lineCo(L) : (L.coId || 0);
+            (coLines[ow] || (coLines[ow] = [])).push(L);
+          }
+          const ctl = h('div', { class: 'seg-ctl sm', style: { margin: '2px 0 8px', flexWrap: 'wrap' } });
+          ctl.appendChild(h('button', { class: (!off.size && !sel.size) ? 'on' : '', 'data-silent': '1', 'data-tip': '显示全部公司的所有线路', onclick: function () { if (!off.size && !sel.size) return; clearAll(); apply(); } }, '全部'));
+          ctl.appendChild(h('button', { class: '', 'data-silent': '1', 'data-tip': '只留 JR 与三家市营地铁（既有铁路）', onclick: function () { setOnly(function (c) { return c.kind === 'existing'; }); } }, '仅既有'));
+          ctl.appendChild(h('button', { class: '', 'data-silent': '1', 'data-tip': '只留 17 家私营铁路，看各家地盘', onclick: function () { setOnly(function (c) { return c.kind !== 'existing'; }); } }, '仅私营'));
+          if (sel.size) ctl.appendChild(h('button', { class: 'primary', 'data-silent': '1', 'data-tip': '清除线路精选，恢复按公司显示', onclick: function () { clearSel(); apply(); } }, '清除线路筛选 (' + sel.size + ')'));
+          box.appendChild(ctl);
+          box.appendChild(h('div', { class: 'tiny muted', style: { margin: '0 0 4px' } },
+            '点公司名切换显隐；点公司右侧「线」展开，勾选后只显示选中的线路（可跨公司多选）。'));
+          const list = h('div', { class: 'lg-co' });
           CS.forEach(function (c) {
-            const L = led && led[c.id];
-            box.appendChild(h('div', { class: 'li' }, h('span', { class: 'swatch', style: { background: c.color } }),
-              c.name + (L ? ' · ' + L.lines + ' 线 / ' + (L.len || 0).toFixed(0) + ' km' : '')));
+            const L = led && led[c.id], isOff = off.has(c.id);
+            const ls = coLines[c.id] || [];
+            const expanded = !!self._coExpand && self._coExpand === c.id;
+            const row = h('div', { class: 'li tgl' + (isOff ? ' off' : ''), 'data-tip': '点击隐藏/显示' + c.name + '的线路；Alt 或 ⌘ 点击只看它一家',
+              onclick: function (ev) {
+                const solo = off.size === CS.length - 1 && !off.has(c.id);
+                if ((ev && (ev.altKey || ev.metaKey || ev.ctrlKey)) || solo) {
+                  if (solo) off.clear(); else setOnly(function (x) { return x.id === c.id; });
+                } else if (off.has(c.id)) off.delete(c.id); else off.add(c.id);
+                apply();
+              }
+            }, h('span', { class: 'swatch', style: isOff ? { background: 'transparent', boxShadow: 'inset 0 0 0 1.5px ' + c.color } : { background: c.color } }),
+              h('span', { class: 'nm' }, c.name + (L ? ' · ' + L.lines + ' 线 / ' + (L.len || 0).toFixed(0) + ' km' : '')));
+            if (ls.length) row.appendChild(h('button', {
+              class: 'btn xs ghost', 'data-silent': '1',
+              style: { flex: 'none', padding: '0 4px', marginLeft: '4px' },
+              'data-tip': (expanded ? '收起' : '展开') + c.name + '的线路，勾选后只看选中的线路',
+              onclick: function (ev) { ev.stopPropagation(); self._coExpand = expanded ? null : c.id; self.renderDock(); }
+            }, expanded ? '▾' : '线'));
+            list.appendChild(row);
+            if (expanded) {
+              const sub = h('div', { style: { padding: '2px 0 4px 16px' } });
+              ls.slice().sort(function (a, b) { return String(a.name).localeCompare(String(b.name), 'zh'); }).forEach(function (line) {
+                const on = sel.has(line.id);
+                const item = h('div', {
+                  class: 'li tgl' + (on ? '' : ' off'),
+                  style: { padding: '1px 4px', margin: '1px -4px' },
+                  'data-tip': '点击只显示「' + line.name + '」；可再点其它线路多选',
+                  onclick: function (ev) {
+                    ev.stopPropagation();
+                    if (sel.has(line.id)) sel.delete(line.id);
+                    else { sel.add(line.id); off.delete(c.id); }   // 选线路时确保本公司可见
+                    apply();
+                  }
+                }, h('span', { style: { width: '13px', height: '13px', flex: 'none', border: '1px solid var(--line)', borderRadius: '3px', marginRight: '6px', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', fontSize: '11px', color: 'var(--on-primary, #fff)', background: on ? (line.color || c.color) : 'transparent' } }, on ? '✓' : ''),
+                  h('span', { class: 'swatch', style: { background: line.color || c.color } }),
+                  h('span', { class: 'nm', style: { fontSize: '12px' } }, line.name));
+                sub.appendChild(item);
+              });
+              list.appendChild(sub);
+            }
           });
+          box.appendChild(list);
+          if (off.size || sel.size) {
+            box.appendChild(h('div', { class: 'tiny muted', style: { margin: '4px 0 2px' } },
+              sel.size ? ('已精选 ' + sel.size + ' 条线路，图上只画它们' + (off.size ? '（另有 ' + off.size + ' 家公司隐藏）' : ''))
+                : ('已隐藏 ' + off.size + ' 家，图上只画其余 ' + (CS.length - off.size) + ' 家的线路与仅供它们使用的车站')));
+          }
         } else li('#888', '只有一家公司：在任务面板「公司」里拆分公司后这里会显示各自版图');
-        note = '线路按运营公司着色，车站沿用原线路色。跨公司换乘壁垒可在任务面板「公司」里调整；只有一家公司时本图层不生效。'; break;
+        note = '线路按运营公司着色，车站沿用原线路色。点公司名切换显隐；点「线」展开后勾选具体线路，可跨公司多选只看想看的几条（实时生效，不影响运营与统计）。Alt 或 ⌘ 点公司名只看它一家。跨公司换乘壁垒可在任务面板「公司」里调整；只有一家公司时本图层不生效。'; break;
       }
       case 'jobs': li('#f0963c', '以住宅为主'); li('#9aa0b0', '职住混合'); li('#3468d6', '以就业岗位为主'); note = '颜色越深，人口与岗位越密集。'; break;
       case 'land': {
@@ -3623,15 +3721,20 @@
     sync();
     return btn;
   };
-  UI.prototype.confirm = function (title, text, okLabel, onOk, danger, icon) {
+  UI.prototype.confirm = function (title, text, okLabel, onOk, danger, icon, extra) {
     const self = this;
     const prevCls = this.screen.className;
     const prev = prevCls.indexOf('hidden') >= 0 ? null : Array.from(this.screen.childNodes);
     const prevEsc = this.screenEsc;
     // 取消时原样放回上一个界面（不重播入场动画，避免闪动）
     const restore = function () { if (prev) { self.screen.innerHTML = ''; self.screen.className = prevCls + ' noanim'; prev.forEach(function (n) { self.screen.appendChild(n); }); self.screenEsc = prevEsc; } else self.closeScreen(); };
-    const card = h('div', { class: 'card' }, this.cardHead(icon || (danger ? 'warn' : 'help'), danger ? 'b-red' : 'b-blue', title), h('div', { class: 'note', style: { fontSize: '13px' } }, text),
-      h('div', { class: 'modal-actions' }, h('button', { class: 'btn', onclick: restore }, '取消'), h('button', { class: 'btn ' + (danger ? 'danger fill' : 'primary'), onclick: function () { restore(); onOk(); } }, okLabel)));
+    // extra：可选的第二个操作按钮 { label, onOk, cls, tip, disabled }（v5.31 收购入口；不影响既有调用）
+    const acts = h('div', { class: 'modal-actions' }, h('button', { class: 'btn', onclick: restore }, '取消'));
+    if (extra && extra.label) acts.appendChild(h('button', { class: 'btn ' + (extra.cls || ''), 'data-tip': extra.tip || null,
+      disabled: extra.disabled ? 'disabled' : null,
+      onclick: function () { if (extra.disabled) return; restore(); if (extra.onOk) extra.onOk(); } }, extra.label));
+    acts.appendChild(h('button', { class: 'btn ' + (danger ? 'danger fill' : 'primary'), onclick: function () { restore(); onOk(); } }, okLabel));
+    const card = h('div', { class: 'card' }, this.cardHead(icon || (danger ? 'warn' : 'help'), danger ? 'b-red' : 'b-blue', title), h('div', { class: 'note', style: { fontSize: '13px' } }, text), acts);
     this.openScreen(card, restore);
   };
   // 开始界面、选择地图、开局简报与更新公告见 screens.js

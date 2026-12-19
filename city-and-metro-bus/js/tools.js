@@ -821,13 +821,32 @@
     const curPv = (CM.Private && CM.Private.planOrg) ? CM.Private.planOrg(g) : null;
     if (!curPv && isPriv) {
       const coName = (CM.Companies && CM.Companies.name) ? CM.Companies.name(g, ow) : '私营公司';
+      // v5.31：受阻弹窗就地给「一键收购」——想自己改这条线，既可以先切到该公司规划，
+      // 也可以直接出资买断归公营，不必先跑去「多公司运营」面板翻线路列表。
+      const price = (CM.Private && CM.Private.buyoutValue) ? CM.Private.buyoutValue(g, lid) : 0;
+      const E = g && g.econ;
+      const free = !E || !E.isFree || E.isFree();
+      const canBuy = free || !price || (E.canAffordBuild && E.canAffordBuild(price));
+      const buyNow = function () {
+        if (!CM.Private || !CM.Private.buyoutLine) return;
+        const r = CM.Private.buyoutLine(g, lid);
+        if (!r.ok) { ui.toast(r.why, 'bad'); return; }
+        // 收购后本线归公营，重开绘线应从端点延长：清掉可能遗留的私线选择状态
+        if (this.lineChoice === lid) { this.lineChoice = 'new'; this.chain = null; }
+        ui.toast('已出资 ' + U.fmtMoney(r.price) + ' 收购「' + L.name + '」归入公营，现在可以直接延长', 'good');
+        if (ui.markUnsaved) ui.markUnsaved();
+        if (ui.renderDraftbar) ui.renderDraftbar();
+      }.bind(this);
       ui.confirm(
         '政府模式无法延长私铁',
-        '「' + L.name + '」归属私营公司【' + coName + '】，当前为政府规划模式，不能直接延长或修改私营线路。',
+        '「' + L.name + '」归属私营公司【' + coName + '】，当前为政府规划模式，不能直接延长或修改私营线路。\n\n你可以切换至该公司规划模式继续建，或直接出资买断这条线、归入公营后自由修改。',
         '切换至【' + coName + '】规划',
         function () { ui.enterPrivPlan && ui.enterPrivPlan(ow); },
         false,
-        'train'
+        'train',
+        { label: '一键收购 · ' + U.fmtMoney(price) + (canBuy ? '' : '（资金不足）'), onOk: buyNow,
+          cls: 'primary', disabled: !canBuy,
+          tip: canBuy ? '出资买断产权与配属车辆，归公后自由延长' : ('建设资金不足：需要 ' + U.fmtMoney(price)) }
       );
       return true;
     }

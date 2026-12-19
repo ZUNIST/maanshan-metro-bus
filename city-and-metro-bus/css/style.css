@@ -2822,6 +2822,13 @@ body.cinema #newsHost { opacity: 0 !important; pointer-events: none !important; 
 #legendCard .lc-body { padding: 0 12px 10px; }
 .legend .seg-ctl.sm { margin: 0 0 6px !important; }
 .legend .li { margin: 3px 0; }
+/* 公司归属图层：公司行可点击切换显隐（只留想看的那几家私铁） */
+.legend .lg-co { margin: 2px 0; max-height: min(46dvh, 440px); overflow: auto; }
+.legend .li.tgl { cursor: pointer; border-radius: 6px; padding: 1px 4px; margin: 2px -4px; user-select: none; transition: background .12s var(--ease); }
+.legend .li.tgl:hover { background: var(--surface-3); }
+.legend .li.tgl .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.legend .li.tgl.off { opacity: .52; }
+.legend .li.tgl.off .nm { text-decoration: line-through; text-decoration-thickness: 1px; }
 /* 拥堵变化与地铁带动（v2.3）：图例里的成熟度条 */
 .legend .lg-habit { display: grid; grid-template-columns: auto minmax(40px, 1fr) auto; align-items: center; gap: 8px; margin-top: 8px; font-size: 12px; }
 .legend .lg-habit i { height: 6px; border-radius: 3px; background: var(--surface-3); overflow: hidden; }
