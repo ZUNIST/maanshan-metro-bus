@@ -1,8 +1,8 @@
 'use strict';
-// 南京–马鞍山双城全域 · 2000 独立剧本（单图双账模式）。
+// 南京–马鞍山–滁州三城全域 · 2000 独立剧本（单图三账模式）。
 // 地理来自 js/geo_msnj.js（由 tools/build-geo-msnj.mjs 从 geo_njall.js、geo_ms.js 与皖苏西北角 OSM 拼接生成，
 // 540 × 630 格，ZONE = 15）：完整覆盖南京 11 个市辖区全境与马鞍山全域（含主城、当涂、博望、和县、含山、沈巷）。
-// 账户划分：南京（nj）与马鞍山（ms）共用连续线网与时钟，各自独立拨款、融资与分账核算。
+// 账户划分：南京（nj）、马鞍山（ms）与滁州（cz）共用连续线网与时钟，各自独立拨款、融资与分账核算。
 (function (CM) {
   if (!CM.MAP_LIST) return;
   let msMap = null, njMap = null;
@@ -125,14 +125,23 @@
     { id: 'ms_fb_hanshan', name: '含山片区', district: ['含山县'], open: 2011, plan: 'res', account: 'ms' },
   ];
   const regions = njRegions.concat(njExtraRegions, msRegions, njFallbackRegions, msFallbackRegions, [
-    { id: 'border_cz', name: '滁州市（市外）', district: ['来安县', '全椒县', '南谯区', '琅琊区', '天长市', '明光市'], open: null, empty: true, passOnly: true, lockNote: '安徽滁州市辖区，不属于宁马双城建设范围：线路可以穿过，不能设站' },
-    { id: 'border_hf', name: '合肥市（市外）', district: ['巢湖市', '肥东县'], open: null, empty: true, passOnly: true, lockNote: '安徽合肥市辖区，不属于宁马双城建设范围：线路可以穿过，不能设站' },
-    { id: 'border_wh', name: '芜湖市（市外）', district: ['镜湖区', '鸠江区', '弋江区', '湾沚区', '无为市'], open: null, empty: true, passOnly: true, lockNote: '安徽芜湖市辖区，不属于宁马双城建设范围：线路可以穿过，不能设站' },
-    { id: 'border_xc', name: '宣城市（市外）', district: ['宣州区', '郎溪县'], open: null, empty: true, passOnly: true, lockNote: '安徽宣城市辖区，不属于宁马双城建设范围：线路可以穿过，不能设站' },
-    { id: 'border_yz', name: '扬州市（市外）', district: ['仪征市', '高邮市'], open: null, empty: true, passOnly: true, lockNote: '江苏扬州市辖区，不属于宁马双城建设范围：线路可以穿过，不能设站' },
-    { id: 'border_zj', name: '镇江市（市外）', district: ['丹徒区'], open: null, empty: true, passOnly: true, lockNote: '江苏镇江丹徒区，不属于宁马双城建设范围：线路可以穿过，不能设站' },
-    { id: 'border_changz', name: '常州市（市外）', district: ['溧阳市'], open: null, empty: true, passOnly: true, lockNote: '江苏常州溧阳市，不属于宁马双城建设范围：线路可以穿过，不能设站' },
+    { id: 'border_hf', name: '合肥市（市外）', district: ['巢湖市', '肥东县'], open: null, empty: true, passOnly: true, lockNote: '安徽合肥市辖区，不属于宁马滁三城建设范围：线路可以穿过，不能设站' },
+    { id: 'border_wh', name: '芜湖市（市外）', district: ['镜湖区', '鸠江区', '弋江区', '湾沚区', '无为市'], open: null, empty: true, passOnly: true, lockNote: '安徽芜湖市辖区，不属于宁马滁三城建设范围：线路可以穿过，不能设站' },
+    { id: 'border_xc', name: '宣城市（市外）', district: ['宣州区', '郎溪县'], open: null, empty: true, passOnly: true, lockNote: '安徽宣城市辖区，不属于宁马滁三城建设范围：线路可以穿过，不能设站' },
+    { id: 'border_yz', name: '扬州市（市外）', district: ['仪征市', '高邮市'], open: null, empty: true, passOnly: true, lockNote: '江苏扬州市辖区，不属于宁马滁三城建设范围：线路可以穿过，不能设站' },
+    { id: 'border_zj', name: '镇江市（市外）', district: ['丹徒区'], open: null, empty: true, passOnly: true, lockNote: '江苏镇江丹徒区，不属于宁马滁三城建设范围：线路可以穿过，不能设站' },
+    { id: 'border_changz', name: '常州市（市外）', district: ['溧阳市'], open: null, empty: true, passOnly: true, lockNote: '江苏常州溧阳市，不属于宁马滁三城建设范围：线路可以穿过，不能设站' },
   ]);
+
+  // 滁州 6 区县：由原 border_cz（市外禁建）改为三城建设范围（归滁州账户；路网已用滁州图对应部分并入 geo_msnj）
+  for (const [id, name, dist, plan] of [
+    ['cz_ly', '滁州·琅琊', '琅琊区', 'mix'],
+    ['cz_nq', '滁州·南谯', '南谯区', 'res'],
+    ['cz_la', '滁州·来安', '来安县', 'res'],
+    ['cz_qj', '滁州·全椒', '全椒县', 'res'],
+    ['cz_tc', '滁州·天长', '天长市', 'res'],
+    ['cz_mg', '滁州·明光', '明光市', 'res'],
+  ]) regions.push({ id: id, name: name, district: [dist], open: 2000, plan: plan, account: 'cz' });
 
   // 2. 明城墙、机场跑道、模拟道路、轮渡
   const walls = (nj.walls || []).map(w => {
@@ -263,7 +272,34 @@
       pop: Math.round((c.pop || 0) * kp), jobs: Math.round((c.jobs || 0) * kj)
     })).filter(c => c.x >= 4 && c.x <= 536 && c.y >= 4 && c.y <= 626);
   }
-  const centers = njCenters.concat(njExtraCenters, msKeep, hxCenters);
+  // 滁州建成区中心（与 2027 剧本共用；按南京量级约 0.3 折算）
+  const czCenters = [
+    [32.3060, 118.3120, 120000, 80000, 1.2], [32.2452, 118.3291, 80000, 48000, 1.1],
+    [32.1997, 118.3217, 36000, 22000, 1.0], [32.3400, 118.2900, 55000, 50000, 1.1],
+    [32.2001, 118.4263, 30000, 18000, 1.0], [32.4542, 118.4311, 72000, 42000, 1.2],
+    [32.0727, 118.2737, 76000, 44000, 1.2], [32.2253, 118.5888, 9000, 7000, 0.8],
+    [32.4270, 118.2544, 4000, 3000, 0.7], [32.5061, 118.2130, 3000, 2000, 0.7],
+    [32.3265, 118.4712, 3500, 2500, 0.7], [32.4609, 118.5735, 3000, 2000, 0.7],
+    [32.5766, 118.1194, 2500, 1800, 0.7], [32.5600, 118.1600, 3000, 2200, 0.7],
+    [32.4800, 118.1000, 2500, 1800, 0.7], [32.3816, 117.9250, 3000, 2000, 0.7],
+    [32.5226, 117.9326, 3500, 2500, 0.7], [32.0202, 117.9418, 3500, 2500, 0.7],
+    [31.9080, 117.9685, 3000, 2000, 0.7], [32.6035, 119.1701, 8000, 9000, 0.7],
+    [32.6098, 119.0151, 3000, 3000, 0.7],
+  ].map(c => {
+    const pt = llW(c[0], c[1]);
+    return { x: pt[0], y: pt[1], pop: Math.round(c[2] * 0.3), jobs: Math.round(c[3] * 0.3), r: c[4] };
+  }).filter(c => c.x >= 2 && c.x <= 538 && c.y >= 2 && c.y <= 628);
+  // 南京河西片区中心：此前只有莫愁湖一处中心辐射，河西新城/河西 CBD/河西南几乎没有建成区，按现实城区补足
+  const hexiCenters = [
+    [32.0035, 118.7255, 70000, 65000, 1.35],  // 河西 CBD · 奥体中心
+    [31.9950, 118.7120, 32000, 24000, 1.15],  // 双闸 · 河西南部
+    [31.9820, 118.6975, 52000, 38000, 1.3],   // 鱼嘴 · 河西南
+    [32.0330, 118.7350, 42000, 28000, 1.2],   // 江东门 · 河西中部
+  ].map(c => {
+    const pt = llW(c[0], c[1]);
+    return { x: pt[0], y: pt[1], pop: c[2], jobs: c[3], r: c[4] };
+  }).filter(c => c.x >= 4 && c.x <= 536 && c.y >= 4 && c.y <= 626);
+  const centers = njCenters.concat(njExtraCenters, msKeep, hxCenters, czCenters, hexiCenters);
 
   // 4. 地标与重要设施
   const landmarks = (nj.landmarks || []).map(l => mapObjXY(cp(l), njX, njY))
@@ -398,27 +434,34 @@
 
   const njGrant = njMap.cfg.economy.grantBase;
   const msGrant = msMap.cfg.economy.grantBase;
-  const grantYears = [...new Set(njGrant.concat(msGrant).map(p => p[0]))].sort((a, b) => a - b);
-  const grantBase = grantYears.map(y => [y, Math.round(U.interp(njGrant, y) + U.interp(msGrant, y))]);
+  // 滁州账户：资金/负债按介于宁马之间的独立规模，年度拨款按马鞍山 ×1.15（与 2027 剧本同一口径）
+  const CZ_FUNDS0 = 240000, CZ_DEBT = -150000;
+  const czGrant = msGrant.map(q => [q[0], Math.round(q[1] * 1.15)]);
+  const grantYears = [...new Set(njGrant.concat(msGrant, czGrant).map(p => p[0]))].sort((a, b) => a - b);
+  const grantBase = grantYears.map(y => [y, Math.round(U.interp(njGrant, y) + U.interp(msGrant, y) + U.interp(czGrant, y))]);
 
   const njFunds = njMap.cfg.economy.startFunds, msFunds = msMap.cfg.economy.startFunds;
   const njDebt = njMap.cfg.economy.debtLimit, msDebt = msMap.cfg.economy.debtLimit;
 
   const data = {
     traits,
-    city: '南京-马鞍山',
-    saveName: '南京-马鞍山',
+    city: '南京-马鞍山-滁州',
+    saveName: '南京-马鞍山-滁州',
     riverName: '长江',
     hsrYear: 2010,
+    // 建成区按现实规模放大（南京约 910 km²、滁州约 318 km²、马鞍山约 150 km²）；句容保持原状
+    urbanR: { def: 1, nj: 1.19, ms: 1.45, cz: 2.1, regions: { jurong_core: 1, jurong_outer: 1 } },
+    // 市界标注：宁马 + 宁滁 + 滁马（与 2027 剧本同款虚线）
+    cityBoundary: [['nj', 'ms'], ['nj', 'cz'], ['ms', 'cz']],
     walls,
     stages: [[2005, '宁马起步'], [2011, '高铁与跨江'], [2016, '同城化加速']],
     stageLast: '宁马都市圈时期',
     eras,
     briefing: {
-      lead: '2000 年的南京与马鞍山沿长江一衣带水，两城都还没有地铁。从明城墙下与雨山湖畔各自起步，在双城独立财政之下修起主城干线，再跨越苏皖省界把两座城市连成一片。',
+      lead: '2000 年的南京、马鞍山与滁州沿长江一衣带水，三城都还没有地铁。从明城墙下、雨山湖畔与琅琊山下各自起步，在三城独立财政之下修起主城干线，再跨越苏皖省界把三座城市连成一片。',
       modes: [
-        ['metro', '双城共网', '南京与马鞍山可在同一张地图无缝联通，宁马线（S2）、宁和线（S3）与两城干线可自由贯通运营。'],
-        ['coin', '宁马分账', '财政面板设有「宁马账户」页，建设费、票款与运营费按区段所在城市自动分摊，两市分别获得拨款。'],
+        ['metro', '三城共网', '南京、马鞍山与滁州可在同一张地图无缝联通，宁马线（S2）、宁和线（S3）、宁滁线与三城干线可自由贯通运营。'],
+        ['coin', '三城分账', '财政面板设有「宁马滁账户」页，建设费、票款与运营费按区段所在城市自动分摊，三市分别获得拨款。'],
         ['bridge', '长江双段过江', '南京段（长江大桥/隧道/江心洲）与马鞍山段（马鞍山长江大桥/江心洲）均有高额过江通道需求。'],
         ['rail', '高铁与机场', '南京站、南京南站、禄口机场与马鞍山东站、巢马高铁按史实年份陆续启用。'],
       ],
@@ -426,7 +469,7 @@
     airport: null,
     runways,
     regions,
-    defaultRegion: { id: 'outer', name: '图外缘', open: null, empty: true, passOnly: true, lockNote: '超出宁马双城覆盖范围，暂不开放建设' },
+    defaultRegion: { id: 'outer', name: '图外缘', open: null, empty: true, passOnly: true, lockNote: '超出宁马滁三城覆盖范围，暂不开放建设' },
     plans: CM.DATA.plans,
     centers,
     rural: { pop: 160, jobs: 45 },
@@ -438,7 +481,7 @@
     bgViz: { ferries },
     landmarks,
     facilities,
-    districtTier: ['鼓楼', '玄武', '秦淮', '建邺', '雨花台', '栖霞', '江宁', '浦口', '六合', '溧水', '高淳', '句容', '花山', '雨山', '博望', '当涂', '含山', '和县', '郑蒲港'],
+    districtTier: ['鼓楼', '玄武', '秦淮', '建邺', '雨花台', '栖霞', '江宁', '浦口', '六合', '溧水', '高淳', '句容', '琅琊', '南谯', '来安', '全椒', '天长', '明光', '花山', '雨山', '博望', '当涂', '含山', '和县', '郑蒲港'],
     districtAt: {
       鼓楼: llW(32.066, 118.769), 玄武: llW(32.049, 118.798), 秦淮: llW(32.020, 118.795),
       建邺: llW(32.004, 118.732), 雨花台: llW(31.992, 118.779), 栖霞: llW(32.112, 118.908),
@@ -464,6 +507,7 @@
       lishui_core: '溧水', lishui_s: '溧水', nj_fb_ls: '溧水',
       gaochun_core: '高淳', gaochun_outer: '高淳', nj_fb_gc: '高淳',
       jurong_core: '句容', jurong_outer: '句容',
+      cz_ly: '琅琊', cz_nq: '南谯', cz_la: '来安', cz_qj: '全椒', cz_tc: '天长', cz_mg: '明光',
     }),
     districtPatch: (ms.districtPatch || []).map(p => ({ d: p.d, poly: mapPoly(p.poly, msX, msY) })),
     districtLabels: [
@@ -479,6 +523,8 @@
       ['溧水', ['溧水区']],
       ['高淳', ['高淳区']],
       ['句容', ['句容市']],
+      ['琅琊', ['琅琊区']], ['南谯', ['南谯区']], ['来安', ['来安县']],
+      ['全椒', ['全椒县']], ['天长', ['天长市']], ['明光', ['明光市']],
       ['古雄', llW(31.914, 118.661)],
       ['桥北', llW(32.136, 118.718)],
       ['淳化', llW(31.938, 118.922)],
@@ -503,17 +549,26 @@
     scenarios,
     dualCity: {
       ids: ['nj', 'ms'],
-      names: { nj: '南京', ms: '马鞍山' },
-      tab: '宁马账户',
-      funds: { nj: njFunds, ms: msFunds },
-      debtLimit: { nj: njDebt, ms: msDebt },
-      grants: { nj: njGrant, ms: msGrant },
+      names: { nj: '南京', ms: '马鞍山', cz: '滁州' },
+      tab: '宁马滁账户',
+      funds: { nj: njFunds, ms: msFunds, cz: CZ_FUNDS0 },
+      debtLimit: { nj: njDebt, ms: msDebt, cz: CZ_DEBT },
+      grants: { nj: njGrant, ms: msGrant, cz: czGrant },
     },
-    taskNote: '双城历史与动态任务分别归属南京与马鞍山账户；宁马跨市走廊可一条线直通两城。',
+    multiCity: {
+      ids: ['nj', 'ms', 'cz'],
+      names: { nj: '南京', ms: '马鞍山', cz: '滁州' },
+      tab: '宁马滁账户',
+      funds: { nj: njFunds, ms: msFunds, cz: CZ_FUNDS0 },
+      grants: { nj: njGrant, ms: msGrant, cz: czGrant },
+      debtLimit: { nj: njDebt, ms: msDebt, cz: CZ_DEBT },
+    },
+    taskNote: '三城历史与动态任务分别归属南京、马鞍山与滁州账户；宁马、宁滁跨市走廊可一条线直通两城。',
     dataNote: [
       ['真实地理', 'hist', '由南京全域（geo_njall.js）、马鞍山全域（geo_ms.js）与皖苏边角 OSM 地理按 250 m/格拼接重投影生成（540 × 630 格，交通小区 15 格），完整覆盖南京 11 区（含六合、浦口、栖霞、江宁、溧水、高淳）与马鞍山全域。'],
-      ['双城分账', 'sim', '南京账户与马鞍山账户共用连续线网与日期，各自独立获得拨款并按区段归属分摊建设、票款与运营收支。'],
-      ['估算与模拟', 'est', '两城人口曲线合并为 829 万（2000 年）至 1360 万（2030 年+）；2021 年之后为模型推演。'],
+      ['三城分账', 'sim', '南京、马鞍山与滁州账户共用连续线网与日期，各自独立获得拨款并按区段归属分摊建设、票款与运营收支；滁州 6 区县（琅琊、南谯、来安、全椒、天长、明光）纳入建设范围，路网取自滁州图。'],
+      ['建成区', 'map', '南京、滁州、马鞍山城区按现实建成区尺度校准开局建成范围；南京河西片区补足河西 CBD、河西南、河西中部等中心。'],
+      ['估算与模拟', 'est', '人口曲线 829 万（2000 年）至 1360 万（2030 年+）；2021 年之后为模型推演。'],
     ],
     lineColorsNice: ['#009ace', '#c8102e', '#009a44', '#f0a500', '#764c9e', '#c9a063', '#4fb3a5', '#e3721c', '#2b6f8f', '#e66fa5'],
     places: (G.places || []).map(function (p) {
@@ -540,25 +595,25 @@
     START: { y: 2000, m: 1, d: 1, minute: 360 },
     growth: Object.assign({}, njMap.cfg.growth, { popCurve, jobsRatio }),
     economy: Object.assign({}, njMap.cfg.economy, {
-      startFunds: njFunds + msFunds,
-      debtLimit: njDebt + msDebt,
+      startFunds: njFunds + msFunds + CZ_FUNDS0,
+      debtLimit: njDebt + msDebt + CZ_DEBT,
       grantBase,
       rewardScale: 1.15,
     }),
     macro: Object.assign({}, njMap.cfg.macro, {
-      area: '宁马双城全域（南京 11 区全境 + 马鞍山全域）',
+      area: '宁马滁三城全域（南京 11 区全境 + 马鞍山全域 + 滁州 6 区县）',
       gdp0: (njMap.cfg.macro.gdp0 || 8700000) + (msMap.cfg.macro.gdp0 || 1900000),
     }),
   });
 
   (CM.MAP_LIST = CM.MAP_LIST || []).push({
     id: 'msnj',
-    name: '南京-马鞍山',
-    city: '南京-马鞍山',
-    saveName: '南京-马鞍山',
-    title: '南京-马鞍山 · 2000',
-    sub: '真实地理 · 2000 年起 · 双城分账 · 人民币',
-    desc: '从 2000 年尚无地铁的南京与马鞍山开始：古都守在明城墙与紫金山下，钢城沿长江东岸铺开，两城相隔不过五十公里。河西新城、南京南站、马鞍山长江大桥与宁马城际将陆续出现，两城各自掌管财政，由你牵起跨越苏皖省界的轨交网。',
+    name: '南京-马鞍山-滁州',
+    city: '南京-马鞍山-滁州',
+    saveName: '南京-马鞍山-滁州',
+    title: '南京-马鞍山-滁州 · 2000',
+    sub: '真实地理 · 2000 年起 · 三城分账 · 人民币',
+    desc: '从 2000 年尚无地铁的南京、马鞍山与滁州开始：古都守在明城墙与紫金山下，钢城沿长江东岸铺开，亭城坐落在琅琊山下。河西新城、南京南站、马鞍山长江大桥、宁马城际与宁滁线将陆续出现，三城各自掌管财政，由你牵起跨越苏皖省界的轨交网。',
     facts: [['范围', '135 km × 157.5 km'], ['起始', '2000 年'], ['人口', '约 829 万'], ['货币', '人民币（元）'], ['模式', '经营挑战 / 自由建造']],
     modes: ['challenge', 'free'],
     kind: 'real',
@@ -567,11 +622,11 @@
     region: '中国内地',
     tagline: '长江下游五十里，两座城市连成一张网',
     difficulty: 3,
-    tags: ['无地铁开局', '跨省双城', '越江'],
-    intro: '2000 年的长江下游，南京与马鞍山还没有一公里地铁。新街口和鼓楼是古都的中心，明城墙与长江把城区隔成几片；向西南五十公里外，马钢的高炉在慈湖冒着烟，长江上尚无一座公路桥。此后的二十余年里，河西、江北新区、秀山、郑蒲港与几座大型高铁枢纽将陆续出现。两座城市各自拨款核算，你的任务是在各自的主城修起第一条线，再沿着江岸把宁马连成一片。',
+    tags: ['无地铁开局', '跨省三城', '越江'],
+    intro: '2000 年的长江下游，南京、马鞍山与滁州还没有一公里地铁。新街口和鼓楼是古都的中心，明城墙与长江把城区隔成几片；向西南五十公里外，马钢的高炉在慈湖冒着烟，长江上尚无一座公路桥；西北方向的滁州则依着琅琊山，与南京隔着一道省界。此后的二十余年里，河西、江北新区、秀山、郑蒲港、滁州城南与几座大型高铁枢纽将陆续出现。三座城市各自拨款核算，你的任务是在各自的主城修起第一条线，再沿着江岸把宁马滁连成一片。',
     features: [
       ['bridge', '长江双段过江', '南京段与马鞍山段均需跨江布局，2013 年前马鞍山江面尚无公路桥'],
-      ['map', '苏皖跨省同城', '完整涵盖南京 11 区、句容与马鞍山全域，两城独立财政并按区段分摊收支'],
+      ['map', '苏皖跨省同城', '完整涵盖南京 11 区、句容、马鞍山全域与滁州 6 区县，三城独立财政并按区段分摊收支'],
       ['train', '高铁与城际枢纽', '南京南站、禄口机场、马鞍山东站与宁马城际按史实年份相继出现'],
     ],
     highlights: [[2002, '河西新城与秀山新区起步'], [2011, '南京南站启用、含山和县划归'], [2013, '马鞍山长江大桥通车'], [2014, '南京青奥会与首条过江地铁'], [2015, '江北新区获批与宁安高铁'], [2026, '宁马线（S2）全线贯通']],

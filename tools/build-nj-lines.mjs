@@ -816,6 +816,7 @@ for (const spec of LINES) {
         return uniq;
       });
       const pos = new Array(sts.length).fill(null);
+      if (process.env.CM_DBG2 === spec.name) console.log('[dbg2] chainLen', chainLen(c).toFixed(1), 'ends', c[0].map(v=>v.toFixed(1)).join(','), '→', c[c.length-1].map(v=>v.toFixed(1)).join(','), 'cands', sts.map((s,i)=>s.name+':'+(cands[i]||[]).length).join(' '));
       const startK = cands.findIndex(x => x.length);
       if (startK < 0) return { ar, pos };
       let cost = cands[startK].map(p => p.d);

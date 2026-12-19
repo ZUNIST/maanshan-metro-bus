@@ -54,11 +54,19 @@ for (const id of ['gf', 'mshx', 'msnj', 'wutl']) {
   const dc = G.info(mp);
   const [c0, c1] = dc.ids;
   ok(g.econ.cityAccounts && dc.ids.every(x => g.econ.cityAccounts.cash[x] != null), id + ' 两城各自有独立资金账户');
-  const bounds = G.boundary(g.city);
-  if (id === 'gf') {
-    ok(Array.isArray(bounds) && bounds.length === 0, 'gf 已按用户要求取消市界虚线（bounds=0）');
+  if (dc.ids.length > 2) {
+    // 三城：市界按 DATA.cityBoundary 给出的城市对逐对绘制（宁马 / 宁滁 / 滁马）
+    const pairs = (mp.data && mp.data.cityBoundary) || [];
+    let segs = 0;
+    for (const pr of pairs) segs += (C.DualCity.boundary(g.city, pr[0], pr[1], 'pair') || []).length;
+    ok(pairs.length >= 2 && segs > 20, id + ' 市界虚线按城对绘制（' + pairs.length + ' 对 / ' + segs + ' 段）');
   } else {
-    ok(Array.isArray(bounds) && bounds.length > 20, id + ' 自动生成市界虚线（' + (bounds ? bounds.length : 0) + ' 段）');
+    const bounds = G.boundary(g.city);
+    if (id === 'gf') {
+      ok(Array.isArray(bounds) && bounds.length === 0, 'gf 已按用户要求取消市界虚线（bounds=0）');
+    } else {
+      ok(Array.isArray(bounds) && bounds.length > 20, id + ' 自动生成市界虚线（' + (bounds ? bounds.length : 0) + ' 段）');
+    }
   }
   const cen0 = G.centerOf(g, c0), cen1 = G.centerOf(g, c1);
   ok(!!cen0 && !!cen1 && Math.hypot(cen0.x - cen1.x, cen0.y - cen1.y) > 5, id + ' 两城质心分离：' + Math.round(cen0.x) + ',' + Math.round(cen0.y) + ' / ' + Math.round(cen1.x) + ',' + Math.round(cen1.y));
@@ -70,7 +78,8 @@ for (const id of ['gf', 'mshx', 'msnj', 'wutl']) {
     for (let y = 8; y < H - 8; y += 4) for (let x = 8; x < W - 8; x += 4) {
       const rg = g.city.regionAt(x + 0.5, y + 0.5);
       if (!rg || rg.foreign || rg.mapBackground || rg.empty || rg.passOnly) continue;
-      if ((rg.account === c1 ? c1 : c0) === targetId) return { x: x + 0.5, y: y + 0.5 };
+      const acc = dc.ids.includes(rg.account) ? rg.account : c0;
+      if (acc === targetId) return { x: x + 0.5, y: y + 0.5 };
     }
     return null;
   };

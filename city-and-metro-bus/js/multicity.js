@@ -523,6 +523,11 @@
       return L && L[k] ? L[k].apply(L, arguments) : undefined;
     };
   }
+  // info(mp) 的入参是地图对象，应按该地图自己的 DATA 决定走多城还是双城（看图鉴时当前 CM.DATA 可能还是别的地图）
+  OUT.info = function (mp) {
+    if (mp && mp.data && mp.data.multiCity) return M.info(mp);
+    return L && L.info ? L.info(mp) : null;
+  };
   Object.defineProperty(OUT, 'ids', { enumerable: true, get: function () { return cfgOf() ? cfgOf().ids : (L ? L.ids : []); } });
   Object.defineProperty(OUT, 'names', { enumerable: true, get: function () { return cfgOf() ? cfgOf().names : (L ? L.names : {}); } });
   CM.Guangfo = OUT;
