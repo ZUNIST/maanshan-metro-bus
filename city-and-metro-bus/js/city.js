@@ -98,8 +98,16 @@
     const pAcc = new Float64Array(N), jAcc = new Float64Array(N);
     const centers = D.centers || [], denseCenters = centers.length > 700;
     for (let qi = 0; qi < centers.length; qi++) {
-      const ct = centers[qi], s = ct.r * 4;
-      if (!(s > 0)) continue;
+      const ct = centers[qi], s0 = ct.r * 4;
+      if (!(s0 > 0)) continue;
+      // 可按片区 / 账户放大发展中心的影响半径（D.urbanR：建成区随现实城区范围扩大；不影响单元格的密度口径）
+      let kR = 1;
+      if (D.urbanR) {
+        const cc = Math.max(0, Math.min(N - 1, Math.floor(ct.y) * W + Math.floor(ct.x)));
+        const rg = this.regions[this.region[cc]];
+        kR = (D.urbanR.regions && rg && D.urbanR.regions[rg.id]) || (rg && D.urbanR[rg.account]) || D.urbanR.def || 1;
+      }
+      const s = s0 * kR;
       const invS2 = 1 / (s * s);
       const cut2 = (denseCenters && ct.r <= 0.4) ? 9 : 16;
       const R = (cut2 === 9 ? 3 : 4) * s;

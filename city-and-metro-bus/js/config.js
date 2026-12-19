@@ -3,9 +3,9 @@
 (function (CM) {
   CM.CFG = {
     GAME_VERSION: '2.9.5',   // 上游引擎版本（合并到 2.9.5）
-    APP_VERSION: '5.47',     // 本分支（马鞍山公交版）的发布版本：只用于更新公告与「关于」页显示
+    APP_VERSION: '5.48',     // 本分支（马鞍山公交版）的发布版本：只用于更新公告与「关于」页显示
     TRAFFIC_MODEL: 6,      // 背景交通与共用区段采用新模型，旧可重建缓存作废
-    RULES_REVISION: 20,    // 新增宁马双城 2027 既有线网剧本（20 线 / 5 家运营主体）；加载前保留原存档备份
+    RULES_REVISION: 21,    // 宁马滁 2027：三城分账、建成区放大与宁滁市界；加载前保留原存档备份
     SAVE_FORMAT: 'city-metro-save',
     SAVE_VERSION: 2,
     SAVE_MIN_VERSION: 2,   // 1.1 起地图改为真实地理，旧版存档的城市数据与之不兼容

@@ -218,9 +218,13 @@
     watch.t += (dt || 0);
     if (watch.t >= 0.22) { watch.t = 0; M.setActive(g, ui, target, { fly: false, silent: false, auto: true }); }
   };
-  // 三城以上不画市界虚线：多边界的矢量拼接成本高、收益低，用「城市大势」页的色块表达归属
+  // 三城以上默认不画市界虚线（用「城市大势」页的色块表达归属）；若 DATA.cityBoundary 显式给出账户对，则按双城市界样式绘制
   M.boundary = function () { return []; };
-  M.draw = function () { };
+  M.draw = function (R, ctx, alpha) {
+    const pairs = CM.DATA && CM.DATA.cityBoundary;
+    if (!pairs || !pairs.length || !L || !L.drawBoundaryPairs) return;
+    L.drawBoundaryPairs(R, ctx, alpha, pairs);
+  };
   M.next = function (g) {
     const c = cfgOf(); if (!c) return L.next(g);
     const cur = M.activeCity(g), i = c.ids.indexOf(cur);

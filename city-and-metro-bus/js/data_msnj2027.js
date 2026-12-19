@@ -22,6 +22,7 @@
     return v;
   };
   const d = cp(base.data);
+  if (d.taskNote) d.taskNote = '三城历史与动态任务分别归属南京、马鞍山与滁州账户；宁马、宁滁跨市走廊可一条线直通两城。';
   const Y0 = 2027;
   const G = base.geo, P = G.proj;
   const llW = function (lat, lon) { return [+((lon - P.lon0) * P.kx).toFixed(2), +((P.lat0 - lat) * P.ky).toFixed(2)]; };
@@ -44,7 +45,7 @@
     ['cz_mg', '滁州·明光', '明光市', '明光', 'res'],
   ];
   for (const [id, name, dist, key, plan] of CZ_DIST) {
-    d.regions.push({ id: id, name: name, district: [dist], open: 2000, plan: plan, account: 'nj' });
+    d.regions.push({ id: id, name: name, district: [dist], open: 2000, plan: plan, account: 'cz' });
   }
   d.districtOf = Object.assign({}, d.districtOf || {}, { cz_ly: '琅琊', cz_nq: '南谯', cz_la: '来安', cz_qj: '全椒', cz_tc: '天长', cz_mg: '明光' });
   d.districtTier = (d.districtTier || []).slice();
@@ -117,6 +118,37 @@
   const bump = function (pairs, f) { return pairs.map(function (p) { return [p[0], p[1] * f]; }); };
   for (const c of d.centers) { c.pop = c.pop * 1.35; c.jobs = c.jobs * 1.35; }
 
+  // 三城财政：南京 / 马鞍山沿用母图口径（2027 各 ×1.2 资金、×1.25 拨款），滁州按自身规模独立建账（资金介于宁马之间、拨款按马鞍山 1.15 倍）
+  const dual = d.dualCity || {};
+  const dcFunds = dual.funds || {}, dcGrants = dual.grants || {}, dcDebt = dual.debtLimit || {};
+  const CZ_FUNDS0 = 240000, CZ_DEBT = -150000;
+  const czGrant0 = (dcGrants.ms || []).map(function (q) { return [q[0], Math.round(q[1] * 1.15)]; });
+  const multiFunds = { nj: Math.round((dcFunds.nj || 0) * 1.2), ms: Math.round((dcFunds.ms || 0) * 1.2), cz: Math.round(CZ_FUNDS0 * 1.2) };
+  const multiDebt = { nj: dcDebt.nj || 0, ms: dcDebt.ms || 0, cz: CZ_DEBT };
+  const multiGrants = { nj: bump(dcGrants.nj || [], 1.25), ms: bump(dcGrants.ms || [], 1.25), cz: bump(czGrant0, 1.25) };
+  const gYears = multiGrants.nj.map(function (q) { return q[0]; });
+  const grantBase = gYears.map(function (y, i) { return [y, Math.round(multiGrants.nj[i][1] + multiGrants.ms[i][1] + multiGrants.cz[i][1])]; });
+  d.multiCity = {
+    ids: ['nj', 'ms', 'cz'],
+    names: { nj: '南京', ms: '马鞍山', cz: '滁州' },
+    tab: '宁马滁账户',
+    funds: multiFunds,
+    grants: multiGrants,
+    debtLimit: multiDebt,
+  };
+  d.dualCity = Object.assign({}, d.dualCity, { tab: '宁马滁账户' });
+
+  // 建成区按现实规模放大：各发展中心的影响半径按片区/账户缩放（南京约 910 km²、滁州约 318 km²，句容保持原状）
+  d.urbanR = {
+    def: 1,
+    nj: 1.19,
+    ms: 1.45,
+    cz: 2.1,
+    regions: { jurong_core: 1, jurong_outer: 1 },
+  };
+  // 市界标注：宁马 + 宁滁（+ 滁马）按双城市界样式绘制
+  d.cityBoundary = [['nj', 'ms'], ['nj', 'cz'], ['ms', 'cz']];
+
   // ---------- 四、事件与任务 ----------
   d.events = (d.events || []).filter(e => !e.y || e.y <= Y0);
   d.events.push(
@@ -128,16 +160,21 @@
 
   // ---------- 五、简介与说明 ----------
   d.briefing = {
-    lead: '2027 年的南京与马鞍山已连成一片：南京地铁贯穿主城、江北、仙林与江宁，宁马线跨省直通慈湖与马鞍山，宁安、巢马城际承接高铁客流。五家运营主体同网分账——你要在既有线网之上，把轨交修到还没有覆盖的地方。',
+    lead: '2027 年的南京都市圈已连成一片：南京地铁贯穿主城、江北、仙林与江宁，宁马线跨省直通慈湖与马鞍山，宁滁线接入滁州，宁安、巢马城际承接高铁客流。南京、滁州、马鞍山三城各自拨款、同网分账——你要在既有线网之上，把轨交修到还没有覆盖的地方。',
     modes: [
       ['metro', '全网既有', '20 条真实线路开局即运营：南京地铁集团（14 地铁线）、宁马城际轨道、滁州轨道交通、南京公交集团（2 条有轨电车）、国铁城际铁道五家同网，站序与线形取自 OSM。'],
-      ['coin', '宁马分账', '财政面板「宁马账户」按区段所在城市自动分摊收支（滁州片区归南京账户）；私铁独立资本金，可切换规划或出资收购。'],
+      ['coin', '三城分账', '财政面板「宁马滁账户」按区段所在城市自动分摊收支：南京、马鞍山、滁州各自独立资金与年度拨款；私铁独立资本金，可切换规划或出资收购。'],
       ['train', '城际国铁与有轨电车', '宁安、巢马城际以私铁制式的国铁公司运营既有线；宁滁线归滁州轨道交通，河西/麒麟有轨电车归南京公交集团。'],
       ['bridge', '长江双段过江', '南京段与马鞍山段均有跨江通道，既有线已利用部分通道，剩余走廊等待你连通。'],
     ],
   };
-  const dataNote = cp(d.dataNote || []);
+  const dataNote = cp(d.dataNote || []).map(function (n) {
+    if (n[0] === '双城分账') return ['三城分账', n[1], '南京、滁州、马鞍山账户共用连续线网与日期，各自独立获得拨款并按区段归属分摊建设、票款与运营收支。'];
+    return n;
+  });
   dataNote.push(['既有线网', 'hist', '20 条线路的站序、线形与运营主体来自 OpenStreetMap（© OpenStreetMap 贡献者，ODbL）route 关系与轨道 way；南京地铁按现实为既有铁路，宁马线归宁马城际轨道公司、宁滁线归滁州轨道交通公司、河西/麒麟有轨电车归南京公交集团（有轨电车），宁安/巢马为私铁制式的国铁城际公司。']);
+  dataNote.push(['三城财政', 'coin', '「宁马滁账户」：南京与马鞍山沿用母图财政口径，滁州按自身规模独立建账；片区按区段归属分摊建设、票款与运营。']);
+  dataNote.push(['建成区', 'map', '南京、滁州、马鞍山城区按现实建成区尺度校准开局建成范围（南京约 910 km²、滁州约 318 km²、马鞍山约 150 km²，结合卫星影像的城区轮廓）。']);
   d.dataNote = dataNote;
 
   // ---------- 六、cfg 年份 ----------
@@ -146,8 +183,13 @@
   });
   cfg.growth = Object.assign({}, cfg.growth, { histEnd: Y0 });
   cfg.economy = Object.assign({}, cfg.economy, {
-    startFunds: Math.round((cfg.economy.startFunds || 0) * 1.2),
-    grantBase: bump(cfg.economy.grantBase || [], 1.25),
+    startFunds: multiFunds.nj + multiFunds.ms + multiFunds.cz,
+    debtLimit: multiDebt.nj + multiDebt.ms + multiDebt.cz,
+    grantBase: grantBase,
+  });
+  cfg.macro = Object.assign({}, cfg.macro, {
+    gdp0: ((cfg.macro && cfg.macro.gdp0) || 0) + 2600000,
+    area: '宁马滁三城全域（南京 11 区全境 + 马鞍山全域 + 滁州 6 区县）',
   });
 
   (CM.MAP_LIST = CM.MAP_LIST || []).push({
@@ -156,8 +198,8 @@
     city: '南京-马鞍山',
     saveName: '南京-马鞍山 2027',
     title: '南京-马鞍山 · 2027',
-    sub: '真实地理 · 2027 年起 · 双城分账 · 既有线网 · 人民币',
-    desc: '从 2027 年开始经营：南京地铁全网、宁马线（S2）、宁滁线、宁安/巢马城际与两条有轨电车已作为既有线路运营，五家运营主体同网分账。在真实线网之上继续延长、接驳与更新。',
+    sub: '真实地理 · 2027 年起 · 三城分账 · 既有线网 · 人民币',
+    desc: '从 2027 年开始经营：南京地铁全网、宁马线（S2）、宁滁线、宁安/巢马城际与两条有轨电车已作为既有线路运营，五家运营主体同网，南京、滁州、马鞍山三城各自独立分账。在真实线网之上继续延长、接驳与更新。',
     facts: [['范围', '135 km × 157.5 km'], ['起始', '2027 年'], ['既有线路', '20 条 / 5 家运营主体'], ['货币', '人民币（元）'], ['模式', '经营挑战 / 自由建造']],
     modes: ['challenge', 'free'],
     kind: 'real',
@@ -166,11 +208,12 @@
     region: '中国内地',
     tagline: '两家城一张网，二十线同经营',
     difficulty: 4,
-    tags: ['既有线网', '跨省双城', '私铁公司制'],
-    intro: '2027 年的长江下游，南京与马鞍山已由轨道连成一片。新街口、鼓楼、河西与江北由地铁贯通，宁马线跨省直通慈湖与马鞍山，宁安与巢马城际承接高铁客流，滁州片区也已纳入可建设范围。五家运营主体各自核算：你要把轨交修到线网还没有覆盖的角落。',
+    tags: ['既有线网', '跨省三城', '三城分账', '私铁公司制'],
+    intro: '2027 年的长江下游，南京、滁州与马鞍山已由轨道连成一片。新街口、鼓楼、河西与江北由地铁贯通，宁马线跨省直通慈湖与马鞍山，宁滁线接入滁州，宁安与巢马城际承接高铁客流。南京、滁州、马鞍山三城各自核算、同网分账：你要把轨交修到线网还没有覆盖的角落。',
     features: [
       ['metro', '20 条既有线路', '南京地铁集团、宁马城际轨道、滁州轨道交通、南京公交集团、国铁城际铁道五家同网；站序与线形取自 OSM。'],
-      ['coin', '双城分账 + 私铁资本', '宁马账户按区段分摊收支；私铁独立资本金，可切换规划或收购。'],
+      ['coin', '三城分账 + 私铁资本', '宁马滁账户按区段分摊收支（南京、马鞍山、滁州各自独立资金与拨款）；私铁独立资本金，可切换规划或收购。'],
+      ['map', '现实尺度建成区', '南京约 910 km²、滁州约 318 km²、马鞍山约 150 km² 开局即建成；滁州 6 区县路网取自滁州图。'],
       ['train', '城际国铁与有轨电车', '宁安、巢马城际以私铁制式的国铁公司运营；宁滁线归滁州轨道交通，河西/麒麟有轨电车为有轨电车制式。'],
     ],
     highlights: [[2015, '宁安城际通车'], [2026, '宁马线（S2）贯通'], [2027, '全网既有开局'], [2030, '都市圈成网']],

@@ -169,18 +169,30 @@
       G.setActive(g, ui, target, { fly: false, silent: false, auto: true });
     }
   };
-  G.boundary = function (city) {
-    if (!city || !city.regions || !G.on()) return [];
+  // boundary(city[, aId, bId, cacheKey])：默认沿用双城 ids[0]/ids[1]；多城模式可指定任意一对账户（其余账户视为中性 0）
+  G.boundary = function (city, aId, bId, cacheKey) {
+    if (!city || !city.regions || !(G.on() || (aId && bId))) return [];
     // 广佛地图行政区多边形被瓦片切分且片区网格边界较直，直接取消市界虚线绘制
     if ((typeof CM !== 'undefined' && CM.mapId) === 'gf') return [];
-    const key = G.ids.join(',');
-    if (city._dualBounds && city._dualBoundsKey === key) return city._dualBounds;
-    const W = city.W, H = city.H, bId = G.ids[1], out = [];
+    const pairMode = !!(aId && bId);
+    const a = pairMode ? aId : G.ids[0], b = pairMode ? bId : G.ids[1];
+    const defAcc = pairMode ? ((CM.DATA && CM.DATA.multiCity && CM.DATA.multiCity.ids && CM.DATA.multiCity.ids[0]) || a) : a;
+    const key = a + ',' + b;
+    const ck = (cacheKey ? cacheKey + '|' : 'dual|') + key;
+    if (cacheKey) {
+      const st = city._bCache && city._bCache[ck];
+      if (st && st.key === ck) return st.bounds;
+    } else if (city._dualBounds && city._dualBoundsKey === ck) return city._dualBounds;
+    const W = city.W, H = city.H, out = [];
+    const accOf = function (rg) { return (rg && rg.account) || defAcc; };
     const side = function (i, j) {
       if (i < 0 || j < 0 || i >= W || j >= H) return 0;
       const rg = city.regions[city.region[j * W + i]];
       if (!rg || rg.foreign || rg.mapBackground || rg.empty) return 0;
-      return rg.account === bId ? 2 : 1;
+      const v = accOf(rg);
+      if (v === b) return 2;
+      if (pairMode && v !== a) return 0;
+      return 1;
     };
     const ptSegD2 = function (px, py, x1, y1, x2, y2) {
       const dx = x2 - x1, dy = y2 - y1, l2 = dx * dx + dy * dy;
@@ -196,7 +208,8 @@
       const sideByName = new Map();
       for (const rg of city.regions) {
         if (!rg || rg.foreign || rg.mapBackground || rg.empty) continue;
-        const s = rg.account === bId ? 2 : 1;
+        const v = accOf(rg), s = v === b ? 2 : (pairMode && v !== a ? 0 : 1);
+        if (!s) continue;
         for (const list of [rg.district, rg.admin]) {
           if (!Array.isArray(list)) continue;
           for (const nm of list) if (!sideByName.has(nm)) sideByName.set(nm, s);
@@ -458,14 +471,15 @@
         polys.push({ pts: pts, bbox: [x0, y0, x1, y1] });
       }
     }
-    city._dualBounds = out; city._dualBoundPolys = polys; city._dualBoundsKey = key;
+    if (cacheKey) {
+      city._bCache = city._bCache || {};
+      city._bCache[ck] = { bounds: out, polys: polys, key: ck };
+    } else {
+      city._dualBounds = out; city._dualBoundPolys = polys; city._dualBoundsKey = ck;
+    }
     return out;
   };
-  G.draw = function (R, ctx, alpha) {
-    if (!G.on() || !R || !R.game || !R.game.city || alpha <= 0.02) return;
-    const bounds = G.boundary(R.game.city);
-    if (!bounds.length) return;
-    const polys = R.game.city._dualBoundPolys;
+  const paintBoundary = function (R, ctx, alpha, bounds, polys) {
     const BV = R.viewAll || R.view, bx0 = BV ? BV.x0 - 2 : -1e9, by0 = BV ? BV.y0 - 2 : -1e9, bx1 = BV ? BV.x1 + 2 : 1e9, by1 = BV ? BV.y1 + 2 : 1e9;
     ctx.save();
     ctx.lineCap = 'round';
@@ -503,6 +517,24 @@
     ctx.stroke();
     ctx.setLineDash([]);
     ctx.restore();
+  };
+  G.draw = function (R, ctx, alpha) {
+    if (!G.on() || !R || !R.game || !R.game.city || alpha <= 0.02) return;
+    const bounds = G.boundary(R.game.city);
+    if (!bounds.length) return;
+    paintBoundary(R, ctx, alpha, bounds, R.game.city._dualBoundPolys);
+  };
+  // 多城市界：按 DATA.cityBoundary 指定的账户对逐对绘制，样式与双城市界一致
+  G.drawBoundaryPairs = function (R, ctx, alpha, pairs) {
+    if (!R || !R.game || !R.game.city || alpha <= 0.02 || !Array.isArray(pairs)) return;
+    const city = R.game.city;
+    for (const pr of pairs) {
+      if (!pr || pr.length < 2) continue;
+      const bounds = G.boundary(city, pr[0], pr[1], 'pair');
+      if (!bounds.length) continue;
+      const st = city._bCache && city._bCache['pair|' + pr[0] + ',' + pr[1]];
+      paintBoundary(R, ctx, alpha, bounds, st && st.polys);
+    }
   };
   G.next = function (g) { const c = cfgOf(); if (!c) return null; const cur = G.activeCity(g); const i = c.ids.indexOf(cur); return c.ids[(i + 1) % c.ids.length]; };
   const owner = (g, p) => G.cityAt(g.city, p?.x, p?.y);

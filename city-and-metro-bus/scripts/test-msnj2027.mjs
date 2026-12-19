@@ -111,4 +111,33 @@ for (const p of [[180, 142], [190, 160], [150, 150]]) {
   assert.ok(r.ok, '滁州可建站 ' + p.join(',') + '：' + JSON.stringify(r));
 }
 
-console.log('PASS test-msnj2027: 20线/5公司/tram/官方色/竹山路/S9翔宇路南/宁滁8站/巢马联络线/滁州可建设');
+// 三城财政：宁马滁账户，滁州 6 区县独立核算
+assert.deepEqual(Array.from(CM.Guangfo.ids), ['nj', 'ms', 'cz'], '三城账户 nj/ms/cz');
+assert.equal(CM.Guangfo.tabLabel(), '宁马滁账户', '财政标签');
+const accCash = g.econ && g.econ.cityAccounts && g.econ.cityAccounts.cash;
+assert.ok(accCash && 'nj' in accCash && 'ms' in accCash && 'cz' in accCash, '三城各有独立现金账户');
+for (const id of ['cz_ly', 'cz_nq', 'cz_la', 'cz_qj', 'cz_tc', 'cz_mg']) {
+  const rg = g.city.regions.find(r => r.id === id);
+  assert.equal(rg.account, 'cz', id + ' 归滁州账户');
+}
+const mc27 = CM.MAPS.msnj2027.data.multiCity;
+assert.equal(CM.MAPS.msnj2027.cfg.economy.startFunds, mc27.funds.nj + mc27.funds.ms + mc27.funds.cz, '开局资金 = 三城之和');
+assert.ok(mc27.funds.cz > 0 && mc27.grants.cz.length >= 4 && mc27.debtLimit.cz < 0, '滁州独立资金/拨款/负债上限');
+
+// 建成区放大（按现实规模）：统计 street 格
+{
+  const W2 = g.city.W, H2 = g.city.H, cells = {};
+  for (let c = 0; c < W2 * H2; c++) if (g.city.street[c]) { const rg = g.city.regions[g.city.region[c]]; const a = rg && rg.account || 'nj'; cells[a] = (cells[a] || 0) + 1; }
+  const km = n => (n || 0) * 0.0625;
+  assert.ok(km(cells.cz) > 260 && km(cells.cz) < 360, '滁州建成区约 300 km²（实测 ' + km(cells.cz).toFixed(0) + '）');
+  let jurong = 0; for (let c = 0; c < W2 * H2; c++) if (g.city.street[c]) { const rg = g.city.regions[g.city.region[c]]; if (rg && (rg.id === 'jurong_core' || rg.id === 'jurong_outer')) jurong++; }
+  const njKm = km(cells.nj) - km(jurong);
+  assert.ok(njKm > 850 && njKm < 980, '南京建成区约 900 km²（实测 ' + njKm.toFixed(0) + '）');
+  assert.ok(km(cells.ms) > 130, '马鞍山建成区放大（实测 ' + km(cells.ms).toFixed(0) + ' km²）');
+}
+
+// 市界：宁马、宁滁（与宁马同款）都能算出边界
+assert.ok(CM.DualCity && CM.DualCity.boundary(g.city, 'nj', 'ms', 'pair').length > 200, '宁马市界线段');
+assert.ok(CM.DualCity.boundary(g.city, 'nj', 'cz', 'pair').length > 200, '宁滁市界线段');
+
+console.log('PASS test-msnj2027: 20线/5公司/tram/官方色/竹山路/S9/宁滁8站/巢马/滁州可建/三城财政/建成区/宁滁市界');
