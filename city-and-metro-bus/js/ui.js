@@ -163,9 +163,37 @@
     this.zoomCtl = h('div', { id: 'zoomCtl' },
       h('button', { 'data-tip': '放大', 'data-act': 'cam.zoomIn', 'data-side': 'right', onclick: function () { R.zoomAt(R.w / 2, R.h / 2, 1.5); } }, ic('plus')),
       h('button', { 'data-tip': '缩小', 'data-act': 'cam.zoomOut', 'data-side': 'right', onclick: function () { R.zoomAt(R.w / 2, R.h / 2, 1 / 1.5); } }, ic('minus')),
-      // 2D 与 2.5D 都平滑回到全图。
+      // 三维视角复位并平滑回到全图。
       this.compass = h('button', { class: 'compass', 'data-tip': '视角复位：回到全图', 'data-act': 'cam.fit', 'data-side': 'right', 'aria-label': '视角复位', onclick: function () { self.resetView(); },
         html: '<svg class="needle" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10.2" fill="none" stroke="currentColor" stroke-opacity=".35" stroke-width="1.4"/><path d="M12 3.6 15.1 12H8.9Z" fill="#e0483e"/><path d="M12 20.4 8.9 12h6.2Z" fill="currentColor" fill-opacity=".55"/></svg>' }));
+    // 指南针可拖动旋转与调俯仰，轻点才复位
+    const compass = this.compass;
+    let spin = null;
+    compass.addEventListener('pointerdown', function (e) {
+      if (e.isPrimary) spin = null;
+      if (!R.is3D || !R.is3D() || e.button !== 0 || spin) return;
+      spin = { id: e.pointerId, x: e.clientX, y: e.clientY };
+      compass.setPointerCapture(e.pointerId);
+    });
+    compass.addEventListener('pointermove', function (e) {
+      if (!R.is3D || !R.is3D() || !spin || spin.id !== e.pointerId) return;
+      const dx = e.clientX - spin.x, dy = e.clientY - spin.y;
+      if (!spin.moved && Math.hypot(dx, dy) < 5) return;
+      spin.moved = true;
+      if (R.orbitBy) R.orbitBy(-dx * 0.012, dy * 0.48);
+      spin.x = e.clientX; spin.y = e.clientY;
+    });
+    const stopSpin = function (e) { if (spin && spin.id === e.pointerId) spin = null; };
+    compass.addEventListener('lostpointercapture', stopSpin);
+    compass.addEventListener('pointercancel', stopSpin);
+    compass.addEventListener('pointerup', function (e) {
+      if (spin && spin.id === e.pointerId && spin.moved) {
+        const cancel = function (ev) { if (ev.detail) ev.stopImmediatePropagation(); };
+        compass.addEventListener('click', cancel, { capture: true, once: true });
+        setTimeout(function () { compass.removeEventListener('click', cancel, true); }, 0);
+      }
+      stopSpin(e);
+    });
     this.dock = h('aside', { id: 'dock', class: 'hud glass hidden' },
       this.layerBtn,
       h('div', { class: 'dock-sep' }),
@@ -243,6 +271,7 @@
       jmp('quarter', '+3月', 3, '推进 3 个月（结束后显示变化）', 'jumpQuarter'), jmp('year', '+1年', 12, '推进 1 年（结束后显示变化）', 'jumpYear'));
     for (const kind of Object.keys(this.timeOptions)) {
       const o = this.timeOptions[kind]; o.menu.inert = true;
+      o.items = Array.from(o.menu.children);
       for (const b of o.menu.children) b.setAttribute('role', b === self.tbtns.peak ? 'menuitemcheckbox' : kind === 'speed' ? 'menuitemradio' : 'menuitem');
       o.menu.addEventListener('focusout', function () { setTimeout(function () { if (!o.menu.contains(document.activeElement) && document.activeElement !== o.button) self.toggleTimeOptions(kind, false); }, 0); });
       document.body.appendChild(o.menu);
@@ -280,6 +309,8 @@
       for (const el of [this.top, this.toolbar, this.brDock, this.scaleBar, this.bstack, this.right, this.legendCard]) this.layoutObserver.observe(el);
     }
     CM.Settings.on(function (k) {
+      if (k === 'mapView' && self.g()) self.applyMapView();
+      if (k === 'renderStats' || k === 'scaleBar') { self.updateRenderStats && self.updateRenderStats(); self.updateScale(self.R); self.layoutHud(); }
       if (k === 'immersive') self.applyImmersive();
       if (k === 'grid' || k === 'gridSnap' || k === 'peakSlow') self.renderToolbar();
       if (k === 'uiScale') { self.layoutHud(); requestAnimationFrame(function () { self.renderToolbar(); }); }
@@ -401,17 +432,25 @@
   // 顶栏按有效宽度收起次要内容（界面放大时同样适用）
   UI.prototype.layoutHud = function () {
     this.closeTimeOptions(); this.unfoldMetrics();
+    this.top.classList.remove('hud-rows');
     this.placeFeed();
     const w = window.innerWidth / (CM.Settings.scale());
     for (const b of [1540, 1400, 1260, 1080, 960, 820, 400, 360, 300]) this.top.classList.toggle('lt' + b, w < b);
+    const expand = !this.compact() && w >= 1080;
+    this.setTimeInline('speed', expand); this.setTimeInline('jump', expand);
     for (const k in this.pills) this.pills[k].el.classList.remove('squeezed');
     this.queueLayout();
   };
   // 指标栏放不下时，按优先级从低到高收起（经济 → 满意度 → 分担率 → 人口 → 拥堵）
   const METRIC_ORDER = ['money', 'econ', 'pop', 'share', 'cong'];
   UI.prototype.fitHud = function () {
-    const m = this.top.querySelector('.cluster.metrics'); if (!m || !m.clientWidth) return;
+    const m = this.top.querySelector('.cluster.metrics'); if (!m || !this.top.clientWidth) return;
     const over = function () { return m.scrollWidth > m.clientWidth + 1; };
+    // 宽屏先展开，空间不足先折叠推进和倍速，保留资金栏与已有触屏布局。
+    for (const kind of ['jump', 'speed']) {
+      if (this.timeOptions[kind].inline && (over() || this.top.scrollWidth > this.top.clientWidth + 1 || !m.clientWidth)) this.setTimeInline(kind, false);
+    }
+    if (!m.clientWidth) return;
     // CSS 为窄屏隐藏的指标也进入「+N」，不能只收起溢出的可见指标。
     for (const k of ['econ', 'share', 'pop', 'cong']) {
       const el = this.pills[k].el;
@@ -428,6 +467,8 @@
     const n = folded.filter(function (k) { return !this.pills[k].el.classList.contains('gone'); }, this).length;
     this.mFold.querySelector('.mf-n').textContent = '+' + n;
     this.mFold.classList.toggle('off', !n);
+    // 窄窗口或放大界面时，至少给资金和折叠菜单留足一行。
+    if (!this.compact() && over()) this.top.classList.add('hud-rows');
   };
   // 指标按钮（教程指引用）：被折叠进「+N」时指向折叠按钮或已展开的下拉框中的指标
   UI.prototype.metricEl = function (key) {
@@ -707,7 +748,7 @@
       if (ev && ev.changed && hasOps) g.requestPrediction();
     }
   };
-  UI.prototype.drawOverlay = function (ctx, R) { this.tools.drawOverlay(ctx, R); if (this.tools.tagRect || this.tools.tagPrev) this.placeTip(this.tools.tagRect); if (CM.Corp) CM.Corp.drawOverlay(ctx, R, this); this.updateScale(R); };
+  UI.prototype.drawOverlay = function (ctx, R) { this.tools.drawOverlay(ctx, R); if (this.tools.tagRect || this.tools.tagPrev) this.placeTip(this.tools.tagRect); if (CM.Corp) CM.Corp.drawOverlay(ctx, R, this); this.updateScale(R); if (this.updateCompass) this.updateCompass(R); };
   // 比例尺：画面中心横向 100 px 对应的地面距离，长度取 1-2-5 序列里不超过约 120 px 的最大值；只在内容变化时写入
   const SCALE_M = [10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000, 50000, 100000];
   UI.prototype.updateScale = function (R) {
@@ -1175,23 +1216,20 @@
     this.tbtns.s2.classList.toggle('on', sp === 2);
     this.tbtns.s3.classList.toggle('on', sp === 3);
     this.tbtns.s4.classList.toggle('on', sp === 4);
-    for (const n of [3, 4]) this.tbtns['s' + n].setAttribute('aria-checked', sp === n ? 'true' : 'false');
+    const self = this;
+    const pressed = function (btn, on) { btn.setAttribute(self.timeOptions.speed.inline ? 'aria-pressed' : 'aria-checked', String(on)); };
+    for (const n of [3, 4]) pressed(this.tbtns['s' + n], sp === n);
     const fold = this.timeOptions.speed, high = sp >= 3;
     fold.value.textContent = high ? CFG.time.speeds[sp - 1] + '×' : '';
     fold.value.classList.toggle('gone', !high); fold.button.classList.toggle('has-on', high);
     const pk = !!CM.Settings.get('peakSlow');
     this.tbtns.peak.classList.toggle('on', pk);
-    this.tbtns.peak.setAttribute('aria-checked', pk ? 'true' : 'false');
+    pressed(this.tbtns.peak, pk);
     this.tbtns.peak.setAttribute('data-tip', '高峰慢放：' + (pk ? '已开启' : '已关闭') + ' · 开启后工作日早高峰（7–9 时）与晚高峰（17–19 时）自动按 1× 运行，高峰结束后恢复所选速度');
-    const iso = this.R.cam.view === 1, vb = this.tbtns.view;
-    const is3d = iso && CM.Settings.get('mapView') === '3d' && !!(CM.View3DLocal && (!CM.View3DLocal.supported || CM.View3DLocal.supported(g)));
-    const vkey = is3d ? '3d' : (iso ? '25' : '2d');
-    if (vb._iso !== vkey) {
-      vb._iso = vkey; vb.replaceChildren(ic(iso ? 'view3d' : 'view2d'), h('span', { class: 'lb' }, is3d ? '3D' : iso ? '2.5D' : '2D'));
-      vb.classList.toggle('on', iso);
-      vb.setAttribute('data-tip', is3d ? '当前 3D 立体城市 · Shift+拖动或右键拖动可旋转俯仰 · 点击切换到 2D 平面地图'
-        : iso ? '当前 2.5D 城市视图 · 点击切换到 2D 平面地图'
-        : (CM.View3DLocal && CM.View3DLocal.supported && !CM.View3DLocal.supported(g)) ? '当前 2D 平面地图 · 点击切换到 2.5D 城市视图' : '当前 2D 平面地图 · 点击切换到 3D 立体城市');
+    if (this.updateViewButton) this.updateViewButton();
+    else {
+      const iso = this.R.cam.view === 1, vb = this.tbtns.view;
+      if (vb) { vb.replaceChildren(ic(iso ? 'view2d' : 'view3d'), h('span', { class: 'lb' }, iso ? '2D' : '3D')); vb.classList.toggle('on', iso); }
     }
     fold.button.classList.toggle('peak', pk);
     if (this.layerPanelOpen()) this.renderLayerPanel();
@@ -1230,17 +1268,36 @@
     this.renderToolbar();
     this.toast(on ? '已开启高峰慢放：工作日 7–9 时与 17–19 时自动按 1× 运行，便于观察高峰运营；高峰结束后恢复所选速度' : '已关闭高峰慢放：全天按所选速度运行', 'info');
   };
+  UI.prototype.updateViewButton = function () {
+    const btn = this.tbtns.view; if (!btn) return;
+    const flat = !this.R.cam.view, label = flat ? '3D' : '2D';
+    if (btn.dataset.target === label) return;
+    const tip = flat ? '切换至 3D 视角' : '切换至 2D 俯视';
+    btn.dataset.target = label;
+    btn.setAttribute('data-tip', tip);
+    btn.setAttribute('aria-label', tip);
+    btn.classList.toggle('on', !flat);
+    btn.replaceChildren(ic(flat ? 'view3d' : 'view2d'), h('span', { class: 'lb' }, label));
+  };
   UI.prototype.setView = function (three) {
-    if (CM.View3DLocal) {
-      if (three) {
-        if (!CM.View3DLocal.setView('3d')) {   // 该地图不支持 3D 或 WebGL 不可用：仍切到 2.5D 立体视图
-          if (this.R.cam.view !== 1) snd('swoosh');
-          this.R.setView(true); this.renderToolbar(); return;
-        }
-      } else CM.View3DLocal.setView('2d');
-    }
-    if (this.R.cam.view !== (three ? 1 : 0)) snd('swoosh');
-    this.R.setView(three); this.renderToolbar();
+    const next = three ? '3d' : '2d';
+    if (CM.Settings.get('mapView') === next) this.applyMapView();
+    else CM.Settings.set('mapView', next);
+    snd('swoosh');
+  };
+  UI.prototype.applyMapView = function () {
+    const R = this.R;
+    if (this.tools && this.tools.cancelGesture) this.tools.cancelGesture();
+    if (R.setMapView) R.setMapView(CM.Settings.get('mapView'));
+    else R.setView(CM.Settings.get('mapView') === '3d');
+    this.updateViewButton();
+  };
+  UI.prototype.updateCompass = function (R) {
+    const el = this.compass; if (!el || !el.firstChild) return;
+    const on = !!(R.is3D && R.is3D()), yaw = R.v3 && Number.isFinite(R.v3.yawR) ? R.v3.yawR : (R.cam && R.cam.yaw) || 0;
+    const deg = on ? Math.round(yaw * 360 / Math.PI) / 2 : 0;
+    if (on !== this._cmpOn) { this._cmpOn = on; el.setAttribute('data-tip', on ? '视角复位：回到全图，转回正北并恢复默认俯仰 · 右键拖动或拖动指南针调整视角' : '视角复位：回到全图'); }
+    if (deg !== this._cmpDeg) { this._cmpDeg = deg; el.firstChild.style.transform = 'rotate(' + deg + 'deg)'; }
   };
   UI.prototype.resetView = function () { this.R.fitAllSmooth(); snd('swoosh'); };
   UI.prototype.toggleView = function () { this.setView(this.R.cam.view !== 1); };
@@ -3838,6 +3895,7 @@
       display: function () {
         return [group('显示')].concat(extra('display'), [
           row('label', '界面语言', seg('language', [['zh-CN', '简体中文'], ['zh-TW', '繁体中文'], ['en', 'English']]), '切换后立即生效，下次启动保留此选择'),
+          row('view3d', '地图视角', seg('mapView', [['2d', '2D', 'view2d'], ['3d', '3D', 'view3d']])),
           row('sun', '主题', seg('theme', [['light', '浅色', 'sun'], ['dark', '深色', 'moon'], ['auto', '跟随系统']], function () { self.renderThemeBtns(); })),
           row('expand', '界面大小', seg('uiScale', [[0.9, '小'], [1, '标准'], [1.15, '大']])),
           row('eyeOff', '沉浸模式', toggle('immersive'), '城市中隐藏全部界面，只看画面' + (CM.Keys.hint('ui.hideUI') ? '（' + CM.Keys.hint('ui.hideUI') + ' 切换）' : '')),
@@ -4690,10 +4748,26 @@
     if (this.timeOptions) for (const kind of Object.keys(this.timeOptions)) this.toggleTimeOptions(kind, false);
   };
 
+  // 高倍速、高峰慢放与长时推进：inline 时直接显示在顶栏（下拉按钮隐藏），否则收进下拉菜单
+  UI.prototype.setTimeInline = function (kind, inline) {
+    const o = this.timeOptions && this.timeOptions[kind];
+    if (!o || o.inline === inline) return;
+    o.inline = inline;
+    if (!inline) this.toggleTimeOptions(kind, false);
+    for (const b of o.items) {
+      if (kind === 'speed') {
+        b.removeAttribute(inline ? 'aria-checked' : 'aria-pressed');
+        b.setAttribute(inline ? 'aria-pressed' : 'aria-checked', String(b.classList.contains('on')));
+      }
+      if (inline) { o.button.parentNode.insertBefore(b, o.button); b.removeAttribute('role'); }
+      else { o.menu.appendChild(b); b.setAttribute('role', kind === 'speed' ? (b === this.tbtns.peak ? 'menuitemcheckbox' : 'menuitemradio') : 'menuitem'); }
+    }
+    o.button.classList.toggle('off', inline);
+  };
   UI.prototype.toggleTimeOptions = function (kind, open, focus) {
     const o = this.timeOptions && this.timeOptions[kind]; if (!o || !o.menu) return;
     const on = open == null ? o.menu.classList.contains('off') : !!open;
-    if (on && (!this.g() || this.blocking())) return;
+    if (on && (o.inline || !this.g() || this.blocking())) return;
     if (!on && o.menu.classList.contains('off')) return;
     o.menu.classList.toggle('off', !on); o.menu.inert = !on; o.menu.setAttribute('aria-hidden', on ? 'false' : 'true');
     o.button.classList.toggle('open', on); o.button.setAttribute('aria-expanded', on ? 'true' : 'false');

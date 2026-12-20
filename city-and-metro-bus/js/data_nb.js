@@ -94,6 +94,12 @@
     landmarks:hubs.map((s,i)=>({id:'nb-hub-'+i,name:s.name,x:s.x,y:s.y,year:s.open[0]+(s.open[1]-1)/12,kind:s.type==='air'?'airport':s.type,w:s.type==='air'?300:165,d:100,h:16})),
     facilities:hubs.map((s,i)=>({id:'nb-hub-'+i,lm:'nb-hub-'+i,n:s.name,t:s.type,y0:s.open,...(s.type==='rail'||s.type==='air'?{pax:s.demand}:{w:s.demand})})),
     runways, histTasks, events, roadYears:{}, bridgeYears:{}, simRoads:[],
+    eras:[
+      {id:'nb-e1',from:2009,name:'首线建设',tag:'史实',summary:'从三江口起步，规划连接海曙和江东的东西向骨干。'},
+      {id:'nb-e2',from:2014,name:'两线换乘',tag:'史实',summary:'1 号线横贯中心城区，2 号线接入宁波站和栎社机场。'},
+      {id:'nb-e3',from:2016,name:'向港区延伸',tag:'史实',summary:'1 号线二期通往北仑，中心城区与港区的联系加强。'},
+      {id:'nb-e4',from:2019,name:'市域成网',tag:'史实',summary:'3 号线一期与宁奉城际相继开通，南北走廊向奉化延伸。'}
+    ],
     stages:[[2014,'三江口骨干'],[2019,'环甬江与机场'],[2030,'市域成网']],
     briefing:{lead:'从三江口起步，跨过甬江、姚江和奉化江，再把轨道铺向栎社机场、镇海、北仑和奉化。',modes:[['metro','地铁','从零规划宁波的轨道交通。']]},
   };
@@ -105,7 +111,7 @@
     tags:['三江口','港区','机场'], intro:data.briefing.lead, desc:data.briefing.lead,
     facts:[['范围',geo.w/4+' km × '+geo.h/4+' km'],['起始','2009 年'],['人口','约 420 万']],
     features:[['wave','三江汇流','接通三江口两岸，串联海曙、江东与江北'],['plane','铁路与机场','宁波站与栎社机场是两处独立客流枢纽'],['map','市域走廊','向东延伸北仑、向南修到奉化']],
-    highlights:events.slice(1).map(e=>[e.y,e.title]), geo,data, cam:{cx:point(121.553,29.876)[0],cy:point(121.553,29.876)[1],zoom:14},
+    highlights:[[2009,'1 号线一期开工'],[2014,'1 号线一期通车'],[2015,'2 号线一期接入宁波站和栎社机场'],[2016,'1 号线二期通往北仑'],[2019,'6 月，3 号线一期通车'],[2019,'9 月，宁奉城际首通段开通'],[2020,'宁奉城际全线通车'],[2020,'4 号线连接慈城和东钱湖'],[2021,'5 号线一期通车']], geo,data, cam:{cx:point(121.553,29.876)[0],cy:point(121.553,29.876)[1],zoom:14},
     cfg:{
       W:geo.w,H:geo.h,START:{y:year,m:1,d:1,minute:360},econBase:year,
       growth:{...CM.CFG.growth,histEnd:2030,popCurve:[[2009,4.2e6],[2020,5.7e6],[2040,7e6]],jobsRatio:[[2009,0.51],[2030,0.56]]},

@@ -462,6 +462,141 @@
     }
     return n || CFG.metro.carsBySize[pl];
   };
+  // ---------------- 3D 几何辅助与双岛同台换乘（v3.4） ----------------
+  if (!M.sysId) M.sysId = function (line) { return M.systemId ? M.systemId(line) : (line && line.sys) || 'metro'; };
+  const SYS_LOOK = { lrt: { k: 0.62, kind: 'thin' }, tram: { k: 0.46, kind: 'thin' }, bus: { k: 0.42, kind: 'thin' }, mono: { k: 0.92, kind: 'hollow' }, monorail: { k: 0.92, kind: 'hollow' }, rapid: { k: 1.22, kind: 'edge' } };
+  if (!M.sysLook) M.sysLook = function (L) {
+    const S = CFG.systems, id = M.sysId(L); if (!S || !id || id === S.def) return null;
+    return Object.assign({ id: id, name: (S[id] && (S[id].short || S[id].name)) || id }, SYS_LOOK[id] || SYS_LOOK.lrt);
+  };
+  if (!M.sysLookOf) M.sysLookOf = function (id) { const S = CFG.systems; return S && S[id] && id !== S.def ? M.sysLook({ sys: id }) : null; };
+  const _colArr = function (c) { if (Array.isArray(c)) return c; if (typeof c === 'string' && c.charAt(0) === '#') return U.hex2rgb(c); const m = /(\d+)\D+(\d+)\D+(\d+)/.exec(String(c)); return m ? [+m[1], +m[2], +m[3]] : [128, 128, 128]; };
+  const _colMix = function (c, to, t) { const a = _colArr(c); return 'rgb(' + a.map(function (v, k) { return Math.round(v + (to[k] - v) * t); }).join(',') + ')'; };
+  if (!M.sysEdgeCol) M.sysEdgeCol = function (c) { return _colMix(c, [20, 24, 32], 0.45); };
+  if (!M.sysCoreCol) M.sysCoreCol = function (c) { return _colMix(c, [255, 255, 255], 0.72); };
+  if (!M.platSepM) M.platSepM = function (st, la, lb) {
+    const a = st && st.po && st.po[la], b = st && st.po && st.po[lb];
+    return Math.hypot((a ? a[0] : 0) - (b ? b[0] : 0), (a ? a[1] : 0) - (b ? b[1] : 0)) * CFG.CELL_M;
+  };
+  const TIER_STEP_3D = { underground: -7, elevated: 6.5 };
+  if (!M.tierOffset) M.tierOffset = function (type, tier) {
+    const step = TIER_STEP_3D[type];
+    return step && tier ? step * tier * 2 / CFG.CELL_M : 0;
+  };
+  M.platformTier = function (tiers, st, lid) {
+    const type = M.platType(st, lid);
+    return (tiers && tiers[type] && tiers[type].get(st && st.xp && st.xp[1] === lid ? st.xp[0] : lid)) || 0;
+  };
+  M.segHeight = function (net, s, g, tiers) {
+    const A = net.stations[s.a], B = net.stations[s.b];
+    const h = M.heightProfile(g, M.endType(net, s, s.a), s.type, M.endType(net, s, s.b), M.isVirt(A), M.isVirt(B), M.sysGrade ? M.sysGrade(net.lines[s.line]) : undefined);
+    if (!tiers) return h;
+    const ou = M.tierOffset('underground', (tiers.underground && tiers.underground.get(s.line)) || 0);
+    const oe = M.tierOffset('elevated', (tiers.elevated && tiers.elevated.get(s.line)) || 0);
+    const delta = function (st) {
+      if (!st || !st.xp || st.xp[1] !== s.line) return null;
+      const type = M.platType(st, s.line);
+      const dy = M.tierOffset(type, M.platformTier(tiers, st, s.line)) - M.tierOffset(type, tiers[type] && tiers[type].get(s.line));
+      return dy ? { type: type, dy: dy } : null;
+    };
+    const da = delta(A), db = delta(B);
+    if (!ou && !oe && !da && !db) return h;
+    const L = g.lenC;
+    const approach = function (st, d) {
+      const half = Math.min(M.platHalfOf(st), L * 0.4);
+      return U.smooth(U.clamp(1 - (d - half) / Math.max(1e-6, Math.min(2.4, L / 2 - half)), 0, 1));
+    };
+    for (let i = 0; i < h.length; i++) {
+      const atA = g.cum[i] < L / 2, end = atA ? da : db;
+      const shift = end && end.type === (h[i] < 0 ? 'underground' : 'elevated')
+        ? end.dy * (atA ? approach(A, g.cum[i]) : approach(B, L - g.cum[i])) : 0;
+      if (h[i] < -1e-6) h[i] += (ou + shift) * h[i] / CFG.metro.height.underground;
+      else if (h[i] > 1e-6) h[i] += (oe + shift) * Math.min(1, h[i] / CFG.metro.height.elevated);
+    }
+    return h;
+  };
+  M.sharedRatio = 0.5;
+  const pairAngle3D = Math.PI / 12 + 0.0001, pairDist3D = 30 + 1e-6;
+  const parallel3D = function (rad, lim) { return Math.abs(Math.cos(rad)) >= Math.cos(lim); };
+  M.canAlignPlatforms = function (radians, distance) { return parallel3D(radians, pairAngle3D) && distance <= pairDist3D; };
+  M.sharedIssue = function (net, st, a, b, aligned) {
+    if (!st || st.v || st.portal || !a || !b || a === b || !net.lines[a] || !net.lines[b]) return '两条线路都需要接入本站。';
+    const type = M.platType(st, a);
+    if (type !== M.platType(st, b)) return '站台层不同，请先调整各线路站台层。';
+    if (M.isBus && (M.isBus(net.lines[a]) || M.isBus(net.lines[b]))) return '公交线路不支持双岛同台换乘。';
+    if (M.sysId(net.lines[a]) !== M.sysId(net.lines[b])) return '线路制式不同，无法共用站台。';
+    if (aligned && (!Number.isFinite(st.pd && st.pd[a]) || !Number.isFinite(st.pd && st.pd[b]))) return '站台方向已改变。';
+    const x = M.platformDir ? M.platformDir(net, st.id, a) : null;
+    const y = M.platformDir ? M.platformDir(net, st.id, b) : null;
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return '两条线路都需要接入本站。';
+    if (!parallel3D(x - y, aligned ? 0.0002 : pairAngle3D)) return '夹角超过 15°，请调整站台方向。';
+    if (M.platSepM(st, a, b) > (aligned ? 0.01 : pairDist3D)) return '间距超过 30 m，请用「修改」移近站台。';
+    return null;
+  };
+  M.pairAllowed = function (net, st, a, b, tiers, aligned) { return !M.sharedIssue(net, st, a, b, aligned); };
+  M.setShared = function (net, sid, pair) {
+    const st = net.stations[sid];
+    if (!st) return { error: '两条线路都需要接入本站。' };
+    if (!pair) { delete st.xp; return; }
+    const a = pair[0], b = pair[1], error = M.sharedIssue(net, st, a, b);
+    if (error) return { error: error };
+    if (M.platformDir && M.setPlatformDir) {
+      const dir = M.platformDir(net, sid, a);
+      M.setPlatformDir(net, sid, a, dir);
+      M.setPlatformDir(net, sid, b, dir);
+    }
+    if (st.po && st.po[a]) st.po[b] = st.po[a].slice();
+    else if (st.po) { delete st.po[b]; if (!Object.keys(st.po).length) delete st.po; }
+    st.xp = [a, b];
+  };
+  M.pruneShared = function (net) {
+    const paired = Object.values(net.stations).filter(function (st) { return st.xp != null; });
+    if (!paired.length) return;
+    M.withSegIndex([net], function () {
+      for (const s of paired) {
+        if (!Array.isArray(s.xp) || s.xp.length !== 2 || M.sharedIssue(net, s, s.xp[0], s.xp[1], true)) delete s.xp;
+      }
+    });
+  };
+  M.isShared = function (s, lid) { return !!(s && s.xp && s.xp.indexOf(lid) >= 0); };
+  M.sameShared = function (off, draft, sid) {
+    const before = off.stations[sid] && off.stations[sid].xp, after = draft.stations[sid] && draft.stations[sid].xp;
+    if (!before || !after) return !before && !after;
+    return before.length === after.length && before.every(function (v, i) { return v === after[i]; });
+  };
+  M.doorSide = function (s, lid) {
+    if (M.isShared(s, lid)) return s.xp[0] === lid ? -1 : 1;
+    const pf = M.platForm(s);
+    return pf === 'island' ? -1 : pf === 'spanish' ? 0 : 1;
+  };
+  const PLAT_LAY_3D = {
+    metro: { E: 2.1, sh: 3, shU: 2.75, ih: 4.5, ihS: 3.5, k: 1 },
+    lrv: { E: 1.48, sh: 2, ih: 3, ihS: 2.5, k: 0.75 },
+    tram: { E: 1.43, sh: 1.6, ih: 2.4, ihS: 2, k: 0.6 },
+    apm: { E: 1.55, sh: 2.2, ih: 3.3, ihS: 2.8, k: 0.45 },
+    mono: { E: 1.65, sh: 2.1, ih: 3.2, ihS: 2.6, k: 0.6 },
+  };
+  M.PLAT_HALF = M.PLAT_HALF || { S: 0.28, M: 0.36, L: 0.46, XL: 0.58 };
+  M.platLayout = function (pf, tf, tc, under) {
+    const P = PLAT_LAY_3D[tf] || PLAT_LAY_3D.metro, E = P.E, sh = under && P.shU ? P.shU : P.sh, t0 = tc || 2.4;
+    if (pf === 'shared') {
+      const edge = t0 + E, center = edge + P.ih, far = edge + 2 * P.ih, tk = far + E;
+      return { tk: tk, inner: t0, k: P.k, E: E, plats: [[-center, P.ih], [center, P.ih]], edges: [-far, -edge, edge, far], out: tk + E };
+    }
+    const tk = pf === 'island' ? Math.max(t0, P.ih + E) : pf === 'spanish' ? Math.max(t0, P.ihS + E) : t0;
+    if (pf === 'island') return { tk: tk, k: P.k, E: E, plats: [[0, P.ih]], edges: [-P.ih, P.ih], out: tk + E };
+    const c = tk + E + sh, plats = [[-c, sh], [c, sh]], edges = [-(tk + E), tk + E];
+    if (pf === 'spanish') { plats.unshift([0, P.ihS]); edges.unshift(-P.ihS, P.ihS); }
+    return { tk: tk, k: P.k, E: E, plats: plats, edges: edges, out: c + sh };
+  };
+  M.platSpread = function (st, f, lid) {
+    if (!st || st.v) return 0;
+    const tf = f && PLAT_LAY_3D[f.id] ? f.id : 'metro', tc = (f && f.tc) || 2.4;
+    if (M.isShared(st, lid)) return st.xp[0] === lid ? M.platLayout('shared', tf, tc).tk - tc : 0;
+    return M.platLayout(M.platForm(st), tf, tc, st.type === 'underground').tk - tc;
+  };
+  M.platRamp = function (x, hl) { x = Math.abs(x); if (x <= hl) return 1; const u = 1 - (x - hl) / 0.2; return u <= 0 ? 0 : u * u * (3 - 2 * u); };
+  M.platHalfOf = function (st, f) { const P = PLAT_LAY_3D[f && PLAT_LAY_3D[f.id] ? f.id : 'metro']; return (M.PLAT_HALF[M.platKey(st)] || 0.36) * P.k; };
   // ---------------- 虚拟节点（v3.0 玩家建议：Shift + 点击） ----------------
   // 虚拟节点存在车站表里（v: 1），是线路上不停车、不上下客的控制点：把一段轨道分成几段，各段可以用不同的建设方式（如穿过保护区的一段改为隧道），
   // 可以固定绕开房屋的走向，也可以让两条线路在虚拟节点之间共用轨道、在节点处分开（共线不必以车站为单位）。
@@ -2121,6 +2256,9 @@
     const st = C.stations[si], ta = M.platType(st, la), tb = M.platType(st, lb), mc = CFG.metro, ch = CFG.choice;
     const base = ch.xferBase != null ? ch.xferBase : ch.transferPen, ww = ch.walkW;
     if (ta !== tb) return { kind: 'level', label: '天地换乘', off: 0, min: base + ww * 2 * mc.levelXferMin, angle: null };
+    if (st && st.xp && st.xp.indexOf(la) >= 0 && st.xp.indexOf(lb) >= 0) {
+      return { kind: 'shared', label: '双岛同台换乘', off: 0, min: base * 0.5, angle: 0 };
+    }
     const m = C.lineDir && C.lineDir[si], da = m && m.get(la), db = m && m.get(lb);
     const ang = da && db ? Math.acos(Math.min(1, Math.abs(da[0] * db[0] + da[1] * db[1]))) * 180 / Math.PI : 90;
     if (ang < 25) return { kind: 'same', label: '同台换乘', off: 0, min: base, angle: ang };

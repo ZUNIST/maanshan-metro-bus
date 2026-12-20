@@ -106,6 +106,11 @@
     M({ id: 'tp-c301', maps: ['tp'], name: '台北捷运 C301 型（川崎重工）', short: 'C301', from: 1994, to: 2004, cap: 290, price: 560, ops: 0.98, max: 6, look: 'steel', lookX: { band: '#1a5aa6' }, desc: '高运量系统首批车辆' }),
     M({ id: 'tp-c371', maps: ['tp'], name: '台北捷运 C371 型', short: 'C371', from: 2004, to: 2013, cap: 290, price: 520, ops: 0.92, max: 6, look: 'whiteNew', desc: '新庄线、芦洲线等的车辆' }),
     M({ id: 'tp-c381', maps: ['tp'], name: '台北捷运 C381 型', short: 'C381', from: 2012, to: 9999, cap: 290, price: 500, ops: 0.86, max: 6, look: 'paint', desc: '信义线、松山线的新车' }),
+    // 柏林：定员、价格及通用替换车均为游戏参数。
+    M({ id: 'be-a1', maps: ['be'], name: '柏林小断面木质电车', short: '小断面电车', from: 1900, to: 1930, cap: 130, price: 85, ops: 1.04, life: 30, max: 6, kmh: 50, look: 'wood', desc: '首线筹建期可订购的木质电动车组，性能为模拟值。' }),
+    M({ id: 'be-small-steel', maps: ['be'], name: '小断面钢制电车', short: '小断面钢制车', from: 1924, to: 9999, cap: 150, price: 110, ops: 0.98, life: 40, max: 8, kmh: 70, look: 'classicLine', desc: '供既有小断面线更新的通用钢制车，参数为模拟值。' }),
+    M({ id: 'be-aik', maps: ['be'], sys: 'be-large', name: '大断面适配小断面电车', short: '适配电车', from: 1923, to: 1926, cap: 130, price: 95, ops: 1.08, life: 30, max: 6, kmh: 50, look: 'wood', desc: '参考首条大断面线初期使用的改装小断面车；带适配设施，仅用于大断面，运力仍较低。参数为模拟值。' }),
+    M({ id: 'be-large-steel', maps: ['be'], sys: 'be-large', name: '大断面钢制电车', short: '大断面钢制车', from: 1924, to: 9999, cap: 195, price: 145, ops: 1.04, life: 40, max: 8, kmh: 70, look: 'classicLine', desc: '1924 年起可采购的通用大断面车，较小断面车有更高定员。参数为模拟值。' }),
     // 巴黎
     M({ id: 'pa-m1', maps: ['pa'], name: '巴黎地铁 M1 木质车', short: 'M1', from: 1900, to: 1910, cap: 160, price: 100, ops: 1.05, life: 30, max: 6, kmh: 40, look: 'wood', desc: '1900 年开通时的木质车厢' }),
     M({ id: 'pa-st', maps: ['pa'], name: '巴黎地铁 Sprague-Thomson', short: 'Sprague', from: 1908, to: 1937, cap: 180, price: 120, ops: 1, life: 50, max: 6, kmh: 70, look: 'green', desc: '全钢车身，墨绿涂装，服役半个多世纪' }),

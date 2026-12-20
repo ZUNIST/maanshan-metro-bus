@@ -1685,6 +1685,8 @@
       start[i + 1] = D.n;
     }
     pmark('demand:loop');
+    // 柏林分治期限制跨界出行，同侧出行仍按本地人口、岗位和设施分布
+    if (CFG.systems && CFG.systems.berlinProfiles && CM.Berlin) CM.Berlin.demand(this, D, start);
     const n = D.n, o = D.out;
     const skim = yield* skimLayoutGen(Z, start, o.dest, fn.hostZ, n);
     pmark('demand:skim');
@@ -1943,6 +1945,7 @@
             }
             if (dry) best = dm * 1.25;
           }
+          if (C.beBlocked && CM.Berlin && CM.Berlin.east(st) !== CM.Berlin.east(s2)) continue;
           if (best <= xferM) xferCand.push({ a: k, b: m2, m: best });
         }
       }

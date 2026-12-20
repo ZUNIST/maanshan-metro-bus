@@ -56,8 +56,9 @@
         if (g.clock.y === 1945 && g.clock.m === 4) W.transition(g, true);
         if (g.clock.y === 1945 && g.clock.m === 5) W.transition(g, false);
       }
-      yield* oldMonth.apply(this, arguments);
+      const ok = yield* oldMonth.apply(this, arguments);
       if (isBe(g)) B.manage(g);
+      return ok;
     };
   }
 

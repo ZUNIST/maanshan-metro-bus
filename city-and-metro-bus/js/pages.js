@@ -595,7 +595,34 @@
       const pf = M.platForm(s), opf = official ? M.platForm(official) : null, fc = h('div', { class: 'seg-ctl' });
       const tipOf = { island: '一座站台夹在两条轨道中间，两个方向共用；地下站默认', side: '两侧各一座站台，轨道在中间；地面、高架站默认，高架/地面略便宜', spanish: '中间岛式加两侧侧式：上车走中间、下车走两侧，停站更短（0.7×）、站台能力 ×1.5，造价约 1.3 倍' };
       for (const f of M.PF_LIST) fc.appendChild(h('button', { class: pf === f ? 'on' : '', 'data-tip': tipOf[f], onclick: function () { const c = latest(); if (c && M.platForm(c) !== f) g.edit(function (n) { const t = n.stations[id]; if (f !== M.defPf(t.type)) t.pf = f; else delete t.pf; }); } }, M.pfName[f], opf === f && pf !== f ? h('small', null, '（已建）') : null));
-      b.appendChild(h('div', { class: 'field' }, h('label', null, '站台形式'), fc, h('div', { class: 'tiny muted' }, tipOf[pf] + (official && opf !== pf ? '。改造已建站台另付费用。' : ''))));
+      b.appendChild(h('div', { class: 'field' }, h('label', null, s.xp ? '其余线路站台形式' : '站台形式'), fc, h('div', { class: 'tiny muted' }, tipOf[pf] + (official && opf !== pf ? '。改造已建站台另付费用。' : ''))));
+    }
+    // 双岛同台换乘（v3.4）：同层、同制式的两条平行线路可配对为双岛四线，换乘时间减半、换乘能力 +20%
+    if (lines.length > 1 && M.setShared && stSys !== 'bus' && stSys !== 'tram') {
+      const choices = h('div', { class: 'seg-ctl wrap' }), blocked = [];
+      const optPair = function (pair, on, label) {
+        choices.appendChild(h('button', { class: on ? 'on' : '', onclick: function () {
+          const r = g.edit(function (n) { return M.setShared(n, id, pair); });
+          if (r && r.error) self.toast(r.error, 'bad');
+          else self.renderPage(false);
+        } }, label));
+      };
+      optPair(null, !s.xp, '独立站台');
+      for (let i = 0; i < lines.length; i++) for (let j = i + 1; j < lines.length; j++) {
+        let a = lines[i], b2 = lines[j];
+        const active = !!(s.xp && s.xp.indexOf(a.id) >= 0 && s.xp.indexOf(b2.id) >= 0);
+        if (active && s.xp[0] === b2.id) { const tmp = a; a = b2; b2 = tmp; }
+        const reason = M.sharedIssue(net, s, a.id, b2.id);
+        const label = h('span', { class: 'row' },
+          h('span', { class: 'dot', style: { background: AX.line(a) } }), h('span', null, a.name), ' ⇄ ',
+          h('span', { class: 'dot', style: { background: AX.line(b2) } }), h('span', null, b2.name));
+        if (!reason) optPair([a.id, b2.id], active, label);
+        else blocked.push(h('div', { class: 'tiny muted' }, label, ' · ', reason));
+      }
+      const hasPair = choices.childElementCount > 1;
+      b.appendChild(h('div', { class: 'field' }, h('label', null, '双岛同台换乘'), choices,
+        h('div', { class: 'tiny muted' }, hasPair ? '配对线路换乘时间减半，站内换乘能力提高 20%。' : '同层、同制式的两条线路，站台夹角不超过 15°，间距不超过 30 m。'),
+        blocked.length ? h('details', { class: 'pair-details' }, h('summary', { class: 'small' }, '暂不可配对的线路 (' + blocked.length + ')'), blocked) : null));
     }
     const tc = h('div', { class: 'seg-ctl' });
     for (const t of ['underground', 'surface', 'elevated']) tc.appendChild(h('button', { class: s.type === t ? 'on' : '', onclick: function () { const c = latest(); if (c && c.type !== t) g.edit(function (n) { n.stations[id].type = t; delete n.stations[id].elev; M.normalizeLevels(n); }); } }, CFG.metro.typeName[t], official && official.type === t && s.type !== t ? h('small', null, '（已建）') : null));
@@ -1050,6 +1077,14 @@
       }, true));
     }
     if (tab === 'build') {
+      if (CFG.systems && CFG.systems.berlinProfiles && M.systemId(line) === 'metro') {
+        el.appendChild(h('div', { class: 'note' }, '小断面改建为大断面：按目标断面轨道与站台造价的 70% 计改建费，换车费用另计。原车保留，可调往其他小断面线。'));
+        el.appendChild(h('button', { class: 'btn sm', disabled: g.clock.y < 1923, onclick: function () {
+          const r = g.edit(function (n) { return M.reprofile(n, lid, g.clock.y); });
+          if (r.error) self.toast(r.error, 'bad');
+          else { self.toast('已加入大断面改建草案，请查看报价并确认建设', 'info'); self.renderPage(false); }
+        } }, g.clock.y < 1923 ? '1923 年开放大断面改建' : '改建为大断面'));
+      }
       if (!g.net.lines[lid] && g.fleet && CM.Fleet) el.appendChild(this.lineSpeedBlock(lid));   // 草案中的新线路：运行速度在这里设定（运营中的线路在「列车运营」分页）
       // 贯通运营、支线命名与支线转为独立线路（v2.1 玩家反馈）：只改变运营组织，不改动轨道、不另收建设费
       const others = Object.keys(net.lines).filter(function (o) { return o !== lid && M.sharedStations(net, lid, o).length; });
@@ -2687,7 +2722,7 @@
       const todo = CM.Todo.count(g, this);
       tabs.unshift(['todo', '待办' + (todo.n ? ' ' + todo.n : ''), 'tasks']);
     }
-    if (railwayRCs.length) tabs.push(['rail', '铁路经营权', 'train']);
+    if (railwayRCs.length) tabs.push(['rail', (CM.BerlinWar && CM.BerlinWar.active(g)) ? '战时抢修' : '铁路经营权', 'train']);
     if (corp) tabs.push(['ppp', '合同' + (g.corp ? ' ' + (g.corp.tenders.length + g.corp.contracts.length) : ''), 'briefcase']);
     el.appendChild(this.pageTabs(tabs, tab, function (t) {
       self.taskTab = t; const top = self.stack[self.stack.length - 1]; if (top && top.kind === 'tasks') top.id = t; self.renderPage(false); self.rBody.scrollTop = 0;
@@ -2892,13 +2927,76 @@
     // 国铁运营权（v3.17）：签约接管国铁线路（巢马城际、宁安城际马鞍山段），按班次付费，票款归玩家
     if (tab === 'rail' && railwayRCs.length) {
       const R = CM.RailConcessions;
+      if (g.mapId === 'be' && CM.BerlinWar && CM.Berlin) {
+        if (CM.BerlinWar.active(g)) {
+          const jobs = (g.beRepair && g.beRepair.jobs) || [];
+          body.append(h('h3', null, CM.BerlinWar.closed(g.clock) ? '全网停运 · 5 月 14 日局部复运' : '战时抢修 · 两支队伍'),
+            h('p', null, '前两项每月自动推进，市政承担费用。调序保留进度，普通建设仍即时完成。受损时暂停车队自动调配。'),
+            h('p', null, '已修复 ' + ((g.beRepair && g.beRepair.fixed) || 0) + ' 处 · ' + (jobs.length ? '待修 ' + jobs.length + ' 处' : '暂无中断区间')));
+          jobs.forEach(function (j, i) {
+            body.append(h('div', { class: 'row' }, h('span', { class: 'grow' }, (i < 2 ? '施工中' : '排队中') + ' · ' + j.name + ' · 剩 ' + j.left + ' 月'),
+              h('button', { class: 'btn sm', onclick: function () { if (g.pending || g.jumping || jobs.indexOf(j) < 0) return; jobs.splice(jobs.indexOf(j), 1); jobs.unshift(j); g.touch(); self.markUnsaved(); self.rerenderPage(); } }, i ? '优先' : '首位')));
+          });
+        }
+        const B = CM.Berlin, bal = B.balance(g), s = g.beState || {}, C = g.compiled;
+        const schoen = railwayRCs[0];
+        if (schoen && !g.econ.isFree() && g.clock.y >= 1908 && !R.available(g, schoen) && !s.partner) {
+          body.append(h('button', { class: 'btn sm', onclick: function () {
+            if (!B.partner(g)) { self.toast('资金不足或当前无法签约', 'bad'); return; }
+            self.markUnsaved(); self.rerenderPage();
+          } }, '合资舍讷贝格线 · ' + U.fmtMoney(90 * M.costIndex(g.clock.y)) + ' · 开通即接管，月费减半'));
+        }
+        if (s.partner) body.append(h('p', null, g.clock.y < 1929 ? '舍讷贝格合资已签约，免首付、月费减半。' : '舍讷贝格合资线已纳入市属企业。'));
+        if (s.rent) body.append(h('p', null, '维尔默斯多夫住宅累计分成 ' + U.fmtMoney(s.rent)));
+        body.append(h('h3', null, '柏林市郊铁路'), h('p', null, '环线、东西城市铁路及四条放射线参与客流分配。可在沿线设站换乘。站点、班次与分界按游戏尺度简化。'));
+        if (C && C.net) {
+          for (const l of Object.values(C.net.lines).filter(function (x) { return x.rail === 'suburban'; })) {
+            const routes = C.routes.filter(function (r) { return r.lineId === l.id; });
+            body.append(h('p', null, l.name + ' · ' + l.railFreq + ' 班/小时 · ' + (l.railOwned ? '已接管' : '独立运营'), h('br'), routes.map(function (r) { return r.stIds.map(function (sid) { return C.net.stations[sid].name; }).join('—'); }).join(' / ') || '停运'));
+          }
+        }
+        if (g.clock.y >= 1984 && !s.takeover) {
+          body.append(h('button', { class: 'btn sm', onclick: function () {
+            if (g.pending || g.jumping) return;
+            (g.beState || (g.beState = {})).takeover = true; g.refreshOperations(); g.touch(); self.markUnsaved(); self.rerenderPage();
+          } }, '接管西侧万湖线 · 每小时 8 班，承担运营费并收取票款'));
+        }
+        if (bal) {
+          body.append(h('h3', null, g.clock.y * 100 + g.clock.m < 194908 ? '东西分账' : '东西两家公司'),
+            h('p', null, '西 ' + U.fmtMoney(bal.w) + ' · 东 ' + U.fmtMoney(bal.e)),
+            h('p', null, '站点按所在地、跨界区间各半扣费。票款按进站量分配，再按里程结算。全市公共收支西六东四。东侧上日补偿净额 ' + U.fmtMoney(s.comp || 0)));
+          if (B.operating(g)) {
+            const actBtn = function (op, label) {
+              return h('button', { class: 'btn sm' + ((s.manage || 'off') === op ? ' primary' : ''), onclick: function () {
+                const err = B.action(g, op);
+                if (err) { self.toast(err, 'bad'); return; }
+                self.markUnsaved(); self.rerenderPage();
+              } }, label);
+            };
+            body.append(h('h3', null, '分营调度'), actBtn('off', '亲自管理两侧'), actBtn('west', '代管西侧'), actBtn('east', '代管东侧'));
+          }
+          if (!B.wall(g)) {
+            for (const dir of [1, -1]) body.append(h('button', { class: 'btn sm', onclick: function () {
+              const b = B.balance(g); if (!b || g.jumping || g.pending || B.wall(g)) return;
+              g.beState.e += dir * Math.max(0, dir > 0 ? b.w : b.e) * 0.1; g.touch(); self.markUnsaved(); self.rerenderPage();
+            } }, dir > 0 ? '西拨东 10%' : '东拨西 10%'));
+          }
+        }
+        if (s.final) body.append(h('p', null, s.final));
+        if (C && C.beChecks && C.beChecks.size) body.append(h('p', null, '腓特烈大街过境停靠 · ' + Array.from(C.beChecks).map(function (sid) { return C.net.stations[sid].name; }).join('、') + '。仅开放西侧换乘。'));
+        if (C && C.beBlocked) body.append(h('p', null, '封墙期间暂停跨区调拨。中断 ' + C.beBlocked.size + ' 个区间。过境不停站 · ' + (Array.from(C.beGhost || []).map(function (sid) { return C.net.stations[sid].name; }).join('、') || '无')));
+      }
       for (const railwayRC of railwayRCs) {
         const q = R.terms(g, railwayRC, R.lineState(g, railwayRC));
         const owned = !!R.lineState(g, railwayRC);
-        const desc = railwayRC.id === 'chaoma'
+        const desc = railwayRC.id === 'schoen'
+          ? (g.clock.y >= 1929 ? '全市统筹，免首付和月费。' : '市政府承担建设费，未签约时每小时每方向 5 班。1920 年 10 月起首付减半、月费降低 25%。')
+          : railwayRC.id === 'chaoma'
           ? '巢马城际马鞍山段已通车并参与客流分配：含山—郑蒲港—马鞍山南—马鞍山东，共 4 站。签约接管后，列车由合同提供，沿线各站之间的通勤票款归你；调整班次会改变运力与月费。'
           : '宁安城际马鞍山段已通车并参与客流分配：马鞍山东—当涂东，北端接南京南站、南端接芜湖方向，共 2 个市内站。签约接管后，列车由合同提供，沿线票款归你；调整班次会改变运力与月费。';
-        const longNote = railwayRC.id === 'chaoma'
+        const longNote = railwayRC.id === 'schoen'
+          ? '舍讷贝格市营线为柏林早期独立市营线路，签约后与地铁线网协同运营。'
+          : railwayRC.id === 'chaoma'
           ? '合肥方向的对外长途由地图外枢纽单独产生进城接驳需求，不在此合同内。'
           : '南京、芜湖两个方向的对外长途由地图外枢纽单独产生进城接驳需求，不在此合同内。';
         body.appendChild(h('h3', null, railwayRC.name));

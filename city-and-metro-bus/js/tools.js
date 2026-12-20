@@ -126,6 +126,9 @@
       const next = touchPair(points);
       this.R.panBy(next.x - p.x, next.y - p.y, p.x, p.y);
       this.R.zoomAt(next.x, next.y, next.d / p.d);
+      const delta = next.angle - p.angle;
+      const turn = Math.atan2(Math.sin(delta), Math.cos(delta));
+      if (this.R.is3D && this.R.is3D() && Math.abs(turn) < 0.5 && next.d > 24 && this.R.orbitBy) this.R.orbitBy(turn, 0);
       this.pinch = next;
     }
     return this.multiTouch;
@@ -284,6 +287,7 @@
     this.capturePointer(e.pointerId);
     this.ptr = { id: e.pointerId, x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, button: e.button, moved: false, shift: e.shiftKey, alt: e.altKey, t: performance.now() };
     if (e.button === 1) { this.ptr.pan = true; e.preventDefault(); return; }
+    if (this.R.is3D && this.R.is3D() && (e.button === 2 || (e.button === 0 && e.altKey))) { this.ptr.orbit = true; e.preventDefault(); return; }
     if (e.button === 0 && this.tool === 'zoning' && !g.jumping) {
       this.ptr.paint = true;
       this.paintZoningAt(e.clientX, e.clientY);
@@ -349,6 +353,11 @@
         const p = this.ptr;
         this.startExtension(p);
         this.ptr = p;   // 切到绘线工具时会清理前一个工具的指针状态。
+      }
+      else if (this.ptr.orbit && R.orbitBy) {
+        if (CM.Follow && CM.Follow.active()) CM.Follow.stop();
+        R.orbitBy(-dx * 0.008, dy * 0.35);
+        this.ptr.moved = true;
       }
       else if (this.ptr.extend) { /* 拖动延长手柄时只更新绘线预览。 */ }
       else if (this.ptr.moved || this.ptr.pan) { if (CM.Follow && CM.Follow.active()) CM.Follow.stop(); R.panBy(dx, dy, e.clientX, e.clientY); this.ptr.pan = true; }

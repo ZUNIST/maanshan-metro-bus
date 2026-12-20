@@ -33,7 +33,7 @@
     ['cam.zoomIn', '放大', 'camera', ['Equal', 'NumpadAdd']],
     ['cam.zoomOut', '缩小', 'camera', ['Minus', 'NumpadSubtract']],
     ['cam.fit', '显示全图', 'camera', ['KeyF']],
-    ['view.toggle', '切换 2D / 2.5D', 'view', ['KeyT']],
+    ['view.toggle', '切换 2D / 3D', 'view', ['KeyT']],
     ['view.under', '地下视图', 'view', ['KeyU']],
     ['view.netmap', '线路示意图', 'view', ['KeyK']],
     ['view.layer', '下一个分析图层', 'view', ['KeyX']],

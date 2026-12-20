@@ -5,8 +5,11 @@
   const DEF = {
     mapView: '3d',    // 地图视角：3d 立体城市 / 2d 俯视（默认 3D）
     language: 'zh-CN',    // 仅切换显示语言，不改地图、模拟与存档中的原文
-    lighting: true, // Directional light for Canvas ground and buildings.
-    stationModels: true, // Canvas station architecture and decoration in 2.5D.
+    lighting: true, // Directional light for 3D ground and buildings.
+    stationModels: true, // 3D station architecture and decoration.
+    resolution: 'auto',
+    renderer: 'auto',
+    renderStats: false,
     immersive: false, // 城市中隐藏界面；键位和触屏按钮均可恢复。
     theme: 'auto',        // light | dark | auto（跟随系统）
     uiScale: 1,           // 界面大小
@@ -39,6 +42,11 @@
       const so = JSON.parse(localStorage.getItem('cm1.sound') || 'null'); if (so) { cur.sound = so.enabled !== false; if (isFinite(so.volume)) cur.volume = so.volume; }
     }
   } catch (e) { /* 存储不可用时使用默认值 */ }
+  const resolution = v => ['auto', 'native', '1080p', '1440p', '4k'].includes(v) ? v : 'auto';
+  cur.resolution = resolution(cur.resolution);
+  if (cur.mapView !== '2d') cur.mapView = '3d';
+  if (cur.renderer !== 'webgl') cur.renderer = 'auto';
+  cur.renderStats = cur.renderStats === true;
   cur.colorBlind = cur.colorBlind === true;
   if (!['auto','standard','high'].includes(cur.gfx)) cur.gfx='auto';
   cur.immersive = cur.immersive === true;
@@ -64,7 +72,10 @@
     all: function () { return Object.assign({}, cur); },
     set: function (k, v) {
       if (k === 'language' && !['zh-CN', 'zh-TW', 'en'].includes(v)) v = 'zh-CN';
-      if (k === 'colorBlind' || k === 'immersive') v = v === true;
+      if (k === 'resolution') v = resolution(v);
+      if (k === 'mapView' && v !== '2d') v = '3d';
+      if (k === 'renderer' && v !== 'webgl') v = 'auto';
+      if (k === 'colorBlind' || k === 'immersive' || k === 'renderStats') v = v === true;
       if (k === 'recentColors') v = recent(v);
       if (k === 'detail') v = v === 'simple' ? 'simple' : 'pro';
       if (cur[k] === v) return;
@@ -86,7 +97,15 @@
       if (!k || k === 'detail') root.dataset.detail = cur.detail;
       if (CM.I18n && (!k || k === 'language')) CM.I18n.apply(cur.language);
       if (!k || k === 'theme') { if (CM.setTheme) CM.setTheme(Settings.resolvedTheme()); else root.dataset.theme = Settings.resolvedTheme(); }
-      if (CM.R && (!k || k === 'lighting')) { CM.R.clearImages(); CM.R.dropThemeStash(); CM.R.clearFacilitySprites(); CM.R.overviewStale = true; }
+      if (!k || k === 'lighting') {
+        root.dataset.lighting = cur.lighting === false ? 'off' : 'on';
+        if (CM.R) {
+          if (CM.R.clearImages) CM.R.clearImages();
+          if (CM.R.dropThemeStash) CM.R.dropThemeStash();
+          if (CM.R.clearFacilitySprites) CM.R.clearFacilitySprites();
+          CM.R.overviewStale = true;
+        }
+      }
       if (!k || k === 'uiScale') root.style.setProperty('--uiz', String(Settings.scale()));
       if (!k || k === 'colorBlind') {
         root.dataset.colorBlind = String(cur.colorBlind);
