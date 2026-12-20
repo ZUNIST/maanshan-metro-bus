@@ -2103,6 +2103,18 @@
     else { const P = st === 'old' ? (STYLE_PAL.old[rk] || STYLE_PAL.old.cn) : STYLE_PAL[st]; col = P[Math.floor(U.hash2(c, k, 4) * P.length)]; }
     return TH.night ? nightCol(col) : col;
   };
+  // 3D 视图用：同一栋建筑的立面 / 屋顶配色（与 isoBox 同一口径：风格色板 + 坡屋顶屋面）
+  Renderer.prototype.bld3dColors = function (c, k, b) {
+    const st = this.bldStyle(c, k, b[4]), rk = this._rk || (this._rk = this.regionKey());
+    let side;
+    if (st === 'glass') { const pal = PAL[b[5]] || PAL[0]; side = pal[Math.floor(U.hash2(c, k, 4) * pal.length)]; }
+    else { const P = st === 'old' ? (STYLE_PAL.old[rk] || STYLE_PAL.old.cn) : STYLE_PAL[st]; side = P[Math.floor(U.hash2(c, k, 4) * P.length)]; }
+    const rf = roofFor(rk, st, b[4]);
+    let top = rf || side;
+    if (TH.night && st !== 'glass') side = nightCol(side);
+    if (TH.night && rf) top = nightCol(top);
+    return { side: side, top: top, pitched: !!rf };
+  };
   // 坡屋顶：屋脊沿较长的一边；先画背坡，再画山墙与前坡
   function pitchedRoof(ctx, pj, A, B, C, D, h, wall, col) {
     const w = B[0] - A[0], d = D[1] - A[1], rh = Math.min(h * 0.55, Math.min(w, d) * 0.5);
