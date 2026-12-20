@@ -1189,7 +1189,7 @@
     if (vb._iso !== vkey) {
       vb._iso = vkey; vb.replaceChildren(ic(iso ? 'view3d' : 'view2d'), h('span', { class: 'lb' }, is3d ? '3D' : iso ? '2.5D' : '2D'));
       vb.classList.toggle('on', iso);
-      vb.setAttribute('data-tip', is3d ? '当前 3D 立体城市 · 点击切换到 2D 平面地图'
+      vb.setAttribute('data-tip', is3d ? '当前 3D 立体城市 · Shift+拖动或右键拖动可旋转俯仰 · 点击切换到 2D 平面地图'
         : iso ? '当前 2.5D 城市视图 · 点击切换到 2D 平面地图'
         : (CM.View3DLocal && CM.View3DLocal.supported && !CM.View3DLocal.supported(g)) ? '当前 2D 平面地图 · 点击切换到 2.5D 城市视图' : '当前 2D 平面地图 · 点击切换到 3D 立体城市');
     }

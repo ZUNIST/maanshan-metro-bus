@@ -99,7 +99,8 @@
   function Renderer(canvas) {
     this.cv = canvas; this.ctx = canvas.getContext('2d');
     this.dpr = 1; this.w = 0; this.h = 0;
-    this.cam = { cx: 30, cy: 40, zoom: 13, tz: 13, anchor: null, view: 0, t: 0, under: 0, tu: 0, fly: null };
+    // yaw（弧度）/ pitch（度）：仅 3D 透视视图使用；2D/2.5D 完全忽略
+    this.cam = { cx: 30, cy: 40, zoom: 13, tz: 13, anchor: null, view: 0, t: 0, under: 0, tu: 0, fly: null, yaw: 0, tyaw: 0, pitch: 52, tpitch: 52 };
     this.ground = new Map(); this.iso = new Map(); this.cachePx = 0;
     this.overview = null; this.overviewStale = true; this.overviewAt = 0;
     this.frame = 0; this.time = 0;
@@ -108,6 +109,8 @@
     this.bFade = 0; this.roadVer = -1;
     this.labelsOn = true;
     this.M = [1, 0, 0, 1]; this.z = 13; this.ox = 0; this.oy = 0; this.hs = 0; this.det = 1;
+    // p3 / p3i：3D 透视矩阵，P/unproject 与 WebGL 场景共用（作者 view3d.js 同口径）
+    this.p3 = null; this.p3i = null; this.hw3 = 0; this.hh3 = 0; this.h3 = 0; this.projKey = '';
     this.stats = { fps: 60, chunksDrawn: 0 };
     this.linkGrid = null; this.linkGridVer = -1;
     this.th = TH; this.themeName = 'light';
@@ -798,31 +801,67 @@
   // ---------------- 相机 ----------------
   Renderer.prototype.computeTransform = function () {
     const c = this.cam, t = U.easeInOut(c.t);
+    this.tEase = t;
+    // 3D：由 WebGL 透视相机提供矩阵，2D 画布通过 P/unproject 对齐（作者 view3d.js 的做法）
+    if (c.view === 1 && c.t > 0.001 && CM.View3DLocal && CM.View3DLocal.usable()) {
+      CM.View3DLocal.setupCamera(this, t);
+      return;
+    }
+    this.p3 = this.p3i = null; this.projKey = ''; this.h3 = 0;
     const m00 = U.lerp(1, ISO[0], t), m01 = U.lerp(0, ISO[1], t), m10 = U.lerp(0, ISO[2], t), m11 = U.lerp(1, ISO[3], t);
     this.M = [m00, m01, m10, m11]; this.z = c.zoom;
     this.det = m00 * m11 - m01 * m10;
     this.ox = this.w / 2 - (m00 * c.cx + m01 * c.cy) * c.zoom;
     this.oy = this.h / 2 - (m10 * c.cx + m11 * c.cy) * c.zoom;
     this.hs = c.zoom * HSF * t;
-    this.tEase = t;
   };
   Renderer.prototype.P = function (x, y, h, out) {
-    const M = this.M, z = this.z;
     out = out || {};
+    const e = this.p3;
+    if (e) {
+      const Y = (h || 0) * this.h3;
+      let w = e[3] * x + e[7] * Y + e[11] * y + e[15];
+      if (w < 1e-4) w = 1e-4;
+      out.x = (e[0] * x + e[4] * Y + e[8] * y + e[12]) / w * this.hw3 + this.hw3;
+      out.y = this.hh3 - (e[1] * x + e[5] * Y + e[9] * y + e[13]) / w * this.hh3;
+      return out;
+    }
+    const M = this.M, z = this.z;
     out.x = this.ox + (M[0] * x + M[1] * y) * z;
     out.y = this.oy + (M[2] * x + M[3] * y) * z - (h || 0) * this.hs;
     return out;
   };
   Renderer.prototype.unproject = function (sx, sy, h) {
+    const q = this.p3i;
+    if (this.p3 && q) {
+      const nx = (sx - this.hw3) / this.hw3, ny = (this.hh3 - sy) / this.hh3;
+      const hom = function (z) {
+        const w = q[3] * nx + q[7] * ny + q[11] * z + q[15];
+        return [(q[0] * nx + q[4] * ny + q[8] * z + q[12]) / w, (q[1] * nx + q[5] * ny + q[9] * z + q[13]) / w, (q[2] * nx + q[6] * ny + q[10] * z + q[14]) / w];
+      };
+      const a = hom(-1), b = hom(1), dy = b[1] - a[1], Y0 = (h || 0) * (this.h3 || 0);
+      const c = this.cam, lim = (CM.View3DLocal && CM.View3DLocal.dist || 50) * 3.2;
+      let x, y;
+      if (dy < -1e-9 && a[1] > Y0) { const t2 = (Y0 - a[1]) / dy; x = a[0] + (b[0] - a[0]) * t2; y = a[2] + (b[2] - a[2]) * t2; }
+      else { const L = Math.hypot(b[0] - a[0], b[2] - a[2]) || 1; x = c.cx + (b[0] - a[0]) / L * lim; y = c.cy + (b[2] - a[2]) / L * lim; }
+      const ddx = x - c.cx, ddy = y - c.cy, dd = Math.hypot(ddx, ddy);
+      if (dd > lim) { x = c.cx + ddx / dd * lim; y = c.cy + ddy / dd * lim; }
+      return { x: x, y: y };
+    }
     const M = this.M, a = (sx - this.ox) / this.z, b = (sy + (h || 0) * this.hs - this.oy) / this.z;
     return { x: (M[3] * a - M[1] * b) / this.det, y: (-M[2] * a + M[0] * b) / this.det };
   };
-  Renderer.prototype.screenToWorldDelta = function (dx, dy) {
+  Renderer.prototype.screenToWorldDelta = function (dx, dy, sx, sy) {
+    if (this.p3) {
+      if (sx == null) { sx = this.w / 2; sy = this.h / 2; }
+      const a = this.unproject(sx - dx, sy - dy), b = this.unproject(sx, sy);
+      return { x: b.x - a.x, y: b.y - a.y };
+    }
     const M = this.M, a = dx / this.z, b = dy / this.z;
     return { x: (M[3] * a - M[1] * b) / this.det, y: (-M[2] * a + M[0] * b) / this.det };
   };
-  Renderer.prototype.panBy = function (dx, dy) {
-    const d = this.screenToWorldDelta(dx, dy);
+  Renderer.prototype.panBy = function (dx, dy, sx, sy) {
+    const d = this.screenToWorldDelta(dx, dy, sx, sy);
     this.cam.cx -= d.x; this.cam.cy -= d.y; this.cam.fly = null; this.cam.anchor = null; this.clampCam(); this.computeTransform();
   };
   // v4.20 大图最小缩放：滁州 794×620 / 宁马 540×630 这类全域图，固定 5 倍时一屏只装得下三分之一，
@@ -851,7 +890,28 @@
     c.fly = { fx: c.cx, fy: c.cy, fz: c.zoom, tx: x, ty: y, tzm: U.clamp(zoom || Math.max(c.zoom, 20), this.minZoom(), this.maxZoom()), t: 0 };
     c.anchor = null;
   };
-  Renderer.prototype.setView = function (iso) { this.cam.view = iso ? 1 : 0; };
+  Renderer.prototype.setView = function (iso) {
+    const c = this.cam;
+    if (c.view === (iso ? 1 : 0)) return;
+    c.view = iso ? 1 : 0; c.anchor = c.fly = null; c.tz = c.zoom;
+    if (iso) { c.tyaw = c.yaw; c.tpitch = c.pitch; }
+    this.computeTransform();
+  };
+  // 3D 相机操作：右键 / Shift+拖动调用 orbitBy；rotateBy / tiltBy 供按键平滑转向
+  const PITCH_MIN = 24, PITCH_MAX = 89, PITCH_DEF = 52;
+  Renderer.prototype.rotateBy = function (dyaw) { const c = this.cam; c.tyaw += dyaw; c.fly = null; };
+  Renderer.prototype.orbitBy = function (dyaw, dpitch) {
+    const c = this.cam;
+    c.yaw += dyaw; c.tyaw = c.yaw;
+    c.pitch = c.tpitch = U.clamp(c.pitch + dpitch, PITCH_MIN, PITCH_MAX);
+    c.fly = null; this.computeTransform();
+  };
+  Renderer.prototype.tiltBy = function (dp) { const c = this.cam; c.tpitch = U.clamp(c.tpitch + dp, PITCH_MIN, PITCH_MAX); };
+  Renderer.prototype.resetView3D = function () {
+    const c = this.cam, full = Math.PI * 2;
+    c.tyaw = Math.round(c.tyaw / full) * full; c.tpitch = PITCH_DEF;
+  };
+  Renderer.prototype.is3D = function () { return !!this.p3; };
   Renderer.prototype.setUnder = function (on) { this.cam.tu = on ? 1 : 0; };
   Renderer.prototype.clampCam = function () {
     const c = this.cam;
@@ -872,10 +932,22 @@
       if (Math.abs(c.zoom - c.tz) / c.tz < 0.002) c.zoom = c.tz;
       if (c.anchor) {
         this.computeTransform();
-        const M = this.M, a = (c.anchor.sx - this.w / 2) / c.zoom, b = (c.anchor.sy - this.h / 2) / c.zoom;
-        const dx = (M[3] * a - M[1] * b) / this.det, dy = (-M[2] * a + M[0] * b) / this.det;
-        c.cx = c.anchor.wx - dx; c.cy = c.anchor.wy - dy;
+        if (this.p3) {
+          const w = this.unproject(c.anchor.sx, c.anchor.sy);
+          c.cx += c.anchor.wx - w.x; c.cy += c.anchor.wy - w.y;
+        } else {
+          const M = this.M, a = (c.anchor.sx - this.w / 2) / c.zoom, b = (c.anchor.sy - this.h / 2) / c.zoom;
+          const dx = (M[3] * a - M[1] * b) / this.det, dy = (-M[2] * a + M[0] * b) / this.det;
+          c.cx = c.anchor.wx - dx; c.cy = c.anchor.wy - dy;
+        }
       }
+    }
+    // 3D 旋转/俯仰平滑跟随
+    if (c.tyaw != null) {
+      const kr = 1 - Math.exp(-dt * 9);
+      if (Math.abs(c.tyaw - c.yaw) > 1e-4) c.yaw += (c.tyaw - c.yaw) * kr;
+      else { c.yaw = c.tyaw; if (Math.abs(c.yaw) > Math.PI * 2) { const f = Math.PI * 2 * Math.trunc(c.yaw / (Math.PI * 2)); c.yaw -= f; c.tyaw -= f; } }
+      if (Math.abs(c.tpitch - c.pitch) > 1e-3) c.pitch += (c.tpitch - c.pitch) * kr; else c.pitch = c.tpitch;
     }
     const tv = c.view;
     if (c.t !== tv) { const sp = dt / 0.5; c.t = tv > c.t ? Math.min(tv, c.t + sp) : Math.max(tv, c.t - sp); }
@@ -2113,7 +2185,9 @@
     let top = rf || side;
     if (TH.night && st !== 'glass') side = nightCol(side);
     if (TH.night && rf) top = nightCol(top);
-    return { side: side, top: top, pitched: !!rf };
+    // 立面窗格风格：1 传统砖石 / 2 板楼 / 3 面砖塔楼 / 4 玻璃幕墙 / 5 奥斯曼高窗
+    const style = st === 'glass' ? 4 : st === 'tile' ? 3 : st === 'slab' ? 2 : (rk === 'eu' ? 5 : 1);
+    return { side: side, top: top, pitched: !!rf, style: style };
   };
   // 坡屋顶：屋脊沿较长的一边；先画背坡，再画山墙与前坡
   function pitchedRoof(ctx, pj, A, B, C, D, h, wall, col) {
@@ -4019,7 +4093,7 @@
   Renderer.prototype.segScreen = function (cs, under, out) {
     const pts = cs.g.pts, hs = cs.h, n = pts.length;
     // 缓存键每帧（及地下视图进度变化时）只拼一次
-    if (this._ssFrame !== this.frame || this._ssUnder !== under) { this._ssFrame = this.frame; this._ssUnder = under; this._ssKey = this.M.join(',') + ':' + this.z + ':' + this.ox + ':' + this.oy + ':' + under + ':' + this.hs; }
+    if (this._ssFrame !== this.frame || this._ssUnder !== under) { this._ssFrame = this.frame; this._ssUnder = under; this._ssKey = this.projKey + ':' + this.M.join(',') + ':' + this.z + ':' + this.ox + ':' + this.oy + ':' + under + ':' + this.hs; }
     const key = this._ssKey;
     let cached = !out && this.segScreens.get(cs);
     if (cached && cached.key === key) return cached.arr;
@@ -4029,9 +4103,14 @@
     for (let i = 0; i < n; i++) {
       let h = hs[i];
       if (h < 0) h = h * uw * UNDER_DEPTH;
-      const M = this.M, z = this.z;
-      arr[i * 2] = this.ox + (M[0] * pts[i][0] + M[1] * pts[i][1]) * z;
-      arr[i * 2 + 1] = this.oy + (M[2] * pts[i][0] + M[3] * pts[i][1]) * z - h * this.hs;
+      if (this.p3) {
+        const p = this.P(pts[i][0], pts[i][1], h, this._ssTmp || (this._ssTmp = {}));
+        arr[i * 2] = p.x; arr[i * 2 + 1] = p.y;
+      } else {
+        const M = this.M, z = this.z;
+        arr[i * 2] = this.ox + (M[0] * pts[i][0] + M[1] * pts[i][1]) * z;
+        arr[i * 2 + 1] = this.oy + (M[2] * pts[i][0] + M[3] * pts[i][1]) * z - h * this.hs;
+      }
     }
     if (!out) this.segScreens.set(cs, { key: key, arr: arr });
     return arr;

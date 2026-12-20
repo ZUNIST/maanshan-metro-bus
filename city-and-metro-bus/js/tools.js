@@ -124,7 +124,7 @@
     const p = this.pinch;
     if (p && !this.ui.blocking() && (e.pointerId === p.a || e.pointerId === p.b)) {
       const next = touchPair(points);
-      this.R.panBy(next.x - p.x, next.y - p.y);
+      this.R.panBy(next.x - p.x, next.y - p.y, p.x, p.y);
       this.R.zoomAt(next.x, next.y, next.d / p.d);
       this.pinch = next;
     }
@@ -351,7 +351,7 @@
         this.ptr = p;   // 切到绘线工具时会清理前一个工具的指针状态。
       }
       else if (this.ptr.extend) { /* 拖动延长手柄时只更新绘线预览。 */ }
-      else if (this.ptr.moved || this.ptr.pan) { if (CM.Follow && CM.Follow.active()) CM.Follow.stop(); R.panBy(dx, dy); this.ptr.pan = true; }
+      else if (this.ptr.moved || this.ptr.pan) { if (CM.Follow && CM.Follow.active()) CM.Follow.stop(); R.panBy(dx, dy, e.clientX, e.clientY); this.ptr.pan = true; }
       this.ptr.x = e.clientX; this.ptr.y = e.clientY;
     }
     if (e.target !== R.cv && !this.ptr) { this.cursorOut = true; this.hover = null; this.ui.setTooltip(null); return; }
