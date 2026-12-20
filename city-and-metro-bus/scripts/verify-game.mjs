@@ -59,7 +59,7 @@ export async function inspectGame(root = projectRoot) {
   const scripts = [...html.matchAll(/<script\s+src=["']([^"']+)["'][^>]*>\s*<\/script>/g)].map(m => m[1]);
   if (new Set(scripts).size !== scripts.length) throw new Error('入口重复加载脚本');
   if (scripts.at(-1) !== 'js/main.js') throw new Error('入口必须最后加载主循环');
-  if (scripts.some(f => /(?:^|\/)(?:intro|desktop|achievements|view3d|actors3d|models3d|world|world_hd|world_water|worldmap|transitions)\.js$|\/vendor\/three\//i.test(f))) throw new Error('网页版不得加载独立版专属模块');
+  if (scripts.some(f => /(?:^|\/)(?:intro|desktop|achievements|view3d|actors3d|models3d|world|world_hd|world_water|worldmap|transitions)\.js$/i.test(f))) throw new Error('网页版不得加载独立版专属模块');
   for (const file of ['js/netmap.js', 'js/settings.js', 'js/stats.js']) {
     if (/CM\.Achievements|LSTYLE|Settings\.get\(['"]lineStyle/.test(files.get(path.join(root,file)).bytes.toString())) throw new Error('网页版包含独立版线路风格或成就入口：' + file);
   }

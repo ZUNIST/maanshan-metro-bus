@@ -1965,8 +1965,8 @@
     }
     return result;
   };
-  M.compile = function (net, city) { return M.withSegIndex([net], function () { return compile(net, city); }); };
-  function compile(net, city) {
+  M.compile = function (net, city, blocked) { return M.withSegIndex([net], function () { return compile(net, city, blocked); }); };
+  function compile(net, city, blocked) {
     const C = { net: net, stations: [], sIndex: new Map(), segs: new Map(), lines: [], routes: [], topo: new Map() };
     // 运营结构只含真实车站：虚拟节点只是区段几何的控制点，不进入客流、步行接入与车站经营（v3.0）
     const ids = M.sortIds(Object.keys(net.stations)).filter(function (id) { return !net.stations[id].v; });
@@ -2004,7 +2004,10 @@
       const light = M.isLight(line), lcfg = M.cfgOf(line);
       const tram = M.isTram(line), bus = M.isBus(line);
       const grade = M.speedGrade(line), vk = light ? 1 : M.lineKmh(line) / 80, bases = [];   // 运行速度按建设方式的基准速度等比调整（地铁）；轻轨类由档位直接给出
-      tp.routes.forEach(function (rt, ri) {
+      // 柏林战时抢修：被炸断的区段把交路拆成若干可运营区间，未受影响的线路照常编译。
+      const interrupted = !!(blocked && tp.routes.some(function (rt) { return rt.segs.some(function (ref) { return blocked.has(ref.id); }); }));
+      const service = interrupted && CM.BerlinWar ? CM.BerlinWar.split(tp.routes, blocked) : tp.routes;
+      service.forEach(function (rt, ri) {
         const pts = [], hs = [];
         let stopDist = [0], stopPt = [0], legLenM = [], legSec = [], legSeg = [], legV = [], legDly = [], legCongSens = [];
         let minCars = 8, length = 0;
@@ -2082,6 +2085,7 @@
         C.routes.push(route); bases.push(route);
       });
       // 玩家加开的交路（快慢车、区间车）：编译为独立的运营路线，排在全程路线之后，各自配车、发车与计客流
+      if (interrupted) continue;
       for (const sv of line.svcs || []) {
         const plan = M.svcStops(tp, sv);
         if (plan && bases[plan.ri]) { const r = M.patternRoute(C, line, bases[plan.ri], sv, plan); r.id = C.routes.length; C.routes.push(r); }

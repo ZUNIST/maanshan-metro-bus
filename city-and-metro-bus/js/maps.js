@@ -272,7 +272,7 @@
   const NEW_MAPS = ['tutorial', 'ms', 'ms27', 'ms30', 'hx', 'hx27', 'mshx', 'msnj', 'msnj2027', 'nj', 'njall', 'wu', 'wu27', 'wutl', 'cz', 'cz27', 'czc', 'czc27', 'jd', 'jd2000'];
   const CN_ORDER = ['bj', 'cd', 'cd2000', 'cq', 'gz', 'gf', 'hz', 'nb', 'qd', 'sh', 'sz', 'su', 'tj', 'tj2004', 'wh', 'xa'];
   const HMT_ORDER = ['tp', 'hk'];
-  const FOREIGN_ORDER = ['ld', 'mi', 'ny', 'ny1900', 'pa', 'sg', 'sg1980', 'sy', 'tk'];
+  const FOREIGN_ORDER = ['be', 'ld', 'mi', 'ny', 'ny1900', 'pa', 'sg', 'sg1980', 'sy', 'tk'];
   const mapOrder = NEW_MAPS.concat(CN_ORDER, HMT_ORDER, FOREIGN_ORDER);
   for (const id of Object.keys(MAPS)) if (mapOrder.indexOf(id) < 0) mapOrder.push(id);
   const mapRank = new Map(mapOrder.map(function (id, i) { return [id, i]; }));

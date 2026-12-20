@@ -3,6 +3,7 @@
 (function (CM) {
   const KEY = 'cm1.settings';
   const DEF = {
+    mapView: '3d',    // 地图视角：3d 立体城市 / 2d 俯视（默认 3D）
     language: 'zh-CN',    // 仅切换显示语言，不改地图、模拟与存档中的原文
     lighting: true, // Directional light for Canvas ground and buildings.
     stationModels: true, // Canvas station architecture and decoration in 2.5D.
