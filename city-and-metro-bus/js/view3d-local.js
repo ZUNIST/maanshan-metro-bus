@@ -12,7 +12,8 @@
   const GROUND_PX = 4;
   let THREE = null, R = null, renderer = null, scene = null, camera = null;
   let cv = null, group = null, failed = false, lastKey = '', lastStats = {};
-  let hemi = null, sun = null;
+  let hemi = null, sun = null, gOver = null;
+  const overlays = new Map();                  // 铺在三维地面上的分析图层（与作者的 v3.overlay 同口径）
   let uNight = { value: 0 };
 
   function makeCanvas() {
@@ -53,6 +54,7 @@
       renderer.shadowMap.type = THREE.PCFSoftShadowMap;
       renderer.shadowMap.autoUpdate = false;   // 镜头不动时不重算阴影贴图
       scene = new THREE.Scene();
+      gOver = new THREE.Group(); scene.add(gOver);
       camera = new THREE.PerspectiveCamera(FOV, 1, 0.05, 2000);
       camera.rotation.order = 'YXZ';
       hemi = new THREE.HemisphereLight(0xffffff, 0xd7dfe8, 1.45);
@@ -72,9 +74,11 @@
   V.usable = function () { return !failed && !!renderer; };
   V.active = function () {
     if (!R || !V.usable() || !R.game) return false;
-    if (!CM.Settings || CM.Settings.get('mapView') !== '3d') return false;
-    if (R.game.preview || !V.supported(R.game)) return false;
-    return R.cam.view === 1 && R.cam.t > 0.001;
+    if (R.game.preview || !V.supported(R.game) || !(R.cam.t > 0.001)) { V._was3d = false; return false; }
+    // 切回 2D 时保留透视直到过渡结束（t→0），避免 WebGL 画面瞬间消失造成跳变
+    const on = CM.Settings && CM.Settings.get('mapView') === '3d' && R.cam.view === 1;
+    if (on) V._was3d = true;
+    return on || !!V._was3d;
   };
   V.setView = function (mode) {
     if (mode === '3d' && (!V.init(R) || (R && R.game && !V.supported(R.game)))) {
@@ -127,6 +131,38 @@
     scene.fog.near = d * (1.15 + 0.9 * (1 - Math.cos(pitch)));
     scene.fog.far = d * (3.2 + 4 * (1 - Math.cos(pitch)));
     uNight.value = R0.th && R0.th.night ? 1 : 0;
+  };
+
+  // 分析图层（热力/拥堵/规划/控规/景区/区域高亮）铺在三维地面上，与作者的 v3.overlay 同口径。
+  // 位图的世界范围为 (x0,y0,w,h)；ver 变化时重新上传，本帧没登记的自动隐藏。
+  V.overlay = function (id, cv, x0, y0, w, h, alpha, ver, order) {
+    if (!V.usable() || !gOver || !cv || !(w > 0) || !(h > 0)) return;
+    let o = overlays.get(id);
+    if (!o) {
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array([0, 0, 0, 1, 0, 0, 1, 0, 1, 0, 0, 1]), 3));
+      geo.setAttribute('uv', new THREE.BufferAttribute(new Float32Array([0, 1, 1, 1, 1, 0, 0, 0]), 2));
+      geo.setIndex([0, 1, 2, 0, 2, 3]);
+      const mat = new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide,
+        polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 - (order || 0) });
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.renderOrder = 1 + (order || 0); mesh.visible = false;
+      gOver.add(mesh);
+      o = { mesh: mesh, cv: null, ver: null, tex: null }; overlays.set(id, o);
+    }
+    if (o.cv !== cv) {
+      if (o.tex) o.tex.dispose();
+      o.tex = new THREE.CanvasTexture(cv);
+      o.tex.minFilter = THREE.LinearMipmapLinearFilter; o.tex.magFilter = THREE.LinearFilter;
+      o.tex.generateMipmaps = true;
+      if (renderer.capabilities) o.tex.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+      o.mesh.material.map = o.tex; o.mesh.material.needsUpdate = true;
+      o.cv = cv; o.ver = ver;
+    } else if (o.ver !== ver) { o.tex.needsUpdate = true; o.ver = ver; }
+    o.mesh.position.set(x0, 0.003 * (1 + (order || 0)), y0);
+    o.mesh.scale.set(w, 1, h);
+    o.mesh.material.opacity = alpha == null ? 1 : alpha;
+    o.used = R ? R.frame : 0;
   };
 
   function rgbCss(a) { return 'rgb(' + (a[0] | 0) + ',' + (a[1] | 0) + ',' + (a[2] | 0) + ')'; }
@@ -442,6 +478,7 @@
     if (renderer.domElement.width !== R.cv.width || renderer.domElement.height !== R.cv.height) renderer.setSize(R.cv.width, R.cv.height, false);
     const k = sceneKey(g, R);
     if (k !== lastKey) { disposeGroup(group); group = rebuild(g, R); lastKey = k; }
+    overlays.forEach(function (o) { o.mesh.visible = o.used === R.frame; });
     try { renderer.render(scene, camera); }
     catch (e) { failed = true; cv.style.display = 'none'; console.warn('三维渲染失败，退回 2.5D/2D：', e); }
   };
@@ -452,7 +489,8 @@
       stats: lastStats, render: renderer ? { calls: renderer.info.render.calls, tris: renderer.info.render.triangles } : null,
       cam: R && R.cam ? { yaw: R.cam.yaw, pitch: R.cam.pitch } : null,
       p3: !!(R && R.p3), key: lastKey, failed: failed,
-      facadeCalls: facadeCalls, programs: renderer && renderer.info ? (renderer.info.programs || []).length : 0
+      facadeCalls: facadeCalls, programs: renderer && renderer.info ? (renderer.info.programs || []).length : 0,
+      overlays: overlays.size
     };
   };
 

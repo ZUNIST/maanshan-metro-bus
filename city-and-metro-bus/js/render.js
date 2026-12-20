@@ -803,7 +803,7 @@
     const c = this.cam, t = U.easeInOut(c.t);
     this.tEase = t;
     // 3D：由 WebGL 透视相机提供矩阵，2D 画布通过 P/unproject 对齐（作者 view3d.js 的做法）
-    if (c.view === 1 && c.t > 0.001 && CM.View3DLocal && CM.View3DLocal.usable()) {
+    if (CM.View3DLocal && CM.View3DLocal.usable() && CM.View3DLocal.active()) {
       CM.View3DLocal.setupCamera(this, t);
       return;
     }
@@ -850,6 +850,12 @@
     }
     const M = this.M, a = (sx - this.ox) / this.z, b = (sy + (h || 0) * this.hs - this.oy) / this.z;
     return { x: (M[3] * a - M[1] * b) / this.det, y: (-M[2] * a + M[0] * b) / this.det };
+  };
+  // 3D 模式下把离屏位图图层铺到 WebGL 地面；返回 true 表示已接管，主画布不必再用仿射矩阵绘制
+  Renderer.prototype.overlay3D = function (id, cv, x0, y0, w, h, alpha, ver, order) {
+    if (!this.p3 || !CM.View3DLocal || !CM.View3DLocal.overlay) return false;
+    CM.View3DLocal.overlay(id, cv, x0, y0, w, h, alpha, ver, order);
+    return true;
   };
   Renderer.prototype.screenToWorldDelta = function (dx, dy, sx, sy) {
     if (this.p3) {
@@ -3836,7 +3842,7 @@
       setWorld();
       ctx.globalAlpha = 1;
       if (this.layer === 'econ') this.drawEcon(ctx);   // 矢量轮廓填充，边界不是格子阶梯
-      else {
+      else if (!this.overlay3D('heat', this.heat, 0, 0, CFG.W, CFG.H, 1, this.heatKey, 0)) {
         ctx.imageSmoothingEnabled = true;
         ctx.drawImage(this.heat, 0, 0, CFG.W, CFG.H);
       }
@@ -5010,6 +5016,7 @@
       c = this._cgBmp = { city: city, halo: TH.halo, cv: cv, x0: bx0, y0: by0, x1: bx1, y1: by1, sb: sb, z: z, runs: cr, t: now };
     }
     const sb = c.sb;
+    if (this.overlay3D('cong', c.cv, c.x0, c.y0, c.x1 - c.x0, c.y1 - c.y0, 1, c.t, 1)) return;
     ctx.save();
     ctx.setTransform(dpr * M[0] * z / sb, dpr * M[2] * z / sb, dpr * M[1] * z / sb, dpr * M[3] * z / sb,
       dpr * (this.ox + z * (M[0] * c.x0 + M[1] * c.y0)), dpr * (this.oy + z * (M[2] * c.x0 + M[3] * c.y0)));
@@ -5975,11 +5982,13 @@
         }
       }
     }
-    ctx.save();
-    ctx.transform(this.M[0] * this.z, this.M[2] * this.z, this.M[1] * this.z, this.M[3] * this.z, this.ox, this.oy);
-    ctx.imageSmoothingEnabled = false;
-    ctx.drawImage(this._planCv, 0, 0, W, H);
-    ctx.restore();
+    if (!this.overlay3D('plan', this._planCv, 0, 0, W, H, 1, this._planKey, 2)) {
+      ctx.save();
+      ctx.transform(this.M[0] * this.z, this.M[2] * this.z, this.M[1] * this.z, this.M[3] * this.z, this.ox, this.oy);
+      ctx.imageSmoothingEnabled = false;
+      ctx.drawImage(this._planCv, 0, 0, W, H);
+      ctx.restore();
+    }
 
     // 轮廓：预先抽出「朝外的那几条边」，每帧只做投影 + 连线，线宽固定 1.8 屏幕像素
     let sil = this._planSil;
@@ -6064,6 +6073,7 @@
     }
     const green = pp.kind === 'small';
     if (this._pickRef !== pp || this._pickDrawn > pp.cells.length) {
+      if (this._pickRef !== pp) this._pickVer = (this._pickVer || 0) + 1;
       this._pickRef = pp; this._pickDrawn = 0;
       this._pickCv.getContext('2d').clearRect(0, 0, W, H);
     }
@@ -6076,11 +6086,13 @@
       }
       this._pickDrawn = pp.cells.length;
     }
-    ctx.save();
-    ctx.transform(this.M[0] * this.z, this.M[2] * this.z, this.M[1] * this.z, this.M[3] * this.z, this.ox, this.oy);
-    ctx.imageSmoothingEnabled = false;
-    ctx.drawImage(this._pickCv, 0, 0, W, H);
-    ctx.restore();
+    if (!this.overlay3D('pick', this._pickCv, 0, 0, W, H, 1, (this._pickVer || 0) + ':' + this._pickDrawn, 2)) {
+      ctx.save();
+      ctx.transform(this.M[0] * this.z, this.M[2] * this.z, this.M[1] * this.z, this.M[3] * this.z, this.ox, this.oy);
+      ctx.imageSmoothingEnabled = false;
+      ctx.drawImage(this._pickCv, 0, 0, W, H);
+      ctx.restore();
+    }
 
     // 轮廓：只留朝外的边，虚线表示「还没提交」；格数变了才重算
     let sil = this._pickSil;
@@ -6249,11 +6261,13 @@
       this._unitOut = { key: key, groups: groups, cols: cols, fillCv: fc, W: W, H: H };
     }
     const o = this._unitOut;
-    ctx.save();
-    ctx.transform(this.M[0] * this.z, this.M[2] * this.z, this.M[1] * this.z, this.M[3] * this.z, this.ox, this.oy);
-    ctx.imageSmoothingEnabled = false;
-    ctx.drawImage(o.fillCv, 0, 0, o.W, o.H);
-    ctx.restore();
+    if (!this.overlay3D('unit', o.fillCv, 0, 0, o.W, o.H, 1, o.key, 2)) {
+      ctx.save();
+      ctx.transform(this.M[0] * this.z, this.M[2] * this.z, this.M[1] * this.z, this.M[3] * this.z, this.ox, this.oy);
+      ctx.imageSmoothingEnabled = false;
+      ctx.drawImage(o.fillCv, 0, 0, o.W, o.H);
+      ctx.restore();
+    }
 
     const q = this._pA || (this._pA = {}), r = this._pB || (this._pB = {});
     const w = this.w || 1e9, h = this.h || 1e9;
@@ -6385,11 +6399,13 @@
         }
         zctx.putImageData(img, 0, 0);
       }
-      ctx.save();
-      ctx.transform(this.M[0] * this.z, this.M[2] * this.z, this.M[1] * this.z, this.M[3] * this.z, this.ox, this.oy);
-      ctx.imageSmoothingEnabled = false;
-      ctx.drawImage(this._zoningCv, 0, 0, W, H);
-      ctx.restore();
+      if (!this.overlay3D('zoning', this._zoningCv, 0, 0, W, H, 1, key, 2)) {
+        ctx.save();
+        ctx.transform(this.M[0] * this.z, this.M[2] * this.z, this.M[1] * this.z, this.M[3] * this.z, this.ox, this.oy);
+        ctx.imageSmoothingEnabled = false;
+        ctx.drawImage(this._zoningCv, 0, 0, W, H);
+        ctx.restore();
+      }
     }
 
     // 枢纽辐射光环与能级徽章（控规/发展/地价图层展示全部 Lv.2–Lv.4，常态视图仅克制展示 Lv.3 / Lv.4）
@@ -6473,7 +6489,8 @@
     ctx.imageSmoothingEnabled = true;
     for (const it of list) {
       if (it.x0 > v.x1 || it.y0 > v.y1 || it.x0 + SCENIC_RAD * 2 < v.x0 || it.y0 + SCENIC_RAD * 2 < v.y0) continue;
-      {
+      if (!this.overlay3D('scz:' + it.f.id, it.cv, it.x0, it.y0, it.n / SCENIC_RES, it.n / SCENIC_RES,
+        this._sczA * (1 - 2 * under), this._scz.key, 2)) {
         ctx.save();
         ctx.transform(M[0] * z, M[2] * z, M[1] * z, M[3] * z, this.ox, this.oy);
         ctx.drawImage(it.cv, it.x0, it.y0, it.n / SCENIC_RES, it.n / SCENIC_RES);
@@ -6969,8 +6986,10 @@
       ctx.setLineDash([10, 6]); ctx.lineDashOffset = -age * 20; outline(3); ctx.setLineDash([]);
     } else if (hl.kind === 'region') {
       const rm = this.regionMask(hl.region);
-      ctx.save(); ctx.setTransform(dpr * M[0] * z, dpr * M[2] * z, dpr * M[1] * z, dpr * M[3] * z, dpr * this.ox, dpr * this.oy);
-      ctx.globalAlpha = fade * (0.16 + 0.1 * pulse); ctx.imageSmoothingEnabled = false; ctx.drawImage(rm.cv, 0, 0, rm.cv.width, rm.cv.height); ctx.restore();
+      if (!this.overlay3D('hl', rm.cv, 0, 0, rm.cv.width, rm.cv.height, fade * (0.16 + 0.1 * pulse), hl.region, 3)) {
+        ctx.save(); ctx.setTransform(dpr * M[0] * z, dpr * M[2] * z, dpr * M[1] * z, dpr * M[3] * z, dpr * this.ox, dpr * this.oy);
+        ctx.globalAlpha = fade * (0.16 + 0.1 * pulse); ctx.imageSmoothingEnabled = false; ctx.drawImage(rm.cv, 0, 0, rm.cv.width, rm.cv.height); ctx.restore();
+      }
       ctx.beginPath();
       for (const e of rm.edges) { this.P(e[0], e[1], 0, tmp); ctx.moveTo(tmp.x, tmp.y); this.P(e[2], e[3], 0, tmp); ctx.lineTo(tmp.x, tmp.y); }
       outline(2.5);
