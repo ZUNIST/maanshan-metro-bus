@@ -1154,15 +1154,17 @@
     if (!s) return 0;
     const ls = (net && M.stationLines(net, s.id)) || [];
     const metro = ls.some(function (l) { return net.lines[l] && !M.isLight(net.lines[l]); });
+    // 站台形式（v2.1）：一岛两侧（spanish）站台能力 ×1.5，其余 1；只作用于地铁口径的站台
+    const formK = (CFG.metro.platForm && CFG.metro.platForm[M.platForm(s)] && CFG.metro.platForm[M.platForm(s)].cap) || 1;
     if (metro || !ls.length) {
       const anyMono = ls.length && ls.every(function (l) { const L = net.lines[l]; return L && !M.isLight(L) && M.system(L) && M.system(L).stationCap; });
-      if (anyMono) { const L0 = net.lines[ls[0]]; return (M.cfgOf(L0).stationCap || {})[s.size] || CFG.metro.stationCap[s.size] || 0; }
-      return CFG.metro.stationCap[s.size] || 0;
+      if (anyMono) { const L0 = net.lines[ls[0]]; return ((M.cfgOf(L0).stationCap || {})[s.size] || CFG.metro.stationCap[s.size] || 0) * formK; }
+      return (CFG.metro.stationCap[s.size] || 0) * formK;
     }
     // 一站被多种轻轨制式共用时，取容量较大的那条制式的站台能力
     let cap = 0;
     for (const lid of ls) { const L = net.lines[lid]; if (L && M.isLight(L)) cap = Math.max(cap, (M.cfgOf(L).stationCap || {})[s.size] || 0); }
-    return cap || CFG.metro.stationCap[s.size] || 0;
+    return cap || (CFG.metro.stationCap[s.size] || 0) * formK;
   };
   // 按制式取「规模 → 每小时进出站能力」表，供建站 / 改规模 / 批量操作的文案统一使用（v3.30）。
   // 以前这些界面一律用 CFG.metro.stationCap，公交站会显示成 15000 / 35000 人次/时。
@@ -1247,6 +1249,8 @@
     if (opts && opts.virtual) { net.stations[id] = { id: id, name: '虚拟节点', x: x, y: y, size: 'S', type: opts.type || 'underground', v: 1 }; return id; }   // 虚拟节点（v3.0）
     net.stations[id] = { id: id, name: M.suggestName(net, x, y, city, M.nameOpts(opts && opts.sys)), x: x, y: y, size: opts.size || 'M', type: opts.type || 'underground' };
     if (opts && opts.pl && opts.sys !== 'bus' && opts.sys !== 'tram' && opts.pl !== M.defPl(net.stations[id].size) && M.PL_LIST.indexOf(opts.pl) >= 0) net.stations[id].pl = opts.pl;    // 地图外设施的接驳口车站（v2.1）：记下所接通的设施，站名取设施名
+    if (opts && opts.pf && opts.sys !== 'bus' && opts.sys !== 'tram' && M.PF_LIST.indexOf(opts.pf) >= 0) net.stations[id].pf = opts.pf;   // 站台形式（v2.1）：岛式 / 侧式 / 一岛两侧
+    if (opts && Number.isFinite(opts.ax)) net.stations[id].ax = opts.ax;   // 建站时定下的站台默认方向（弧度）
     if (opts.portal && CM.Fac) {
       const f = CM.Fac.byId(opts.portal);
       if (f) {

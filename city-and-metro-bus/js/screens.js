@@ -161,6 +161,7 @@
       cz: ['cz', 'czc', 'cz27', 'czc27'],
       msnj: ['msnj', 'msnj2027'],
       jd: ['jd', 'jd2000'],
+      cd: ['cd', 'cd2000'],
     };
     const SCENARIO_TAG = {
       ms: '无地铁开局', ms27: '宁马初通', ms30: '扩网模拟',
@@ -174,6 +175,7 @@
       cz27: '全域 · 宁滁', czc27: '市辖区 · 宁滁',
       msnj: '2000 无地铁', msnj2027: '2027 既有线网',
       jd: '1980 无地铁', jd2000: '2000 既有线网',
+      cd: '2010 年开局', cd2000: '2000 年开局',
     };
     const cardOf = function (id) {
       for (const k in variants) if (variants[k].includes(id) && CM.MAPS[k]) return k;

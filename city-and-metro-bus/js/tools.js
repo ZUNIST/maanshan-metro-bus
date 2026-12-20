@@ -9,6 +9,8 @@
     this.R = R; this.ui = ui;
     this.tool = 'select';
     this.buildType = 'underground'; this.stationSize = 'M';
+    this.stationPf = ''; this.stationPl = '';   // 新站站台形式与站台长度（v2.1）：'' 表示自动
+    this.platformOptions = null;                 // 拖出站台时的方向与长度（v2.1）
     this.lineChoice = 'new';
     this.newLineColor = null; this.newLineSpeed = null; this.newLineSys = null; this.newLineGrade = null;
     this.stationSys = null;   // 建站工具的制式（T.tool==='station'）：只影响可选规模与造价预估，站本身归属由接入的线路决定   // newLineSys：null=地铁，'tram'=有轨电车；newLineGrade：电车服务等级 T1–T4（v3.24）
@@ -482,6 +484,11 @@
   Tools.prototype.stationOpts = function (w) {
     // 带上当前制式，供 M.addStation 选择站名偏好（v3.28：电车偏好社区/学校名）
     const o = { size: this.stationSize, type: this.buildType, sys: this.tool === 'station' ? this.stationSys : this.newLineSys };
+    if (!o.sys || o.sys === 'metro') {
+      if (this.stationPf) o.pf = this.stationPf;
+      if (this.stationPl) o.pl = this.stationPl;
+    }
+    if (this.platformOptions) Object.assign(o, this.platformOptions);
     if (w.portal) o.portal = w.portal;
     return o;
   };

@@ -80,7 +80,15 @@
       .filter(r => Math.hypot((r.a[0] + r.b[0]) / 2 - x, (r.a[1] + r.b[1]) / 2 - y) < radius)
       .map(r => ({ ...clip(r), from }));
   };
+  const rail=(name,lat,lon)=>[name,...point(lon,lat)];
+  const BG_LINES = [
+    { id: 'cd_r_chengguan', kind: 'rail', name: '成灌城际（成都—都江堰方向）', color: '#2f8f6f', speed: 70, head: [[2010.4, 30], [2015, 20]], y0: [2010, 5],
+      stops: [rail('成都', 30.7001, 104.0708), rail('安靖', 30.7399, 104.0343), rail('犀浦', 30.7595, 103.9705), rail('红光镇', 30.7743, 103.9418), rail('郫县西', 30.8256, 103.8792), rail('安德', 30.8765, 103.8101)] },
+    { id: 'cd_r_chengmianle', kind: 'rail', name: '成绵乐城际（成都东—新津方向）', color: '#c0392b', speed: 90, head: [[2014.95, 40], [2019, 30]], y0: [2014, 12],
+      stops: [rail('成都东', 30.6313, 104.1389), rail('成都南', 30.6090, 104.0660), rail('双流机场', 30.5721, 103.9549), rail('双流西', 30.5452, 103.9170), rail('新津', 30.4682, 103.8683)] },
+  ];
   const data = {
+    bg:{name:'城际铁路',share:[[2000,0]],speed:[[2000,40]],wait:[[2000,20]],maxShare:0.85,waitCap:30,fares:{rail:[[2010,6],[2020,8],[2040,10]]},lines:BG_LINES},
     city: '成都', riverName: '锦江', lineColorsNice: CM.DATA.lineColorsNice, plans: CM.DATA.plans,
     places: geo.places, rural: { pop: 150, jobs: 90 }, hsrYear: 2011,
     mapLabels: ['天府广场', '成都东站', '双流机场', '兴隆湖', '龙泉驿', '新都', '温江', '天府机场', '郫都']
@@ -189,6 +197,7 @@
     // 判定统一是 type:'connect'：只检查锚点是否被运营中的地铁网络连通，不检查走向、环线形状或线路编号。
     // 因此标题一律写「连通…」，不用「南北首线」「环线串起…」这类暗示走向的史实名，避免名实不符。
     histTasks: [
+      task('cd-south', 2013, 2020, '连通成都南站、金融城与世纪城', ['成都南站','金融城','世纪城'], 44000),
       task('cd-first', 2010, 2016, '连通成都站、天府广场与世纪城', ['成都站', '天府广场', '世纪城'], 38000),
       task('cd-cross', 2012, 2018, '连通犀浦、春熙路与龙泉驿', ['犀浦', '春熙路', '龙泉驿'], 52000),
       task('cd-air', 2015, 2022, '连通天府广场、双流机场与金融城', ['天府广场', '双流机场', '金融城'], 56000),
@@ -283,4 +292,14 @@
       { id: 'cd_outer_6', n: '国色天乡', t: 'scenic', at: [19.1, 111], y0: 2005, w: 0.012, note: '温江 2005 年开园的主题乐园' },
     );
   })(CM.MAP_LIST.find(function (m) { return m.id === 'cd'; }).data);
+})(window.CM);
+
+(function(C){
+ const m=C.MAP_LIST.find(m=>m.id==='cd'), d=JSON.parse(JSON.stringify(m.data));
+ d.regions.forEach(r=>{if(r.open===2010)r.open=2000});
+ d.defaultRegion.open=2000;
+ d.eras.unshift({id:'cd-early',from:2000,name:'高新产业起步',tag:'模拟',summary:'南部就业增长，老城与高新区通勤增加。',grow:{jobs:{gaoxin:1.35}}});
+ d.events.unshift({y:2003,m:9,tag:'模拟',title:'高新区产业集聚',desc:'软件和电子产业带动南部岗位增长。',fx:{grow:{region:'gaoxin',jobs:1.4,years:7}}});
+ const cfg={...m.cfg,START:{...m.cfg.START,y:2000},growth:{...m.cfg.growth,popCurve:[[2000,9e6],...m.cfg.growth.popCurve]},economy:{...m.cfg.economy,startFunds:980000,grantBase:[[2000,36000],...m.cfg.economy.grantBase]}};
+ C.MAP_LIST.push({...m,id:'cd2000',scenario:'cd-2000',title:'成都 · 2000',sub:'社区地图 · 2000 年起 · 人民币',facts:m.facts.map(([k,v])=>[k,k==='起始'?'2000 年':k==='人口'?'约 900 万':v]),data:d,cfg});
 })(window.CM);

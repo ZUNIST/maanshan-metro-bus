@@ -153,7 +153,7 @@
     let curZ = hasZoneStep ? (list.find(function (s) { return s.oldZone; })?.oldZone || 4) : baseZ;
     const resolved = list.map(function (spec) {
       const oZ = spec.oldZone || curZ, nZ = spec.newZone || oZ;
-      if (spec.dx % oZ || spec.dy % oZ || spec.dx % nZ || spec.dy % nZ) throw new Error('地图扩展偏移须为交通小区边长的倍数：dx=' + spec.dx + ' dy=' + spec.dy + ' oZ=' + oZ + ' nZ=' + nZ + ' note=' + (spec.note || ''));
+      if (spec.dx % oZ || spec.dy % oZ) throw new Error('地图扩展偏移须为原交通小区边长的倍数：dx=' + spec.dx + ' dy=' + spec.dy + ' oZ=' + oZ + ' note=' + (spec.note || ''));
       curZ = nZ;
       return Object.assign({}, spec, { _oZ: oZ, _nZ: nZ });
     });
@@ -270,7 +270,7 @@
   //      → 南京（含全域）→ 芜湖 → 芜湖–铜陵 → 滁州；
   //   2) 其余（原版 / 社区移植）按「中国内地 → 港澳台 → 外国」分组，组内按拼音（外国按英文名）排序。
   const NEW_MAPS = ['tutorial', 'ms', 'ms27', 'ms30', 'hx', 'hx27', 'mshx', 'msnj', 'msnj2027', 'nj', 'njall', 'wu', 'wu27', 'wutl', 'cz', 'cz27', 'czc', 'czc27', 'jd', 'jd2000'];
-  const CN_ORDER = ['bj', 'cd', 'cq', 'gz', 'gf', 'hz', 'nb', 'qd', 'sh', 'sz', 'su', 'tj', 'tj2004', 'wh', 'xa'];
+  const CN_ORDER = ['bj', 'cd', 'cd2000', 'cq', 'gz', 'gf', 'hz', 'nb', 'qd', 'sh', 'sz', 'su', 'tj', 'tj2004', 'wh', 'xa'];
   const HMT_ORDER = ['tp', 'hk'];
   const FOREIGN_ORDER = ['ld', 'mi', 'ny', 'ny1900', 'pa', 'sg', 'sg1980', 'sy', 'tk'];
   const mapOrder = NEW_MAPS.concat(CN_ORDER, HMT_ORDER, FOREIGN_ORDER);

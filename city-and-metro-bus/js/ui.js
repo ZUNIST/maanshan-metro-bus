@@ -1425,7 +1425,7 @@
     const colorLine = T.chain && net.lines[T.lineChoice];
     const lineColor = colorLine ? colorLine.color : T.nextLineColor(true);
     const nMulti = this.multi ? this.multi.stations.size + this.multi.segs.size : 0;
-    const key = [T.tool, T.stationMode || 'station', T.chain, T.lineChoice, T.buildType, T.stationSize, T.curveMode, T.pointMode, T.bends.length, T.newLineSpeed, T.newLineSys, T.newLineGrade, T.stationSys, T.zoningBrush, T.zoningRadius, T.zoningHeat, g.draft ? g.draft.ver : 0, g.clock.y, gridOn, snapOn, lineColor, nMulti, T.meas.pts.length, T.xlink ? T.xlink.a : '', T.xlink ? T.xlink.width : ''].join('|');
+    const key = [T.tool, T.stationMode || 'station', T.chain, T.lineChoice, T.buildType, T.stationSize, T.stationPf || '', T.stationPl || '', T.curveMode, T.pointMode, T.bends.length, T.newLineSpeed, T.newLineSys, T.newLineGrade, T.stationSys, T.zoningBrush, T.zoningRadius, T.zoningHeat, g.draft ? g.draft.ver : 0, g.clock.y, gridOn, snapOn, lineColor, nMulti, T.meas.pts.length, T.xlink ? T.xlink.a : '', T.xlink ? T.xlink.width : ''].join('|');
     if (key === this._toKey && !el.classList.contains('hidden')) return;
     const scrollTop = el.dataset.tool === T.tool && !el.classList.contains('hidden') ? el.scrollTop : 0;
     el.dataset.tool = T.tool;
@@ -1514,6 +1514,17 @@
       return grp(label, segc(T.stationSize, list.map(function (sz) {
         return [sz, sShort(sz), sLong(sz) + '：' + U.fmtInt(caps[sz]) + ' 人次/时 · 编组上限 ' + cars[sz] + ' 辆 · 约 ' + U.fmtMoney(costOf(sz))];
       }), function (v) { T.stationSize = v; }));
+    };
+    // 站台形式与站台长度（v2.1）：建新站时直接选，效果与建站后在车站页修改相同（造价、容量、停站时间随之变化）
+    const platCtl = function () {
+      if (tramSelNow()) return [];
+      const pfOpts = [['', '自动', '地下默认岛式，地面和高架默认侧式'],
+        ['island', '岛式', '一座站台夹在两条轨道中间：标准容量与停站时间'],
+        ['side', '侧式', '两侧各一座站台：地面和高架新站造价 ×0.95'],
+        ['spanish', '一岛两侧', '中间岛式加两侧侧式：造价 ×1.3，车站容量 ×1.5，停站时间 ×0.7']];
+      const plOpts = [['', '自动', '按车站规模取默认站台长度'], ['S', 'S', '短站台'], ['M', 'M', '标准站台'], ['L', 'L', '长站台，可停更长编组']];
+      return [grp('站台形式', segc(T.stationPf || '', pfOpts, function (v) { T.stationPf = v; self.renderToolOpts(); })),
+        grp('站台长度', segc(T.stationPl || '', plOpts, function (v) { T.stationPl = v; self.renderToolOpts(); }))];
     };
     this._replacingToolOpts = true;
     try { el.innerHTML = ''; } finally { this._replacingToolOpts = false; }
@@ -1609,7 +1620,7 @@
           })()));
       const finish = T.chain ? h('button', { class: 'btn sm ghost', 'data-tip': '结束本次绘线', 'data-key-pre': self.compact() ? null : '右键', 'data-act': 'build.finish', onclick: function () { T.endChain(); } }, ic('check'), '完成') : null;
       el.prepend(...[finish, nodeButton, bendButton, undoBend].filter(Boolean));
-      const parts = [colorGroup, sysCtl, typeCtl, sizeCtl('新站'), curveCtl];
+      const parts = [colorGroup, sysCtl, typeCtl, sizeCtl('新站'), ...platCtl(), curveCtl];
       if (gradeCtl) parts.push(gradeCtl);
       parts.push(speedCtl);
       el.append.apply(el, parts);
@@ -1641,7 +1652,7 @@
           if (types.length === 1) T.buildType = types[0];   // 公交只有地面站
           self.renderToolOpts();
         }));
-        el.append(modeCtl, hint('station', '点击空地建站 · 点击轨道插入车站'), stSys, typeCtl, sizeCtl('规模'));
+        el.append(modeCtl, hint('station', '点击空地建站 · 点击轨道插入车站'), stSys, typeCtl, sizeCtl('规模'), ...platCtl());
         el.append.apply(el, snapCtl());
       }
     } else if (T.tool === 'edit') {

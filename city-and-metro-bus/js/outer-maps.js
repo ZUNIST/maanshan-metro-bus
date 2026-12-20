@@ -3,7 +3,7 @@
 (function (CM) {
   const spec = {
     sh:{ dx:144, dy:48, title:'嘉定、昆山、青浦、松江、金山、奉贤、临港与浦东机场' },
-    gz:{ dx:48, dy:144, extDy:64, title:'佛山核心区、花都、白云机场、从化城区、增城与南沙' },
+    gz:{ dx:112, dy:144, title:'佛山西站、西樵、禅桂核心区、花都、白云机场、从化城区、增城与南沙' },
   };
   // 外围地铁建设开放前已有居民。新城与沿线乡镇使用不同的开局密度和增量权重。
   const townGrowth = { initial: 0.22, early: 0.28, mature: 0.72 };
@@ -51,20 +51,37 @@
   CM.expandOriginalMap = function (m) {
     const geo = CM.GEO_OUTER?.[m.id];
     if (!geo) return;
-    const d = m.data, old = m.geo, {dx,dy,extDy,title} = spec[m.id], {lon0,lat0,kx,ky} = geo.proj;
-    const stepDy = extDy ?? dy;
+    const d = m.data, old = m.geo, {dx,dy,title} = spec[m.id], {lon0,lat0,kx,ky} = geo.proj;
     const xy = (lon,lat) => [(lon-lon0)*kx,(lat0-lat)*ky];
     const at = (lon,lat) => { const [x,y] = xy(lon,lat); return {x,y}; };
     const box = (w,s,e,n) => [xy(w,n),xy(e,n),xy(e,s),xy(w,s)];
+    // 渡轮航线（v2.1 画面）：两端码头按经纬度写，随扩图坐标自动换算
+    const ll = (lat, lon) => xy(lon, lat);
+    d.bgViz = m.id === 'gz' ? { ferries: [
+      { name: '珠江轮渡（天字码头—中大）', piers: ['天字码头', '中大码头'], n: 2, color: '#f4f1e8', pts: [ll(23.117483, 113.270190), ll(23.106084, 113.297705)] },
+      { name: '珠江轮渡（西堤—洲头咀）', piers: ['西堤码头', '洲头咀码头'], n: 2, color: '#f4f1e8', pts: [ll(23.110146, 113.248120), ll(23.100688, 113.243262)] },
+    ] } : { ferries: [
+      { name: '黄浦江轮渡（金陵东路—东昌路）', piers: ['金陵东路渡口', '东昌路渡口'], n: 2, color: '#f4f1e8', pts: [ll(31.230649, 121.493815), ll(31.230083, 121.501408)] },
+      { name: '黄浦江轮渡（秦皇岛路—泰同栈）', piers: ['秦皇岛路渡口', '泰同栈渡口'], n: 2, color: '#f4f1e8', pts: [ll(31.251811, 121.522191), ll(31.252761, 121.529285)] },
+    ] };
     const oldW = m.cfg.W, oldH = m.cfg.H;
     const portal = m.id === 'sh' ? 'sh_pvgair' : 'gz_newair';
     const prev = Array.isArray(m.extent) ? m.extent : (m.extent ? [m.extent] : []);
     const nextFrom = m.mapVersion || (prev.length + 1);
-    m.extent = prev.map((s, i) => i === prev.length - 1 ? Object.assign({}, s, { newW: oldW, newH: oldH }) : s).concat([{
-      from: nextFrom, dx, dy: stepDy, oldW, oldH, oldZone: m.cfg.ZONE || 4, newZone: 8, retirePortal: portal, note: '外围扩展至' + title,
-      oldRegionIds: [...d.regions.map(r => r.id), d.defaultRegion.id], oldLandmarkIds: d.landmarks.map(l => l.id),
-    }]);
-    m.mapVersion = nextFrom + 1;
+    const regionIds = [...d.regions.map(r => r.id), d.defaultRegion.id], landmarkIds = d.landmarks.map(l => l.id);
+    const basePrev = prev.map((s, i) => i === prev.length - 1 ? Object.assign({}, s, { newW: oldW, newH: oldH }) : s);
+    let steps;
+    if (m.id === 'gz') {
+      // 第 3→4 版：原 80 × 92 km 广佛外围扩图（保留原偏移以兼容旧存档）；第 4→5 版：向西扩至佛山西站、西樵与南庄，向南扩至九江（96 × 98 km）
+      steps = [
+        { from: nextFrom, dx: 48, dy: 64, oldW: 152, oldH: 228, newW: 320, newH: 368, oldZone: 4, newZone: 8, retirePortal: portal, note: '外围扩展至佛山核心区、花都、白云机场、从化城区、增城与南沙', oldRegionIds: regionIds, oldLandmarkIds: landmarkIds },
+        { from: nextFrom + 1, dx: 64, dy: 0, oldW: 320, oldH: 368, newW: geo.w, newH: geo.h, oldZone: 8, newZone: 8, note: '广佛向西延伸至佛山西站、西樵与南庄，向南扩展至九江', oldRegionIds: regionIds, oldLandmarkIds: landmarkIds },
+      ];
+    } else {
+      steps = [{ from: nextFrom, dx, dy, oldW, oldH, newW: geo.w, newH: geo.h, oldZone: m.cfg.ZONE || 4, newZone: 8, retirePortal: portal, note: '外围扩展至' + title, oldRegionIds: regionIds, oldLandmarkIds: landmarkIds }];
+    }
+    m.extent = basePrev.concat(steps);
+    m.mapVersion = nextFrom + steps.length;
     m.cfg = Object.assign({},m.cfg,{W:geo.w,H:geo.h,ZONE:8});
     m.cam = Object.assign({},m.cam,{cx:m.cam.cx+dx,cy:m.cam.cy+dy});
     m.facts[0][1] = geo.w/4 + ' km × ' + geo.h/4 + ' km';
@@ -101,6 +118,8 @@
     };
     if (m.id === 'sh') {
       addZones([
+        ['sh-zhujing','朱泾与枫泾',2001,'newtown',16e6,[120.99,30.85,121.21,30.98]],
+        ['sh-tinglin','亭林与吕巷',2003,'ind',16e6,[121.15,30.83,121.36,30.94]],
         ['sh-kunshan','昆山与花桥',2006,'newtown',18e6,[120.94,31.30,121.16,31.45], { initial: 0.15, early: 0.23, mature: 0.65 }],
         ['sh-jiading','嘉定与安亭',1997,'newtown',13.1e6,[121.15,31.24,121.35,31.46], { initial: 0.17, early: 0.25, mature: 0.70 }],
         ['sh-qingpu','青浦、朱家角与赵巷',2000,'newtown',15e6,[121.00,31.05,121.30,31.23], { initial: 0.10, early: 0.20, mature: 0.60 }],
@@ -113,6 +132,7 @@
       addPlaces([
         ['嘉定北',121.235,31.391,16000,6500],['嘉定新城',121.255,31.330,19000,13000],['安亭',121.160,31.290,17000,18000],
         ['花桥',121.098,31.292,12000,9000],['昆山南站',120.957,31.353,20000,12000],['昆山城西',120.943,31.389,16000,13000],
+        ['朱泾',121.166,30.895,16000,10000],['亭林',121.324,30.887,11000,10000],['吕巷',121.181,30.836,6500,4500],['枫泾',121.011,30.891,10500,8200],
         ['青浦新城',121.111,31.159,21000,11000],['朱家角',121.045,31.099,12000,7500],['赵巷',121.188,31.162,13000,8000],
         ['松江新城',121.230,31.031,24000,14000],['松江大学城',121.234,31.054,17000,6500],['上海松江站',121.226,30.984,5000,6000],
         ['金山卫',121.349,30.731,13000,16000],['金山石化',121.294,30.718,14000,17000],['奉贤新城',121.482,30.925,17000,12000],
@@ -161,6 +181,9 @@
         ['gz-xintang','新塘、永宁与增城南部',2017,'mix',14.8e6,[113.571,23.077,113.727,23.217]],
         ['gz-zengcheng','增城荔城',2018,'newtown',15.6e6,[113.753,23.239,113.855,23.351]],
         ['gz-nansha','南沙蕉门与金洲',2007,'port',10.1e6,[113.465,22.762,113.649,22.865]],
+        ['gz-west','张槎、罗村与佛山西站',2008,'mix',11e6,[113.015,23.005,113.082,23.092]],
+        ['gz-nanzhuang','南庄与西樵',2012,'ind',13e6,[112.933,22.916,113.074,23.005]],
+        ['gz-jiujiang','九江与沙头',2015,'res',15e6,[112.948,22.79,113.073,22.916]],
       ]);
       // Preserve the original Nanhai region ID for saves, but assign both districts before the generic expansion strips.
       const core = d.regions.find(r => r.id === 'gz-foshan');
@@ -221,7 +244,7 @@
         ['北滘',113.208,22.930,34000,31000],['伦教',113.212,22.866,21000,15000],
         ['大良',113.252,22.835,47000,32000],['容桂',113.275,22.766,44000,29000],
         ['乐从',113.086,22.958,18000,16000],['勒流',113.119,22.856,18000,12000],
-        ['狮山',113.093,23.133,20500,18500],['杏坛',113.143,22.789,14500,15500],
+        ['西樵',112.975,22.944,26000,16500],['南庄',113.011,22.984,23500,21000],['张槎',113.069,23.033,30000,28000],['九江镇',113.011,22.834,21000,15500],['狮山',113.001,23.121,20500,18500],['杏坛',113.143,22.789,14500,15500],
         ['麻涌',113.574,23.051,12000,11000],['中堂',113.659,23.095,14000,10000],
         ['莞城',113.750,23.045,25000,20000],['东城',113.778,23.034,22000,16000],
         ['南城',113.745,23.014,20000,17000],['万江',113.726,23.047,15000,12000],
@@ -250,6 +273,8 @@
         ['东莞主城区', ...xy(113.760,23.025)],
         ['深圳宝安', ...xy(113.836,22.759)],
       ]);
+      hub('gz-fs-west','佛山西站','rail',113.033,23.081,2017,[[2017,2],[2020,4],[2030,7]]);
+      d.facilities.push({id:'gz-xiqiao',n:'西樵山',t:'scenic',at:xy(112.972,22.925),w:0.014});
       hub('gz-huadu-rail','广州北站','rail',113.201,23.378,1999,[[1999,1.5],[2010,3],[2020,5]]);
       hub('gz-xintang-rail','新塘站','rail',113.600,23.125,2023,[[2023,4],[2030,7]]);
       replaceAirport('广州白云国际机场',113.308,23.392,[2004,2004,2015,2025,2025]);
