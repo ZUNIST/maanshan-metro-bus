@@ -3644,8 +3644,12 @@
     this.markDirty();
     const cam = this.cam, under = U.smooth(cam.under), t = this.tEase;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.fillStyle = U.rgb(U.mixc(TH.fog || TH.bg, TH.bgUnder, under));
-    ctx.fillRect(0, 0, this.cv.width, this.cv.height);
+    const v3 = !!this.overlayOnly;   // 3D 立体视图：地面与建筑由 WebGL 绘制，本画布只叠加线路、车站、车辆与标注
+    if (v3) ctx.clearRect(0, 0, this.cv.width, this.cv.height);
+    else {
+      ctx.fillStyle = U.rgb(U.mixc(TH.fog || TH.bg, TH.bgUnder, under));
+      ctx.fillRect(0, 0, this.cv.width, this.cv.height);
+    }
     const M = this.M, z = this.z;
     // 可见范围
     const corners = [this.unproject(0, 0), this.unproject(this.w, 0), this.unproject(0, this.h + (t > 0 ? MAX_H * this.hs : 0)), this.unproject(this.w, this.h + (t > 0 ? MAX_H * this.hs : 0))];
@@ -3669,11 +3673,11 @@
     const queue = [];
     if (this.layer !== 'none') this._lastLayer = this.layer;
     const congestion = this._lastLayer === 'cong';
-    const lvl = this.rasterLevel(eff, { x0: wx0, y0: wy0, x1: wx1, y1: wy1 }, queue,
+    const lvl = v3 ? 0 : this.rasterLevel(eff, { x0: wx0, y0: wy0, x1: wx1, y1: wy1 }, queue,
       t >= 0.999 && cam.view === 1 && under < 0.99 && (congestion || (this.layerFade || 0) < 0.99));
     setWorld();
-    if (this.overviewJob) queue.push({ kind: 'o', d: 1 });
-    if (this.overview) {
+    if (!v3 && this.overviewJob) queue.push({ kind: 'o', d: 1 });
+    if (!v3 && this.overview) {
       ctx.drawImage(this.overview, 0, 0, CFG.W, CFG.H);
     }
     // 正在切换档位时不再给即将被替换的旧档位排队新块，把算力全部留给目标档位。
@@ -3737,7 +3741,7 @@
         }
       }
     }
-    this.drawTwinGround(ctx, 1 - under);
+    if (!v3) this.drawTwinGround(ctx, 1 - under);
     ctx.globalAlpha = 1;
     // ---- 图层（地面） ----
     const layerOn = this.layer !== 'none';
@@ -3755,7 +3759,7 @@
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     // 分析图层开启时：地面加一层浅色蒙版，隐藏建筑与车辆，让图层本身清楚可读（渐变过渡）
     this.layerFade = U.clamp((this.layerFade || 0) + (layerOn ? dt : -dt) / 0.25, 0, 1);
-    if (this.layerFade > 0.01 && this.layer !== 'co' && (congestion || this.layer === 'station' || this.layer === 'tod' || !layerOn)) {
+    if (!v3 && this.layerFade > 0.01 && this.layer !== 'co' && (congestion || this.layer === 'station' || this.layer === 'tod' || !layerOn)) {
       ctx.fillStyle = U.rgb(TH.fog || TH.bg, (congestion ? 0.2 : 0.5) * this.layerFade); ctx.fillRect(0, 0, this.w, this.h);
     }
     // 经纬网格（视图工具）：画在地面上、建筑之下，保持低调
@@ -3765,7 +3769,7 @@
     if (t >= 0.999 && cam.view === 1) this.bFade = Math.min(1, this.bFade + dt / 0.3); else this.bFade = Math.max(0, this.bFade - dt / 0.15);
     const bAlpha = this.bFade * (1 - under) * (1 - (congestion ? 0.7 : 1) * this.layerFade);
     const agentAlpha = (1 - under) * (1 - this.layerFade);
-    if (bAlpha > 0.01 && lvl) {
+    if (!v3 && bAlpha > 0.01 && lvl) {
       const ilvl = lvl;
       const C = this.isoChunkGeom(ilvl);
       const ci0 = Math.max(0, Math.floor(wx0 / C) - 1), ci1 = Math.min(Math.ceil(CFG.W / C) - 1, Math.floor(wx1 / C) + 1);
@@ -3846,7 +3850,7 @@
     } else if (agents && agentAlpha > 0) {
       agents.drawAll(ctx, this, agentAlpha);
     }
-    if (z >= 16 && agentAlpha > 0.3 && !g.preview && this.agentsOn) this.drawCranes(ctx, agentAlpha);
+    if (!v3 && z >= 16 && agentAlpha > 0.3 && !g.preview && this.agentsOn) this.drawCranes(ctx, agentAlpha);
     // ---- 图层（线状） ----
     if (this.layer === 'cong') this.drawCongestion(ctx);
     if (this.layer === 'flow') this.drawDesire(ctx);
@@ -3859,8 +3863,8 @@
     this.drawHeritage(ctx, under);
     this.drawMetro(ctx, ui);
     this.drawHubBadges(ctx, ui);
-    if (t > 0.05 && this.layer === "none") this.drawStationModels(ctx, g.draft && g.draft.compiled || g.compiled, under);
-    if (z > 48 && this.layer === 'none') this.drawPlatformForms(ctx, g.draft && g.draft.compiled || g.compiled, under);
+    if (!v3 && t > 0.05 && this.layer === "none") this.drawStationModels(ctx, g.draft && g.draft.compiled || g.compiled, under);
+    if (!v3 && z > 48 && this.layer === 'none') this.drawPlatformForms(ctx, g.draft && g.draft.compiled || g.compiled, under);
     this.drawVirtualNodes(ctx, g.draft && g.draft.compiled || g.compiled, ui, under);
     CM.CityLink.draw(this, ctx, (1 - under) * (1 - this.layerFade));
     if (CM.Twin && CM.Twin.draw) CM.Twin.draw(this, ctx, (1 - under) * (1 - this.layerFade));
@@ -3874,7 +3878,7 @@
     if (this.layer === 'gap') this.drawGapOverload(ctx);
     if (this.layer === 'fac' || this.layer === 'gap') this.drawFacilities(ctx);
     if (this.fx.length) this.drawFx(ctx, dt);
-    if (under < 0.5) this.drawAtmosphere(ctx);
+    if (!v3 && under < 0.5) this.drawAtmosphere(ctx);
     // ---- 标注 ----
     this.drawLabels(ctx, ui);
     if (CM.Grid) CM.Grid.drawLabels(ctx, this);

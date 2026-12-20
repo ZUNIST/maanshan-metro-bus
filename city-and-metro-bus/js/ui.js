@@ -1184,10 +1184,14 @@
     this.tbtns.peak.setAttribute('aria-checked', pk ? 'true' : 'false');
     this.tbtns.peak.setAttribute('data-tip', '高峰慢放：' + (pk ? '已开启' : '已关闭') + ' · 开启后工作日早高峰（7–9 时）与晚高峰（17–19 时）自动按 1× 运行，高峰结束后恢复所选速度');
     const iso = this.R.cam.view === 1, vb = this.tbtns.view;
-    if (vb._iso !== iso) {
-      vb._iso = iso; vb.replaceChildren(ic(iso ? 'view3d' : 'view2d'), h('span', { class: 'lb' }, iso ? '3D' : '2D'));
+    const is3d = iso && CM.Settings.get('mapView') === '3d' && !!(CM.View3DLocal && (!CM.View3DLocal.supported || CM.View3DLocal.supported(g)));
+    const vkey = is3d ? '3d' : (iso ? '25' : '2d');
+    if (vb._iso !== vkey) {
+      vb._iso = vkey; vb.replaceChildren(ic(iso ? 'view3d' : 'view2d'), h('span', { class: 'lb' }, is3d ? '3D' : iso ? '2.5D' : '2D'));
       vb.classList.toggle('on', iso);
-      vb.setAttribute('data-tip', iso ? '当前 3D 立体城市 · 点击切换到 2D 平面地图' : '当前 2D 平面地图 · 点击切换到 3D 立体城市');
+      vb.setAttribute('data-tip', is3d ? '当前 3D 立体城市 · 点击切换到 2D 平面地图'
+        : iso ? '当前 2.5D 城市视图 · 点击切换到 2D 平面地图'
+        : (CM.View3DLocal && CM.View3DLocal.supported && !CM.View3DLocal.supported(g)) ? '当前 2D 平面地图 · 点击切换到 2.5D 城市视图' : '当前 2D 平面地图 · 点击切换到 3D 立体城市');
     }
     fold.button.classList.toggle('peak', pk);
     if (this.layerPanelOpen()) this.renderLayerPanel();
@@ -1226,9 +1230,20 @@
     this.renderToolbar();
     this.toast(on ? '已开启高峰慢放：工作日 7–9 时与 17–19 时自动按 1× 运行，便于观察高峰运营；高峰结束后恢复所选速度' : '已关闭高峰慢放：全天按所选速度运行', 'info');
   };
-  UI.prototype.setView = function (three) { if (CM.View3DLocal && !CM.View3DLocal.setView(three ? '3d' : '2d')) return; this.R.setView(three); snd('swoosh'); this.renderToolbar(); };
+  UI.prototype.setView = function (three) {
+    if (CM.View3DLocal) {
+      if (three) {
+        if (!CM.View3DLocal.setView('3d')) {   // 该地图不支持 3D 或 WebGL 不可用：仍切到 2.5D 立体视图
+          if (this.R.cam.view !== 1) snd('swoosh');
+          this.R.setView(true); this.renderToolbar(); return;
+        }
+      } else CM.View3DLocal.setView('2d');
+    }
+    if (this.R.cam.view !== (three ? 1 : 0)) snd('swoosh');
+    this.R.setView(three); this.renderToolbar();
+  };
   UI.prototype.resetView = function () { this.R.fitAllSmooth(); snd('swoosh'); };
-  UI.prototype.toggleView = function () { this.setView(CM.Settings.get('mapView') !== '3d'); };
+  UI.prototype.toggleView = function () { this.setView(this.R.cam.view !== 1); };
   UI.prototype.toggleUnder = function () { snd('swoosh'); this.R.setUnder(this.R.cam.tu !== 1); this.renderToolbar(); };
   // 网格（视图工具）：开关保存在本机；吸附只在网格显示时生效，默认 G 显示、Shift+G 吸附。
   UI.prototype.toggleGrid = function () { if (!CM.Grid) return; CM.Grid.toggle(); snd('toggle'); };
