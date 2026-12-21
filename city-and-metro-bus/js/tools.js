@@ -764,6 +764,11 @@
     if (!g || g.jumping || !lid || (this.tool !== 'select' && this.tool !== 'edit')) return [];
     const net = this.net(), line = net.lines[lid];
     if (!line) return [];
+    const ow = line.owner != null ? line.owner : (CM.Companies ? CM.Companies.lineCo(line) : 0);
+    if (CM.Companies && CM.Companies.orgCaps) {
+      const caps = CM.Companies.orgCaps(g, ow);
+      if (!caps.canEdit || caps.noExtend) return [];
+    }
     const tp = M.lineTopo(net, lid);
     if (tp.topo !== 'path' && tp.topo !== 'branch') return [];
     const out = [];
@@ -786,9 +791,15 @@
   // 返回将使用的线路 id（'new' 为新线路）；端点同时属于多条线路时优先保留当前所选
   // 以该站为端点、可以延长的线路（普通线与支线的叶端点）
   Tools.prototype.endLines = function (sid) {
-    const net = this.net();
+    const g = this.game(), net = this.net();
     if (!sid || !net.stations[sid]) return [];
     return M.stationLines(net, sid).filter(function (lid) {
+      const L = net.lines[lid];
+      if (L && g && CM.Companies && CM.Companies.orgCaps) {
+        const ow = L.owner != null ? L.owner : CM.Companies.lineCo(L);
+        const caps = CM.Companies.orgCaps(g, ow);
+        if (!caps.canEdit || caps.noExtend) return false;
+      }
       const tp = M.lineTopo(net, lid);
       return (tp.topo === 'path' || tp.topo === 'branch' || tp.virtualEnd) && tp.adj?.get(sid)?.length === 1;
     });
@@ -834,6 +845,19 @@
     const isDraftNew = !!(g && g.net && g.net.lines && !g.net.lines[lid]);
     if (isDraftNew && L.owner == null && !L.coId) return false;
     const ow = L.owner != null ? L.owner : (CM.Companies ? CM.Companies.lineCo(L) : 0);
+    const caps = (CM.Companies && CM.Companies.orgCaps) ? CM.Companies.orgCaps(g, ow) : null;
+    if (caps && !caps.canEdit) {
+      const coName = (CM.Companies && CM.Companies.name) ? CM.Companies.name(g, ow) : '国铁公司';
+      ui.confirm(
+        '需要解锁 L2 特许改造权限',
+        '「' + L.name + '」归属【' + coName + '】。请先在「公司运营」解锁 L2 改造权限（或持股超过 25% 自动免费解锁），解锁后可加站与调整线形。',
+        '前往公司运营',
+        function () { if (ui.openCompanies) ui.openCompanies(); else if (ui.openPage) ui.openPage('companies', null, { root: true }); },
+        false,
+        'train'
+      );
+      return true;
+    }
     const isPriv = !!(CM.Private && CM.Private.isPrivate && CM.Private.isPrivate(g, ow));
     const curPv = (CM.Private && CM.Private.planOrg) ? CM.Private.planOrg(g) : null;
     const evNow = g && g.draft && g.draftEval ? g.draftEval() : null;
@@ -1168,6 +1192,8 @@
         if (this.isXferMode()) { this.xferClick(sx, sy); break; }
         if (st) { ui.select({ kind: 'station', id: st }); break; }
         if (seg) {
+          const segObj = this.net().segments[seg];
+          if (segObj && segObj.line && this.checkOwnerBlock(segObj.line)) break;
           const r = g.edit((net) => M.splitSegment(net, seg, w.x, w.y, { size: this.stationSize, type: this.buildType }, g.city));
           if (r.station) ui.select({ kind: 'station', id: r.station });
           break;
@@ -1197,10 +1223,30 @@
         if (multiKey) break;
         if (st) {
           const s = net.stations[st];
+          if (s && s.pinEndpoint) { ui.toast('出图接驳端点为国铁干线锚点，不可拆除', 'warn'); break; }
+          if (s && CM.Companies && CM.Companies.orgCaps) {
+            const ls = M.stationLines(net, st);
+            for (const lid of ls) {
+              const L = net.lines[lid]; if (!L) continue;
+              const ow = L.owner != null ? L.owner : CM.Companies.lineCo(L);
+              const caps = CM.Companies.orgCaps(g, ow);
+              if (!caps.canEdit) { ui.toast('「' + L.name + '」尚未解锁 L2 改造权限，不可拆除车站', 'warn'); return; }
+            }
+          }
           this.R.addFx('dust', s.x, s.y);
           ui.demolish({ kind: 'station', id: st });
         } else if (seg) {
-          const gp = M.segGeom(net, net.segments[seg], g.city).pts;
+          const sg = net.segments[seg];
+          if (sg && sg.line && CM.Companies && CM.Companies.orgCaps) {
+            const L = net.lines[sg.line];
+            if (L) {
+              const ow = L.owner != null ? L.owner : CM.Companies.lineCo(L);
+              const caps = CM.Companies.orgCaps(g, ow);
+              if (!caps.canEdit) { ui.toast('「' + L.name + '」尚未解锁 L2 改造权限，不可拆除轨道', 'warn'); break; }
+              if (caps.noExtend) { ui.toast('L2 特许模式下禁止拆断国铁既有主干', 'warn'); break; }
+            }
+          }
+          const gp = M.segGeom(net, sg, g.city).pts;
           for (let k = 0; k < gp.length; k += Math.max(1, Math.floor(gp.length / 5))) this.R.addFx('dust', gp[k][0], gp[k][1], { small: true });
           ui.demolish({ kind: 'seg', id: seg });
         }
@@ -1254,9 +1300,19 @@
         return;
       }
       if (seg) {
+        const segObj = this.net().segments[seg];
+        if (segObj && segObj.line && this.checkOwnerBlock(segObj.line)) return;
         const r = g.edit(function (net) { return M.splitSegment(net, seg, w.x, w.y, opts, g.city); });
         if (r.station) { this.chain = r.station; this.bends = []; if (!this.lineLock) this.lineChoice = 'new'; ui.renderToolOpts(); }
         return;
+      }
+      const pvOrgNew = CM.Private && CM.Private.planOrg ? CM.Private.planOrg(g) : null;
+      if (pvOrgNew && CM.Companies && CM.Companies.orgCaps) {
+        const capsNew = CM.Companies.orgCaps(g, pvOrgNew.id);
+        if (capsNew.noNewLine || !capsNew.canEdit) {
+          ui.toast(capsNew.noNewLine ? 'L2 特许改造模式禁止新建线路或延长端点，仅可插站与调整既有线形' : '尚未解锁该国铁公司的 L2 改造权限', 'warn');
+          return;
+        }
       }
       const chk = this.siteCheck(w);
       if (!chk.ok) { ui.toast('不能在此建站：' + chk.msg, 'bad'); return; }
@@ -1278,6 +1334,17 @@
       if (!chk.ok) { ui.toast('不能在此建站：' + chk.msg, 'bad'); return; }
     }
     if (self.lineChoice && self.lineChoice !== 'new' && self.checkOwnerBlock(self.lineChoice)) return;
+    const pvOrgChk = CM.Private && CM.Private.planOrg ? CM.Private.planOrg(g) : null;
+    if (pvOrgChk && CM.Companies && CM.Companies.orgCaps) {
+      const capsChk = CM.Companies.orgCaps(g, pvOrgChk.id);
+      if (!capsChk.canEdit) { ui.toast('尚未解锁该国铁公司的 L2 改造权限', 'warn'); return; }
+      if (capsChk.noNewLine && (!self.lineChoice || self.lineChoice === 'new' || !this.net().lines[self.lineChoice])) {
+        ui.toast('L2 特许改造模式禁止新建线路或支线', 'warn'); return;
+      }
+      if (capsChk.noExtend && self.lineChoice && self.lineChoice !== 'new' && this.net().lines[self.lineChoice]) {
+        ui.toast('L2 特许改造模式禁止延长既有端点，请使用「建站」在既有区段插站或用「修改」调整线形', 'warn'); return;
+      }
+    }
     const r = g.edit(function (net) {
       let lid = self.lineChoice;
       const created = lid === 'new' || !net.lines[lid];
@@ -1442,7 +1509,13 @@
     if (sp) w = { x: sp.x, y: sp.y };
     const shift = !!shiftKey;
     g.liveEdit(function (net) {
-      if (d.kind === 'station') { const s = net.stations[d.id]; if (s) { s.x = w.x; s.y = w.y; } return; }
+      if (d.kind === 'station') {
+        const s = net.stations[d.id];
+        if (!s) return;
+        if (s.pinEndpoint) return;
+        s.x = w.x; s.y = w.y;
+        return;
+      }
       if (d.kind === 'plat') {
         const s = net.stations[d.id]; if (!s) return;
         let a = Math.atan2(w.y - s.y, w.x - s.x);

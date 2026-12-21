@@ -2024,11 +2024,14 @@
         c.crossFee > 0.05 ? row('bridge', '其中跨境附加费', U.fmtMoney(c.crossFee), 'in') : null,
         c.commerce > 0.05 ? row('bag', '车站商业（广告与租金）', '+' + U.fmtMoney(c.commerce), 'in') : null,
         free || !c.ppp ? null : row('briefcase', '政府合同（补助、付费与退还保证金）', '+' + U.fmtMoney(c.ppp), 'in'),
+        free || !c.divIn ? null : row('bank', '股权分红收入（含政策补贴）', '+' + U.fmtMoney(c.divIn), 'in'),
         free || !c.reward ? null : row('gift', '任务奖励', '+' + U.fmtMoney(c.reward), 'in'),
         free || !c.fleetSale ? null : row('train', '出售列车（残值）', '+' + U.fmtMoney(c.fleetSale), 'in'),
         row('train', '运营成本', '−' + U.fmtMoney(c.ops), 'out'),
         c.todCost > 0.05 ? row('bag', '车站商业成本', '−' + U.fmtMoney(c.todCost), 'out') : null,
         free || !c.pppOut ? null : row('briefcase', '合同支出（保证金、分成、违约）', '−' + U.fmtMoney(c.pppOut), 'out'),
+        free || !c.equityOut ? null : row('briefcase', '股权投资与 L2 准入', '−' + U.fmtMoney(c.equityOut), 'out'),
+        free || !c.railOut ? null : row('train', '国铁 L1 公交化补贴', '−' + U.fmtMoney(c.railOut), 'out'),
         (function () { let b = 0; for (const k of CM.Economy.BUILD_KINDS) b += c[k] || 0; return b > 0.5 ? row('hammer', '建设支出', '−' + U.fmtMoney(b), 'out') : null; })(),
         free || !((c.interest || 0) + (c.principal || 0) + (c.penalty || 0)) ? null : row('wallet', '偿债', '−' + U.fmtMoney((c.interest || 0) + (c.principal || 0) + (c.penalty || 0)), 'debt'),
         h('button', { class: 'linkbtn', onclick: function () { goFin(self, 'fisc'); } }, '收支明细与资金流水', CM.icon('chev', 14))].filter(Boolean));
@@ -2287,11 +2290,11 @@
     const box = h('div');
     const group = function (title, rows, cls) { box.appendChild(h('div', { class: 'fl-g ' + (cls || '') }, h('div', { class: 'fl-h' }, title), this.kv(rows))); }.bind(this);
     if (!free) box.appendChild(this.kv([['期初一般资金', M(c.start)], ['期初建设专项资金', M(c.capexStart)]]));
-    group('财政收入', [['政府拨款', '+ ' + M(c.grant)], !free && c.opsSub > CM.Economy.MONEY_EPS ? ['其中运营补贴', M(c.opsSub)] : null, ['票款', '+ ' + M(c.fare)], ['车站商业（广告与租金）', '+ ' + M(c.commerce)], c.ppp || g.corp ? ['政府合同（补助、付费与退还保证金）', '+ ' + M(c.ppp)] : null, ['任务奖励', '+ ' + M(c.reward)], c.fleetSale ? ['出售列车（残值）', '+ ' + M(c.fleetSale)] : null], 'in');
+    group('财政收入', [['政府拨款', '+ ' + M(c.grant)], !free && c.opsSub > CM.Economy.MONEY_EPS ? ['其中运营补贴', M(c.opsSub)] : null, ['票款', '+ ' + M(c.fare)], ['车站商业（广告与租金）', '+ ' + M(c.commerce)], c.ppp || g.corp ? ['政府合同（补助、付费与退还保证金）', '+ ' + M(c.ppp)] : null, !free && c.divIn ? ['股权分红收入（含政策补贴）', '+ ' + M(c.divIn)] : null, ['任务奖励', '+ ' + M(c.reward)], c.fleetSale ? ['出售列车（残值）', '+ ' + M(c.fleetSale)] : null], 'in');
     if (!free) group('融资到账（不计入收入）', [['债券募集 → 建设专项资金', '+ ' + M(c.bond)]], 'fin');
     group('建设支出', [['建设与拆迁', '− ' + M(buildOf(c))], !free ? ['其中由专项资金支付', M(c.capexUse)] : null], 'out');
     group('运营成本', [['列车运行与车站', '− ' + M(c.ops)], c.todCost ? ['车站商业运营与维护', '− ' + M(c.todCost)] : null], 'out');
-    if (!free && (c.pppOut || g.corp)) group('合同支出', [['保证金、地价、超额分成与违约金', '− ' + M(c.pppOut)]], 'out');
+    if (!free && (c.pppOut || c.equityOut || c.railOut || g.corp)) group('合同与股权支出', [c.pppOut ? ['保证金、地价、超额分成与违约金', '− ' + M(c.pppOut)] : null, c.equityOut ? ['股权投资与 L2 准入', '− ' + M(c.equityOut)] : null, c.railOut ? ['国铁 L1 公交化补贴', '− ' + M(c.railOut)] : null], 'out');
     if (!free) group('偿债', [['利息', '− ' + M(c.interest)], ['本金偿还', '− ' + M(c.principal)], ['逾期费用', '− ' + M(c.penalty)]], 'debt');
     box.appendChild(h('div', { class: 'note', style: { marginTop: '6px' } }, '每日运营成本约 ' + U.fmtMoney(E.dailyOps(g.model.daily, g.compiled, g.clock.y)) + '（列车运行 + ' + g.compiled.stations.length + ' 座车站），票款与运营成本逐日结算；利息与本金在每月初拨款之后支付。'));
     if (E.ledger.length) {
@@ -2712,9 +2715,10 @@
     const g = this.g(), T = g.tasks, self = this, ch = g.econ.mode === 'challenge';
     const ym = g.ym();
     const corp = !!(CM.Corp && CM.Corp.enabled(g));   // 政府合同（v2.5）：经营挑战的真实城市
-    const railwayRCs = CM.RailConcessions ? CM.RailConcessions.definitions(g) : [];   // 国铁运营权（v3.17，可多条）
+    const railwayRCs = CM.RailConcessions ? CM.RailConcessions.definitions(g) : [];   // 国铁运营权（已整合进公司运营，仅柏林战时抢修保留入口）
+    const isBeWar = !!(CM.BerlinWar && CM.BerlinWar.active(g));
     let tab = id || this.taskTab || 'active';
-    if ((tab === 'ppp' && !corp) || (tab === 'rail' && !railwayRCs.length) || (tab === 'todo' && g.tutorial)) tab = 'active';
+    if ((tab === 'ppp' && !corp) || (tab === 'rail' && !isBeWar) || (tab === 'todo' && g.tutorial)) tab = 'active';
     this.taskTab = tab;
     const el = h('div', { class: 'tk-page' });
     const tabs = [['active', '进行中 ' + T.active.length, 'flag'], ['done', '已完成 ' + T.done.length, 'check'], ['failed', '未完成 ' + T.failed.length, 'error']];
@@ -2722,7 +2726,7 @@
       const todo = CM.Todo.count(g, this);
       tabs.unshift(['todo', '待办' + (todo.n ? ' ' + todo.n : ''), 'tasks']);
     }
-    if (railwayRCs.length) tabs.push(['rail', (CM.BerlinWar && CM.BerlinWar.active(g)) ? '战时抢修' : '铁路经营权', 'train']);
+    if (isBeWar) tabs.push(['rail', '战时抢修', 'train']);
     if (corp) tabs.push(['ppp', '合同' + (g.corp ? ' ' + (g.corp.tenders.length + g.corp.contracts.length) : ''), 'briefcase']);
     el.appendChild(this.pageTabs(tabs, tab, function (t) {
       self.taskTab = t; const top = self.stack[self.stack.length - 1]; if (top && top.kind === 'tasks') top.id = t; self.renderPage(false); self.rBody.scrollTop = 0;
@@ -2925,8 +2929,10 @@
           h('button', { class: 'btn sm ghost', onclick: function () { T.decline(g, o.id); g.touch(); self.markUnsaved(); self.rerenderPage(); } }, '不感兴趣')));
     };
     // 国铁运营权（v3.17）：签约接管国铁线路（巢马城际、宁安城际马鞍山段），按班次付费，票款归玩家
-    if (tab === 'rail' && railwayRCs.length) {
+    if (tab === 'rail' && isBeWar) {
       const R = CM.RailConcessions;
+      body.append(h('div', { class: 'row', style: { marginBottom: '8px' } },
+        h('button', { class: 'btn sm ghost', onclick: function () { self.openPage('companies', null, { root: true }); } }, '前往「公司运营」管理市郊铁路股权与 L1/L2')));
       if (g.mapId === 'be' && CM.BerlinWar && CM.Berlin) {
         if (CM.BerlinWar.active(g)) {
           const jobs = (g.beRepair && g.beRepair.jobs) || [];

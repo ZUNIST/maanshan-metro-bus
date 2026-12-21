@@ -169,7 +169,7 @@
       check: function () { return absMin(g.clock) - ctx.t0 >= 120; },
       sub: [
         { t: '点 ▶ 开始', el: function () { return ui.tbtns.pause; }, done: function () { return g.speed > 0; } },
-        { t: '再点 3× 加速', el: function () { return ui.tbtns.s2; }, done: function () { return g.speed >= 2 || ctx.fast || (ctx.fast = absMin(g.clock) - ctx.t0 >= 60); } },
+        { t: '再点倍速下拉选 3× 加速', el: function () { return ui.timeOptions && ui.timeOptions.speed && !ui.timeOptions.speed.inline ? ui.timeOptions.speed.button : ui.tbtns.s2; }, done: function () { return g.speed >= 2 || ctx.fast || (ctx.fast = absMin(g.clock) - ctx.t0 >= 60); } },
         { t: '等时间走过 2 小时' },
       ] },
     { id: 'result', main: true, ch: '修第一条线', title: '看看这条线带来了什么',

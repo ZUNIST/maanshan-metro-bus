@@ -229,24 +229,43 @@
     }
     body.appendChild(subBox);
 
-    // 公司列表
+    // 公司列表（按 公营主网 / 国铁与特许合作 / 商业私铁 分组）
     const led = UI.ledger(g);
     const styleCls = function (id) {
       return ({ trunk: 'pv-c-trunk', suburb: 'pv-c-suburb', tram: 'pv-c-tram', bus: 'pv-c-bus', feeder: 'pv-c-feeder' })[id] || 'pv-c-feeder';
     };
-    g.companies.forEach(function (c) {
-      const card = h('div', { class: 'pv-org-card', style: { borderLeft: '4px solid ' + c.color } });
-      const head = h('div', { class: 'row between', style: { gap: '6px', flexWrap: 'wrap' } });
-      const nameIn = h('input', { type: 'text', value: c.name, maxlength: 16, 'aria-label': '公司名称', style: { width: '150px' } });
-      nameIn.onchange = function () { R.rename(g, c.id, nameIn.value); changed(); };
-      const colorIn = h('input', { type: 'color', value: c.color, 'aria-label': '公司颜色', style: { width: '30px', height: '26px', padding: 0, border: 'none', background: 'none' } });
-      colorIn.onchange = function () { R.recolor(g, c.id, colorIn.value); changed(); };
-      head.appendChild(h('div', { class: 'row', style: { gap: '6px' } }, nameIn, colorIn));
-      const rightHead = h('div', { class: 'row', style: { gap: '6px' } });
-      if (c.kind === 'private') {
-        const st = CM.Private && CM.Private.styleOf ? CM.Private.styleOf(c) : { id: 'trunk', name: '私营' };
-        rightHead.appendChild(h('span', { class: 'pv-chip ' + styleCls(st.id) }, '私营 · ' + st.name));
-        if (!(c.fin && c.fin.distress) && self.enterPrivPlan) {
+    const isStateRailCo = function (c) { return c && c.kind === 'state_rail'; };
+    const isInvestCo = function (c) { return c && (c.kind === 'private' || c.kind === 'state_rail'); };
+    const groups = [
+      { title: '公营主网与既有铁路', list: g.companies.filter(function (c) { return !isInvestCo(c); }) },
+      { title: '国铁与特许合作', list: g.companies.filter(isStateRailCo) },
+      { title: '商业私铁', list: g.companies.filter(function (c) { return c && c.kind === 'private'; }) },
+    ];
+    groups.forEach(function (grp) {
+      if (!grp.list.length) return;
+      body.appendChild(h('h3', { style: { marginTop: '12px', marginBottom: '6px' } }, grp.title + '（' + grp.list.length + '）'));
+      grp.list.forEach(function (c) {
+        const card = h('div', { class: 'pv-org-card', style: { borderLeft: '4px solid ' + c.color } });
+        const head = h('div', { class: 'row between', style: { gap: '6px', flexWrap: 'wrap' } });
+        const nameIn = h('input', { type: 'text', value: c.name, maxlength: 16, 'aria-label': '公司名称', style: { width: '150px' } });
+        nameIn.onchange = function () { R.rename(g, c.id, nameIn.value); changed(); };
+        const colorIn = h('input', { type: 'color', value: c.color, 'aria-label': '公司颜色', style: { width: '30px', height: '26px', padding: 0, border: 'none', background: 'none' } });
+        colorIn.onchange = function () { R.recolor(g, c.id, colorIn.value); changed(); };
+        head.appendChild(h('div', { class: 'row', style: { gap: '6px' } }, nameIn, colorIn));
+        const rightHead = h('div', { class: 'row', style: { gap: '6px', flexWrap: 'wrap' } });
+        const eq = (CM.Companies && CM.Companies.ensureEquity) ? CM.Companies.ensureEquity(c) : (c.equity || { govPct: 0, l2Unlocked: false, l1Boost: 0 });
+        const caps = (CM.Companies && CM.Companies.orgCaps) ? CM.Companies.orgCaps(g, c.id) : { canEdit: true, fullSub: false };
+        if (c.kind === 'state_rail') {
+          rightHead.appendChild(h('span', { class: 'pv-chip pv-c-trunk' }, caps.fullSub ? '国铁全资子公司' : '国铁 · ' + (caps.canEdit ? 'L2 已解锁' : 'L0/L1')));
+        } else if (c.kind === 'private') {
+          const st = CM.Private && CM.Private.styleOf ? CM.Private.styleOf(c) : { id: 'trunk', name: '私营' };
+          rightHead.appendChild(h('span', { class: 'pv-chip ' + styleCls(st.id) }, caps.fullSub ? '私铁全资子公司' : ('私营 · ' + st.name)));
+        } else if (c.kind === 'existing') {
+          rightHead.appendChild(h('span', { class: 'pv-chip pv-c-central', title: '现实里已有的运营主体：开局即在线网上运营，可划转、可合并，不能撤销' }, '既有铁路'));
+        } else {
+          rightHead.appendChild(h('span', { class: 'pv-chip pv-c-central' }, c.id === 0 ? '公营主网' : '公营子公司'));
+        }
+        if (isInvestCo(c) && caps.canEdit && !(c.fin && c.fin.distress) && self.enterPrivPlan) {
           const isPl = CM.Private && CM.Private.planOrg && CM.Private.planOrg(g) && CM.Private.planOrg(g).id === c.id;
           rightHead.appendChild(h('button', {
             class: 'btn xs ' + (isPl ? '' : 'primary'),
@@ -255,88 +274,182 @@
               else self.enterPrivPlan(c.id);
               rerender();
             },
-          }, isPl ? '退出规划' : '规划线路'));
+          }, isPl ? '退出规划' : (c.kind === 'state_rail' && !caps.fullSub ? 'L2 改线/加站' : '规划线路')));
         }
-      } else if (c.kind === 'existing') {
-        rightHead.appendChild(h('span', { class: 'pv-chip pv-c-central', title: '现实里已有的运营主体：开局即在线网上运营，可划转、可合并，不能撤销' }, '既有铁路'));
-      } else {
-        rightHead.appendChild(h('span', { class: 'pv-chip pv-c-central' }, c.id === 0 ? '公营主网' : '公营子公司'));
-      }
-      if (c.id !== 0 && g.companies.length > 1 && c.kind !== 'private' && c.kind !== 'existing') rightHead.appendChild(h('button', { class: 'btn xs ghost', onclick: function () {
-        if (R.remove(g, c.id)) changed('公司已撤销，原线路划回第一家公司');
-      } }, '撤销'));
-      head.appendChild(rightHead);
-      card.appendChild(head);
-      const L = led[c.id] || { lines: 0, boards: 0 };
-      card.appendChild(h('div', { class: 'tiny muted', style: { margin: '5px 0 2px' } },
-        '线路 ' + L.lines + ' 条 · 里程 ' + (L.len || 0).toFixed(1) + ' km · 日上车 ' + Math.round(L.boards) + ' 人次' +
-        (L.cleared ? ' · 周转量 ' + U.fmtNum((L.pkm || 0) / 10000, 1) + ' 万人公里' : '')));
-      card.appendChild(h('div', { class: 'pv-kpi-grid' },
-        h('div', { class: 'pv-kpi' }, h('small', null, '票款收入' + (L.cleared ? '（' + U.fmtPct(L.share || 0, 0) + '）' : '')), h('b', { style: { color: '#0f7f5c' } }, U.fmtMoney(L.fare || 0))),
-        h('div', { class: 'pv-kpi' }, h('small', null, '商业 / 补贴收入'), h('b', { style: { color: '#185fa5' } }, U.fmtMoney((L.commerce || 0) + (L.sub || 0)))),
-        h('div', { class: 'pv-kpi' }, h('small', null, '运营成本'), h('b', { style: { color: '#b42318' } }, U.fmtMoney(L.outcome || 0))),
-        h('div', { class: 'pv-kpi' }, h('small', null, '月净收益' + (L.cover != null ? ' · 覆盖 ' + U.fmtPct(L.cover, 0) : '')), h('b', { style: { color: (L.net || 0) >= 0 ? '#0f7f5c' : '#b42318' } }, U.fmtMoney(L.net || 0)))));
+        if (c.id !== 0 && g.companies.length > 1 && !isInvestCo(c) && c.kind !== 'existing') rightHead.appendChild(h('button', { class: 'btn xs ghost', onclick: function () {
+          if (R.remove(g, c.id)) changed('公司已撤销，原线路划回第一家公司');
+        } }, '撤销'));
+        head.appendChild(rightHead);
+        card.appendChild(head);
 
-      // 线路归属下拉：可选任意公司，中途划转按当月切账
-      const list = h('div', { class: 'co-lines', style: { marginTop: '6px' } });
-      let any = false;
-      for (const lid in g.net.lines) {
-        const line = g.net.lines[lid]; if (!line || line.rail || R.lineCo(line) !== c.id) continue;
-        any = true;
-        const lSys = CM.Metro && CM.Metro.sysOf ? CM.Metro.sysOf(line) : 'metro';
-        const sysTxt = lSys === 'bus' ? '公交' : (lSys === 'tram' ? '电车' : '地铁');
-        const label = h('span', { class: 'tiny grow' },
-          h('i', { style: { display: 'inline-block', width: '8px', height: '8px', borderRadius: '50%', background: line.color || '#888', marginRight: '6px' } }),
-          h('span', { class: 'pv-sys-tag' }, sysTxt),
-          line.name);
-        // 私营公司线路：支持定向补贴增车与溢价/折价收购国有化（v4.04）
-        if (line.owner != null && CM.Private && CM.Private.isPrivate(g, line.owner)) {
-          const bVal = CM.Private.buyoutValue ? CM.Private.buyoutValue(g, lid) : 0;
-          list.appendChild(h('div', { class: 'row between', style: { margin: '3px 0', gap: '4px', flexWrap: 'wrap' } }, label,
-            h('div', { class: 'row', style: { gap: '4px' } },
-              CM.Fleet && CM.Fleet.subsidizePrivateFleet ? h('button', { class: 'btn xs ghost', title: '由政府出资为该私铁线路增配 1 列推荐编组列车以缓解拥挤', onclick: function () {
-                const r = CM.Fleet.subsidizePrivateFleet(g, lid);
-                if (!r.ok) return self.toast(r.why, 'bad');
-                changed('已补贴 ' + U.fmtMoney(r.cost) + ' 为「' + line.name + '」增配 1 列车');
-              } }, '补贴增车') : null,
-              CM.Private.buyoutLine ? h('button', { class: 'btn xs', title: '买断线路产权与配属车辆并转归公营，立即解锁自由编辑', onclick: function () {
-                const r = CM.Private.buyoutLine(g, lid);
-                if (!r.ok) return self.toast(r.why, 'bad');
-                changed('已出资 ' + U.fmtMoney(r.price) + ' 收购「' + line.name + '」归入公营');
-              } }, '收购 · ' + U.fmtMoney(bVal)) : h('span', { class: 'tiny', style: { color: '#854f0b' } }, '私营资产'))));
-          continue;
-        }
-        const assignSelect = function (lid, line, curVal) {
-          const sel = h('select', { 'aria-label': '线路归属', onchange: function () {
-            const targetId = +sel.value, target = R.get(g, targetId);
-            const runAssign = function () {
-              if (R.assign(g, lid, targetId)) {
-                changed('「' + line.name + '」已划转给' + (target ? target.name : '新公司') + '，从本月起生效');
-              }
+        const L = led[c.id] || { lines: 0, boards: 0 };
+        card.appendChild(h('div', { class: 'tiny muted', style: { margin: '5px 0 2px' } },
+          '线路 ' + L.lines + ' 条 · 里程 ' + (L.len || 0).toFixed(1) + ' km · 日上车 ' + Math.round(L.boards) + ' 人次' +
+          (L.cleared ? ' · 周转量 ' + U.fmtNum((L.pkm || 0) / 10000, 1) + ' 万人公里' : '')));
+        card.appendChild(h('div', { class: 'pv-kpi-grid' },
+          h('div', { class: 'pv-kpi' }, h('small', null, '票款收入' + (L.cleared ? '（' + U.fmtPct(L.share || 0, 0) + '）' : '')), h('b', { style: { color: '#0f7f5c' } }, U.fmtMoney(L.fare || 0))),
+          h('div', { class: 'pv-kpi' }, h('small', null, '商业 / 补贴收入' + (isInvestCo(c) ? '（分红计入）' : '')), h('b', { style: { color: '#185fa5' } }, U.fmtMoney((L.commerce || 0) + (L.sub || 0)))),
+          h('div', { class: 'pv-kpi' }, h('small', null, '运营成本'), h('b', { style: { color: '#b42318' } }, U.fmtMoney(L.outcome || 0))),
+          h('div', { class: 'pv-kpi' }, h('small', null, '月净收益' + (L.cover != null ? ' · 覆盖 ' + U.fmtPct(L.cover, 0) : '')), h('b', { style: { color: (L.net || 0) >= 0 ? '#0f7f5c' : '#b42318' } }, U.fmtMoney(L.net || 0)))));
+
+        // 统一股权投资与国铁 L1/L2/L3 区块
+        if (isInvestCo(c) && CM.Private && CM.Private.companyValue) {
+          const valObj = CM.Private.companyValue(g, c.id);
+          const val = (valObj && typeof valObj === 'object') ? (valObj.total || 0) : (valObj || 0);
+          const pct = Math.max(0, Math.min(100, eq.govPct || 0));
+          const cash = (c.fin && c.fin.cash) || 0;
+          const distress = !!(c.fin && c.fin.distress);
+          const eqBox = h('div', { class: 'pv-sub-card', style: { marginTop: '6px', padding: '8px', borderRadius: '8px', background: 'var(--bg-soft, rgba(15,23,42,.04))' } });
+          eqBox.appendChild(h('div', { class: 'row between', style: { gap: '6px', flexWrap: 'wrap' } },
+            h('span', { class: 'tiny' }, h('b', null, '政府持股 ' + pct + '%'), ' · 估值 ' + U.fmtMoney(val) + '（不含补贴）· 账面现金 ' + U.fmtMoney(cash)),
+            distress ? h('span', { class: 'pv-chip', style: { background: '#fee4e2', color: '#b42318' } }, '财务危机 · 0.55× 折价') : null));
+          // 股权进度条
+          const bar = h('div', { style: { position: 'relative', height: '8px', background: 'rgba(100,116,139,.2)', borderRadius: '99px', margin: '6px 0 4px' } },
+            h('div', { style: { width: pct + '%', height: '100%', background: c.color || '#0f7f5c', borderRadius: '99px', transition: 'width .2s' } }),
+            c.kind === 'state_rail' ? h('span', { title: '超过 25% 自动免除 L2 准入费', style: { position: 'absolute', left: '25%', top: '-2px', width: '2px', height: '12px', background: '#d97706' } }) : null,
+            h('span', { title: '51% 控股', style: { position: 'absolute', left: '51%', top: '-2px', width: '2px', height: '12px', background: '#2563eb' } }));
+          eqBox.appendChild(bar);
+          eqBox.appendChild(h('div', { class: 'tiny muted', style: { marginBottom: '6px' } },
+            (c.kind === 'state_rail' ? '25%↑ 免 L2 准入费 · ' : '') + '51% 控股 · 100% 完全控股（解除一切编辑限制）· 分红包含政策补贴'));
+
+          // 股权购买按钮 + 增资入股勾选
+          if (pct < 100 && CM.Private.investEquity) {
+            self._capInc = self._capInc || {};
+            const capCheck = h('input', {
+              type: 'checkbox',
+              checked: self._capInc[c.id] ? 'checked' : null,
+              onchange: function () {
+                self._capInc[c.id] = !!capCheck.checked;
+                rerender();
+              },
+            });
+            const capRow = h('label', { class: 'tiny row', style: { gap: '4px', marginBottom: '5px', cursor: 'pointer' } }, capCheck, '增资入股（资金注入公司现金；不勾则为受让老股）');
+            eqBox.appendChild(capRow);
+            const btnRow = h('div', { class: 'row', style: { gap: '4px', flexWrap: 'wrap' } });
+            const mkBuy = function (label, deltaPct) {
+              const inject = !!self._capInc[c.id] || distress;
+              const q = CM.Private.equityQuote ? CM.Private.equityQuote(g, c.id, deltaPct, { injectCash: inject }) : null;
+              const btn = h('button', {
+                class: 'btn xs ' + (distress ? 'primary' : ''),
+                onclick: function () {
+                  const res = CM.Private.investEquity(g, c.id, deltaPct, { injectCash: inject });
+                  if (!res || !res.ok) return self.toast((res && res.why) || '入股失败', 'bad');
+                  changed('已增持 ' + res.deltaPct + '% 股权（持股 ' + res.govPct + '%），出资 ' + U.fmtMoney(res.cost) + (res.autoL2 ? ' · 已自动免除 L2 准入费' : ''));
+                },
+              }, label + (q && q.cost != null ? ' · ' + U.fmtMoney(q.cost) : ''));
+              return btn;
             };
-            if (target && target.kind === 'private' && self.confirm) {
-              self.confirm(
-                '确认划转给私营公司',
-                '确定将公营线路「' + line.name + '」连同配属车辆划转给【' + target.name + '】经营吗？划转后日后修改该线需切入该私企规划模式，收归公营需按估值收购。',
-                '确认划转',
-                runAssign,
-                function () { sel.value = String(curVal); },
-                'train'
-              );
-              return;
+            if (distress) btnRow.appendChild(mkBuy('危机折价解困 +20%', Math.min(20, 100 - pct)));
+            btnRow.appendChild(mkBuy('+10%', Math.min(10, 100 - pct)));
+            if (pct + 25 <= 100) btnRow.appendChild(mkBuy('+25%', 25));
+            if (c.kind === 'state_rail' && pct <= 25) btnRow.appendChild(mkBuy('至 26%（免L2）', 26 - pct));
+            if (pct < 51) btnRow.appendChild(mkBuy('至 51%', 51 - pct));
+            btnRow.appendChild(mkBuy('至 100%', 100 - pct));
+            eqBox.appendChild(btnRow);
+          }
+
+          // 国铁 L1 / L2 控制
+          if (c.kind === 'state_rail') {
+            const l1Row = h('div', { class: 'row', style: { gap: '4px', marginTop: '6px', flexWrap: 'wrap', alignItems: 'center' } },
+              h('span', { class: 'tiny muted' }, 'L1 公交化补贴：'));
+            [[0, '不补贴'], [1, '中档 +2班'], [2, '高档 +4班']].forEach(function (opt) {
+              l1Row.appendChild(h('button', {
+                class: 'btn xs ' + ((eq.l1Boost || 0) === opt[0] ? 'primary' : 'ghost'),
+                onclick: function () {
+                  if (!CM.Private.setStateRailBoost) return;
+                  const res = CM.Private.setStateRailBoost(g, c.id, opt[0]);
+                  if (!res || !res.ok) return self.toast((res && res.why) || '调整失败', 'bad');
+                  changed('已将【' + c.name + '】L1 公交化补贴调整为「' + opt[1] + '」');
+                },
+              }, opt[1]));
+            });
+            eqBox.appendChild(l1Row);
+            if (!eq.l2Unlocked && pct < 100 && CM.Private.unlockStateRailL2) {
+              const fee = CM.Private.l2UnlockFee ? CM.Private.l2UnlockFee(g, c.id) : 0;
+              eqBox.appendChild(h('div', { class: 'row', style: { marginTop: '6px', gap: '6px', alignItems: 'center', flexWrap: 'wrap' } },
+                h('button', {
+                  class: 'btn xs primary',
+                  onclick: function () {
+                    const res = CM.Private.unlockStateRailL2(g, c.id);
+                    if (!res || !res.ok) return self.toast((res && res.why) || '解锁失败', 'bad');
+                    changed((res.free || res.auto || !res.fee) ? '持股超过 25%，已免费解锁【' + c.name + '】L2 改线/加站权限' : '已支付 ' + U.fmtMoney(res.fee) + ' 解锁【' + c.name + '】L2 改线/加站权限');
+                  },
+                }, pct > 25 ? '持股 >25% · 免费解锁 L2' : '解锁 L2 改造权限 · ' + U.fmtMoney(fee)),
+                h('span', { class: 'tiny muted' }, '解锁后可加站、改线形与敷设，不可延长端点或新建线')));
             }
-            runAssign();
-          } });
-          coTargets(g).forEach(function (t) {
-            sel.appendChild(h('option', { value: t.id, selected: t.id === curVal ? 'selected' : null }, t.name + (t.kind === 'private' ? '（私营）' : '')));
-          });
-          return sel;
-        };
-        list.appendChild(h('div', { class: 'row between', style: { margin: '2px 0' } }, label, assignSelect(lid, line, c.id)));
-      }
-      if (!any) list.appendChild(h('div', { class: 'tiny muted' }, '暂无线路，用下面的下拉把线路划进来'));
-      card.appendChild(list);
-      body.appendChild(card);
+          }
+
+          // 100% 全资子公司双轨操作
+          if (pct >= 100 && CM.Private.absorbSubsidiary) {
+            eqBox.appendChild(h('div', { class: 'row', style: { marginTop: '6px', gap: '6px', flexWrap: 'wrap', alignItems: 'center' } },
+              h('span', { class: 'tiny', style: { color: '#0f7f5c' } }, '已完全控股 · 可保留独立子公司运营，或随时合并入公营主网'),
+              h('button', {
+                class: 'btn xs primary',
+                onclick: function () {
+                  const res = CM.Private.absorbSubsidiary(g, c.id);
+                  if (!res || !res.ok) return self.toast((res && res.why) || '合并失败', 'bad');
+                  changed('已将【' + c.name + '】吸收合并入公营主网');
+                },
+              }, '吸收合并入公营主网')));
+          }
+          card.appendChild(eqBox);
+        }
+
+        // 线路列表
+        const list = h('div', { class: 'co-lines', style: { marginTop: '6px' } });
+        let any = false;
+        for (const lid in g.net.lines) {
+          const line = g.net.lines[lid]; if (!line || line.rail || R.lineCo(line) !== c.id) continue;
+          any = true;
+          const lSys = CM.Metro && CM.Metro.sysOf ? CM.Metro.sysOf(line) : 'metro';
+          const sysTxt = lSys === 'bus' ? '公交' : (lSys === 'tram' ? '电车' : '地铁');
+          const label = h('span', { class: 'tiny grow' },
+            h('i', { style: { display: 'inline-block', width: '8px', height: '8px', borderRadius: '50%', background: line.color || '#888', marginRight: '6px' } }),
+            h('span', { class: 'pv-sys-tag' }, sysTxt),
+            line.name);
+          if (line.owner != null && CM.Private && CM.Private.isPrivate(g, line.owner)) {
+            list.appendChild(h('div', { class: 'row between', style: { margin: '3px 0', gap: '4px', flexWrap: 'wrap' } }, label,
+              h('div', { class: 'row', style: { gap: '4px' } },
+                CM.Fleet && CM.Fleet.subsidizePrivateFleet ? h('button', { class: 'btn xs ghost', title: '由政府出资为该线路增配 1 列推荐编组列车以缓解拥挤', onclick: function () {
+                  const r = CM.Fleet.subsidizePrivateFleet(g, lid);
+                  if (!r.ok) return self.toast(r.why, 'bad');
+                  changed('已补贴 ' + U.fmtMoney(r.cost) + ' 为「' + line.name + '」增配 1 列车');
+                } }, '补贴增车') : null,
+                h('span', { class: 'tiny muted' }, c.kind === 'state_rail' ? '国铁资产' : '股权公司资产'))));
+            continue;
+          }
+          const assignSelect = function (lid, line, curVal) {
+            const sel = h('select', { 'aria-label': '线路归属', onchange: function () {
+              const targetId = +sel.value, target = R.get(g, targetId);
+              const runAssign = function () {
+                if (R.assign(g, lid, targetId)) {
+                  changed('「' + line.name + '」已划转给' + (target ? target.name : '新公司') + '，从本月起生效');
+                }
+              };
+              if (target && target.kind === 'private' && !(target.equity && target.equity.govPct >= 100) && self.confirm) {
+                self.confirm(
+                  '确认划转给私营公司',
+                  '确定将公营线路「' + line.name + '」连同配属车辆划转给【' + target.name + '】经营吗？划转后日后修改该线需切入该司规划模式。',
+                  '确认划转',
+                  runAssign,
+                  function () { sel.value = String(curVal); },
+                  'train'
+                );
+                return;
+              }
+              runAssign();
+            } });
+            coTargets(g).forEach(function (t) {
+              sel.appendChild(h('option', { value: t.id, selected: t.id === curVal ? 'selected' : null }, t.name + (t.kind === 'private' ? '（私营）' : (t.kind === 'state_rail' ? '（国铁）' : ''))));
+            });
+            return sel;
+          };
+          list.appendChild(h('div', { class: 'row between', style: { margin: '2px 0' } }, label, assignSelect(lid, line, c.id)));
+        }
+        if (!any) list.appendChild(h('div', { class: 'tiny muted' }, '暂无线路，用下面的下拉把线路划进来'));
+        card.appendChild(list);
+        body.appendChild(card);
+      });
     });
 
     // 新公司

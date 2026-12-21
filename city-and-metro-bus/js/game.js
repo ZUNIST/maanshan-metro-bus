@@ -76,6 +76,7 @@
       g.net = M.empty();
       if (CM.Companies) CM.Companies.ensure(g);
       g.mapInit = buildInitialNetwork(g);   // 开局既有地铁（东京 1950 年等），只在新建时生成一次，随存档保存
+      if (CM.RailConcessions && CM.RailConcessions.syncHistorical) CM.RailConcessions.syncHistorical(g, true);
       g.compiled = CM.RailConcessions.compile(g.net, g);
       g.model.setNetwork(g.compiled);
       lp(0.74, '建立交通模型');
@@ -152,11 +153,11 @@
       const lineN = {};
       for (const L of IN.lines) if (L.co != null) lineN[L.co] = (lineN[L.co] || 0) + 1;
       for (const c of g.companies) {
-        if (c.kind !== 'private') continue;
+        if (c.kind !== 'private' && c.kind !== 'state_rail') continue;
         const n = lineN[IN.companies[c.id].key] || 1;
         c.style = c.style || 'trunk';
-        c.legacy = true;      // 剧本自带的既有私铁：老牌运营主体，不领中央财政交通专项支援
-        c.fin = { cash: 60000 + 28000 * n, built: n, lossStreak: 0, distress: false, centralTotal: 0, centralMonth: 0 };
+        c.legacy = true;      // 剧本自带的既有私铁/国铁：老牌运营主体，不领中央财政交通专项支援
+        c.fin = { cash: 60000 + 28000 * n, built: n, lossStreak: 0, distress: false, centralTotal: 0, centralMonth: 0, subTotal: 0 };
       }
       if (!g.coRule) g.coRule = { xfer: 1, fareShare: 0, boardWeight: 0.3 };
       if (IN.coRule) Object.assign(g.coRule, IN.coRule);
@@ -825,9 +826,10 @@
     yield;
     // 交通刷新节奏（v2.6）：见 trafficDue。不刷新的月份沿用上次的出行结果（模型年份也不变，结果仍算有效），城市发展与经营照常按月结算
     this._graphsDirty = this._graphsDirty || gr.streetsChanged;
-    // 国铁运营权：开通当年或分阶段站点开放年份到达时，强制重编线网（铁路 overlay 按年份变化）
+    // 国铁运营权：开通当年或分阶段站点开放年份到达时，同步实体线并强制重编线网
     const railRCs = CM.RailConcessions.definitions(this);
-    const railChanged = railRCs.some(d => (y === d.from && m === (d.month || 1)) || (m === 1 && CM.RailConcessions.phaseDates[d.id]?.includes(y)));
+    const railSyncChg = (CM.RailConcessions && CM.RailConcessions.syncHistorical) ? !!CM.RailConcessions.syncHistorical(this, false) : false;
+    const railChanged = railSyncChg || railRCs.some(d => (y === d.from && m === (d.month || 1)) || (m === 1 && CM.RailConcessions.phaseDates[d.id]?.includes(y)));
     // 背景交通线路开通或停运（v2.9）：当月就重算出行
     const bgChanged = !!(CM.BgNet && CM.BgNet.lines() && CM.BgNet.keyAt(yr) !== CM.BgNet.keyAt(model.year));
     // 长跳（半年以上）时新城区只随节奏刷新，不再单独触发求解（v2.9 性能）
@@ -1698,6 +1700,8 @@
       if (CM.Companies) CM.Companies.ensure(g);   // 旧档兜底：默认单公司
       if (CM.Private && CM.Private.recolorDuplicateLines) CM.Private.recolorDuplicateLines(g);
       g.railConcession = s.railConcession || null;   // 国铁运营权合同（v3.17，按线存储，兼容旧扁平格式）
+      if (CM.RailConcessions && CM.RailConcessions.migrateLegacySave) CM.RailConcessions.migrateLegacySave(g);
+      if (CM.RailConcessions && CM.RailConcessions.syncHistorical) CM.RailConcessions.syncHistorical(g, false);
       M.repairStationNames(g.net, g.city);
       // 扩图后旧接驳站保留在线网中。接驳口迁移或机场进入图内时，原站按普通车站运营。
       if (s.mapUpgrade && !s.mapUpgrade.displayOnly && CM.Fac) {

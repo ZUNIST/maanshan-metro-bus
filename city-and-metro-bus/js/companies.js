@@ -36,10 +36,52 @@
     return R.AGREEMENT[lv].min;
   };
 
+  R.isStateRail = function (g, id) { const c = R.get(g, id); return !!(c && c.kind === 'state_rail'); };
+  R.isInvestable = function (g, id) { const c = R.get(g, id); return !!(c && (c.kind === 'private' || c.kind === 'state_rail')); };
+  R.ensureEquity = function (c) {
+    if (c && c.companies && arguments[1]) c = arguments[1];
+    if (!c || (c.kind !== 'private' && c.kind !== 'state_rail')) return null;
+    if (!c.equity || typeof c.equity !== 'object') c.equity = { govPct: 0, invested: 0, divTotal: 0, l2Unlocked: false, l1Boost: 0 };
+    if (c.equity.govPct == null || !isFinite(c.equity.govPct)) c.equity.govPct = 0;
+    c.equity.govPct = U.clamp(Math.round(c.equity.govPct), 0, 100);
+    if (c.equity.invested == null || !isFinite(c.equity.invested)) c.equity.invested = 0;
+    if (c.equity.divTotal == null || !isFinite(c.equity.divTotal)) c.equity.divTotal = 0;
+    if (c.equity.l1Boost == null || !isFinite(c.equity.l1Boost)) c.equity.l1Boost = 0;
+    if (c.kind === 'state_rail' && c.equity.govPct > 25) c.equity.l2Unlocked = true;
+    return c.equity;
+  };
+  R.isFullSubsidiary = function (g, id) {
+    const c = R.get(g, id);
+    return !!(c && (c.kind === 'private' || c.kind === 'state_rail') && c.equity && c.equity.govPct >= 100);
+  };
+  R.orgCaps = function (g, orgId) {
+    const c = R.get(g, orgId);
+    if (c && c.kind === 'state_rail') {
+      const eq = R.ensureEquity(c);
+      if (eq.govPct >= 100) return { isStateRail: true, canEdit: true, canInsert: true, canReshape: true, noExtend: false, noNewLine: false, fullSub: true };
+      if (eq.l2Unlocked || eq.govPct > 25) return { isStateRail: true, canEdit: true, canInsert: true, canReshape: true, noExtend: true, noNewLine: true, fullSub: false };
+      return { isStateRail: true, canEdit: false, canInsert: false, canReshape: false, noExtend: true, noNewLine: true, fullSub: false };
+    }
+    const full = !!(c && c.kind === 'private' && c.equity && c.equity.govPct >= 100);
+    return { isStateRail: false, canEdit: true, canInsert: true, canReshape: true, noExtend: false, noNewLine: false, fullSub: full };
+  };
+  R.lineCaps = function (g, L) {
+    if (!L) return R.orgCaps(g, 0);
+    const ow = L.owner != null ? L.owner : R.lineCo(L);
+    return R.orgCaps(g, ow);
+  };
+
   R.ensure = function (g) {
     if (!g) return null;
     if (!Array.isArray(g.companies) || !g.companies.length) g.companies = DEFAULT.map(function (c) { return Object.assign({}, c); });
     if (g.companies[0] && g.companies[0].id !== 0) g.companies[0].id = 0;
+    for (const c of g.companies) {
+      if (c && (c.kind === 'private' || c.kind === 'state_rail')) {
+        R.ensureEquity(c);
+        if (!c.fin || typeof c.fin !== 'object') c.fin = { cash: 60000, built: 0, lossStreak: 0, distress: false, centralTotal: 0, centralMonth: 0, subTotal: 0 };
+        if (c.fin.subTotal == null) c.fin.subTotal = 0;
+      }
+    }
     if (!g.coRule) g.coRule = { xfer: 1, fareShare: 0, boardWeight: 0.3 };
     if (g.coRule.xfer == null) g.coRule.xfer = 1;
     // 协议升为四档（v3.90）。旧档 0/1/2 是「同集团/控股/不同集团」，新档 0/1/2/3 是

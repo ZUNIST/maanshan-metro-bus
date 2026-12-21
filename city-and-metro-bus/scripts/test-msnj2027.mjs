@@ -52,10 +52,15 @@ assert.equal(coName(ql.coId), '南京公交集团'); assert.equal(coName(hx.coId
 // 私铁 kind=private，既有铁路 kind=existing
 const njjt = g.companies.find(c => c.name === '南京地铁集团');
 assert.equal(njjt.kind, 'existing');
-for (const nm of ['宁马城际轨道公司', '滁州轨道交通公司', '南京公交集团', '国铁城际铁道']) {
+for (const nm of ['宁马城际轨道公司', '滁州轨道交通公司', '南京公交集团']) {
   const c = g.companies.find(x => x.name === nm);
   assert.equal(c.kind, 'private', nm + ' private');
   assert.ok(c.legacy, nm + ' legacy');
+}
+{
+  const c = g.companies.find(x => x.name === '国铁城际铁道');
+  assert.equal(c.kind, 'state_rail', '国铁城际铁道 state_rail');
+  assert.ok(c.legacy, '国铁城际铁道 legacy');
 }
 
 // 线路颜色按现实官方标识色（不 tint）
@@ -80,9 +85,9 @@ assert.ok(nmSt.has('慈湖高新区') && nmSt.has('太白'), '宁马线真实站
 // S9 补上翔宇路南（换乘 S1 往禄口机场）
 const s9Names = new Set(stationsOf(lines.find(l => l.name === '南京地铁S9号线').id).map(sid => net.stations[sid].name));
 assert.ok(s9Names.has('翔宇路南') && s9Names.has('高淳'), 'S9 含翔宇路南与高淳');
-// 宁滁线 8 站（补回琅琊山、花博园）
+// 宁滁线 10 站全线（含西端滁州高铁站与东端汊河）
 const nccNames = new Set(stationsOf(lines.find(l => l.name === '宁滁线').id).map(sid => net.stations[sid].name));
-assert.ok(nccNames.has('琅琊山') && nccNames.has('花博园') && nccNames.size === 8, '宁滁线 8 站');
+assert.ok(nccNames.has('滁州高铁站') && nccNames.has('琅琊山') && nccNames.has('花博园') && nccNames.has('汊河') && nccNames.size === 10, '宁滁线 10 站');
 // 巢马城际：延长到巢湖东，且马鞍山东与宁安城际同站换乘（共用一座站）
 const cmLine = lines.find(l => l.name === '巢马城际');
 const cmSeg = Object.values(net.segments).filter(s => s.line === cmLine.id);
@@ -156,23 +161,23 @@ const mc27 = CM.MAPS.msnj2027.data.multiCity;
 assert.equal(CM.MAPS.msnj2027.cfg.economy.startFunds, mc27.funds.nj + mc27.funds.ms + mc27.funds.cz, '开局资金 = 三城之和');
 assert.ok(mc27.funds.cz > 0 && mc27.grants.cz.length >= 4 && mc27.debtLimit.cz < 0, '滁州独立资金/拨款/负债上限');
 
-// 建成区放大（按现实规模）：统计 street 格
+// 建成区（按贴路网/卫星图逐格掩膜校准）：统计 street 格
 {
   const W2 = g.city.W, H2 = g.city.H, cells = {};
   for (let c = 0; c < W2 * H2; c++) if (g.city.street[c]) { const rg = g.city.regions[g.city.region[c]]; const a = rg && rg.account || 'nj'; cells[a] = (cells[a] || 0) + 1; }
   const km = n => (n || 0) * 0.0625;
-  assert.ok(km(cells.cz) > 260 && km(cells.cz) < 360, '滁州建成区约 300 km²（实测 ' + km(cells.cz).toFixed(0) + '）');
+  assert.ok(km(cells.cz) > 160 && km(cells.cz) < 260, '滁州 2027 建成区约 200 km²（实测 ' + km(cells.cz).toFixed(0) + '）');
   let jurong = 0; for (let c = 0; c < W2 * H2; c++) if (g.city.street[c]) { const rg = g.city.regions[g.city.region[c]]; if (rg && (rg.id === 'jurong_core' || rg.id === 'jurong_outer')) jurong++; }
   const njKm = km(cells.nj) - km(jurong);
-  assert.ok(njKm > 850 && njKm < 980, '南京建成区约 900 km²（实测 ' + njKm.toFixed(0) + '）');
-  assert.ok(km(cells.ms) > 130, '马鞍山建成区放大（实测 ' + km(cells.ms).toFixed(0) + ' km²）');
+  assert.ok(njKm > 780 && njKm < 980, '南京 2027 建成区约 900 km²（实测 ' + njKm.toFixed(0) + '）');
+  assert.ok(km(cells.ms) > 200 && km(cells.ms) < 300, '马鞍山 2027 建成区约 250 km²（实测 ' + km(cells.ms).toFixed(0) + ' km²）');
 }
 
 // 市界：宁马、宁滁（与宁马同款）都能算出边界
 assert.ok(CM.DualCity && CM.DualCity.boundary(g.city, 'nj', 'ms', 'pair').length > 200, '宁马市界线段');
 assert.ok(CM.DualCity.boundary(g.city, 'nj', 'cz', 'pair').length > 200, '宁滁市界线段');
 
-console.log('PASS test-msnj2027: 27线/5公司/8国铁/京沪/宁启到南京站/宁芜归宁马/巢马到巢湖东并同站马鞍山东/tram/官方色/竹山路/S9/宁滁8站/滁州可建/三城财政/建成区/宁滁市界');
+console.log('PASS test-msnj2027: 27线/5公司/8国铁/京沪/宁启到南京站/宁芜归宁马/巢马到巢湖东并同站马鞍山东/tram/官方色/竹山路/S9/宁滁10站/滁州可建/三城财政/贴路网建成区/宁滁市界');
 
 // ---------- 2000 剧本：同样三城财政、三对市界、现实尺度建成区（含河西）与改名 ----------
 CM.useMap('msnj');
@@ -200,7 +205,7 @@ for (const pr of [['nj', 'ms'], ['nj', 'cz'], ['ms', 'cz']]) assert.ok(CM.DualCi
     if (rg && /^hexi/.test(rg.id)) hexi[rg.id] = (hexi[rg.id] || 0) + 1;
   }
   const km = n => (n || 0) * 0.0625;
-  assert.ok(km(cells.cz) > 240 && km(cells.cz) < 360, '2000 滁州建成区按现实放大（实测 ' + km(cells.cz).toFixed(0) + '）');
+  assert.ok(km(cells.cz) > 55 && km(cells.cz) < 110, '2000 滁州建成区约 75 km²（实测 ' + km(cells.cz).toFixed(0) + '）');
   const hexiKm = km((hexi.hexi || 0) + (hexi.hexi_cbd || 0) + (hexi.hexi_n || 0));
-  assert.ok(hexiKm > 32, '2000 河西建成区放大（实测 ' + hexiKm.toFixed(0) + ' km²）');
+  assert.ok(hexiKm > 18, '2000 河西建成区合理（实测 ' + hexiKm.toFixed(0) + ' km²）');
 }

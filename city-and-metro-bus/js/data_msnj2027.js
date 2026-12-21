@@ -63,7 +63,16 @@
   d.stages = [[2005, '宁马起步'], [2011, '高铁与跨江'], [2016, '同城化加速'], [2026, '同城轨交成网']];
   d.stageLast = '宁马都市圈成熟期';
   const bump = function (pairs, f) { return pairs.map(function (p) { return [p[0], p[1] * f]; }); };
-  for (const c of d.centers) { c.pop = c.pop * 1.35; c.jobs = c.jobs * 1.35; }
+  // 2027 建成区：直接使用 CM.MSNJ_URBAN 的 2027 年贴路网/卫星图逐格掩膜（r = 0.09），不再使用放大系数 urbanR。
+  if (CM.MSNJ_URBAN && CM.MSNJ_URBAN.length) {
+    const u = CM.MSNJ_URBAN, c27 = [];
+    for (let i = 0; i + 5 < u.length; i += 6) {
+      c27.push({ x: u[i] + 0.5, y: u[i + 1] + 0.5, pop: u[i + 4] * 100, jobs: u[i + 5] * 100, r: 0.09 });
+    }
+    d.centers = c27;
+  } else {
+    for (const c of d.centers) { c.pop = c.pop * 1.35; c.jobs = c.jobs * 1.35; }
+  }
 
   // 三城财政：南京 / 马鞍山沿用母图口径（2027 各 ×1.2 资金、×1.25 拨款），滁州按自身规模独立建账（资金介于宁马之间、拨款按马鞍山 1.15 倍）
   const dual = d.dualCity || {};
@@ -85,15 +94,8 @@
   };
   d.dualCity = Object.assign({}, d.dualCity, { tab: '宁马滁账户' });
 
-  // 建成区按现实规模放大：各发展中心的影响半径按片区/账户缩放（南京约 910 km²、滁州约 318 km²，句容保持原状）
-  d.urbanR = {
-    def: 1,
-    nj: 1.19,
-    ms: 1.45,
-    cz: 2.1,
-    regions: { jurong_core: 1, jurong_outer: 1 },
-  };
   // 市界标注：宁马 + 宁滁（+ 滁马）按双城市界样式绘制
+  delete d.urbanR;
   d.cityBoundary = [['nj', 'ms'], ['nj', 'cz'], ['ms', 'cz']];
 
   // ---------- 四、事件与任务 ----------

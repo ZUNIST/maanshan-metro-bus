@@ -296,9 +296,17 @@
     return c;
   };
 
+  P.stateRails = function (g) {
+    if (!g || !Array.isArray(g.companies)) return [];
+    return g.companies.filter(function (x) { return x && x.kind === 'state_rail'; });
+  };
+  P.allManaged = function (g) {
+    if (!g || !Array.isArray(g.companies)) return [];
+    return g.companies.filter(function (x) { return x && (x.kind === 'private' || x.kind === 'state_rail'); });
+  };
   P.isPrivate = function (g, id) {
     const c = g && g.companies && g.companies.find(function (x) { return x.id === id; });
-    return !!(c && c.kind === 'private');
+    return !!(c && (c.kind === 'private' || c.kind === 'state_rail'));
   };
 
   P.hasPrivateLines = function (g) {
@@ -321,12 +329,34 @@
     const commerce = (p ? (p.commerce || 0) : 0) + devInc;
     const sub = p ? (p.sub || 0) : 0;
     const ops = p ? (p.cost || 0) : 0;
-    // 政府实际从公账拨付给私铁的运营补贴（公私分账下不再虚记）
+    const R = CM.Companies;
+    const eq = (R && R.ensureEquity) ? R.ensureEquity(c) : (c.equity || (c.equity = { govPct: 0, invested: 0, divTotal: 0, l2Unlocked: false, l1Boost: 0 }));
+    const govPct = eq.govPct || 0;
+    const isSR = c.kind === 'state_rail';
+
+    // 政府实际从公账拨付给私铁/国铁的政策运营补贴（公私分账下不再虚记）
     const E = g && g.econ;
     if (sub > 0.01 && E && !E.isFree()) {
-      E.spend('pppOut', sub);
-      E.log('pppOut', -sub, 'ppp', '私营铁道运营补贴：' + c.name, { y: g.clock.y, m: g.clock.m, d: 1 });
+      E.spend(isSR ? 'railOut' : 'pppOut', sub);
+      E.log(isSR ? 'railOut' : 'pppOut', -sub, isSR ? 'gen' : 'ppp', (isSR ? '国铁运营补贴：' : '私营铁道运营补贴：') + c.name, { y: g.clock.y, m: g.clock.m, d: 1 });
     }
+    if (sub > 0) fin.subTotal = (fin.subTotal || 0) + sub;
+
+    // 国铁 L1 公交化加密月费（按持股比例享折扣，独立记入 railOut）
+    let railCoop = 0;
+    if (isSR && eq.l1Boost > 0) {
+      const fee = P.stateRailBoostFee(g, c.id, eq.l1Boost);
+      if (fee > 0) {
+        if (E && !E.isFree() && E.canAffordBuild(fee)) {
+          E.spend('railOut', fee);
+          E.log('railOut', -fee, 'gen', '国铁公交化加密合作费：' + c.name, { y: g.clock.y, m: g.clock.m, d: 1 });
+          railCoop = fee;
+        } else if (!E || E.isFree()) {
+          railCoop = fee;
+        }
+      }
+    }
+
     // 本月实际收到的 PPP 可用性付费（已在 CM.PPP.monthly 扣除超额分成与拥挤考核）
     let ap = 0;
     if (fin._apPaid != null) {
@@ -338,20 +368,30 @@
         if (k.orgId === c.id && k.state === 'run' && k.funded !== 'self') ap += (k.apM || 0);
       }
     }
-    const net = fare + commerce + sub + ap - ops;
+    const net = fare + commerce + sub + ap + railCoop - ops;
     fin.cash = (fin.cash || 0) + net;
 
-    // 中央财政交通专项支援（无条件外部转移支付，不动玩家财政一分钱，保障中小城私企可持续经营）
+    // 国家政策补贴（私铁中央专项支援 + 国铁国家铁路政策补贴）：不动玩家财政一分钱；
+    // 严格遵守估值/分红分离：不计入收购估值，但计入持股分红！
     let lineN = 0;
     for (const lid in (g && g.net && g.net.lines || {})) {
       const L = g.net.lines[lid];
-      if (L && !L.rail && (L.owner === c.id || (CM.Companies && CM.Companies.lineCo(L) === c.id))) lineN++;
+      if (L && !L.rail && (L.owner === c.id || (R && R.lineCo(L) === c.id))) lineN++;
     }
-    const deepCrisis = fin.cash < -Math.max(200000, P.seed(g, 0) * 0.35);
+    const deepCrisis = !isSR && fin.cash < -Math.max(200000, P.seed(g, 0) * 0.35);
     let centralPay = 0;
-    // 剧本自带的既有私铁（c.legacy）是老牌运营主体：开局已有资本金，票款与成本照常进账，
-    // 但不领「中央财政交通专项支援」——那笔钱是用来扶玩家新设的私企的，17 家老牌公司一起领会直接冲垮财政。
-    if (!deepCrisis && !c.legacy) {
+    if (isSR) {
+      const ci = (CM.Metro && CM.Metro.costIndex) ? CM.Metro.costIndex(g.clock ? g.clock.y : 2027) : 1;
+      const baseRail = Math.round(900 * ci * Math.min(8, Math.max(1, lineN)));
+      const lossSupport = net < 0 ? Math.round((-net) * 0.85) : 0;
+      centralPay = baseRail + lossSupport;
+      if (centralPay > 0) {
+        fin.cash += centralPay;
+        fin.centralTotal = (fin.centralTotal || 0) + centralPay;
+        const ps = P.ensure(g);
+        ps.centralTotal = (ps.centralTotal || 0) + centralPay;
+      }
+    } else if (!deepCrisis && !c.legacy) {
       const boost = P.centralBoost(g);
       const small = boost > 1.2;
       const baseCentral = Math.max(1200, P.seed(g, 0) * 0.035) * boost * (0.6 + 0.4 * Math.min(4, Math.max(1, lineN)));
@@ -368,22 +408,45 @@
       }
     }
     fin.centralMonth = centralPay;
+    fin.railCoop = railCoop;
     fin.ym = typeof g.ym === 'function' ? g.ym() : null;
     fin.fare = fare; fin.commerce = commerce; fin.devIncome = devInc; fin.sub = sub; fin.ops = ops; fin.ap = ap; fin.net = net;
 
-    // 亏损计数与财务危机判定
-    if (fin.cash < 0 && net < -1) fin.lossStreak = (fin.lossStreak || 0) + 1;
-    else if (fin.cash >= 0) fin.lossStreak = 0;
-    const floor = -Math.max(15000, P.seed(g, 0) * 0.25);
-    const wasDistress = !!fin.distress;
-    if (fin.cash < floor || (fin.cash < 0 && (fin.lossStreak || 0) >= 12)) {
-      fin.distress = true;
-      if (!wasDistress && g.logEvent) g.logEvent({
-        tag: '经营', title: '私营铁道陷入财务危机：' + c.name,
-        desc: c.name + ' 资金跌至 ' + U.fmtMoney(fin.cash) + '，已暂停扩张。可在「多公司运营」面板选择注资纾困（换取 PPP 永久降价 20%）、折价国有化接管或放任缩编。',
-      });
-    } else if (fin.cash >= 0) {
+    // 股权分红：账面可分配净利润包含国家政策补贴（sub + centralPay），按 govPct% 分配给公营主网
+    const bookNet = net + centralPay;
+    let divPaid = 0;
+    if (govPct > 0 && bookNet > 0.01 && fin.cash > 0.01) {
+      divPaid = Math.min(fin.cash, bookNet * (govPct / 100));
+      if (divPaid > 0.01) {
+        fin.cash -= divPaid;
+        eq.divTotal = (eq.divTotal || 0) + divPaid;
+        if (E && !E.isFree()) {
+          E.income('divIn', divPaid);
+          E.log('divIn', divPaid, 'gen', '股权分红：' + c.name + '（持股 ' + govPct + '%）', { y: g.clock.y, m: g.clock.m, d: 1 });
+        }
+      }
+    }
+    fin.divPaid = divPaid;
+    fin.bookNet = bookNet;
+
+    // 亏损计数与财务危机判定（国铁公司不受破产危机限制）
+    if (isSR) {
       fin.distress = false;
+      fin.lossStreak = 0;
+    } else {
+      if (fin.cash < 0 && net < -1) fin.lossStreak = (fin.lossStreak || 0) + 1;
+      else if (fin.cash >= 0) fin.lossStreak = 0;
+      const floor = -Math.max(15000, P.seed(g, 0) * 0.25);
+      const wasDistress = !!fin.distress;
+      if (fin.cash < floor || (fin.cash < 0 && (fin.lossStreak || 0) >= 12)) {
+        fin.distress = true;
+        if (!wasDistress && g.logEvent) g.logEvent({
+          tag: '经营', title: '私营铁道陷入财务危机：' + c.name,
+          desc: c.name + ' 资金跌至 ' + U.fmtMoney(fin.cash) + '，已暂停扩张。可在「公司运营」面板按 5.5 折估值折价注资增股纾困。',
+        });
+      } else if (fin.cash >= 0) {
+        fin.distress = false;
+      }
     }
 
     // 自主车队维保：资金充裕且拥挤时自动用自有资金增购列车
@@ -411,7 +474,7 @@
       P.addPrivate(g, small ? 'trunk' : 'tram');
     }
     const list = P.orgs(g);
-    for (const c of list) P.settle(g, c);
+    for (const c of P.allManaged(g)) P.settle(g, c);
     if (CM.PPP && CM.PPP.expire) CM.PPP.expire(g, ym);
     if (!s.autoPropose) return;
     if (ym <= s.base) return;
@@ -543,37 +606,8 @@
     return { ok: true, self: true, instant: months === 0, contract: ct };
   };
 
-  // ---------------- 危机处置与资产收购（国有化） ----------------
-  // 1) 财政纾困：政府出资补平私铁负现金，换取其名下所有在营/在建 PPP 合同可用性付费永久降价 20%
-  P.bailout = function (g, orgId) {
-    const R = CM.Companies, c = R && R.get(g, orgId);
-    if (!c || c.kind !== 'private' || !c.fin) return { ok: false, why: '不是私营公司' };
-    const need = Math.max(10000, Math.round(Math.max(0, -(c.fin.cash || 0)) * 1.15));
-    const E = g.econ;
-    if (E && !E.isFree() && !E.canAffordBuild(need)) return { ok: false, why: '财政资金不足：需要 ' + U.fmtMoney(need) };
-    if (E && !E.isFree()) {
-      E.spend('pppOut', need);
-      E.log('pppOut', -need, 'ppp', '私营铁道纾困注资：' + c.name, { y: g.clock.y, m: g.clock.m, d: g.clock.d });
-    }
-    c.fin.cash = (c.fin.cash || 0) + need;
-    c.fin.distress = false;
-    c.fin.lossStreak = 0;
-    let cutN = 0;
-    const s = CM.PPP && CM.PPP.ensure(g);
-    if (s) for (const k of s.contracts) {
-      if (k.orgId === orgId && k.state !== 'ended' && k.funded !== 'self' && k.apM > 0) {
-        k.apM *= 0.80; k.ask = (k.ask || 0) * 0.80; cutN++;
-      }
-    }
-    P.note(g, c, g.ym(), '获政府注资纾困 ' + U.fmtMoney(need) + (cutN ? '，' + cutN + ' 份 PPP 合同月付永久下调 20%。' : '，现金流恢复正常。'));
-    if (g.logEvent) g.logEvent({
-      tag: '经营', title: '政府纾困注资：' + c.name,
-      desc: '财政注资 ' + U.fmtMoney(need) + ' 化解 ' + c.name + ' 资金链危机' + (cutN ? '，换取其 ' + cutN + ' 份 PPP 合同可用性付费永久降低 20%' : '') + '。',
-    });
-    return { ok: true, cost: need, cutContracts: cutN };
-  };
-
-  // 2) 单条私营线路收购估值（万元）
+  // ---------------- 统一股权投资、纯商业估值与国铁 L1/L2 协作 ----------------
+  // 单线纯商业资产估值（万元，严格剔除中央基建补贴 centralGrant）
   P.buyoutValue = function (g, lid) {
     const L = g && g.net && g.net.lines && g.net.lines[lid];
     if (!L || !P.isPrivate(g, L.owner != null ? L.owner : (L.coId || 0))) return 0;
@@ -581,82 +615,220 @@
     const ym = typeof g.ym === 'function' ? g.ym() : 0;
     const ct = s && s.contracts && s.contracts.find(function (k) { return k.lineId === lid && k.state !== 'ended'; });
     const owner = CM.Companies && CM.Companies.get(g, L.owner != null ? L.owner : L.coId);
-    const distressMul = (owner && owner.fin && owner.fin.distress) ? 0.55 : 1.0;
+    const distressMul = (owner && owner.kind === 'private' && owner.fin && owner.fin.distress) ? 0.55 : 1.0;
     let val = 0;
     if (ct && ct.funded !== 'self' && ct.apM > 0) {
       const remY = Math.max(1, ((ct.years || 25) * 12 - Math.max(0, ym - ct.start - (ct.buildMonths || 0))) / 12);
       const pv = CM.AIRoute && CM.AIRoute.pvFactor ? CM.AIRoute.pvFactor(0.05, remY) : remY * 0.7;
       val = ct.apM * 12 * pv * 0.82;
     } else {
-      const eq = (ct && ct.equity) || 0;
+      const eq = Math.max(0, ((ct && ct.equity) || 0) - ((ct && ct.centralGrant) || 0));
       let km = (ct && ct.km) || 0;
       if (!km && g.compiled && g.compiled.routes) {
         for (const rt of g.compiled.routes) if (rt.lineId === lid) { km = (rt.lenM || 0) / 1000; break; }
       }
-      const ci = g.econ && g.econ.costIndex ? g.econ.costIndex(g.clock.y) : 1;
-      const base = eq > 0 ? eq : Math.max(15000, km * 35000 * ci);
-      val = base * 0.72;
+      const ci = (CM.Metro && CM.Metro.costIndex) ? CM.Metro.costIndex(g.clock ? g.clock.y : 2027) : 1;
+      const base = eq > 0 ? eq : Math.max(12000, km * 28000 * ci);
+      val = base * 0.65;
     }
     return Math.max(5000, Math.round(val * distressMul));
   };
 
-  // 3) 溢价/折价收购单条私营线路国有化
-  P.buyoutLine = function (g, lid) {
-    const R = CM.Companies;
-    const L = g && g.net && g.net.lines && g.net.lines[lid];
-    if (!L) return { ok: false, why: '线路不存在' };
-    const orgId = L.owner != null ? L.owner : R.lineCo(L);
-    if (!P.isPrivate(g, orgId)) return { ok: false, why: '不是私营资产' };
-    const price = P.buyoutValue(g, lid);
-    const E = g.econ;
-    if (E && !E.isFree() && !E.canAffordBuild(price)) return { ok: false, why: '建设资金不足：需要 ' + U.fmtMoney(price) };
-    if (E && !E.isFree()) {
-      E.spendBuild({ construction: price }, '收购私营线路：' + L.name, { y: g.clock.y, m: g.clock.m, d: g.clock.d }, true);
+  // 公司纯商业估值（严格剔除一切国家政策补贴：centralTotal / subTotal / centralGrant / sub / centralMonth）
+  P.companyValue = function (g, orgId) {
+    const R = CM.Companies, c = R && R.get(g, orgId);
+    if (!c || (c.kind !== 'private' && c.kind !== 'state_rail')) {
+      return { total: 0, lineVal: 0, commercialCash: 0, commercialEarningVal: 0, excludedSubsidy: 0, distressMul: 1 };
     }
-    const seller = R.get(g, orgId);
-    if (seller && seller.fin) seller.fin.cash = (seller.fin.cash || 0) + price;
-    // 移交产权、公司归属与列车所有权
-    L.owner = 0;
-    delete L.funded;
-    R.assign(g, lid, 0);
-    if (CM.Fleet && CM.Fleet.transferLineTrainsToPublic) CM.Fleet.transferLineTrainsToPublic(g, lid);
-    const s = CM.PPP && CM.PPP.ensure(g);
-    if (s) for (const k of s.contracts) if (k.lineId === lid && k.state !== 'ended') k.state = 'ended';
-    g.netVersion = (g.netVersion || 0) + 1;
-    if (typeof g.refreshOperations === 'function') g.refreshOperations();
-    if (g.logEvent) g.logEvent({
-      tag: '经营', title: '收购私营线路国有化：' + L.name,
-      desc: '政府出资 ' + U.fmtMoney(price) + ' 从 ' + (seller ? seller.name : '私营公司') + ' 买断 ' + L.name + '，已转入公营线网并解锁编辑权限。',
-    });
-    return { ok: true, price: price };
+    const fin = c.fin || {};
+    let lineVal = 0;
+    const savedDistress = fin.distress;
+    for (const lid in (g.net && g.net.lines || {})) {
+      const L = g.net.lines[lid];
+      if (!L || L.rail) continue;
+      const ow = L.owner != null ? L.owner : R.lineCo(L);
+      if (ow !== orgId) continue;
+      fin.distress = false;
+      lineVal += P.buyoutValue(g, lid);
+    }
+    fin.distress = savedDistress;
+    const excludedSubsidy = Math.max(0, (fin.centralTotal || 0)) + Math.max(0, (fin.subTotal || 0));
+    const commercialCash = Math.max(0, (fin.cash || 0) - excludedSubsidy);
+    const commercialNet = Math.max(0, (fin.fare || 0) + (fin.commerce || 0) + (fin.ap || 0) - (fin.ops || 0));
+    const commercialEarningVal = Math.round(commercialNet * 12 * 3.5);
+    const distressMul = (c.kind === 'private' && fin.distress) ? 0.55 : 1.0;
+    const total = Math.max(15000, Math.round((lineVal + commercialCash + commercialEarningVal) * distressMul));
+    return {
+      total: total,
+      lineVal: Math.round(lineVal),
+      commercialCash: Math.round(commercialCash),
+      commercialEarningVal: commercialEarningVal,
+      excludedSubsidy: Math.round(excludedSubsidy),
+      distressMul: distressMul,
+    };
   };
 
-  // 4) 整体接管/国有化陷入危机的私营公司
-  P.nationalizeCompany = function (g, orgId) {
+  // 国铁 L1 公交化加密月费（按持股比例享折扣，最高 5 折）
+  P.stateRailBoostFee = function (g, orgId, lv) {
     const R = CM.Companies, c = R && R.get(g, orgId);
-    if (!c || c.kind !== 'private') return { ok: false, why: '不是私营公司' };
+    if (!c || c.kind !== 'state_rail' || !(lv > 0)) return 0;
+    let lineN = 0;
+    for (const lid in (g.net && g.net.lines || {})) {
+      const L = g.net.lines[lid];
+      if (L && !L.rail && (L.owner === orgId || R.lineCo(L) === orgId)) lineN++;
+    }
+    const ci = (CM.Metro && CM.Metro.costIndex) ? CM.Metro.costIndex(g.clock ? g.clock.y : 2027) : 1;
+    const eq = R.ensureEquity(c);
+    const disc = Math.max(0.5, 1 - 0.5 * ((eq.govPct || 0) / 100));
+    return Math.round(Math.max(1, lineN) * 180 * lv * ci * disc);
+  };
+
+  P.setStateRailBoost = function (g, orgId, lv) {
+    const R = CM.Companies, c = R && R.get(g, orgId);
+    if (!c || c.kind !== 'state_rail') return { ok: false, why: '仅国铁公司支持公交化加密协议' };
+    const eq = R.ensureEquity(c);
+    eq.l1Boost = U.clamp(lv | 0, 0, 2);
+    for (const lid in (g.net && g.net.lines || {})) {
+      const L = g.net.lines[lid];
+      if (L && L.stateRailId && (L.owner === orgId || R.lineCo(L) === orgId)) {
+        if (L.baseRailFreq == null) L.baseRailFreq = L.railFreq || 4;
+        L.railFreq = L.baseRailFreq + eq.l1Boost * 2;
+      }
+    }
+    g.netVersion = (g.netVersion || 0) + 1;
+    g._compKey = null;
+    if (typeof g.refreshOperations === 'function') g.refreshOperations();
+    return { ok: true, lv: eq.l1Boost, fee: P.stateRailBoostFee(g, orgId, eq.l1Boost) };
+  };
+
+  // 国铁 L2 联合改造权准入费（持股超过 25% 自动免除）
+  P.l2UnlockFee = function (g, orgId) {
+    const R = CM.Companies, c = R && R.get(g, orgId);
+    if (!c || c.kind !== 'state_rail') return 0;
+    const eq = R.ensureEquity(c);
+    if (eq.l2Unlocked || eq.govPct > 25) return 0;
+    let lineN = 0;
+    for (const lid in (g.net && g.net.lines || {})) {
+      const L = g.net.lines[lid];
+      if (L && !L.rail && (L.owner === orgId || R.lineCo(L) === orgId)) lineN++;
+    }
+    const ci = (CM.Metro && CM.Metro.costIndex) ? CM.Metro.costIndex(g.clock ? g.clock.y : 2027) : 1;
+    return Math.round(Math.max(1, lineN) * 3500 * ci);
+  };
+
+  P.unlockStateRailL2 = function (g, orgId) {
+    const R = CM.Companies, c = R && R.get(g, orgId);
+    if (!c || c.kind !== 'state_rail') return { ok: false, why: '不是国铁公司' };
+    const eq = R.ensureEquity(c);
+    if (eq.l2Unlocked || eq.govPct > 25) {
+      eq.l2Unlocked = true;
+      return { ok: true, fee: 0, auto: eq.govPct > 25, free: true };
+    }
+    const fee = P.l2UnlockFee(g, orgId);
+    const E = g.econ;
+    if (fee > 0 && E && !E.isFree() && !E.canAffordBuild(fee)) return { ok: false, why: '可用资金不足：需要 ' + U.fmtMoney(fee) };
+    if (fee > 0 && E && !E.isFree()) {
+      E.spend('equityOut', fee);
+      E.log('equityOut', -fee, 'gen', '国铁 L2 联合改造权准入费：' + c.name, { y: g.clock.y, m: g.clock.m, d: g.clock.d });
+    }
+    eq.l2Unlocked = true;
+    if (g.logEvent) g.logEvent({
+      tag: '经营', title: '解锁国铁 L2 改造权：' + c.name,
+      desc: '支付准入费 ' + U.fmtMoney(fee) + ' 后，可在【' + c.name + '】规划模式中对既有干线加站与调整线形（仍不可延长或新建线路；持股达 100% 后全面解除限制）。',
+    });
+    return { ok: true, fee: fee };
+  };
+
+  // 股权收购/增资报价
+  P.equityQuote = function (g, orgId, deltaPct, opts) {
+    const R = CM.Companies, c = R && R.get(g, orgId);
+    if (!c || (c.kind !== 'private' && c.kind !== 'state_rail')) return null;
+    const eq = R.ensureEquity(c);
+    const cur = eq.govPct || 0;
+    const maxD = Math.max(0, 100 - cur);
+    const dPct = U.clamp(Math.round(deltaPct || 0), 0, maxD);
+    const val = P.companyValue(g, orgId);
+    const isDistress = c.kind === 'private' && !!(c.fin && c.fin.distress);
+    const inject = !!((opts && opts.injectCash) || isDistress);
+    let cost = 0;
+    if (dPct > 0) {
+      cost = inject
+        ? Math.max(500, Math.round(val.total * dPct / Math.max(10, 100 - cur)))
+        : Math.max(500, Math.round(val.total * dPct / 100));
+    }
+    return { curPct: cur, deltaPct: dPct, nextPct: cur + dPct, cost: cost, injectCash: inject, val: val, isDistress: isDistress };
+  };
+
+  // 执行股权入股 / 增持 / 危机折价注资纾困
+  P.investEquity = function (g, orgId, deltaPct, opts) {
+    const R = CM.Companies, c = R && R.get(g, orgId);
+    if (!c || (c.kind !== 'private' && c.kind !== 'state_rail')) return { ok: false, why: '该公司不支持股权投资' };
+    const q = P.equityQuote(g, orgId, deltaPct, opts);
+    if (!q || q.deltaPct <= 0) return { ok: false, why: '已达 100% 完全控股' };
+    const E = g.econ;
+    if (E && !E.isFree() && !E.canAffordBuild(q.cost)) return { ok: false, why: '可用资金不足：需要 ' + U.fmtMoney(q.cost) };
+    if (E && !E.isFree()) {
+      E.spend('equityOut', q.cost);
+      E.log('equityOut', -q.cost, 'gen', (q.isDistress ? '折价注资纾困：' : (q.injectCash ? '增资入股：' : '受让股权：')) + c.name + ' (+' + q.deltaPct + '%)', { y: g.clock.y, m: g.clock.m, d: g.clock.d });
+    }
+    const eq = R.ensureEquity(c);
+    eq.govPct = q.nextPct;
+    eq.invested = (eq.invested || 0) + q.cost;
+    if (q.injectCash) {
+      c.fin = c.fin || { cash: 0, built: 0, lossStreak: 0, distress: false, centralTotal: 0, centralMonth: 0, subTotal: 0 };
+      c.fin.cash = (c.fin.cash || 0) + q.cost;
+      if (c.fin.cash >= 0) { c.fin.distress = false; c.fin.lossStreak = 0; }
+    }
+    let autoL2 = false;
+    if (c.kind === 'state_rail' && eq.govPct > 25 && !eq.l2Unlocked) {
+      eq.l2Unlocked = true;
+      autoL2 = true;
+    }
+    if (eq.govPct >= 50 && R.agreementLv && R.agreementLv(g, 0, c.id) > 1) {
+      R.setAgreement(g, 0, c.id, 1);
+    }
+    const fullNow = eq.govPct >= 100 && q.curPct < 100;
+    P.note(g, c, g.ym(), '公营主网' + (q.injectCash ? '注资' : '受让') + '增持 ' + q.deltaPct + '% 股权（现持股 ' + eq.govPct + '%）。');
+    if (g.logEvent) g.logEvent({
+      tag: '经营',
+      title: (fullNow ? '完成完全控股：' : (q.isDistress ? '危机折价注资增股：' : '股权投资：')) + c.name,
+      desc: '出资 ' + U.fmtMoney(q.cost) + '（' + (q.injectCash ? '资金注入公司现金' : '受让原股东老股') + '），持股升至 ' + eq.govPct + '%'
+        + (autoL2 ? '，已自动免除国铁 L2 准入费并解锁加站/改线形权限' : '')
+        + (fullNow ? '，现已作为全资独立私铁制式子公司解除全部限制，也可随时吸收合并入公营主网' : '') + '。',
+    });
+    if (typeof g.refreshOperations === 'function') g.refreshOperations();
+    return { ok: true, cost: q.cost, govPct: eq.govPct, deltaPct: q.deltaPct, injectCash: q.injectCash, autoL2: autoL2, full: eq.govPct >= 100 };
+  };
+
+  // 危机一键折价注资增股纾困（按资金缺口自动折算对应股权）
+  P.bailout = function (g, orgId) {
+    const R = CM.Companies, c = R && R.get(g, orgId);
+    if (!c || c.kind !== 'private' || !c.fin) return { ok: false, why: '不是商业私铁公司' };
+    const eq = R.ensureEquity(c);
+    const cur = eq.govPct || 0;
+    const need = Math.max(10000, Math.round(Math.max(0, -(c.fin.cash || 0)) * 1.15));
+    const val = P.companyValue(g, orgId);
+    const rawPct = Math.round(need / Math.max(1, val.total + need) * (100 - cur));
+    const dPct = U.clamp(Math.max(10, rawPct), 1, Math.max(1, 100 - cur));
+    return P.investEquity(g, orgId, dPct, { injectCash: true });
+  };
+
+  // 吸收合并已完全控股（100%）的全资子公司入公营主网
+  P.absorbSubsidiary = function (g, orgId) {
+    const R = CM.Companies, c = R && R.get(g, orgId);
+    if (!c || (c.kind !== 'private' && c.kind !== 'state_rail')) return { ok: false, why: '不是可合并公司' };
+    const eq = R.ensureEquity(c);
+    if (eq.govPct < 100) return { ok: false, why: '需先持股达 100% 完全控股后才能吸收合并' };
     const lids = [];
     for (const lid in (g.net && g.net.lines)) {
       const L = g.net.lines[lid];
-      if (L && !L.rail && (L.owner === orgId || R.lineCo(L) === orgId)) lids.push(lid);
-    }
-    let total = 0;
-    for (const lid of lids) total += P.buyoutValue(g, lid);
-    if (!lids.length) total = 0;
-    const E = g.econ;
-    if (total > 0 && E && !E.isFree() && !E.canAffordBuild(total)) {
-      return { ok: false, why: '资金不足：整体接管需要 ' + U.fmtMoney(total) };
-    }
-    if (total > 0 && E && !E.isFree()) {
-      E.spendBuild({ construction: total }, '国有化接管：' + c.name, { y: g.clock.y, m: g.clock.m, d: g.clock.d }, true);
-    }
-    for (const lid of lids) {
-      const L = g.net.lines[lid];
-      if (!L) continue;
-      L.owner = 0;
-      delete L.funded;
-      R.assign(g, lid, 0);
-      if (CM.Fleet && CM.Fleet.transferLineTrainsToPublic) CM.Fleet.transferLineTrainsToPublic(g, lid);
+      if (L && !L.rail && (L.owner === orgId || R.lineCo(L) === orgId)) {
+        lids.push(lid);
+        L.owner = 0;
+        delete L.funded;
+        R.assign(g, lid, 0);
+        if (CM.Fleet && CM.Fleet.transferLineTrainsToPublic) CM.Fleet.transferLineTrainsToPublic(g, lid);
+      }
     }
     const s = CM.PPP && CM.PPP.ensure(g);
     if (s) {
@@ -664,14 +836,38 @@
       s.props = s.props.filter(function (p) { return p.orgId !== orgId; });
     }
     const nm = c.name;
+    if (g._privPlan && g._privPlan.orgId === orgId) g._privPlan = null;
     R.remove(g, orgId);
     g.netVersion = (g.netVersion || 0) + 1;
     if (typeof g.refreshOperations === 'function') g.refreshOperations();
     if (g.logEvent) g.logEvent({
-      tag: '经营', title: '国有化接管：' + nm,
-      desc: '政府出资 ' + U.fmtMoney(total) + ' 接管 ' + nm + ' 全部 ' + lids.length + ' 条线路并终止其 PPP 付费义务，资产已归入公营线网。',
+      tag: '经营', title: '吸收合并全资子公司：' + nm,
+      desc: '已将 ' + nm + ' 全部 ' + lids.length + ' 条线路与配属车辆无偿并入公营主网。',
     });
-    return { ok: true, cost: total, lines: lids.length };
+    return { ok: true, lines: lids.length };
+  };
+
+  // 兼容旧调用：转发至股权投资与合并逻辑
+  P.buyoutLine = function (g, lid) {
+    const R = CM.Companies, L = g && g.net && g.net.lines && g.net.lines[lid];
+    if (!L) return { ok: false, why: '线路不存在' };
+    const orgId = L.owner != null ? L.owner : R.lineCo(L);
+    const c = R.get(g, orgId);
+    if (!c || (c.kind !== 'private' && c.kind !== 'state_rail')) return { ok: false, why: '不是私营/国铁资产' };
+    const eq = R.ensureEquity(c);
+    if (eq.govPct < 100) return { ok: false, why: '请先在「公司运营」增持【' + c.name + '】股权至 100% 完成完全控股' };
+    R.assign(g, lid, 0);
+    return { ok: true, price: 0 };
+  };
+  P.nationalizeCompany = function (g, orgId) {
+    const R = CM.Companies, c = R && R.get(g, orgId);
+    if (!c || (c.kind !== 'private' && c.kind !== 'state_rail')) return { ok: false, why: '不是私营/国铁公司' };
+    const eq = R.ensureEquity(c);
+    if (eq.govPct < 100) {
+      const r = P.investEquity(g, orgId, 100 - eq.govPct);
+      if (!r.ok) return r;
+    }
+    return P.absorbSubsidiary(g, orgId);
   };
 
   P.note = function (g, c, ym, text) {
@@ -693,7 +889,7 @@
   P.planState = function (g) {
     if (!g || !g._privPlan) return null;
     const org = CM.Companies && CM.Companies.get ? CM.Companies.get(g, g._privPlan.orgId) : null;
-    if (!org || org.kind !== 'private') { g._privPlan = null; return null; }
+    if (!org || (org.kind !== 'private' && org.kind !== 'state_rail')) { g._privPlan = null; return null; }
     return g._privPlan;
   };
 
@@ -708,8 +904,12 @@
     const org = (orgId != null && CM.Companies && CM.Companies.get)
       ? CM.Companies.get(g, orgId)
       : P.org(g);
-    if (!org || org.kind !== 'private') return { ok: false, why: '未找到有效的私营交通公司' };
-    if (org.fin && org.fin.distress) return { ok: false, why: org.name + ' 处于财务危机中，请先纾困后再规划新线' };
+    if (!org || (org.kind !== 'private' && org.kind !== 'state_rail')) return { ok: false, why: '未找到有效的私营/国铁公司' };
+    if (org.kind === 'state_rail' && CM.Companies && CM.Companies.orgCaps) {
+      const caps = CM.Companies.orgCaps(g, org.id);
+      if (!caps.canEdit) return { ok: false, why: '请先在「公司运营」解锁【' + org.name + '】的 L2 改造权（或持股超过 25% 自动免准入费）' };
+    }
+    if (org.kind === 'private' && org.fin && org.fin.distress) return { ok: false, why: org.name + ' 处于财务危机中，请先折价注资纾困后再规划新线' };
     const cur = P.planState(g);
     const ev = g.draft && g.draftEval ? g.draftEval() : null;
     if (ev && ev.changed && (!cur || cur.orgId !== org.id)) {
@@ -825,11 +1025,14 @@
         const onlyId = privOwners.keys().next().value;
         if (onlyId !== planOrg.id) {
           const targetOrg = CM.Companies && CM.Companies.get ? CM.Companies.get(g, onlyId) : null;
-          if (!targetOrg || targetOrg.kind !== 'private') {
-            return { ok: false, reason: '目标私营公司不存在' };
+          if (!targetOrg || (targetOrg.kind !== 'private' && targetOrg.kind !== 'state_rail')) {
+            return { ok: false, reason: '目标运营公司不存在' };
           }
-          if (targetOrg.fin && targetOrg.fin.distress) {
-            return { ok: false, reason: '【' + targetOrg.name + '】处于财务危机中，请先纾困后再修改其线路' };
+          if (targetOrg.kind === 'state_rail' && CM.Companies && CM.Companies.orgCaps && !CM.Companies.orgCaps(g, targetOrg.id).canEdit) {
+            return { ok: false, reason: '请先在「公司运营」解锁【' + targetOrg.name + '】的 L2 改造权（或持股超过 25% 自动免准入费）' };
+          }
+          if (targetOrg.kind === 'private' && targetOrg.fin && targetOrg.fin.distress) {
+            return { ok: false, reason: '【' + targetOrg.name + '】处于财务危机中，请先折价注资纾困后再修改其线路' };
           }
           return { ok: true, adoptedOrg: targetOrg };
         }
@@ -849,8 +1052,38 @@
       const coName = (CM.Companies && CM.Companies.name) ? CM.Companies.name(g, onlyId) : '私营公司';
       return {
         ok: false,
-        reason: '草案修改了私营线路「' + privOwners.get(onlyId) + '」，请先切换至【' + coName + '】规划模式或收购国有化',
+        reason: '草案修改了私营/国铁线路「' + privOwners.get(onlyId) + '」，请先切换至【' + coName + '】规划模式或持股达 100% 后吸收合并',
       };
+    }
+    // 国铁 L2 兜底保护：未达 100% 持股时禁止新建国铁线路或改变既有干线端点集合（仅允许插站与改线形）
+    if (planOrg && planOrg.kind === 'state_rail' && CM.Companies && CM.Companies.orgCaps) {
+      const caps = CM.Companies.orgCaps(g, planOrg.id);
+      if (!caps.canEdit) {
+        return { ok: false, reason: '请先在「公司运营」解锁【' + planOrg.name + '】的 L2 改造权（或持股超过 25% 自动免准入费）' };
+      }
+      if (caps.noNewLine && targetNet.lines) {
+        for (const lid in targetNet.lines) {
+          if (!g.net.lines || !g.net.lines[lid]) {
+            return { ok: false, reason: '国铁 L2 改造权仅支持加站与改线形，不能新建线路（持股达 100% 后解除限制）' };
+          }
+        }
+      }
+      if (caps.noExtend && CM.Metro && CM.Metro.lineTopo) {
+        for (const lid of touched) {
+          const oldL = g.net.lines && g.net.lines[lid];
+          const newL = targetNet.lines && targetNet.lines[lid];
+          if (!oldL || !newL) continue;
+          const tOld = CM.Metro.lineTopo(g.net, lid);
+          const tNew = CM.Metro.lineTopo(targetNet, lid);
+          if (tOld && tNew && tOld.topo === 'path' && tNew.topo === 'path') {
+            const oldEnds = (tOld.leaves || []).slice().sort().join(',');
+            const newEnds = (tNew.leaves || []).slice().sort().join(',');
+            if (oldEnds !== newEnds) {
+              return { ok: false, reason: '国铁 L2 改造权不能延长既有干线「' + oldL.name + '」的起讫端点（持股达 100% 后解除限制）' };
+            }
+          }
+        }
+      }
     }
     return { ok: true };
   };
@@ -1156,6 +1389,14 @@
       }
       if (sum !== pv.govUpfront) byKind.construction = (byKind.construction || 0) + (pv.govUpfront - sum);
       g.econ.spendBuild(byKind, '私铁合作建设补差（' + org.name + '）', { y: g.clock.y, m: g.clock.m, d: g.clock.d }, false, pv.accounts);
+      if (pv.coPayMode === 'equity' && CM.Companies && CM.Companies.ensureEquity) {
+        const eq = CM.Companies.ensureEquity(org);
+        const val = P.companyValue ? P.companyValue(g, org.id).total : 50000;
+        const gain = U.clamp(Math.round(pv.govUpfront / Math.max(1, val + pv.govUpfront) * 100), 1, Math.max(0, 100 - eq.govPct));
+        eq.govPct = Math.min(100, eq.govPct + gain);
+        eq.invested = (eq.invested || 0) + pv.govUpfront;
+        if (org.kind === 'state_rail' && eq.govPct > 25) eq.l2Unlocked = true;
+      }
     }
 
     const fundedTag = pv.gap === 0 ? 'self' : pv.coPayMode;

@@ -98,7 +98,7 @@
       note: '大明国铁运营既有南北铁路（嘉定总站—大铺（边和）—壮奔 8 站）',
       companies: [
         { key: 'jd_metro', name: '嘉定地铁', color: '#0079b8', kind: 'existing' },
-        { key: 'jd_nr', name: '大明国铁', color: '#7c5a38', kind: 'private' },
+        { key: 'jd_nr', name: '大明国铁', color: '#7c5a38', kind: 'state_rail' },
       ],
       coRule: { xfer: 2 },
       lines: [{

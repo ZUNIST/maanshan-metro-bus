@@ -2072,6 +2072,8 @@ html.vt-theme *, html.vt-theme *::before, html.vt-theme *::after { transition: n
 
 /* v2.1 网页版：时间折叠、快捷编辑、分层站台与进阶教程。 */
 .speed .sbtn.time-fold, .jumps .jbtn.time-fold { display: flex; align-items: center; justify-content: center; gap: 3px; min-width: 22px; padding: 0 5px; }
+.speed .sbtn.time-fold { min-width: 50px; padding: 0 7px 0 9px; white-space: nowrap; }
+.jumps .jbtn { white-space: nowrap; }
 .time-fold .ico { width: 13px; height: 13px; transform: rotate(90deg); transition: transform .2s var(--ease); }
 .time-fold.open .ico { transform: rotate(-90deg); }
 .time-fold.open, .time-fold.has-on { color: var(--accent); background: var(--accent-soft); }
@@ -3885,6 +3887,7 @@ body.ops-open #feed > :not(#toasts) { display: none; }
 #hudTop .pill .v { min-width: 58px; }
 #hudTop .erachip .v { min-width: 0; }
 .pill.citychip { padding: 4px 10px 4px 5px; gap: 7px; background: color-mix(in srgb, var(--accent) 9%, transparent); border: 1px solid color-mix(in srgb, var(--accent) 22%, transparent); }
+.pill.citychip.hidden { display: none; }
 .pill.citychip:hover { background: color-mix(in srgb, var(--accent) 16%, transparent); }
 #hudTop .pill.citychip .tx { min-width: 0; }
 #hudTop .pill.citychip .k { font-size: 10.5px; line-height: 1.15; }

@@ -129,7 +129,7 @@
           if (CM.Twin && CM.Twin.on(g)) { CM.Twin.switchTo(self); return; }
           if (CM.Guangfo && CM.Guangfo.on()) { const nx = CM.Guangfo.next(g); if (nx) CM.Guangfo.switchTo(g, self, nx); }
         } }, h('span', { class: 'badge b-blue' }, ic('network')), h('span', { class: 'tx' }, h('span', { class: 'k' }, '双城'), h('span', { class: 'v' }, ''))),
-        h('div', { class: 'speed' }, spd('pause', '', 0, '暂停 / 继续', 'pause'), spd('s1', '1×', 1, '正常速度', 'speed1'), spd('s2', '3×', 2, '3 倍速', 'speed2'), timeFold('speed', '更多倍速与高峰慢放')),
+        h('div', { class: 'speed' }, spd('pause', '', 0, '暂停 / 继续', 'pause'), timeFold('speed', '运行倍速与高峰慢放')),
         h('div', { class: 'jumps' }, jmp('month', '+1月', 1, '推进 1 个月', 'jumpMonth'), timeFold('jump', '更多时间推进选项'))),
       h('div', { class: 'spacer' }),
       h('div', { class: 'cluster glass metrics' },
@@ -264,7 +264,8 @@
     this.mMore.addEventListener('click', function (e) { if (e.target.closest('.pill')) self.toggleMetricsMore(false); });
     window.addEventListener('pointerdown', function (e) { if (!self.mMore.classList.contains('off') && !self.mMore.contains(e.target) && !self.mFold.contains(e.target)) self.toggleMetricsMore(false); }, true);
     document.body.appendChild(this.mMore);
-    this.timeOptions.speed.menu = h('div', { id: 'time-options-speed', class: 'dropdown time-options off', role: 'menu', 'aria-label': '更多倍速', 'aria-hidden': 'true' },
+    this.timeOptions.speed.menu = h('div', { id: 'time-options-speed', class: 'dropdown time-options off', role: 'menu', 'aria-label': '运行倍速与高峰慢放', 'aria-hidden': 'true' },
+      spd('s1', '1×', 1, '正常速度', 'speed1'), spd('s2', '3×', 2, '3 倍速', 'speed2'),
       spd('s3', '8×', 3, '8 倍速', 'speed3'), spd('s4', '24×', 4, '极速：24 倍速（列车与车流按 8× 表现）', 'speed4'),
       this.tbtns.peak = h('button', { class: 'sbtn peak', 'data-act': 'time.peakSlow', 'data-silent': '1', onclick: function () { self.togglePeakSlow(); } }, ic('hourglass'), h('span', null, '高峰慢放')));
     this.timeOptions.jump.menu = h('div', { id: 'time-options-jump', class: 'dropdown time-options off', role: 'menu', 'aria-label': '更多时间推进选项', 'aria-hidden': 'true' },
@@ -436,8 +437,8 @@
     this.placeFeed();
     const w = window.innerWidth / (CM.Settings.scale());
     for (const b of [1540, 1400, 1260, 1080, 960, 820, 400, 360, 300]) this.top.classList.toggle('lt' + b, w < b);
-    const expand = !this.compact() && w >= 1080;
-    this.setTimeInline('speed', expand); this.setTimeInline('jump', expand);
+    const expandJump = !this.compact() && w >= 820;
+    this.setTimeInline('speed', false); this.setTimeInline('jump', expandJump);
     for (const k in this.pills) this.pills[k].el.classList.remove('squeezed');
     this.queueLayout();
   };
@@ -446,12 +447,8 @@
   UI.prototype.fitHud = function () {
     const m = this.top.querySelector('.cluster.metrics'); if (!m || !this.top.clientWidth) return;
     const over = function () { return m.scrollWidth > m.clientWidth + 1; };
-    // 宽屏先展开，空间不足先折叠推进和倍速，保留资金栏与已有触屏布局。
-    for (const kind of ['jump', 'speed']) {
-      if (this.timeOptions[kind].inline && (over() || this.top.scrollWidth > this.top.clientWidth + 1 || !m.clientWidth)) this.setTimeInline(kind, false);
-    }
     if (!m.clientWidth) return;
-    // CSS 为窄屏隐藏的指标也进入「+N」，不能只收起溢出的可见指标。
+    // 先把次要指标（CSS 隐藏或溢出）收进「+N」，优先保证时间推进按钮（+1月/+3月/+1年）有空间平铺。
     for (const k of ['econ', 'share', 'pop', 'cong']) {
       const el = this.pills[k].el;
       if (el.parentNode === m && !el.classList.contains('gone') && getComputedStyle(el).display === 'none') { el.dataset.fold = '1'; this.mMore.appendChild(el); }
@@ -467,6 +464,8 @@
     const n = folded.filter(function (k) { return !this.pills[k].el.classList.contains('gone'); }, this).length;
     this.mFold.querySelector('.mf-n').textContent = '+' + n;
     this.mFold.classList.toggle('off', !n);
+    // 所有次要指标收起后顶栏仍放不下时，才收起长时推进（+3月/+1年）。
+    if (this.timeOptions.jump.inline && (over() || this.top.scrollWidth > this.top.clientWidth + 1 || !m.clientWidth)) this.setTimeInline('jump', false);
     // 窄窗口或放大界面时，至少给资金和折叠菜单留足一行。
     if (!this.compact() && over()) this.top.classList.add('hud-rows');
   };
@@ -1218,14 +1217,17 @@
     this.tbtns.s4.classList.toggle('on', sp === 4);
     const self = this;
     const pressed = function (btn, on) { btn.setAttribute(self.timeOptions.speed.inline ? 'aria-pressed' : 'aria-checked', String(on)); };
-    for (const n of [3, 4]) pressed(this.tbtns['s' + n], sp === n);
-    const fold = this.timeOptions.speed, high = sp >= 3;
-    fold.value.textContent = high ? CFG.time.speeds[sp - 1] + '×' : '';
-    fold.value.classList.toggle('gone', !high); fold.button.classList.toggle('has-on', high);
+    for (const n of [1, 2, 3, 4]) pressed(this.tbtns['s' + n], sp === n);
+    const fold = this.timeOptions.speed, curSp = sp > 0 ? sp : (this.prevSpeed || 1);
+    const spLabel = (CFG.time.speeds[curSp - 1] || 1) + '×';
+    fold.value.textContent = spLabel;
+    fold.value.classList.remove('gone');
+    fold.button.classList.toggle('has-on', sp > 0);
     const pk = !!CM.Settings.get('peakSlow');
     this.tbtns.peak.classList.toggle('on', pk);
     pressed(this.tbtns.peak, pk);
     this.tbtns.peak.setAttribute('data-tip', '高峰慢放：' + (pk ? '已开启' : '已关闭') + ' · 开启后工作日早高峰（7–9 时）与晚高峰（17–19 时）自动按 1× 运行，高峰结束后恢复所选速度');
+    fold.button.setAttribute('data-tip', '运行倍速：' + spLabel + (pk ? '（高峰慢放已开启）' : '') + ' · 点击选择倍速或高峰慢放');
     if (this.updateViewButton) this.updateViewButton();
     else {
       const iso = this.R.cam.view === 1, vb = this.tbtns.view;
@@ -1930,29 +1932,42 @@
     if (!org) { bar.classList.add('hidden'); bar.innerHTML = ''; return; }
     const self = this;
     const st = CM.Private.styleOf ? CM.Private.styleOf(org) : { name: '私营' };
-    const orgs = CM.Private.orgs ? CM.Private.orgs(g) : [org];
+    const orgs = CM.Private.allManaged ? CM.Private.allManaged(g) : (CM.Private.orgs ? CM.Private.orgs(g) : [org]);
+    const getCaps = function (o) {
+      return (CM.Companies && CM.Companies.orgCaps) ? CM.Companies.orgCaps(g, o.id) : { canEdit: true, noNewLine: false, fullSub: false };
+    };
     const sel = h('select', {
-      'aria-label': '切换规划的私营公司',
+      'aria-label': '切换规划的私营或国铁公司',
       onchange: function (e) {
         const id = +e.target.value;
         if (!self.enterPrivPlan(id)) e.target.value = String(org.id);
       },
     }, ...orgs.map(function (o) {
-      const dis = !!(o.fin && o.fin.distress);
+      const isSR = o.kind === 'state_rail';
+      const caps = getCaps(o);
+      const dis = isSR ? !caps.canEdit : !!(o.fin && o.fin.distress);
+      const cashTxt = ' · 现金 ' + U.fmtMoney((o.fin && o.fin.cash) || 0);
+      const label = isSR
+        ? o.name + (dis ? '（需解锁 L2）' : ((caps.fullSub ? '（全资国铁）' : '（国铁 L2）') + cashTxt))
+        : o.name + (dis ? '（危机）' : cashTxt);
       return h('option', {
         value: String(o.id),
         selected: o.id === org.id ? 'selected' : null,
         disabled: dis ? 'disabled' : null,
-      }, o.name + (dis ? '（危机）' : (' · 现金 ' + U.fmtMoney((o.fin && o.fin.cash) || 0))));
+      }, label);
     }));
+    const curSR = org.kind === 'state_rail';
+    const curCaps = getCaps(org);
+    const barTitle = curSR ? (curCaps.fullSub ? '全资国铁规划' : '国铁 L2 改造') : '私铁规划';
+    const barMeta = curSR ? (curCaps.fullSub ? '全资子公司' : '可加站/改线形') : st.name;
     bar.classList.remove('hidden');
     bar.style.borderLeftColor = org.color || '#d4537e';
-    bar.replaceChildren(
+    bar.replaceChildren(...[
       h('span', { class: 'pv-plan-dot', style: { background: org.color || '#d4537e' } }),
-      h('span', { class: 'pv-plan-title' }, '私铁规划'),
+      h('span', { class: 'pv-plan-title' }, barTitle),
       sel,
-      h('span', { class: 'pv-plan-meta' }, st.name),
-      h('button', { class: 'btn xs primary', 'data-tip': '为该公司新建一条线路并切换到绘线工具', onclick: function () {
+      h('span', { class: 'pv-plan-meta' }, barMeta),
+      !curCaps.noNewLine ? h('button', { class: 'btn xs primary', 'data-tip': '为该公司新建一条线路并切换到绘线工具', onclick: function () {
         if (self.tools) {
           self.tools.lineChoice = 'new';
           self.tools.lineLock = false;
@@ -1962,9 +1977,9 @@
           self.tools.setTool('line');
         }
         self.renderToolOpts();
-      } }, '新建线路'),
+      } }, '新建线路') : null,
       h('button', { class: 'btn xs ghost', onclick: function () { self.exitPrivPlan(); } }, '退出回政府')
-    );
+    ].filter(Boolean));
   };
 
   // ======================== 草案栏 ========================
@@ -2559,6 +2574,8 @@
   // 双城切换按钮（v4.04）：顶栏使用与其它指标一致的 badge + 双行文字排版
   UI.prototype.refreshCityChip = function (g) {
     const chip = this.cityChip; if (!chip) return;
+    const wasHidden = chip.classList.contains('hidden');
+    const syncLayout = () => { if (chip.classList.contains('hidden') !== wasHidden && this.layoutHud) this.layoutHud(); };
     const kEl = chip.querySelector('.k'), vEl = chip.querySelector('.v') || chip.querySelector('span');
     // 双城（两张地图）：显示「当前·广州 / ⇄ 佛山」
     if (g && CM.Twin && CM.Twin.on(g)) {
@@ -2568,17 +2585,19 @@
       if (kEl) kEl.textContent = '当前 · ' + curNm;
       if (vEl) vEl.textContent = '⇄ ' + nm;
       chip.setAttribute('data-tip', '双城：当前在「' + curNm + '」，点击切换到「' + nm + '」（' + (CM.Keys.hint('city.switch') || 'Q') + '）');
+      syncLayout();
       return;
     }
     const G = CM.Guangfo;
     const on = !!(g && G && G.on() && g.econ && g.econ.cityAccounts);
     chip.classList.toggle('hidden', !on);
-    if (!on) return;
+    if (!on) { syncLayout(); return; }
     const cur = G.activeCity(g), nx = G.next(g);
     const nm = function (id) { return (G.names && G.names[id]) || id; };
     if (kEl) kEl.textContent = '当前 · ' + nm(cur);
     if (vEl) vEl.textContent = '⇄ ' + nm(nx);
     chip.setAttribute('data-tip', '双城免刷新：拖地图越过市界自动切换「' + nm(cur) + ' / ' + nm(nx) + '」财政（不刷新地图）；点击或按 ' + (CM.Keys.hint('city.switch') || 'Q') + ' 飞镜切换');
+    syncLayout();
   };
   UI.prototype.placeLayerPanel = function () {
     const p = this.layerPanel;

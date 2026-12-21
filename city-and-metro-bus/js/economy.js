@@ -11,7 +11,7 @@
   //   v2.5：车站商业（TOD）运营成本 todCost · 政府合同收入 ppp（建设补助、可用性付费、客流保底、退还保证金）· 合同支出 pppOut（保证金、地价、超额分成、违约金）
   function blankMonth(y, m, funds, capex) {
     return { y: y, m: m, start: funds, grant: 0, fare: 0, construction: 0, demolition: 0, upgrade: 0, relocation: 0, ops: 0, reward: 0,
-      bond: 0, interest: 0, principal: 0, penalty: 0, capexUse: 0, capexStart: capex || 0, days: 0, wdDays: 0, weDays: 0, end: funds, commerce: 0, todCost: 0, ppp: 0, pppOut: 0, fleetSale: 0 };
+      bond: 0, interest: 0, principal: 0, penalty: 0, capexUse: 0, capexStart: capex || 0, days: 0, wdDays: 0, weDays: 0, end: funds, commerce: 0, todCost: 0, ppp: 0, pppOut: 0, fleetSale: 0, divIn: 0, equityOut: 0, railOut: 0 };
   }
   const BUILD_KINDS = ['construction', 'demolition', 'upgrade', 'relocation'];
   const MONEY_EPS = 1e-7;   // 内部单位是万元；只忽略浮点误差，不能把不足 0.5 万的真实债务清零
@@ -48,7 +48,7 @@
   CM.Economy = Economy;
   // 财政收入不含借款。运营补贴和跨境附加费已分别计入拨款与票款。
   Economy.incomeOf = function (row) {
-    return (row.grant || 0) + (row.fare || 0) + (row.reward || 0) + (row.commerce || 0) + (row.ppp || 0) + (row.fleetSale || 0);
+    return (row.grant || 0) + (row.fare || 0) + (row.reward || 0) + (row.commerce || 0) + (row.ppp || 0) + (row.fleetSale || 0) + (row.divIn || 0);
   };
   Economy.opsOf = function (row) { return (row.ops || 0) + (row.todCost || 0); };
 
@@ -295,7 +295,7 @@
       totals.build += sign * BUILD_KINDS.reduce(function (sum, k) { return sum + (r[k] || 0); }, 0);
       totals.debt += sign * ((r.interest || 0) + (r.principal || 0) + (r.penalty || 0));
       totals.bond += sign * (r.bond || 0);
-      totals.contractOut += sign * (r.pppOut || 0);
+      totals.contractOut += sign * ((r.pppOut || 0) + (r.railOut || 0));
       totals.capexUse += sign * (r.capexUse || 0);
     };
     const inPeriod = function (r) { const ym = U.ymIndex(r.y, r.m); return ym >= first && ym <= last; };
@@ -750,7 +750,7 @@
       if (seq) e.bondSeq = Math.max(e.bondSeq, Number(seq[1]) + 1);
     }
     // 旧存档的账本没有新科目：补零，保证收支汇总不出现 NaN
-    for (const r of e.ledger.concat([e.cur])) for (const k of ['bond', 'interest', 'principal', 'penalty', 'capexUse', 'commerce', 'todCost', 'ppp', 'pppOut', 'fleetSale']) if (r[k] == null) r[k] = 0;
+    for (const r of e.ledger.concat([e.cur])) for (const k of ['bond', 'interest', 'principal', 'penalty', 'capexUse', 'commerce', 'todCost', 'ppp', 'pppOut', 'fleetSale', 'divIn', 'equityOut', 'railOut']) if (r[k] == null) r[k] = 0;
     return e;
   };
   // 票价（v2.1 第二轮）：统一票价 { mode: 'flat', flat } 或按里程计费 { mode: 'dist', flat 起步价, km0 起步里程, step 每段公里, inc 每段加价, cap 封顶（0 不封顶） }。

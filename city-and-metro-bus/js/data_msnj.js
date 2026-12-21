@@ -23,6 +23,7 @@
   // 坐标换算：与 tools/build-geo-msnj.mjs 保持完全一致
   const PT = G.proj, PN = njMap.geo.proj, PM = msMap.geo.proj;
   const llW = function (lat, lon) { return [+((lon - PT.lon0) * PT.kx).toFixed(2), +((PT.lat0 - lat) * PT.ky).toFixed(2)]; };
+  const llGcj = function (lat, lon) { const w = CM.U.gcj2wgs(lat, lon); return llW(w[0], w[1]); };
   const NJ_DX = (PN.lon0 - PT.lon0) * PT.kx;
   const NJ_DY = (PT.lat0 - PN.lat0) * PT.ky;
   const njX = x => +(x + NJ_DX).toFixed(2);
@@ -156,154 +157,32 @@
   const ferries = ((nj.bgViz && nj.bgViz.ferries) || []).map(f => Object.assign({}, f, { pts: f.pts.map(p => mapPt(p, njX, njY)) }))
     .concat(((ms.bgViz && ms.bgViz.ferries) || []).map(f => Object.assign({}, f, { pts: f.pts.map(p => mapPt(p, msX, msY)) })));
 
-  // 3. 人口与就业中心：
-  //    南京为 19 个大半径高斯中心（r ≈ 1.0–1.5），马鞍山为 OSM 建成区细格掩膜中心（r = 0.09）。
-  //    按两城真实面积与人口比例（南京 460 万 / 马鞍山 216 万）校准中心权重，使 2000 年总人口 676 万合理分布在两城。
-  const NJ_CENTER_K = 1.8, MS_POP_K = 1.15, MS_JOBS_K = 2.0;
-  const njCenters = (nj.centers || []).map(c => {
-    const o = mapObjXY(cp(c), njX, njY);
-    o.pop = Math.round((o.pop || 0) * NJ_CENTER_K);
-    o.jobs = Math.round((o.jobs || 0) * NJ_CENTER_K);
-    return o;
-  });
-  const njExtraCenters = [
-    [32.034, 118.446, 11000, 8500, 1.3],   // 星甸
-    [31.949, 118.533, 15000, 18000, 1.5],  // 桥林新城
-    [32.090, 118.513, 9000, 7200, 1.2],    // 汤泉
-    [31.853, 118.453, 8200, 6800, 1.2],    // 乌江（浦口）
-    [32.134, 118.567, 8500, 6400, 1.2],    // 永宁
-    [32.055, 118.627, 20000, 17500, 1.5],  // 浦口江浦
-    [32.136, 118.718, 22000, 17000, 1.4],  // 桥北
-    [32.219, 118.739, 24000, 22000, 1.5],  // 大厂
-    [32.337, 118.832, 32000, 26000, 1.6],  // 六合雄州
-    [32.321, 118.815, 16000, 14500, 1.3],  // 龙池
-    [32.321, 118.925, 9000, 7000, 1.2],    // 横梁
-    [32.502, 118.676, 8500, 5600, 1.2],    // 竹镇
-    [32.385, 118.732, 7400, 5200, 1.1],    // 程桥
-    [32.515, 118.842, 7000, 5600, 1.1],    // 冶山
-    [32.468, 118.959, 10000, 8000, 1.2],   // 金牛湖
-    [32.205, 118.949, 8000, 6200, 1.2],    // 龙袍
-    [32.181, 119.058, 12000, 19000, 1.4],  // 龙潭
-    [32.101, 118.916, 24000, 22000, 1.5],  // 仙林
-    [32.060, 119.053, 13000, 12000, 1.3],  // 汤山
-    [31.938, 118.922, 12500, 10500, 1.3],  // 淳化
-    [31.863, 118.975, 9500, 8000, 1.2],    // 湖熟
-    [31.793, 118.552, 11500, 12500, 1.3],  // 铜井（精确建成区）
-    [31.914, 118.661, 13500, 12500, 1.3],  // 古雄
-    [31.858, 118.590, 11500, 13500, 1.3],  // 江宁滨江
-    [31.723, 118.777, 8200, 6800, 1.2],    // 横溪
-    [31.864, 118.690, 8500, 7200, 1.2],    // 谷里
-    [31.910, 118.636, 16000, 17000, 1.4],  // 板桥
-    [31.662, 119.039, 28000, 22000, 1.6],  // 溧水永阳
-    [31.756, 118.914, 12000, 15000, 1.3],  // 溧水柘塘
-    [31.651, 118.901, 8500, 7200, 1.2],    // 石湫
-    [31.611, 118.979, 7800, 6500, 1.2],    // 洪蓝
-    [31.678, 119.124, 7200, 6000, 1.1],    // 东屏
-    [31.578, 119.152, 6800, 5500, 1.1],    // 白马
-    [31.336, 118.881, 25000, 20000, 1.6],  // 高淳淳溪
-    [31.393, 118.922, 9500, 10000, 1.2],   // 古柏
-    [31.371, 119.161, 8200, 6200, 1.2],    // 高淳桠溪
-    [31.362, 118.976, 7000, 5200, 1.1],    // 固城
-    [31.385, 119.028, 6600, 5000, 1.1],    // 漆桥
-    [31.298, 119.058, 7000, 5400, 1.1],    // 东坝
-    [31.288, 118.782, 6600, 4800, 1.1],    // 阳江
-    // 句容建成区中心
-    [31.946, 119.163, 28500, 22500, 1.5],  // 句容主城崇明
-    [31.940, 119.179, 19500, 15000, 1.3],  // 句容华阳新城
-    [31.968, 119.158, 15000, 21000, 1.3],  // 句容经开区
-    [32.143, 119.040, 22500, 16500, 1.4],  // 宝华新城
-    [32.140, 119.023, 10500, 14200, 1.2],  // 宝华西产业区
-    [32.012, 119.145, 11200, 9800, 1.2],   // 黄梅
-    [32.171, 119.180, 12000, 14200, 1.3],  // 下蜀
-    [31.808, 119.031, 12800, 12000, 1.3],  // 郭庄
-    [32.085, 119.175, 6800, 5400, 1.1],    // 边城
-    [31.807, 119.184, 7500, 6000, 1.1],    // 后白
-    [31.748, 119.207, 7200, 5700, 1.1],    // 天王
-  ].map(c => {
-    const pt = llW(c[0], c[1]);
-    return { x: pt[0], y: pt[1], pop: c[2], jobs: c[3], r: c[4] };
-  }).filter(c => c.x >= 4 && c.x <= 536 && c.y >= 4 && c.y <= 626);
-  const msCenters = (ms.centers || []).map(c => {
-    const o = mapObjXY(cp(c), msX, msY);
-    o.pop = Math.round((o.pop || 0) * MS_POP_K);
-    o.jobs = Math.round((o.jobs || 0) * MS_JOBS_K);
-    return o;
-  });
-  // v4.20：和县 / 含山的建成区直接移植「和县」地图的标定。
-  // 宁马原来沿用马鞍山图里的 OSM 建成格（r=0.09 的细格掩膜），江北县城与 8 个镇的轮廓
-  // 和和县地图对不上：同一座城在两张图里范围、密度都不一样。和县剧本已经按 39 个镇
-  // （Voronoi 归镇 + 目标人口→建成面积 + 掩膜缺口连片补格）重新标定过，这里直接借用同一份结果，
-  // 只做两图投影之间的仿射换算，并按「被替换中心的原有体量」等比缩放权重，避免人口份额漂移。
-  let hxMap = null;
-  for (const m of CM.MAP_LIST) if (m.id === 'hx') hxMap = m;
-  const PH = hxMap && CM.GEOS && CM.GEOS.hx && CM.GEOS.hx.proj;
-  let msKeep = msCenters, hxCenters = [];
-  if (PH && hxMap.data && hxMap.data.towns && hxMap.data.centers) {
-    const hxToNjX = x => +(x * (PT.kx / PH.kx) + (PH.lon0 - PT.lon0) * PT.kx).toFixed(2);
-    const hxToNjY = y => +(y * (PT.ky / PH.ky) + (PT.lat0 - PH.lat0) * PT.ky).toFixed(2);
-    const njToHxX = x => x * (PH.kx / PT.kx) + (PT.lon0 - PH.lon0) * PH.kx;
-    const njToHxY = y => y * (PH.ky / PT.ky) + (PH.lat0 - PT.lat0) * PH.ky;
-    const hxTowns = hxMap.data.towns;
-    // 和县图东缘切进的长江东岸（马鞍山主城与当涂）不移植，那一带继续用 ms 剧本的原始中心
-    const EAST_BANK = new Set(['采石', '雨山', '花山', '佳山', '节庆广场', '银塘', '姑孰', '太白', '江心']);
-    const nearTown = (x, y) => {
-      let bi = 0, bd = 1e9;
-      for (let i = 0; i < hxTowns.length; i++) {
-        const q = Math.hypot(x - hxTowns[i][1], y - hxTowns[i][2]);
-        if (q < bd) { bd = q; bi = i; }
-      }
-      return hxTowns[bi][0];
-    };
-    const isHx = (x, y) => x > -1 && y > -1 && x < 233 && y < 289 && !EAST_BANK.has(nearTown(x, y));
-    // 1. 去掉宁马里落在和县图幅内、且属江北的和县/含山中心（南京片区不在这里处理）
-    let oldPop = 0, oldJobs = 0;
-    msKeep = msCenters.filter(c => {
-      if (!isHx(njToHxX(c.x), njToHxY(c.y))) return true;
-      oldPop += c.pop || 0; oldJobs += c.jobs || 0;
-      return false;
-    });
-    // 2. 同口径取和县图的江北中心，换算到宁马格网；权重按被替换部分等比缩放
-    const north = hxMap.data.centers.filter(c => !EAST_BANK.has(nearTown(c.x, c.y)));
-    let sumPop = 0, sumJobs = 0;
-    for (const c of north) { sumPop += c.pop || 0; sumJobs += c.jobs || 0; }
-    const kp = sumPop > 0 ? oldPop / sumPop : 1, kj = sumJobs > 0 ? oldJobs / sumJobs : 1;
-    hxCenters = north.map(c => ({
-      x: hxToNjX(c.x), y: hxToNjY(c.y), r: c.r || 0.09,
-      pop: Math.round((c.pop || 0) * kp), jobs: Math.round((c.jobs || 0) * kj)
-    })).filter(c => c.x >= 4 && c.x <= 536 && c.y >= 4 && c.y <= 626);
+  // 3. 人口与就业中心：统一采用 CM.MSNJ_URBAN（r = 0.09）贴路网/卫星图逐格掩膜（由 tools/build-msnj-urban.mjs 生成）。
+  //    2000 剧本取 (p0, j0)，2027 剧本在 data_msnj2027.js 中改取 (p27, j27)；不再使用大圆高斯中心或 urbanR 放大。
+  const centers = [];
+  if (CM.MSNJ_URBAN && CM.MSNJ_URBAN.length) {
+    const u = CM.MSNJ_URBAN;
+    for (let i = 0; i + 5 < u.length; i += 6) {
+      centers.push({ x: u[i] + 0.5, y: u[i + 1] + 0.5, pop: u[i + 2] * 100, jobs: u[i + 3] * 100, r: 0.09 });
+    }
+  } else {
+    for (const c of nj.centers || []) centers.push(mapObjXY(cp(c), njX, njY));
+    for (const c of ms.centers || []) centers.push(mapObjXY(cp(c), msX, msY));
   }
-  // 滁州建成区中心（与 2027 剧本共用；按南京量级约 0.3 折算）
-  const czCenters = [
-    [32.3060, 118.3120, 120000, 80000, 1.2], [32.2452, 118.3291, 80000, 48000, 1.1],
-    [32.1997, 118.3217, 36000, 22000, 1.0], [32.3400, 118.2900, 55000, 50000, 1.1],
-    [32.2001, 118.4263, 30000, 18000, 1.0], [32.4542, 118.4311, 72000, 42000, 1.2],
-    [32.0727, 118.2737, 76000, 44000, 1.2], [32.2253, 118.5888, 9000, 7000, 0.8],
-    [32.4270, 118.2544, 4000, 3000, 0.7], [32.5061, 118.2130, 3000, 2000, 0.7],
-    [32.3265, 118.4712, 3500, 2500, 0.7], [32.4609, 118.5735, 3000, 2000, 0.7],
-    [32.5766, 118.1194, 2500, 1800, 0.7], [32.5600, 118.1600, 3000, 2200, 0.7],
-    [32.4800, 118.1000, 2500, 1800, 0.7], [32.3816, 117.9250, 3000, 2000, 0.7],
-    [32.5226, 117.9326, 3500, 2500, 0.7], [32.0202, 117.9418, 3500, 2500, 0.7],
-    [31.9080, 117.9685, 3000, 2000, 0.7], [32.6035, 119.1701, 8000, 9000, 0.7],
-    [32.6098, 119.0151, 3000, 3000, 0.7],
-  ].map(c => {
-    const pt = llW(c[0], c[1]);
-    return { x: pt[0], y: pt[1], pop: Math.round(c[2] * 0.3), jobs: Math.round(c[3] * 0.3), r: c[4] };
-  }).filter(c => c.x >= 2 && c.x <= 538 && c.y >= 2 && c.y <= 628);
-  // 南京河西片区中心：此前只有莫愁湖一处中心辐射，河西新城/河西 CBD/河西南几乎没有建成区，按现实城区补足
-  const hexiCenters = [
-    [32.0035, 118.7255, 70000, 65000, 1.35],  // 河西 CBD · 奥体中心
-    [31.9950, 118.7120, 32000, 24000, 1.15],  // 双闸 · 河西南部
-    [31.9820, 118.6975, 52000, 38000, 1.3],   // 鱼嘴 · 河西南
-    [32.0330, 118.7350, 42000, 28000, 1.2],   // 江东门 · 河西中部
-  ].map(c => {
-    const pt = llW(c[0], c[1]);
-    return { x: pt[0], y: pt[1], pop: c[2], jobs: c[3], r: c[4] };
-  }).filter(c => c.x >= 4 && c.x <= 536 && c.y >= 4 && c.y <= 626);
-  const centers = njCenters.concat(njExtraCenters, msKeep, hxCenters, czCenters, hexiCenters);
 
-  // 4. 地标与重要设施
+  // 4. 地标与重要设施（含滁州高铁站、滁州北站、全椒站及琅琊山/苏滁/经开/汊河）
+  const atGcj = (lat, lon, o) => { const p = llGcj(lat, lon); return Object.assign({ x: p[0], y: p[1] }, o); };
+  const czLandmarks = [
+    atGcj(32.19972, 118.32170, { id: 'cz_station', name: '滁州高铁站', w: 520, d: 300, year: 2011, kind: 'station', note: '京沪高铁滁州站，2011 年启用，位于南谯区腰铺，与宁滁线滁州高铁站换乘。' }),
+    atGcj(32.30833, 118.32730, { id: 'cz_north', name: '滁州北站', w: 420, d: 240, year: 1912, kind: 'station', note: '京沪铁路（津浦线）老站，1912 年启用。' }),
+    atGcj(32.2760, 118.2680, { id: 'cz_zuiweng', name: '醉翁亭', w: 220, d: 180, year: 1046, kind: 'heritage', note: '琅琊山中的醉翁亭，欧阳修《醉翁亭记》作于此。' }),
+    atGcj(32.2900, 118.2760, { id: 'cz_langya', name: '琅琊寺', w: 260, d: 200, year: 770, kind: 'heritage', note: '琅琊山半山古寺，唐宋以来香火不断。' }),
+    atGcj(32.2600, 118.3900, { id: 'cz_susu', name: '苏滁现代产业园', w: 720, d: 520, year: 2012, kind: 'factory', note: '苏州工业园区与滁州共建，2012 年开工。' }),
+    atGcj(32.3300, 118.2900, { id: 'cz_etdz', name: '滁州经开区', w: 640, d: 480, year: 1992, kind: 'factory', note: '1992 年设立的省级开发区，2010 年升为国家级。' }),
+    atGcj(32.2250, 118.5890, { id: 'cz_chahe', name: '汊河新区', w: 480, d: 360, year: 2010, kind: 'factory', note: '来安汊河，与南京江北新区一河之隔。' }),
+  ];
   const landmarks = (nj.landmarks || []).map(l => mapObjXY(cp(l), njX, njY))
-    .concat((ms.landmarks || []).map(l => mapObjXY(cp(l), msX, msY)));
+    .concat((ms.landmarks || []).map(l => mapObjXY(cp(l), msX, msY)), czLandmarks);
   const njExtraFacs = [
     { id: 'nj_north', n: '南京北站', t: 'rail', at: llW(32.178, 118.698), y0: 2024, pax: [[2024, 1.5], [2030, 3.5]] },
     { id: 'nj_luhe', n: '六合雄州', t: 'shop', at: llW(32.337, 118.832), w: 0.018 },
@@ -319,8 +198,14 @@
     { id: 'jr_cbd', n: '句容城区商圈', t: 'shop', at: llW(31.946, 119.163), w: 0.016 },
     { id: 'jr_baohuashan', n: '宝华山国家森林公园', t: 'scenic', at: llW(32.132, 119.092), w: 0.009 },
   ];
+  const czExtraFacs = [
+    { id: 'cz_hsr', n: '滁州高铁站', t: 'rail', at: llGcj(32.19972, 118.32170), y0: [2011, 6], pax: [[2011, 2.0], [2015, 3.4], [2020, 5.2], [2030, 7.0]], note: '京沪高铁滁州站，2011 年启用，在南谯区腰铺，与宁滁线滁州高铁站换乘。' },
+    { id: 'cz_north_st', n: '滁州北站', t: 'rail', at: llGcj(32.30833, 118.32730), pax: [[2000, 1.6], [2010, 2.0], [2020, 1.2], [2030, 1.0]], note: '京沪铁路老站，1912 年启用。' },
+    { id: 'cz_qj_st', n: '全椒站', t: 'rail', at: llGcj(32.06148, 118.28243), y0: [2008, 4], pax: [[2008, 0.8], [2015, 1.4], [2030, 2.0]], note: '合宁高铁全椒站，2008 年启用。' },
+    { id: 'cz_langyashan', n: '琅琊山风景区', t: 'scenic', at: llGcj(32.2760, 118.2680), w: 0.012 },
+  ];
   const facilities = (nj.facilities || []).map(f => mapFac(f, njX, njY))
-    .concat(njExtraFacs, (ms.facilities || []).map(f => mapFac(f, msX, msY)));
+    .concat(njExtraFacs, czExtraFacs, (ms.facilities || []).map(f => mapFac(f, msX, msY)));
 
   // 5. 城市特色（合并两城特有机制，去重基础单例；每图最多 3 项招牌 star，保留两城最具代表性的 3 项）
   const njTraits = (nj.traits || []).map(t => {
@@ -449,8 +334,6 @@
     saveName: '南京-马鞍山-滁州',
     riverName: '长江',
     hsrYear: 2010,
-    // 建成区按现实规模放大（南京约 910 km²、滁州约 318 km²、马鞍山约 150 km²）；句容保持原状
-    urbanR: { def: 1, nj: 1.19, ms: 1.45, cz: 2.1, regions: { jurong_core: 1, jurong_outer: 1 } },
     // 市界标注：宁马 + 宁滁 + 滁马（与 2027 剧本同款虚线）
     cityBoundary: [['nj', 'ms'], ['nj', 'cz'], ['ms', 'cz']],
     walls,

@@ -27,6 +27,10 @@
     if (oldChange) RC.change = function (g, a, b) { return isBe(g) ? BR.change(g, a, b) : oldChange.apply(this, arguments); };
     const oldDue = RC.due;
     if (oldDue) RC.due = function (g, d, p) { return isBe(g) ? BR.due(g, d, p) : oldDue.apply(this, arguments); };
+    const oldSync = RC.syncHistorical;
+    if (oldSync) RC.syncHistorical = function (g, isInit) {
+      return isBe(g) ? (BR.syncBerlinEntities ? BR.syncBerlinEntities(g, isInit) : false) : oldSync.apply(this, arguments);
+    };
   }
 
   // ---- 通胀折算（1919–1923）：现金购买力与旧债本金按年递减 ----

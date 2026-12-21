@@ -81,10 +81,44 @@
     });
     return n;
   }
+  // 柏林 1900 实体化：将 6 条 S-Bahn 与 1910 舍讷贝格市营线直接建为 g.net 实体线并挂入 state_rail 公司
+  R.syncBerlinEntities = (g, isInit) => {
+    if (!g || g.mapId !== 'be' || !g.net || !g.city) return false;
+    const RC = CM.RailConcessions;
+    const p = CM.curMap() && CM.curMap().geo && CM.curMap().geo.proj;
+    if (!RC || !RC.ensureStateRailCo || !RC.materializeLine || !p) return false;
+    let changed = false;
+    const merged = g.clock.y > 1920 || (g.clock.y === 1920 && g.clock.m >= 10);
+    const sbCoName = merged ? '德意志国铁 · 柏林市郊' : '普鲁士国铁（柏林市郊）';
+    const sbCo = RC.ensureStateRailCo(g, sbCoName, '#688878', 'be_sbahn');
+    lines.forEach(([name, path], i) => {
+      const id = 'be-sb-' + i;
+      const owned = i === 2 && g.clock.y >= 1984 && g.beState?.takeover;
+      const rawStops = path.split(' ').map((k, j, arr) => {
+        const [sname, lon, lat] = stops[k];
+        return [sname, (lon - p.lon0) * p.kx, (p.lat0 - lat) * p.ky, 'surface', [], (j === 0 || j === arr.length - 1) && i !== 0];
+      });
+      if (RC.materializeLine(g, id, { name: '市郊铁路 · ' + name, color: owned ? '#258156' : '#688878', speed: 80, freq: owned ? 8 : g.clock.y >= 1930 ? 6 : 4 }, sbCo.id, rawStops)) {
+        changed = true;
+      }
+    });
+    if (R.available(g, schoen)) {
+      const schCo = RC.ensureStateRailCo(g, '舍讷贝格市营铁道', '#c79124', 'be_schoen');
+      const schStops = schoen.stations.map(([sname, lat, lon], i, arr) => [
+        sname, (lon - p.lon0) * p.kx, (p.lat0 - lat) * p.ky, 'underground', [], (i === 0 || i === arr.length - 1),
+      ]);
+      if (RC.materializeLine(g, 'schoen', { name: schoen.name, color: schoen.color, speed: schoen.speed, freq: schoen.start }, schCo.id, schStops)) {
+        changed = true;
+      }
+    }
+    if (changed && !isInit) { g.netVersion++; g._compKey = null; }
+    return changed;
+  };
   R.overlay = (net,g,state) => {
-    if(g.mapId==='be')net=suburban(net,g);
+    const mat = new Set(Object.values(net.lines || {}).map(l => l && l.stateRailId).filter(Boolean));
+    if(g.mapId==='be' && !mat.has('be-sb-0')) net=suburban(net,g);
     const d=R.definition(g);
-    if (!d || !R.available(g,d)) return net;
+    if (!d || !R.available(g,d) || mat.has(d.id)) return net;
     const {local,express}=R.terms(g,d,state);
     const n={...net, stations:{...net.stations}, segments:{...net.segments}, lines:{...net.lines}};
     const line={id:'l900000',name:d.name,color:d.color,speed:d.speed,rail:d.id,railOwned:!!state,rootSet:true,railFreq:local,railShare:d.share || 0};
@@ -160,7 +194,10 @@
     for(const j of state.jobs.slice(0,2))if(--j.left===0)state.fixed++;
     state.jobs=state.jobs.filter(j=>j.left>0);
     const count=({194009:1,194104:1,194211:1,194303:2,194311:3,194312:2,194401:2,194403:3,194406:2,194411:3,194502:3,194503:2,194504:3,194505:2})[key]||0;
-    const pool=Object.keys(n.segments).sort().filter(id=>n.lines[n.segments[id].line].rail!=="suburban"&&!state.jobs.some(j=>j.id===id));
+    const pool=Object.keys(n.segments).sort().filter(id=>{
+      const ln = n.lines[n.segments[id].line];
+      return ln && ln.rail !== 'suburban' && !(ln.stateRailId && ln.stateRailId.startsWith('be-sb-')) && !state.jobs.some(j=>j.id===id);
+    });
     let seed=(Number(g.seed)^key)>>>0;
     const pick=len=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)>>>8)%len;
     const hits=[];
@@ -193,7 +230,7 @@
       return C;
     }
     const blocked=new Set(),ghost=new Set(),checks=new Set();
-    const gate=n.stations['s'+(910000+Object.keys(stops).indexOf('fri'))];
+    const gate=n.stations['s'+(910000+Object.keys(stops).indexOf('fri'))] || Object.values(n.stations).find(s=>s&&s.name==='腓特烈大街');
     for(const l of Object.values(n.lines)){
       const tp=CM.Metro.lineTopo(n,l.id),route=tp.routes[0];
       const east=id=>B.east(n.stations[id]);

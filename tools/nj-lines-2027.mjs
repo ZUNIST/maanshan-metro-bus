@@ -14,7 +14,7 @@ export const COMPANIES = [
   { key: 'ningma', name: '宁马城际轨道公司', color: '#93272C', kind: 'private' },
   { key: 'chuzhou', name: '滁州轨道交通公司', color: '#FF631B', kind: 'private' },
   { key: 'nanjingbus', name: '南京公交集团', color: '#57C45B', kind: 'private' },
-  { key: 'guotie', name: '国铁城际铁道', color: '#4C6E9E', kind: 'private' },
+  { key: 'guotie', name: '国铁城际铁道', color: '#4C6E9E', kind: 'state_rail' },
 ];
 
 // 公司对换乘协议：跨公司默认出站换乘(2)；宁马线/宁滁线与南京地铁一票换乘(1)
@@ -48,7 +48,7 @@ export const LINES = [
   // ---------------- 宁马城际轨道公司（私铁）：宁马线 S2 ----------------
   { co: 'ningma', name: '宁马线', relBase: '南京地铁S2号线/宁马线', color: '#93272C', type: 'elevated', sys: 'metro' },
 
-  // ---------------- 滁州轨道交通公司（私铁）：宁滁线 ----------------
+  // ---------------- 滁州轨道交通公司（私铁）：宁滁线（10 站全线：汊河 — 滁州高铁站）----------------
   { co: 'chuzhou', name: '宁滁线', relBase: '宁滁线', color: '#FF631B', type: 'elevated', sys: 'metro' },
 
   // ---------------- 南京公交集团（私铁）：有轨电车（sys=tram）----------------

@@ -160,10 +160,194 @@
     return { local, express, entry: d.entry * scale, monthly: d.fee * scale * (local + express) };
   };
 
-  // 在玩家线网上叠加虚拟国铁线路。返回一份浅拷贝的 net（不改原对象），交给 M.compile。
-  // 巢马线用 l900000/s900000+i，宁安线用 l900100/s900100+i，互不冲突。
+  // 确保国铁主体存在（kind: 'state_rail'），返回 company 对象
+  R.ensureStateRailCo = (g, name, color, key) => {
+    if (CM.Companies && CM.Companies.ensure) CM.Companies.ensure(g);
+    g.companies = g.companies || [];
+    let co = g.companies.find(c => c && c.kind === 'state_rail' && (key ? c.srKey === key : c.name === name));
+    if (!co) {
+      const id = g.companies.length;
+      co = {
+        id,
+        name: name || '国铁公司',
+        color: color || '#4c6e9e',
+        kind: 'state_rail',
+        srKey: key || undefined,
+        style: 'trunk',
+        legacy: true,
+        fin: { cash: 90000, built: 1, lossStreak: 0, distress: false, centralTotal: 0, centralMonth: 0, subTotal: 0 },
+        equity: { govPct: 0, invested: 0, divTotal: 0, l2Unlocked: false, l1Boost: 0 },
+      };
+      g.companies.push(co);
+      if (CM.Companies && CM.Companies.ensureEquity) CM.Companies.ensureEquity(co);
+    } else if (name && co.name !== name) {
+      co.name = name;
+    }
+    return co;
+  };
+
+  // 将一条线路定义实体化写入 g.net（幂等：按 L.stateRailId 匹配，已存在则仅补齐新开通站点）
+  // opts: { stations: [[name, x, y, type, bends, pinEndpoint], ...], color, speed, speedTag, freq, split }
+  R.materializeLine = (g, id, meta, coId, stopsList) => {
+    const net = g.net;
+    if (!net || !stopsList || !stopsList.length) return false;
+    let line = Object.values(net.lines).find(l => l && l.stateRailId === id);
+    let changed = false;
+    if (!line) {
+      const M = CM.Metro;
+      const lid = M.newLine(net, meta.name, 'metro', coId);
+      line = net.lines[lid];
+      line.name = meta.name;
+      line.color = meta.color || '#4c6e9e';
+      line.speed = meta.speed || 160;
+      line.stateRailId = id;
+      line.owner = coId;
+      line.coId = coId;
+      line.coHist = [[0, coId]];
+      line.inherited = true;
+      line.baseRailFreq = meta.freq || 4;
+      line.railFreq = line.baseRailFreq;
+      changed = true;
+    }
+    // 查找同位置或同名既有国铁站以实现真实同站换乘
+    const findOrCreateSt = (name, x, y, type, pinEndpoint) => {
+      const existing = Object.values(net.stations).find(s =>
+        s && !s.v && ((s.name === name && Math.hypot(s.x - x, s.y - y) < 2.5) || Math.hypot(s.x - x, s.y - y) < 0.25)
+      );
+      if (existing) {
+        if (pinEndpoint && !existing.pinEndpoint) existing.pinEndpoint = true;
+        return existing.id;
+      }
+      const sid = CM.Metro.addStation(net, x, y, { name, type: type || 'surface', size: 'L' }, g.city);
+      const st = net.stations[sid];
+      if (st) {
+        st.name = name;
+        st.inherited = true;
+        st.stateRail = true;
+        if (pinEndpoint) st.pinEndpoint = true;
+      }
+      changed = true;
+      return sid;
+    };
+    const existingSegKey = (a, b) => Object.values(net.segments).find(sg =>
+      sg && sg.line === line.id && ((sg.a === a && sg.b === b) || (sg.a === b && sg.b === a))
+    );
+    let prev = null, prevBends = [];
+    for (let i = 0; i < stopsList.length; i++) {
+      const [name, x, y, type, bends, pin] = stopsList[i];
+      if (g.city.cellAt(x, y) < 0) continue;
+      const sid = findOrCreateSt(name, x, y, type, !!pin);
+      if (prev && prev !== sid && !existingSegKey(prev, sid)) {
+        const res = CM.Metro.addSegment(net, line.id, prev, sid, prevBends || [], type || 'surface');
+        if (res && res.id && net.segments[res.id]) {
+          net.segments[res.id].inherited = true;
+          net.segments[res.id].stateRail = true;
+          changed = true;
+        }
+      }
+      if (!line.root) line.root = sid;
+      prev = sid;
+      prevBends = Array.isArray(bends) ? bends.slice() : [];
+    }
+    return changed;
+  };
+
+  R.syncHistorical = (g, isInit) => {
+    if (!g || !g.net || !g.city) return false;
+    let changed = false;
+    const defs = R.definitions(g);
+    if (defs.length && (g.mapId === 'ms27' || g.mapId === 'ms30' || g.mapId === 'hx27')) {
+      const co = R.ensureStateRailCo(g, '国铁城际铁道', '#4c6e9e', 'cn_rail');
+      for (const d of defs) {
+        if (!R.available(g, d)) continue;
+        const stops = d.stations
+          .filter(row => (!row[3] || g.clock.y >= row[3]) && g.city.cellAt(row[1], row[2]) >= 0)
+          .map((row, i, arr) => [
+            row[0], row[1], row[2], 'surface', row[4] || [],
+            (i === 0 || i === arr.length - 1 || /接驳/.test(row[0])),
+          ]);
+        if (R.materializeLine(g, d.id, d, co.id, stops)) changed = true;
+      }
+    }
+    if (g.mapId === 'hk' && g.clock.y >= 1970) {
+      const p = CM.curMap() && CM.curMap().geo && CM.curMap().geo.proj;
+      if (p) {
+        const co = R.ensureStateRailCo(g, '九广铁路公司', '#648ab1', 'hk_kcr');
+        const raw = [
+          ['金钟', 22.279, 114.165, 2022, null, 'underground'],
+          ['会展', 22.282, 114.175, 2022, null, 'underground'],
+          ['尖沙咀总站', 22.2941, 114.1703, 1910, 1975, 'surface'],
+          ['红磡', 22.3028, 114.1817, 1975, null, 'surface'],
+          ['旺角东', 22.3222, 114.1721, 0, null, 'surface'],
+          ['九龙塘', 22.3371, 114.1761, 0, null, 'surface'],
+          ['大围', 22.3727, 114.1788, 1983, null, 'surface'],
+          ['沙田', 22.3833, 114.1877, 0, null, 'surface'],
+          ['火炭', 22.395, 114.198, 1985, null, 'surface'],
+          ['大学', 22.413, 114.210, 0, null, 'surface'],
+          ['大埔墟', 22.4446, 114.1708, 0, null, 'surface'],
+          ['太和', 22.4512, 114.161, 1989, null, 'surface'],
+          ['粉岭', 22.492, 114.138, 0, null, 'surface'],
+          ['上水', 22.501, 114.128, 0, null, 'surface'],
+          ['罗湖', 22.527, 114.113, 0, null, 'surface'],
+        ];
+        const stops = raw
+          .filter(r => (!r[3] || g.clock.y >= r[3]) && (!r[4] || g.clock.y < r[4]))
+          .map((r, i, arr) => [r[0], (r[2] - p.lon0) * p.kx, Math.max(0.6, (p.lat0 - r[1]) * p.ky), r[5], [], (i === arr.length - 1 || r[0] === '罗湖')]);
+        if (R.materializeLine(g, 'east', { name: '九广铁路／东铁线', color: '#648ab1', speed: 100, freq: g.clock.y >= 1983 ? 8 : 4 }, co.id, stops)) changed = true;
+      }
+    }
+    if (g.mapId === 'sh' && (g.clock.y > 2012 || (g.clock.y === 2012 && g.clock.m >= 9))) {
+      const p = CM.curMap() && CM.curMap().geo && CM.curMap().geo.proj;
+      const places = CM.curMap() && CM.curMap().geo && CM.curMap().geo.places || [];
+      if (p) {
+        const co = R.ensureStateRailCo(g, '国铁上海局（金山线）', '#8e6c40', 'sh_jin');
+        const raw = [
+          ['上海南站', 31.1553, 121.4266, 0],
+          ['莘庄', 31.111, 121.385, 2025],
+          ['春申', 31.091, 121.355, 0],
+          ['新桥', 31.061, 121.307, 0],
+          ['车墩', 31.007, 121.313, 0],
+          ['叶榭', 30.942, 121.318, 0],
+          ['亭林', 30.890, 121.344, 0],
+          ['金山园区', 30.826, 121.351, 0],
+          ['金山卫', 30.727, 121.345, 0],
+        ];
+        const stops = raw
+          .filter(r => !r[3] || g.clock.y >= r[3])
+          .map((r, i, arr) => {
+            const pt = r[0] !== '上海南站' ? places.find(row => row[0] === r[0] && row[3] === 1) : null;
+            return [r[0], pt ? pt[1] : (r[2] - p.lon0) * p.kx, pt ? pt[2] : (p.lat0 - r[1]) * p.ky, 'surface', [], (i === 0 || i === arr.length - 1)];
+          });
+        if (R.materializeLine(g, 'jin', { name: '金山铁路', color: '#8e6c40', speed: 160, freq: 2 }, co.id, stops)) changed = true;
+      }
+    }
+    if (changed && !isInit) { g.netVersion++; g._compKey = null; }
+    return changed;
+  };
+
+  // 旧存档平滑迁移：把 g.railConcession 迁到对应国铁公司的 L1 补贴档与 L2 解锁标记
+  R.migrateLegacySave = (g) => {
+    if (!g || !g.railConcession || !g.companies) return false;
+    const rc = g.railConcession;
+    let migrated = false;
+    const targetCos = g.companies.filter(c => c && c.kind === 'state_rail');
+    if (targetCos.length) {
+      const hasAny = (rc.local != null) || Object.keys(rc).length > 0;
+      if (hasAny) {
+        for (const c of targetCos) {
+          c.equity = c.equity || { govPct: 0, invested: 0, divTotal: 0, l2Unlocked: false, l1Boost: 0 };
+          c.equity.l1Boost = Math.max(c.equity.l1Boost || 0, 1);
+          migrated = true;
+        }
+      }
+    }
+    return migrated;
+  };
+
+  // 在玩家线网上叠加虚拟国铁线路。已实体化进 g.net 的线路跳过叠加，避免双线重叠。
   R.overlay = (net, g, state = g.railConcession) => {
-    const defs = R.definitions(g).filter(d => R.available(g, d));
+    const materialized = new Set(Object.values(net.lines || {}).map(l => l && l.stateRailId).filter(Boolean));
+    const defs = R.definitions(g).filter(d => R.available(g, d) && !materialized.has(d.id));
     if (!defs.length) return net;
     const n = { ...net, stations: { ...net.stations }, segments: { ...net.segments }, lines: { ...net.lines } };
     for (const d of defs) {
