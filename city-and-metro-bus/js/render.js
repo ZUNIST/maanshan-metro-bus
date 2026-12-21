@@ -4794,8 +4794,7 @@
       const e = this.stationSprite(C, i, s, h, r, lw, rs.inter[i], lines, serviced, rs);
       if (e) { const k = r / e.b, hw = e.half * k; ctx.drawImage(e.cv, e.sx, e.sy, e.sw, e.sh, p.x - hw, p.y - hw, hw * 2, hw * 2); }
       else this.paintStationCore(ctx, C, i, s, p, h, r, lw, inter, lines, serviced);
-      const todLv = g.net.stations[s.id] ? g.net.stations[s.id].tod || 0 : 0;
-      if (todLv && serviced) this.drawTodMark(ctx, p.x, p.y, r, inter ? Math.max(2.2, r * 0.3) : Math.max(1.8, r * 0.36), todLv);
+      // 车站商业开发级数不再在站点上画金色圆环标识（v5.60，保留车站商业开发机制与收益）
       if (lvs && lvs.length > 1 && serviced) levelBadge(ctx, p.x + r * 0.85, p.y - r * 0.85, Math.max(12, r * 1.4), lvs, TH.stInter);
     }
     ctx.globalAlpha = 1;
@@ -4950,9 +4949,7 @@
       }
       if (center && count) {
         center.labelX = cx / count; center.labelY = cy / count;
-        const tod = this.game.net.stations[s.id]?.tod;
         ctx.globalAlpha = dim;
-        if (tod) this.drawTodMark(ctx, center, center.r, 2.2, tod);
         const levels = C.stLevels && C.stLevels[i];
         if (levels && levels.length > 1) levelBadge(ctx, center.labelX + 10, center.labelY - 10, 12, levels, TH.stInter);
       }
