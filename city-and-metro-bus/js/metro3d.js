@@ -251,9 +251,11 @@
     if (env !== this.env || g.city !== this.city) { this.reset(); this.env = env; this.city = g.city; }   // 换图、读档、换主题时整体重建（读档不播放通车动画）
     this.N = !!R.th.night; this.P = palette(this.N);
     const fleetVersion = g.fleet ? g.fleet.ver + ':' + g.fleet.trains.length : '';
-    if (C !== this.C || y !== this.y || fleetVersion !== this.fleetVersion) {
-      this.index(R, C, y, C !== this.C);
-      this.fleetVersion = fleetVersion;
+    // 轨道制式 / 公司归属筛选与区域经济隐藏轨道也会改变可见区段与车站，需重建三维站台索引
+    const filtSig = [R.modeFilter || '', R.modeOtherSt === false ? 0 : 1, R.layer === 'co' && R.coFilterSig ? R.coFilterSig() : '', R.layer === 'econ' && !(R.layerOpt && R.layerOpt.econLines) ? 0 : 1, R.layer || ''].join('|');
+    if (C !== this.C || y !== this.y || fleetVersion !== this.fleetVersion || filtSig !== this.filtSig) {
+      this.index(R, C, y, C !== this.C && filtSig === this.filtSig);
+      this.fleetVersion = fleetVersion; this.filtSig = filtSig;
     }
     const vis = info.under < 0.97 && R.tEase > 0.5 && (info.bAlpha > 0.4 || (info.under > .02 && !R.layerFade)) && cam.zoom >= 34;
     const surface = 1 - U.smooth(U.clamp((info.under - .06) / .91, 0, 1));
@@ -314,6 +316,7 @@
     };
     C.segs.forEach(function (cs) {
       const s = cs.seg, L = C.net.lines[s.line]; if (!L || (CM.Metro.isBus && CM.Metro.isBus(L)) || !cs.g || !cs.g.pts || cs.g.pts.length < 2) return;
+      if (R.lineVisible && !R.lineVisible(L)) return;
       const p = cs.g.pts, h = cs.h, n = p.length, era = CM.Agents.eraOf((s.built && s.built[0]) || y), hex = AXL.line(L);
       const A = C.net.stations[s.a], B = C.net.stations[s.b];
       const fm = CM.Fleet && CM.Fleet.formForLine ? CM.Fleet.formForLine(g, s.line, L, LF) : null, tf =fm && (fm.id === 'lrv' || fm.id === 'tram' || fm.id === 'apm' || fm.id === 'mono') ? fm.id : 'metro', pan = !!(fm && fm.panto);
@@ -331,6 +334,7 @@
     });
     for (let i = 0; i < C.stations.length; i++) {
       const s = C.stations[i]; if (s.v) continue;
+      if (R.stationHidden && R.stationHidden(C, i)) continue;
       const src = (g.draft && g.draft.net.stations[s.id]) || g.net.stations[s.id] || s;
       const era = CM.Agents.eraOf(Math.max((s.built && s.built[0]) || y, y - 40, src.renov || 0));
       let lk = ''; C.stationLines[i].forEach(function (id) { const L = C.net.lines[id], fmL = CM.Fleet && CM.Fleet.formForLine ? CM.Fleet.formForLine(g, id, L, LF) : null; lk += id + (L ? AXL.line(L) : '') + (C.tiers ? ':' + CM.Metro.platformTier(C.tiers, s, id) : '') + (fmL ? fmL.id : ''); });   // 换乘分层（v3.4）、线路车辆的型式（v3.6 站台样式）变了也重建

@@ -127,7 +127,9 @@
     const sF=this.V.metro?this.V.metro.factor(R):0,zm=R.cam.zoom,cap=U.lerp(28,U.lerp(1.6,1,U.smooth(U.clamp((zm-150)/170,0,1))),sF);
     const a={},b={};
     const list=R.follow?[R.follow,...A.trains.filter(t=>t!==R.follow)]:A.trains;
-    for(const tr of list){if(!tr.g||tr.drawn!==R.frame||tr.alpha<.08||budget<=0)continue;const rt=tr.g.rt;A.trainPos(tr,pos);U.posAt(rt.pts,rt.cum,pos.d,q);A.trainSpan(tr,pos,span);
+    for(const tr of list){if(!tr.g||tr.drawn!==R.frame||tr.alpha<.08||budget<=0)continue;const rt=tr.g.rt;
+      if(R.lineVisible){const netL=(R.drawnC&&R.drawnC.net&&R.drawnC.net.lines)||(R.game&&R.game.net&&R.game.net.lines);const tl=(netL&&(netL[rt.lineId]||(rt.line&&netL[rt.line])))||(rt.line&&typeof rt.line==='object'?rt.line:null);if(tl&&!R.lineVisible(tl))continue;}
+      A.trainPos(tr,pos);U.posAt(rt.pts,rt.cum,pos.d,q);A.trainSpan(tr,pos,span);
       const phase=tr.animation||A.phase(tr,{}),L=tr.g.legs[tr.leg],lf=L?A.trainLoad(tr):0,look=A.trainLook(tr,R,lf),color=look.color;
       // 细节按这列车所在位置的实际比例（每格像素）：远处的车只画车身，近处才有色带、车窗与车门
       const lz=this.pixelsPerMetre(R,q.x,0,q.y)*C,far=lz<9,detail=lz>=80&&tierOk;

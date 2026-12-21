@@ -21,6 +21,12 @@
     get meta() { return '500 11px ' + FONT; }, get road() { return '500 10.5px ' + FONT; }, get title() { return '700 12.5px ' + FONT; },
   };
   const UNDER_DEPTH = 4;                     // 地下视图中地下线路的视觉下沉倍数
+  // 区域经济图层：区县区分色（v3.71）。整片连续覆盖，水体、林地、公园一样上色，
+  // 所以色相必须和底图的水体蓝与森林绿拉开：只用暖色段，相邻区县色相与明度错开。
+  const ECON_COLORS = [
+    [222, 118, 76], [196, 84, 122], [214, 164, 72], [176, 96, 78], [206, 96, 168],
+    [228, 156, 96], [162, 86, 102], [186, 138, 62], [232, 132, 140], [152, 112, 74], [224, 178, 118],
+  ];
 
   // 地图主题：浅色为「云雾淡彩」风格（浅蓝白底、柔和水面、水墨山峦、玻璃色楼宇）；深色为同风格夜景
   const THEMES = {
@@ -103,7 +109,8 @@
     this.ground = new Map(); this.cachePx = 0;
     this.overview = null; this.overviewStale = true; this.overviewAt = 0;
     this.frame = 0; this.time = 0;
-    this.layer = 'none'; this.layerOpt = { flow: 'all', station: 'all', stView: 'flow', stDt: 'avg', cover: 'time', facP: 'all', facDt: 'wd', gapDt: 'wd', shareDt: 'wd', devK: 'pop', devB: 'era', bgK: 'rail', bgDt: 'avg' };
+    this.layer = 'none'; this.modeFilter = null; this.modeOtherSt = true; this.coFilter = null; this.coOtherSt = false; this._coFilterGame = null;
+    this.layerOpt = { flow: 'all', station: 'all', stView: 'flow', stDt: 'avg', cover: 'time', facP: 'all', facDt: 'wd', gapDt: 'wd', shareDt: 'wd', devK: 'pop', devB: 'era', bgK: 'rail', bgDt: 'avg', econK: 'gdp', econLines: 0, coColor: 'co' };
     this.heat = null; this.heatKey = '';
     this.roadVer = -1;
     this.labelsOn = true;
@@ -3840,7 +3847,7 @@
     const g = this.game, city = g.city, model = g.model, W = city.W, H = city.H, LO = this.layerOpt, lay = this.layer;
     const access = lay === 'cover' || lay === 'gap' ? model.net : null;
     const dyn = lay === 'fac' || lay === 'gap' || lay === 'flow' || lay === 'mshare';
-    const key = this.themeName + ':' + AX.flag() + ':' + lay + ':' + city.version + ':' + g.clock.y + ':' + g.clock.m + ':' + (lay === 'cover' ? g.netVersion + ':' + LO.cover : '') + (lay === 'bgt' ? LO.bgK + ':' + LO.bgDt + ':' + model.version : '') + (lay === 'fac' ? LO.facP + ':' + LO.facDt : '') + (lay === 'gap' ? LO.gapDt + ':' + g.netVersion : '') + (lay === 'mshare' ? LO.shareDt : '') + (lay === 'dev' ? LO.devK + ':' + LO.devB + ':' + (g.eraBase ? g.eraBase.id : '') + (LO.devK === 'pull' ? ':' + g.netVersion + ':' + (model.dailyStale ? 0 : model.version) : '') : '') + (lay === 'land' ? ':' + g.netVersion + ':' + (g.urbanGrowth ? (g.urbanGrowth.zoningVer + ':' + g.urbanGrowth.hubVer) : 0) : '') + (dyn ? ':' + model.cycles + ':' + (model.settled ? 's' : '') : '');
+    const key = this.themeName + ':' + AX.flag() + ':' + lay + ':' + city.version + ':' + g.clock.y + ':' + g.clock.m + ':' + (lay === 'cover' ? g.netVersion + ':' + LO.cover : '') + (lay === 'bgt' ? LO.bgK + ':' + LO.bgDt + ':' + model.version : '') + (lay === 'fac' ? LO.facP + ':' + LO.facDt : '') + (lay === 'gap' ? LO.gapDt + ':' + g.netVersion : '') + (lay === 'mshare' ? LO.shareDt : '') + (lay === 'dev' ? LO.devK + ':' + LO.devB + ':' + (g.eraBase ? g.eraBase.id : '') + (LO.devK === 'pull' ? ':' + g.netVersion + ':' + (model.dailyStale ? 0 : model.version) : '') : '') + (lay === 'land' ? ':' + g.netVersion + ':' + (g.urbanGrowth ? (g.urbanGrowth.zoningVer + ':' + g.urbanGrowth.hubVer) : 0) : '') + (dyn ? ':' + model.cycles + ':' + (model.settled ? 's' : '') : '') + (lay === 'econ' ? ':' + LO.econK : '');
     const old = this.heatLayers.get(lay);
     if (old && old.key === key && old.access === access) { this.heat = old.cv; this.heatKey = key; return; }
     this.heatKey = key;
@@ -3987,6 +3994,8 @@
         const rg = city.regions[city.region[c]];
         if (rg.scenic) { col = [120, 170, 110]; a = 0.25; }
         else if (city.cellLocked(c)) { col = [150, 150, 150]; a = 0.25; }
+      } else if (lay === 'econ') {
+        // 区域经济：不在格点图上涂色，改由 drawEcon 用矢量轮廓整片填充，边界不是格子阶梯。
       }
       if (col) { col = AX.rgb(col); const o = c * 4; d[o] = col[0]; d[o + 1] = col[1]; d[o + 2] = col[2]; d[o + 3] = a * 255; }
     }
@@ -4005,6 +4014,190 @@
       const lsig = landStats.min + ':' + landStats.p95 + ':' + landStats.avg;
       if (lsig !== this._landSig) { this._landSig = lsig; if (CM.ui && CM.ui.layer === 'land' && CM.ui.renderDock) CM.ui.renderDock(); }
     }
+  };
+  // 区域经济图层（v3.71）：区县轮廓与配色。
+  // 按格归属画的话，边界只能落在格边上，放大后是一圈方块阶梯；这里用 marching squares
+  // 把每区的外轮廓描成闭合多边形，再切角两遍磨圆，整片一次填充，边界就干净了。
+  Renderer.prototype.econShapes = function (econ, city) {
+    const LO = this.layerOpt, key = (city.uid || 0) + ':' + city.version + ':' + econ.key + ':' + (LO.econK || 'gdp');
+    if (this._econShapes && this._econShapes.key === key) return this._econShapes;
+    const W = city.W, H = city.H, cellD = econ.cellD, nd = econ.districts.length;
+    // 每区颜色与深浅：深浅按该区 GDP（或人口、或人均 GDP）相对全城最高区的比值开方
+    const valOf = function (q) {
+      if (LO.econK === 'pop') return q.pop;
+      if (LO.econK === 'pc') return q.pop > 0 ? q.gdp / q.pop : 0;
+      return q.gdp;
+    };
+    const vs = econ.districts.map(valOf);
+    const hi = Math.max.apply(null, vs) || 1;
+    const fill = econ.districts.map(function (q, i) {
+      const t = 0.45 + 0.55 * Math.sqrt(U.clamp(valOf(q) / hi, 0, 1));
+      const ci = q.colorIdx != null ? q.colorIdx : i;
+      const base = ECON_COLORS[ci % ECON_COLORS.length];
+      return { col: base.map(function (v) { return Math.round(v * (0.78 + 0.3 * t)); }), a: 0.2 + 0.2 * t };
+    });
+    // 转角倒圆（半径约 0.22 格）：直边仍落在格子边界上，相邻两区共用边完全重合
+    const roundPath = function (path, ring) {
+      const n = ring.length, R = 0.22;
+      path.moveTo((ring[0][0] + ring[1][0]) / 2, (ring[0][1] + ring[1][1]) / 2);
+      for (let i = 1; i <= n; i++) {
+        const a = ring[(i - 1) % n], b = ring[i % n], c = ring[(i + 1) % n];
+        const l1 = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1e-6, l2 = Math.hypot(c[0] - b[0], c[1] - b[1]) || 1e-6;
+        const r = Math.min(R, l1 * 0.45, l2 * 0.45);
+        const p1 = [b[0] - (b[0] - a[0]) / l1 * r, b[1] - (b[1] - a[1]) / l1 * r];
+        const p2 = [b[0] + (c[0] - b[0]) / l2 * r, b[1] + (c[1] - b[1]) / l2 * r];
+        path.lineTo(p1[0], p1[1]);
+        path.quadraticCurveTo(b[0], b[1], p2[0], p2[1]);
+      }
+      path.closePath();
+    };
+    const list = [];
+    for (let k = 0; k < nd; k++) {
+      const GW = W + 2, GH = H + 2;   // 外侧补一圈「不属于本区」，轮廓自然闭合
+      const inside = function (i, j) { return i >= 0 && j >= 0 && i < W && j < H && cellD[j * W + i] === k; };
+      const v = new Uint8Array(GW * GH);
+      for (let j = 0; j < GH; j++) for (let i = 0; i < GW; i++) if (inside(i - 1, j - 1)) v[j * GW + i] = 1;
+      const pts = new Map(), segs = [], at = new Map();
+      // 采样点取格子中心：格点 (i,j) 对应世界坐标 (i-0.5, j-0.5)；边上的交点落在两格中心的中间
+      const hp = function (i, j) { const q = (j * GW + i) * 2; if (!pts.has(q)) pts.set(q, [i, j - 0.5]); return q; };
+      const vp = function (i, j) { const q = (j * GW + i) * 2 + 1; if (!pts.has(q)) pts.set(q, [i - 0.5, j]); return q; };
+      const seg = function (k1, k2) { const s = segs.length >> 1; segs.push(k1, k2); for (const q of [k1, k2]) { const l = at.get(q); if (l) l.push(s); else at.set(q, [s]); } };
+      for (let j = 0; j + 1 < GH; j++) for (let i = 0; i + 1 < GW; i++) {
+        const va = v[j * GW + i], vb = v[j * GW + i + 1], vc = v[(j + 1) * GW + i + 1], vd = v[(j + 1) * GW + i];
+        const idx = (va ? 8 : 0) | (vb ? 4 : 0) | (vc ? 2 : 0) | (vd ? 1 : 0);
+        if (idx === 0 || idx === 15) continue;
+        if (idx === 1 || idx === 14) seg(vp(i, j), hp(i, j + 1));
+        else if (idx === 2 || idx === 13) seg(hp(i, j + 1), vp(i + 1, j));
+        else if (idx === 3 || idx === 12) seg(vp(i, j), vp(i + 1, j));
+        else if (idx === 4 || idx === 11) seg(hp(i, j), vp(i + 1, j));
+        else if (idx === 6 || idx === 9) seg(hp(i, j), hp(i, j + 1));
+        else if (idx === 7 || idx === 8) seg(hp(i, j), vp(i, j));
+        else {   // 鞍点：看四角平均决定哪两角相连
+          const mid = (va + vb + vc + vd) / 4 >= 0.5;
+          if ((idx === 5) === mid) { seg(hp(i, j), vp(i, j)); seg(hp(i, j + 1), vp(i + 1, j)); } else { seg(hp(i, j), vp(i + 1, j)); seg(vp(i, j), hp(i, j + 1)); }
+        }
+      }
+      // 把线段接成闭合环，并去掉直边上的冗余点（只留转角），再切角磨圆
+      const used = new Uint8Array(segs.length >> 1);
+      for (let s0 = 0; s0 < used.length; s0++) {
+        if (used[s0]) continue;
+        used[s0] = 1;
+        const start = segs[2 * s0]; let cur = segs[2 * s0 + 1];
+        const ring = [pts.get(start)];
+        while (cur !== start) {
+          ring.push(pts.get(cur));
+          let nx = -1; for (const s1 of at.get(cur)) if (!used[s1]) { nx = s1; break; }
+          if (nx < 0) break;
+          used[nx] = 1; cur = segs[2 * nx] === cur ? segs[2 * nx + 1] : segs[2 * nx];
+        }
+        if (ring.length < 4) continue;
+        const path = new Path2D();
+        roundPath(path, ring);
+        list.push({ di: k, path: path });
+      }
+    }
+    this._econRev = (this._econRev || 0) + 1;
+    this._econShapes = { key: key, list: list, fill: fill, rev: this._econRev };
+    return this._econShapes;
+  };
+  Renderer.prototype.drawEcon = function (ctx) {
+    const city = this.game.city, econ = this.econInfo || (CM.EconLayer ? CM.EconLayer.stats(this.game) : null);
+    if (!econ || !econ.districts.length) return;
+    this.econInfo = econ;
+    const S = this.econShapes(econ, city);
+    // 整区一次填满：区内的江河、水库、山林、公园同样上色；相邻两区共用同一条边
+    ctx.save();
+    for (const s of S.list) {
+      const f = S.fill[s.di]; if (!f) continue;
+      ctx.globalAlpha = f.a; ctx.fillStyle = 'rgb(' + f.col.join(',') + ')';
+      ctx.fill(s.path);
+    }
+    ctx.restore();
+  };
+  // 三维视图：把区域经济多边形铺成与地面同口径的地面位图（2 倍分辨率，避免贴图发糊）
+  Renderer.prototype.drawEconOverlay = function () {
+    const city = this.game.city, econ = this.econInfo || (CM.EconLayer ? CM.EconLayer.stats(this.game) : null);
+    if (!econ || !econ.districts.length || !this.v3) return;
+    this.econInfo = econ;
+    const S = this.econShapes(econ, city);
+    const s = 2, W = city.W, H = city.H, cw = W * s, ch = H * s;
+    let E = this._econCv;
+    if (!E || E.rev !== S.rev || E.cv.width !== cw || E.cv.height !== ch) {
+      const cv = makeCanvas(cw, ch), x = cv.getContext('2d');
+      x.setTransform(s, 0, 0, s, 0, 0);
+      for (const it of S.list) {
+        const f = S.fill[it.di]; if (!f) continue;
+        x.globalAlpha = f.a; x.fillStyle = 'rgb(' + f.col.join(',') + ')';
+        x.fill(it.path);
+      }
+      E = this._econCv = { rev: S.rev, cv: cv };
+    }
+    this.v3.overlay('econ', E.cv, 0, 0, CFG.W, CFG.H, 1, S.rev, 0);
+  };
+  // 区域经济图层：区县（区名 + GDP + 常住人口 + 人均 GDP）与片区明细（放大后）两级标注
+  Renderer.prototype.drawEconLabels = function (ctx) {
+    const info = this.econInfo; if (!info || !info.districts.length || this.layerFade < 0.35) return;
+    const tmp = {}, dark = !!this.th.night, z = this.z || 0;
+    const ink = dark ? [236, 242, 250] : [30, 44, 60], paper = dark ? [16, 24, 34] : [255, 255, 255];
+    ctx.save(); ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    // 按人均模式：先按人均 GDP 排序拿到名次，人均那一行带「第 N 名」并加深，GDP 行淡出
+    const pcMode = this.layerOpt && this.layerOpt.econK === 'pc';
+    let rankOf = null;
+    if (pcMode) {
+      const order = info.districts.slice().sort(function (a, b) {
+        const pa = a.pop > 0 ? a.gdp / a.pop : -1, pb = b.pop > 0 ? b.gdp / b.pop : -1;
+        return pb - pa;
+      });
+      rankOf = new Map();
+      order.forEach(function (d, i) { rankOf.set(d.name, i + 1); });
+    }
+    const draw = function (item, major) {
+      const sp = this.P(item.x, item.y, 0, tmp);
+      if (sp.x < -120 || sp.y < -40 || sp.x > this.w + 120 || sp.y > this.h + 40) return;
+      const gdp = CM.EconLayer.gdpText(item.gdp), pop = CM.EconLayer.popText(item.pop);
+      const rkNum = pcMode && rankOf && major ? rankOf.get(item.name) : 0;
+      const rk = rkNum ? (' · 第 ' + rkNum + ' 名') : '';
+      const avg = CM.EconLayer.perCapitaText(item.gdp, item.pop) + rk;
+      const lh = major ? 13.5 : 10, y0 = sp.y - lh * 1.5;
+      ctx.globalAlpha = major ? 1 : 0.9;
+      ctx.lineJoin = 'round'; ctx.miterLimit = 2; ctx.lineWidth = major ? 3.4 : 2.6;
+      ctx.strokeStyle = U.rgb(paper, dark ? 0.95 : 0.92);
+      ctx.fillStyle = U.rgb(ink);
+      const line = function (txt, dy, font, fill) {
+        ctx.font = font;
+        if (ctx.strokeText) ctx.strokeText(txt, sp.x, dy);
+        ctx.fillStyle = fill; ctx.fillText(txt, sp.x, dy);
+      };
+      line(item.name, y0, (major ? '700 15px ' : '600 11px ') + FONT, U.rgb(ink));
+      line(gdp, y0 + lh, (major ? '500 11.5px ' : '400 10px ') + FONT, U.rgb(ink, pcMode ? 0.62 : 0.9));
+      line(pop, y0 + lh * 2, (major ? '500 11.5px ' : '400 10px ') + FONT, U.rgb(ink, pcMode ? 0.62 : 0.9));
+      if (pcMode) {
+        line(avg, y0 + lh * 3, (major ? '700 12.5px ' : '600 10.5px ') + FONT,
+          dark ? 'rgba(255,214,150,1)' : 'rgb(156,66,0)');
+      } else line(avg, y0 + lh * 3, (major ? '500 11.5px ' : '400 10px ') + FONT, U.rgb(ink, 0.9));
+    };
+    for (const d of info.districts) draw.call(this, d, true);
+    // 放大后补片区明细：避开区县标注，且片区自身要有足够人口/岗位
+    if (z >= 10.5) {
+      const placed = info.districts.map(function (d) { const s = this.P(d.x, d.y, 0, tmp); return { x: s.x, y: s.y, w: 58, h: 30 }; }, this);
+      const kids = info.list.slice().sort(function (a, b) { return (b.pop + b.jobs) - (a.pop + a.jobs); });
+      for (const r of kids) {
+        if (!r.jobs && !r.pop) continue;
+        if (r.outside) continue;
+        let d = null;
+        for (const q of info.districts) if (q.children && q.children.indexOf(r.k) >= 0) { d = q; break; }
+        if (!d) continue;
+        if (Math.hypot(r.x - d.x, r.y - d.y) < 3) continue;
+        const sp = this.P(r.x, r.y, 0, tmp);
+        const hw = Math.min(72, Math.max(24, this.textW('600 11px ' + FONT, r.name) / 2 + 3)), hh = 23;
+        let hit = false;
+        for (const q of placed) if (Math.abs(q.x - sp.x) < q.w + hw && Math.abs(q.y - sp.y) < q.h + hh) { hit = true; break; }
+        if (hit) continue;
+        placed.push({ x: sp.x, y: sp.y, w: hw, h: hh });
+        draw.call(this, r, false);
+      }
+    }
+    ctx.restore();
   };
   // 城市发展图层的地图标注（v2.3）：变化最大的片区写明增减（人口、岗位或新开发用地）；还没有变化时标出本阶段的重点发展片区
   Renderer.prototype.devLabelList = function (g, plan, min) {
@@ -4134,10 +4327,17 @@
     ctx.globalAlpha = 1;
     // ---- 图层（地面） ----
     const layerOn = this.layer !== 'none';
-    if (layerOn && ['pop', 'jobs', 'cover', 'region', 'fac', 'gap', 'dev', 'flow', 'mshare', 'bgt'].indexOf(this.layer) >= 0) {
-      this.buildHeat();
-      if (v3on) this.v3.overlay('heat', this.heat, 0, 0, CFG.W, CFG.H, 1, this.heatRevision+':'+this.heatKey, 0);
-      else ctx.drawImage(this.heat, 0, 0, CFG.W, CFG.H);
+    if (layerOn && ['pop', 'jobs', 'land', 'cover', 'region', 'fac', 'gap', 'dev', 'flow', 'mshare', 'bgt', 'econ'].indexOf(this.layer) >= 0) {
+      if (this.layer === 'econ') {
+        // 区域经济：矢量轮廓整片填充（2D 直接画；3D 铺地面位图）
+        if (v3on) this.drawEconOverlay();
+        else this.drawEcon(ctx);
+      } else {
+        this.buildHeat();
+        if (v3on) this.v3.overlay('heat', this.heat, 0, 0, CFG.W, CFG.H, 1, this.heatRevision+':'+this.heatKey, 0);
+        else ctx.drawImage(this.heat, 0, 0, CFG.W, CFG.H);
+      }
+      ctx.globalAlpha = 1;
     }
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     // 分析图层开启时：地面加一层浅色蒙版，隐藏建筑与车辆，让图层本身清楚可读（渐变过渡）
@@ -4179,6 +4379,7 @@
     this.drawLabels(ctx, ui);
     if (CM.Grid) CM.Grid.drawLabels(ctx, this);
     if (this.layer === 'dev' && this.layerFade > 0.5) this.drawDevLabels(ctx);
+    if (this.layer === 'econ' && this.layerFade > 0.35) this.drawEconLabels(ctx);
     if (CM.Twin && CM.Twin.draw) CM.Twin.draw(this, ctx, (1 - under) * (1 - this.layerFade));
     if (this.drawZoningAndHubs) this.drawZoningAndHubs(ctx, ui);
     if (this.hl) this.drawHighlight(ctx);
@@ -4441,6 +4642,51 @@
       out[i] = o;
     }
   };
+  // 线路制式：绝大多数地图数据不写 line.sys（缺省就是地铁），统一走 Metro.sysOf；
+  // 公司归属按运营公司 id 归属（数据里可能写 coId 或 owner），统一走 Companies.lineCo。
+  const sysOfLine = function (L) { return (CM.Metro && CM.Metro.sysOf) ? CM.Metro.sysOf(L) : ((L && L.sys) || 'metro'); };
+  const coOfLine = function (L) { return (CM.Companies && CM.Companies.lineCo) ? CM.Companies.lineCo(L) : ((L && L.coId) || 0); };
+  Renderer.prototype.coFilterActive = function () {
+    if (this._coFilterGame && this._coFilterGame !== this.game) { this.coFilter = null; this._coFilterGame = this.game; }
+    return this.layer === 'co' && !!(this.coFilter && this.coFilter.size > 0);
+  };
+  Renderer.prototype.coFilterSig = function () {
+    if (!this.coFilterActive()) return '';
+    return Array.from(this.coFilter).sort(function (a, b) { return a - b; }).join(',') + ':' + (this.coOtherSt ? 1 : 0);
+  };
+  // 按制式筛选（轨道制式卡）与按公司筛选（公司归属图层）时，不符合的线路整条不画。
+  Renderer.prototype.lineVisible = function (line) {
+    if (!line) return false;
+    const mf = this.modeFilter && ((CM.CFG.systems && CM.CFG.systems.list) || ['metro', 'tram', 'bus']).indexOf(this.modeFilter) >= 0 ? this.modeFilter : null;
+    if (mf && sysOfLine(line) !== mf) return false;
+    if (this.coFilterActive() && !this.coFilter.has(coOfLine(line))) return false;
+    return true;
+  };
+  // 只显示所选制式或所选公司的站点：只属于其它制式/公司的站，圆点与站名一起跳过。
+  Renderer.prototype.stationHidden = function (C, i) {
+    const mf = this.modeFilter;
+    const hideByMode = !!(mf && this.modeOtherSt === false);
+    const hideByCo = !!(this.coFilterActive() && !this.coOtherSt);
+    if (!hideByMode && !hideByCo) return false;
+    const ls = C.stationLines && C.stationLines[i];
+    if (!ls || !ls.size) return false;
+    for (const lid of ls) {
+      const L = C.net.lines[lid];
+      if (!L) continue;
+      if (hideByMode && sysOfLine(L) !== mf) continue;
+      if (hideByCo && !this.coFilter.has(coOfLine(L))) continue;
+      return false;
+    }
+    return true;
+  };
+  // 公司归属图层：多家公司时可切换为按运营公司给线路着色（「按线路本色」时仍用 AX.line）。
+  Renderer.prototype.lineColor = function (C, line) {
+    if (this.layer === 'co' && this.layerOpt.coColor !== 'line' && CM.Companies && C && C.net && C.net.companies && C.net.companies.length > 1) {
+      const c = CM.Companies.get({ companies: C.net.companies }, coOfLine(line));
+      if (c && c.color) return c.color;
+    }
+    return AX.line(line);
+  };
   // 轨道与车站（不含选中与草案标记）。v：参与绘制的世界范围（缓存图比屏幕大一圈）
   Renderer.prototype.paintMetro = function (ctx, C, ix, rs, v, under, t, lw, hlLine, lyrDim, draft) {
     const g = this.game, z = this.z, p3 = !!this.p3, list = p3 ? [] : CM.Geo.query(ix.grid, v.x0 - 6, v.y0 - 6, v.x1 + 6, v.y1 + 6).sort(function (a, b) { return a - b; }), order = ix.order;
@@ -4454,6 +4700,7 @@
       for (const q of list) {
         const cs = order[q].cs, s = cs.seg, bb = order[q].bbox;
         if (!C.net.lines[s.line] || (hlLine && hlLine !== s.line)) continue;
+        if (!this.lineVisible(C.net.lines[s.line])) continue;
         if (bb[2] < v.x0 - 6 || bb[0] > v.x1 + 6 || bb[3] < v.y0 - 6 || bb[1] > v.y1 + 6) continue;
         const d = this.segDeco(cs);
         if (!d.water.length) continue;
@@ -4486,9 +4733,10 @@
     for (const q of list) {
       const cs = order[q].cs, s = cs.seg, line = C.net.lines[s.line];
       if (!line) continue;
+      if (!this.lineVisible(line)) continue;
       const bb = order[q].bbox;   // 粗略裁剪
       if (bb[2] < v.x0 - 6 || bb[0] > v.x1 + 6 || bb[3] < v.y0 - 6 || bb[1] > v.y1 + 6) continue;
-      const col = AX.line(line), look = CM.Metro.sysLook(line);   // 制式线型（v3.9，与线路图一致）：轻轨、电车细线，单轨空心双线，市域快轨加粗深边
+      const col = this.lineColor(C, line), look = CM.Metro.sysLook(line);   // 制式线型（v3.9，与线路图一致）：轻轨、电车细线，单轨空心双线，市域快轨加粗深边
       let alpha = 1, width = lw * (look ? look.k : 1);
       if (s.type === 'underground') { alpha = U.lerp(0.92, 1, under); width *= U.lerp(0.95, 1.05, under); }
       else if (under > 0) alpha = U.lerp(1, 0.35, under);
@@ -4522,6 +4770,7 @@
       const s = C.stations[i];
       if (s.x < v.x0 - 1 || s.x > v.x1 + 1 || s.y < v.y0 - 1 || s.y > v.y1 + 1) continue;
       if (p3 && !this.stPx[i]) continue;
+      if (this.stationHidden(C, i)) continue;
       const h = stH(s), lines = C.stationLines[i], inter = rs.inter[i] === 1;
       const r = R0 * stationScale(s) * (inter ? 1.4 : 1), serviced = C.serviced[i];
       let alpha = 1;
@@ -4554,7 +4803,8 @@
   // 平面视图的线网缓存图：比屏幕大一圈。平移在边距内直接贴图（对齐到物理像素），缩放时先缩放旧图，停下或约 120 ms 后重画
   Renderer.prototype.blitMetroLayer = function (ctx, C, ix, rs, lw, hlLine, lyrDim) {
     const w = this.w, h = this.h, dpr = this.dpr, mx = Math.round(w * 0.18), my = Math.round(h * 0.18), z = this.z, ox = this.ox, oy = this.oy, cam = this.cam, now = performance.now();
-    const key = ix.seq + '|' + rs.sig + '|' + (hlLine || '') + '|' + Math.round(lyrDim * 40) + '|' + this.detail.tier + '|' + this.game.netVersion + '|' + (this.game.city.terrainVer || 0) + '|' + w + '|' + h + '|' + (rs.mnet ? rs.xLinks.length : -1);
+    const coKey = this.layer === 'co' ? (this.layerOpt.coColor || 'co') + ':' + this.coFilterSig() : '';
+    const key = ix.seq + '|' + rs.sig + '|' + (hlLine || '') + '|' + (this.modeFilter || '') + '|' + (this.modeOtherSt === false ? 0 : 1) + '|' + coKey + '|' + (this.layer === 'econ' ? (this.layerOpt.econLines ? 1 : 0) : 1) + '|' + Math.round(lyrDim * 40) + '|' + this.detail.tier + '|' + this.game.netVersion + '|' + (this.game.city.terrainVer || 0) + '|' + w + '|' + h + '|' + (rs.mnet ? rs.xLinks.length : -1);
     let L = this._mLayer, redo = !L || L.key !== key;
     if (!redo) {
       const k = z / L.z;
@@ -4581,6 +4831,7 @@
   };
   // 同站各线用实际站台描绘，不把站厅画成额外站点。动态标记独立于底图缓存。
   Renderer.prototype.drawInterchanges = function (ctx, C, ui, rs, under, dim) {
+    if (!(dim > 0.01)) return;
     const MT = CM.Metro, ix = this.metroOrder, sel = ui && ui.selection, tools = ui && ui.tools;
     const chosen = sel && sel.kind === 'station' ? sel.id : null;
     const hover = tools && tools.hover && tools.hover.kind === 'station' ? tools.hover.id : null;
@@ -4614,6 +4865,8 @@
     for (const hub of ix.hubs) {
       const { i, s } = hub;
       if (s.x < v.x0 - 2 || s.x > v.x1 + 2 || s.y < v.y0 - 2 || s.y > v.y1 + 2) continue;
+      if (this.p3 && !this.stPx[i]) continue;
+      if (this.stationHidden(C, i)) continue;
       const hot = s.id === chosen || s.id === hover, center = this.stPx[i];
       if (!hub.bars) {
         hub.bars = Renderer.platformsOf(C.net, s, Array.from(C.stationLines[i]));
@@ -4623,6 +4876,7 @@
       let cx = 0, cy = 0, count = 0;
       for (const bar of bars) {
         const line = C.net.lines[bar.lid]; if (!line) continue;
+        if (!this.lineVisible(line)) continue;
         const ca = Math.cos(bar.a), sa = Math.sin(bar.a);
         const x = s.x + ca * bar.al - sa * bar.off, y = s.y + sa * bar.al + ca * bar.off;
         const tier = MT.platformTier(C.tiers, s, bar.lid);
@@ -4714,13 +4968,16 @@
     const v = this.view;
     const sel = ui ? ui.selection : null;
     const hlLine = ui && ui.highlightLine;
-    const lyrDim = this.layer === 'cong' || this.layer === 'flow' ? 1 - 0.65 * (this.layerFade || 0) : 1;   // 拥堵、出行方向图层下淡化地铁
+    // 拥堵、出行方向图层下淡化地铁；区域经济图层默认整层隐藏（v3.72，图例里可以再打开）
+    const lyrDim = this.layer === 'cong' || this.layer === 'flow' ? 1 - 0.65 * (this.layerFade || 0) : (this.layer === 'econ' ? (this.layerOpt.econLines ? 1 : 0) : 1);
     ctx.lineJoin = 'round'; ctx.lineCap = 'round';
     if (!this.segPx) this.segPx = new SegPx(this);
     // 草案中被删除的正式轨道（虚影）
     if (draft) {
       g.compiled.segs.forEach((cs, id) => {
         if (draft.segs.has(id)) return;
+        const dl = g.compiled.net.lines[cs.seg.line];
+        if (dl && !this.lineVisible(dl)) return;
         let inBase = false;
         draft.segs.forEach(function (d) { if (d.seg.base && d.seg.base.indexOf(id) >= 0) inBase = true; });
         if (inBase) return;
@@ -4741,11 +4998,13 @@
     }
     const ix = this.metroOrder, rs = this.stationInfo(C, ix);
     // 三维轨道：WebGL 网格一次包含全部区段（GPU 自己裁剪），只在线网或外观变化时重建；以前随视野变化每帧重建，线路多时平移缩放明显卡顿
-    if (this.p3 && this.v3.beginTracks(this, C, ix.seq + '|' + (hlLine || '') + '|' + lyrDim.toFixed(2) + '|' + under.toFixed(2) + '|' + rs.sig)) {
+    const coKey = this.layer === 'co' ? (this.layerOpt.coColor || 'co') + ':' + this.coFilterSig() : '';
+    const fKey = (this.modeFilter || '') + '|' + (this.modeOtherSt === false ? 0 : 1) + '|' + coKey + '|' + (this.layer === 'econ' ? (this.layerOpt.econLines ? 1 : 0) : 1);
+    if (this.p3 && this.v3.beginTracks(this, C, ix.seq + '|' + (hlLine || '') + '|' + lyrDim.toFixed(2) + '|' + under.toFixed(2) + '|' + rs.sig + '|' + fKey)) {
       for (const it of ix.order) {
         const cs = it.cs, s = cs.seg, line = C.net.lines[s.line];
-        if (!line) continue;
-        const look = CM.Metro.sysLook(line), col = AX.line(line);   // 制式线型（v3.9，与 2D、线路图一致）
+        if (!line || !this.lineVisible(line)) continue;
+        const look = CM.Metro.sysLook(line), col = this.lineColor(C, line);   // 制式线型（v3.9，与 2D、线路图一致）
         let alpha = 1, width = lw * (look ? look.k : 1);
         if (s.type === 'underground') { alpha = U.lerp(0.92, 1, under); width *= U.lerp(0.95, 1.05, under); }
         else if (under > 0) alpha = U.lerp(1, 0.35, under);
@@ -4802,6 +5061,8 @@
     const net = C.net, tool = ui && ui.tools ? ui.tools.tool : null, sel = ui ? ui.selection : null, v = this.view;
     const show = tool === 'line' || tool === 'edit' || tool === 'select' || tool === 'demolish';
     this._vnPx = null;
+    // 经济图层隐藏轨道时，虚拟换乘节点一并隐藏（节点与站外换乘虚线同属轨道线路信息）
+    if (this.layer === 'econ' && !this.layerOpt.econLines) return;
     if (!net || (!show && !(sel && sel.kind === 'station' && net.stations[sel.id] && net.stations[sel.id].v))) return;
     const px = this._vnPx = [];   // 本帧虚拟节点的屏幕位置（拾取用，见 pickStation）
     const r = U.clamp(this.z * 0.07, 2.6, 6), tmp = this._vnTmp || (this._vnTmp = { x: 0, y: 0 }), M = CM.Metro;
@@ -6313,6 +6574,7 @@
     let sm = this._smC; if (!sm || sm.C !== C || sm.y !== y) sm = this._smC = { C: C, y: y, by: new Array(C.stations.length) };
     for (let i = 0; i < C.stations.length && vis.length < 90; i++) {
       if (!sPx[i]) continue;
+      if (this.stationHidden(C, i)) continue;
       const s = C.stations[i], w3 = e3 ? e3[3] * s.x + e3[11] * s.y + e3[15] : 1;
       if (w3 <= 0 || lzK / w3 < 16) continue;
       vis.push(i); if (sm.by[i] === undefined && missing.length < 24) missing.push(i);
@@ -6920,7 +7182,7 @@
     this.labA = U.clamp((this.labA == null ? (this.labelsOn ? 1 : 0) : this.labA) + (this.labelsOn ? step : -step), 0, 1);
     this.mapLabA = U.clamp((this.mapLabA == null ? (this.mapLabelsOn !== false ? 1 : 0) : this.mapLabA) + (this.mapLabelsOn !== false ? step : -step), 0, 1);
     if (this.labA < 0.01 && this.mapLabA < 0.01 && !this.labelsOn && this.mapLabelsOn === false && this.layer === 'none') { this.labelImage = null; return; }
-    const sig = [this.w, this.h, this.dpr, this.cam.under, this.tEase > 0.5, this.bFade > 0.5, g.city.version, g.clock.y, g.clock.m, g.netVersion, this.layer, AX.flag(), this.themeName, document.fonts ? document.fonts.status : '', this.layerSig(), !!this.labelsOn, this.mapLabelsOn !== false, !!CM.Settings.get('lineTags')].join('|');
+    const sig = [this.w, this.h, this.dpr, this.cam.under, this.tEase > 0.5, this.bFade > 0.5, g.city.version, g.clock.y, g.clock.m, g.netVersion, this.layer, this.modeFilter || '', this.modeOtherSt === false ? 0 : 1, this.coFilterSig(), this.layer === 'co' ? (this.layerOpt.coColor || 'co') : '', this.layer === 'econ' ? (this.layerOpt.econLines ? 1 : 0) : 1, AX.flag(), this.themeName, document.fonts ? document.fonts.status : '', this.layerSig(), !!this.labelsOn, this.mapLabelsOn !== false, !!CM.Settings.get('lineTags')].join('|');
     const camKey = this.z + ':' + this.ox + ':' + this.oy + ':' + this.hs + ':' + this.projKey, now = performance.now(), moving = camKey !== this._lblCam;
     this._lblCam = camKey;
     let L = this.labelImage;
@@ -7023,6 +7285,8 @@
       for (const [id, arr] of this.segPx) {
         const cs = C.segs.get(id), line = cs && C.net.lines[cs.seg.line];
         if (!line || arr.length < 4 || count >= 48) continue;
+        if (!this.lineVisible(line)) continue;
+        if (this.layer === 'econ' && !this.layerOpt.econLines) continue;
         const old = seen.get(line.id) || [];
         if (old.length >= 3 || U.dist(arr[0], arr[1], arr[arr.length - 2], arr[arr.length - 1]) < 70) continue;
         const label = AX.enabled() ? AX.number(line) : CM.Metro.lineBadge(line), w = Math.max(22, this.textW('800 11px ' + FONT, label) + 10), col = AX.line(line);
@@ -7037,13 +7301,14 @@
         }
       }
     }
-    const busyLayer = this.layer === 'cong' || this.layer === 'flow' || this.layer === 'station' || this.layer === 'fac' || this.layer === 'gap';   // 这些图层自带标注，隐藏区名与未开放区域
+    const busyLayer = this.layer === 'cong' || this.layer === 'flow' || this.layer === 'station' || this.layer === 'fac' || this.layer === 'gap' || this.layer === 'econ';   // 这些图层自带标注，隐藏区名与未开放区域
     // 站名在所有图层都显示（v2.1）：图层自带的圆点与标注先占位，站名避开它们；车站客流图层已标出的站不重复标
     const lr = busyLayer && this._layerRectsFor === this.layer ? this._layerRects : null;
     if (lr) for (const b of lr) occupy(b[0], b[1], b[2], b[3]);
     const named = this.layer === 'station' && this._layerRectsFor === 'station' ? this._layerNamed : null;
     for (const it of mapLabels) if (it.hub) drawMapLabel(it);
-    if (C && this.stPx && z >= 8.5 && labOn) {
+    // 区域经济图层默认不显示轨道（线、站圈、站名一起藏），图例里可以打开
+    if (C && this.stPx && z >= 8.5 && labOn && !(this.layer === 'econ' && !this.layerOpt.econLines)) {
       const fs = 12, ix = this.metroOrder;
       // 排版顺序（线路多、规模大的站优先）每个编译结果只排一次
       let ord = ix && ix.C === C ? ix.lblOrder : null;
@@ -7055,6 +7320,7 @@
       }
       for (const i of ord) {
         const p = this.stPx[i]; if (!p) continue;
+        if (this.stationHidden(C, i)) continue;
         const s = C.stations[i];
         if (s.portal && CM.Fac && CM.Fac.isPortalStation(s)) continue;   // 接驳口车站的名称由接驳口名称牌显示
         if (named && named.has(s.id)) continue;
@@ -7103,7 +7369,7 @@
       }
     }
     // 区名
-    if (z < 16 && mapOn && this.layer !== 'flow') {
+    if (z < 16 && mapOn && this.layer !== 'flow' && this.layer !== 'econ') {
       const a = U.clamp((16 - z) / 5, 0, 1) * 0.75, font = TYPE.district(z);
       for (const dl of (city.districtLabels || [])) {
         const p = this.P(dl[1], dl[2], 0, tmp), px = p.x, py = p.y;

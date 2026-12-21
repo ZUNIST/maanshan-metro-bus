@@ -444,6 +444,11 @@
     for (const t of trainList) {
       if (!t.g || t.alpha <= 0.01) continue;
       const rt = t.g.rt;
+      // 轨道制式 / 公司归属筛选：被筛掉的线路上的列车一并隐藏
+      if (R.lineVisible) {
+        const tl = (net.lines && net.lines[rt.lineId]) || (game && game.net && game.net.lines[rt.lineId]) || (rt.line && typeof rt.line === 'object' ? rt.line : (net.lines && net.lines[rt.line]));
+        if (tl && !R.lineVisible(tl)) continue;
+      }
       this.trainPos(t, tmp);
       U.posAt(rt.pts, rt.cum, tmp.d, q);
       if (R.follow !== t && (q.x < v.x0 - 1 || q.x > v.x1 + 1 || q.y < v.y0 - 1 || q.y > v.y1 + 1)) continue;
