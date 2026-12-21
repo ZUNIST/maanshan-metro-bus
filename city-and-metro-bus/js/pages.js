@@ -1620,19 +1620,27 @@
     const norm = alias[id] || id;
     const valid = ['dev', 'market', 'city'];
     const tab = valid.indexOf(norm) >= 0 ? norm : 'dev';
+    const self = this;
     const el = h('div');
-    el.appendChild(this.pageTabs([
-      ['dev', '城市开发', 'map'],
-      ['market', '土地资产', 'coin'],
-      ['city', '城市大势', 'flag']
-    ], tab, next => {
-      this.openPage('development', next, { replaceTop: true });
-      this.rBody.scrollTop = 0;
-    }));
-    if (tab === 'market' && CM.UrbanGrowth) el.appendChild(CM.UrbanGrowth.renderMarketTab(this, g));
-    else if (tab === 'city' && CM.UrbanGrowth) el.appendChild(CM.UrbanGrowth.renderCityTab(this, g));
-    else if (CM.UrbanGrowth) el.appendChild(CM.UrbanGrowth.renderDevTab(this, g));
-    else el.appendChild(h('div', { class: 'note' }, '城市发展功能在正式游玩中开放。'));
+    // 页签与「公司运营」同款（co-tabs / co-tab-btn），面板同样按宽屏展开（见 ui.js isWide）
+    const tabsEl = h('div', { class: 'co-tabs', role: 'tablist' });
+    [['dev', '城市开发', 'map'], ['market', '土地资产', 'coin'], ['city', '城市大势', 'flag']].forEach(function (t) {
+      tabsEl.appendChild(h('button', {
+        class: 'co-tab-btn' + (t[0] === tab ? ' on' : ''), role: 'tab', 'aria-selected': t[0] === tab ? 'true' : 'false', 'data-silent': '1',
+        onclick: function () {
+          if (t[0] === tab) return;
+          self.openPage('development', t[0], { replaceTop: true });
+          self.rBody.scrollTop = 0;
+        }
+      }, CM.icon(t[2], 15), h('span', null, t[1])));
+    });
+    el.appendChild(tabsEl);
+    const body = h('div', { class: 'dev-dash' });
+    if (tab === 'market' && CM.UrbanGrowth) body.appendChild(CM.UrbanGrowth.renderMarketTab(this, g));
+    else if (tab === 'city' && CM.UrbanGrowth) body.appendChild(CM.UrbanGrowth.renderCityTab(this, g));
+    else if (CM.UrbanGrowth) body.appendChild(CM.UrbanGrowth.renderDevTab(this, g));
+    else body.appendChild(h('div', { class: 'note' }, '城市发展功能在正式游玩中开放。'));
+    el.appendChild(body);
     return { title: '城市发展', el };
   };
 

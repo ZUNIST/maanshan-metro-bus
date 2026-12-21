@@ -3304,6 +3304,15 @@
     }
     return { inn: sIn, out: sOut, xfer: sX, peak: peak, routeBoard: rBoard };
   };
+  // 车站高峰能力利用率（兼容原作者 v3.7 口径）：日汇总带分项 ratio 时直接取用；
+  // 本地日汇总没有分项能力字段，按高峰客流 ÷ 车站能力（与 v5.55 及「地铁服务缺口」图例同一口径）
+  Model.stRatio = function (sd, i, C) {
+    if (!sd || !(i >= 0)) return 0;
+    if (sd.ratio && i < sd.ratio.length) return sd.ratio[i];
+    const s = C && C.stations && C.stations[i];
+    const cap = s ? ((CM.Metro && CM.Metro.stationCapOf ? CM.Metro.stationCapOf(C.net, s) : 0) || (C.stCap && C.stCap[i]) || (CFG.metro.stationCap && CFG.metro.stationCap[s.size]) || 0) : 0;
+    return cap > 0 ? (sd.peak[i] || 0) / cap : 0;
+  };
   // 重要设施与小区吸引的日汇总（设施：到达 inn / 离开 out 及其中乘地铁的部分、分目的到达；小区：分目的吸引与地铁部分、出发总量）
   Model.prototype.attractDaily = function (per) {
     const Z = this.Z, F = this.fn.F;

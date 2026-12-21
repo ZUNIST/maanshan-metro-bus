@@ -3043,7 +3043,8 @@
     this.rBody.appendChild(page.el);
     this.rBody.scrollTop = scroll;
     const wasClosed = this.right.classList.contains('closed');
-    const isWide = top.kind === 'companies';
+    // 宽屏面板（约 780px）：公司运营，以及同风格三页签的「城市发展」（v5.59）
+    const isWide = top.kind === 'companies' || top.kind === 'development';
     const wideChanged = this.right.classList.contains('panel-wide') !== isWide;
     this.right.classList.toggle('panel-wide', isWide);
     this.right.inert = false;

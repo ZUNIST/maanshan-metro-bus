@@ -4902,7 +4902,15 @@ input[type=range][disabled]::-webkit-slider-thumb { transform: none; box-shadow:
 #toolopts .seg-ctl .dot {
   display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 4px; vertical-align: middle;
 }
-/* 城市开发合页（v5.1）：五个汇总指标用三列，避免最后一个块独占一行、标签被挤断 */
-.ug-stat3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+/* 城市开发宽屏（v5.59）：与「公司运营」同宽的宽面板（780px）；页签沿用 co-tabs，汇总四列、卡片双列；
+   容器变窄（小屏 / 移动端）时回退单列与两列汇总，避免挤压 */
+.dev-dash { container-type: inline-size; }
+.dev-dash .ug-wrap { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; align-items: start; }
+.dev-dash .ug-wrap > .ug-hero { grid-column: 1 / -1; }
+.ug-stat3 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+@container (max-width: 620px) {
+  .dev-dash .ug-wrap { grid-template-columns: 1fr; }
+  #rightPanel .dev-dash .pv-stat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
 .ug-unit { padding: 6px 0 2px; }
 .ug-unit + .ug-unit { border-top: 1px dashed var(--line); }

@@ -3884,8 +3884,8 @@
           : '按住拖动补格子，完成后点底部「提交」', 'info');
       };
       box.appendChild(h('div', { class: 'row', style: { gap: '6px', flexWrap: 'wrap', marginTop: '8px' } },
-        h('button', { class: 'btn sm primary', onclick: function () { start('rect'); } }, '框选范围'),
-        h('button', { class: 'btn sm', onclick: function () { start('brush'); } }, '画笔补充')));
+        h('button', { class: 'btn xs primary', onclick: function () { start('rect'); } }, '框选范围'),
+        h('button', { class: 'btn xs', onclick: function () { start('brush'); } }, '画笔补充')));
       return box;
     };
     wrap.appendChild(mk());
@@ -4095,8 +4095,8 @@
           onclick: function () { sel.key = !sel.key; ui.rerenderPage(); }
         }, (sel.key ? '✓ ' : '') + '重点片区（余 ' + q.leftKey + '）'),
         h('div', { class: 'row', style: { gap: '4px' } },
-          h('button', { class: 'btn sm primary', onclick: function () { startPick('rect'); } }, '框选'),
-          h('button', { class: 'btn sm', onclick: function () { startPick('brush'); } }, '画笔'))));
+          h('button', { class: 'btn xs primary', onclick: function () { startPick('rect'); } }, '框选'),
+          h('button', { class: 'btn xs', onclick: function () { startPick('brush'); } }, '画笔'))));
     wrap.appendChild(newCard);
 
     const regOpen = ui._regUnitsOpen || (ui._regUnitsOpen = {});
@@ -4255,8 +4255,8 @@
       h('div', { class: 'row between', style: { gap: '6px', flexWrap: 'wrap', marginTop: '8px' } },
         h('span', { class: 'ug-tag' }, '今年新增建设用地 ' + ind.used + ' / ' + ind.quota + ' 点'),
         h('span', { class: 'ug-tag' }, '土地基金 ' + U.fmtMoney(UG.ensure(g).landFund || 0)),
-        h('button', { class: 'btn sm', onclick: function () { ui.openPage('development', 'plan', { root: true }); } }, '编制规划'),
-        h('button', { class: 'btn sm primary', disabled: ind.left <= 0 ? true : null, onclick: function () {
+        h('button', { class: 'btn xs', onclick: function () { ui.openPage('development', 'plan', { root: true }); } }, '编制规划'),
+        h('button', { class: 'btn xs primary', disabled: ind.left <= 0 ? true : null, onclick: function () {
           if (ind.left <= 0) { ui.toast('今年新增建设用地指标已用完，明年 1 月重置', 'warn'); return; }
           ui.closePanel();
           ui.tools.setTool('select');
@@ -4382,14 +4382,14 @@
         h('div', { class: 'pv-stat' }, h('small', null, '累计出让收入'), h('b', { style: { color: '#0f7f5c' } }, U.fmtMoney(s.stats.landRevenue || 0))),
         h('div', { class: 'pv-stat' }, h('small', null, '自持 TOD 月租累计'), h('b', { style: { color: '#1d4ed8' } }, U.fmtMoney(s.stats.todRentTotal || 0)))),
       h('div', { class: 'row', style: { gap: '6px', flexWrap: 'wrap', marginTop: '8px' } },
-        h('button', { class: 'btn sm primary', onclick: function () { ui.openPage('development', 'plan', { root: true }); } }, CM.icon('map', 14), '去编制规划'),
-        h('button', { class: 'btn sm', title: '仅对公营线路车站周边自动控规，默认跳过私铁线路（由私铁自主开发）', onclick: function () {
+        h('button', { class: 'btn xs primary', onclick: function () { ui.openPage('development', 'plan', { root: true }); } }, CM.icon('map', 14), '去编制规划'),
+        h('button', { class: 'btn xs', title: '仅对公营线路车站周边自动控规，默认跳过私铁线路（由私铁自主开发）', onclick: function () {
           const r = UG.autoZoneAroundRail(g);
           g.touch(); ui.markUnsaved(); ui.rerenderPage();
           const skipTxt = r.skippedPrivate ? ('，已默认跳过 ' + r.skippedPrivate + ' 座私铁车站') : '';
           ui.toast(r.changed ? ('已在公营轨交周边自动控规 ' + r.changed + ' 格，新增挂牌 ' + r.auctions + ' 宗' + skipTxt) : ('公营轨交周边已控规完成' + skipTxt), 'info');
         } }, '轨道周边自动控规'),
-        s.auctions.length > 1 ? h('button', { class: 'btn sm good', onclick: function () {
+        s.auctions.length > 1 ? h('button', { class: 'btn xs good', onclick: function () {
           const r = UG.acceptAllAuctions(g);
           if (r.ok) { g.touch(); ui.markUnsaved(); ui.rerenderPage(); ui.toast('已全部落槌成交 ' + r.count + ' 宗，入账 ' + U.fmtMoney(r.total), 'good'); }
         } }, '全部成交') : null));
@@ -4714,7 +4714,7 @@
               ui.rerenderPage();
             }
           }, landLayerOn ? '关闭地价图层' : '地价图层'))),
-      h('div', { class: 'pv-stat-grid', style: { gridTemplateColumns: 'repeat(2, minmax(0, 1fr))' } },
+      h('div', { class: 'pv-stat-grid' },
         h('div', { class: 'pv-stat' }, h('small', null, '土地基金'), h('b', { style: { color: '#0f7f5c' } }, U.fmtMoney(s.landFund || 0))),
         h('div', { class: 'pv-stat' }, h('small', null, '累计出让收入'), h('b', null, U.fmtMoney((s.stats && s.stats.landRevenue) || 0))),
         h('div', { class: 'pv-stat' }, h('small', null, '自持物业租金'), h('b', { style: { color: '#1d4ed8' } }, U.fmtMoney((s.stats && s.stats.todRentTotal) || 0))),
