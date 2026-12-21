@@ -1758,14 +1758,21 @@
     const out = { surf: [], via: [] };
     if (!this.railOn || !CM.Geo.rail.length) return out;
     const R = this.railGeom(), W = this.W, H = this.H, on = this.railOn;
+    // v5.57：与铁路走向近平行（夹角不足 25°）的接触是沿铁路走廊并行/重叠，不是平交。
+    // 既有铁路线加站、改线时轨道本来就铺在背景铁路走廊上，以前会把沿线每个采样交点都算成「与铁路平面交叉」；
+    // 沿铁路并行的地面地铁/有轨电车也不应被收跨越费或报冲突。
+    const MIN_SIN = Math.sin(25 * Math.PI / 180);
     for (let q = 0; q + 1 < pts.length; q++) {
       const x0 = pts[q][0], y0 = pts[q][1], x1 = pts[q + 1][0], y1 = pts[q + 1][1];
+      const tx = x1 - x0, ty = y1 - y0, tl = Math.hypot(tx, ty); if (tl < 1e-9) continue;
       const i0 = U.clamp(Math.floor(Math.min(x0, x1)), 0, W - 1), i1 = U.clamp(Math.floor(Math.max(x0, x1)), 0, W - 1);
       const j0 = U.clamp(Math.floor(Math.min(y0, y1)), 0, H - 1), j1 = U.clamp(Math.floor(Math.max(y0, y1)), 0, H - 1);
       for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
         const list = R.bk[j * W + i]; if (!list) continue;
         for (const s of list) {
           if (!on[R.fk[s]]) continue;
+          const rx = R.bx[s] - R.ax[s], ry = R.by[s] - R.ay[s], rl = Math.hypot(rx, ry); if (rl < 1e-9) continue;
+          if (Math.abs(tx * ry - ty * rx) < MIN_SIN * tl * rl) continue;
           const t = segT(x0, y0, x1, y1, R.ax[s], R.ay[s], R.bx[s], R.by[s]); if (t < 0) continue;
           const x = x0 + (x1 - x0) * t, y = y0 + (y1 - y0) * t, arr = R.kind[s] ? out.via : out.surf;
           if (!arr.some(function (p) { return U.dist(p[0], p[1], x, y) < 0.6; })) arr.push([x, y, R.fk[s]]);
