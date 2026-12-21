@@ -2993,6 +2993,7 @@
     this.right.inert = true;
     this.right.setAttribute('aria-hidden', 'true');
     this.right.classList.add('closed');
+    this.right.classList.remove('panel-wide');
     if (!silent && this.selection && this.selection.kind !== 'station') this.select(null, true);
     this.highlightLine = null;
     this.syncMetricLayer(null);
@@ -3042,10 +3043,13 @@
     this.rBody.appendChild(page.el);
     this.rBody.scrollTop = scroll;
     const wasClosed = this.right.classList.contains('closed');
+    const isWide = top.kind === 'companies';
+    const wideChanged = this.right.classList.contains('panel-wide') !== isWide;
+    this.right.classList.toggle('panel-wide', isWide);
     this.right.inert = false;
     this.right.setAttribute('aria-hidden', 'false');
     this.right.classList.remove('closed');
-    if (wasClosed) this.placeFeed();
+    if (wasClosed || wideChanged) this.placeFeed();
     this.highlightLine = page.highlightLine || null;
   };
   // 详情标题就地改名：回车或失焦保存，Esc取消；非法输入保留编辑器并提示。

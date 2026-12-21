@@ -545,7 +545,8 @@
   };
 
   // ---------------- 面板渲染（仪表盘 / 三模式招标审批 / 10家私企卡片 / 合同进度） ----------------
-  P.render = function (self, body) {
+  P.render = function (self, body, opts) {
+    opts = opts || {};
     const g = self.g(), h = U.h;
     R.ensure(g);
     const s = P.ensure(g);
@@ -602,10 +603,12 @@
         h('b', null, privList.length + ' / ' + (PV ? (PV.maxPrivate ? PV.maxPrivate(g) : PV.MAX_PRIVATE) : 10) + ' 家')),
       h('div', { class: 'pv-stat' },
         h('small', null, '私营运营线路'),
-        h('b', null, (pMetro + pTram + pBus) + ' 条（铁' + pMetro + ' · 电' + pTram + ' · 巴' + pBus + '）')),
+        h('b', null, (pMetro + pTram + pBus) + ' 条'),
+        h('small', null, '铁' + pMetro + ' · 电' + pTram + ' · 巴' + pBus)),
       h('div', { class: 'pv-stat' },
-        h('small', null, '中央财政累计支援（不扣本市）'),
-        h('b', { style: { color: '#1d4ed8' } }, U.fmtMoney(ps.centralTotal || 0))),
+        h('small', null, '中央财政累计支援'),
+        h('b', { style: { color: '#1d4ed8' } }, U.fmtMoney(ps.centralTotal || 0)),
+        h('small', null, '不扣本市财政')),
       h('div', { class: 'pv-stat' },
         h('small', null, '长期 PPP 财承余量'),
         h('b', { style: { color: left > 0 ? '#0f7f5c' : '#b42318' } }, U.fmtMoney(left) + '/月'))));
@@ -630,7 +633,9 @@
       h('div', { class: 'seg-ctl sm' },
         h('button', { class: needPermit ? 'on' : '', onclick: function () { g.coRule.selfApproval = true; g.touch(); self.markUnsaved(); rerender(); self.toast('私企自建需提交规划许可由你审批', 'good'); } }, '需规划审批'),
         h('button', { class: !needPermit ? 'on' : '', onclick: function () { g.coRule.selfApproval = false; g.touch(); self.markUnsaved(); rerender(); self.toast('私企自有资金充足时可自主报建', 'info'); } }, '自由报建'))));
-    body.appendChild(hero);
+    if (!opts.skipHero) {
+      body.appendChild(hero);
+    }
 
     // 2) 待批项目 & 公开征询招标区（置顶高优先级）
     if (s.props.length) {
@@ -774,7 +779,7 @@
     }
 
     // 3) 市场化私营交通主体卡片区（最多 10 家，含快速按类型引入）
-    if (privOn) {
+    if (privOn && !opts.skipOrgCards) {
       const addStyle = s._addStyle || '';
       const maxPriv = PV.maxPrivate ? PV.maxPrivate(g) : PV.MAX_PRIVATE;
       const headRow = h('div', { class: 'pv-hero', style: { padding: '9px 11px' } },
