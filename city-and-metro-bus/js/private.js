@@ -17,6 +17,14 @@
   P.SEED_MIN = 20000;      // 万元
   P.SEED_MAX = 4000000;
   P.MAX_SELF = 12;         // 单家私企自建线路上限
+  // v5.62 国家对私铁补贴：不再写死 65% 全额保本，改为「基准比例 + 年度自动调节」——
+  // 国家按当月运营缺口 × 公司当前补贴率发放；每年按过去 12 个月补贴后盈亏调一档：
+  // 亏损则上调（不让私铁总是亏、也不至于无底洞），盈利则下调（不让国家多补），在 25%~80% 区间摆动。
+  P.PRIV_RATE_INIT = 0.50;  // 基准补贴率（起步按缺口的 50%）
+  P.PRIV_RATE_MIN = 0.25;   // 盈利后逐年下调的下限
+  P.PRIV_RATE_MAX = 0.80;   // 亏损后逐年上调的上限
+  P.PRIV_RATE_STEP = 0.08;  // 每年调整一档
+  P.SR_LOSS_RATE = 0.85;    // 国铁亏损补贴比例（保持 85% 不变）
   P.MAX_PRIVATE = 20;      // 单城最多私营交通公司数（默认；单图可在 data_*.js 中用 maxPrivate 覆盖）
   P.maxPrivate = function (g) {
     const D = CM.DATA;
@@ -284,7 +292,7 @@
     c.kind = 'private';
     c.style = st.id;
     c.color = P.pickOrgColor(g, st.id, c.id);
-    c.fin = { cash: P.seed(g, cur.length), built: 0, lossStreak: 0, distress: false, centralTotal: 0, centralMonth: 0 };
+    c.fin = { cash: P.seed(g, cur.length), built: 0, lossStreak: 0, distress: false, centralTotal: 0, centralMonth: 0, centralRate: P.PRIV_RATE_INIT, yrNet: 0, yrMonths: 0 };
     s.seq++;
     if (g.logEvent && !quiet) g.logEvent({
       tag: '经营', title: '新私营交通公司进驻',
@@ -378,28 +386,32 @@
       const L = g.net.lines[lid];
       if (L && !L.rail && (L.owner === c.id || (R && R.lineCo(L) === c.id))) lineN++;
     }
-    const deepCrisis = !isSR && fin.cash < -Math.max(200000, P.seed(g, 0) * 0.35);
+    // 国家政策补贴（不动玩家财政；玩家公营的政府运营补贴 privSubRate 不变）：
+    //   国铁：按比例补贴（亏损的 85% + 基础定额 baseRail），并保底到运营成本 2% 薄利，至少大致盈利。
+    //   私铁（v5.62）：按当月运营缺口 × 公司当前补贴率发放，补贴率不是写死的 65%，而是「基准 50% + 年度自动调节」：
+    //         连续亏损的年份补贴率上调一档、盈利年份下调一档（25%~80%），让私铁自己承担一部分经营风险，
+    //         可以出现亏损年份也有盈利年份，长期在盈亏平衡附近摆动，而不是国家全保；盈利（无缺口）公司不发。
     let centralPay = 0;
     if (isSR) {
       const ci = (CM.Metro && CM.Metro.costIndex) ? CM.Metro.costIndex(g.clock ? g.clock.y : 2027) : 1;
       const baseRail = Math.round(900 * ci * Math.min(8, Math.max(1, lineN)));
-      const lossSupport = net < 0 ? Math.round((-net) * 0.85) : 0;
+      const lossSupport = net < 0 ? Math.round((-net) * P.SR_LOSS_RATE) : 0;
       centralPay = baseRail + lossSupport;
+      // 保底：85% 比例 + 基础补贴后仍不足的，补足到运营成本 2% 的薄利（至少大致盈利）
+      const target = Math.max(0, Math.round(ops * 0.02));
+      const shortfall = target - (net + centralPay);
+      if (shortfall > 0) centralPay += Math.round(shortfall);
       if (centralPay > 0) {
         fin.cash += centralPay;
         fin.centralTotal = (fin.centralTotal || 0) + centralPay;
         const ps = P.ensure(g);
         ps.centralTotal = (ps.centralTotal || 0) + centralPay;
       }
-    } else if (!deepCrisis && !c.legacy) {
-      const boost = P.centralBoost(g);
-      const small = boost > 1.2;
-      const baseCentral = Math.max(1200, P.seed(g, 0) * 0.035) * boost * (0.6 + 0.4 * Math.min(4, Math.max(1, lineN)));
-      const lossSupport = net < 0 ? (-net) * (small ? 1.05 : 0.85) : 0;
-      const safeFloor = P.seed(g, 0) * 0.30;
-      const reserveSupport = (fin.cash < safeFloor && fin.cash > -Math.max(250000, P.seed(g, 0) * 0.4))
-        ? (safeFloor - fin.cash) * 0.5 : 0;
-      centralPay = Math.round(baseCentral + lossSupport + reserveSupport);
+    } else {
+      const gap = p ? Math.max(0, p.gap || 0) : Math.max(0, ops - fare - commerce);
+      // v5.62：按公司当前的动态补贴率（默认基准 50%）发放；盈利（无缺口）公司不发。
+      const rate = fin.centralRate == null ? P.PRIV_RATE_INIT : fin.centralRate;
+      centralPay = Math.round(gap * rate);
       if (centralPay > 0) {
         fin.cash += centralPay;
         fin.centralTotal = (fin.centralTotal || 0) + centralPay;
@@ -428,6 +440,34 @@
     }
     fin.divPaid = divPaid;
     fin.bookNet = bookNet;
+
+    // v5.62 年度补贴率自动调节（私铁）：每满 12 个月按累计补贴后盈亏调一档。
+    //   上一年亏损 → 国家补贴率 +8%（避免长期亏损）；上一年盈利 → −8%（国家不多补）；
+    //   夹在 [25%, 80%]，所以私铁会在「自己亏一点」和「略有盈余」之间来回摆动。
+    if (!isSR) {
+      fin.yrNet = (fin.yrNet || 0) + bookNet;
+      fin.yrMonths = (fin.yrMonths || 0) + 1;
+      if (fin.yrMonths >= 12) {
+        const r0 = fin.centralRate == null ? P.PRIV_RATE_INIT : fin.centralRate;
+        let r1 = r0;
+        if (fin.yrNet < -0.01) r1 = Math.min(P.PRIV_RATE_MAX, Math.round((r0 + P.PRIV_RATE_STEP) * 1000) / 1000);
+        else if (fin.yrNet > 0.01) r1 = Math.max(P.PRIV_RATE_MIN, Math.round((r0 - P.PRIV_RATE_STEP) * 1000) / 1000);
+        if (r1 !== r0) {
+          fin.centralRate = r1;
+          fin.rateHist = fin.rateHist || [];
+          fin.rateHist.push({ y: g.clock.y, m: g.clock.m, from: r0, to: r1, yrNet: Math.round(fin.yrNet) });
+          if (fin.rateHist.length > 24) fin.rateHist.shift();
+          if (g.logEvent) g.logEvent({
+            tag: '经营', title: c.name + ' 国家补贴率调整',
+            desc: '上一年度补贴后' + (fin.yrNet < 0 ? '亏损 ' + U.fmtMoney(-fin.yrNet) : '盈利 ' + U.fmtMoney(fin.yrNet)) +
+              '，国家运营补贴率由 ' + Math.round(r0 * 100) + '% 调至 ' + Math.round(r1 * 100) + '%（下一年度按月按运营缺口计提）。',
+          });
+        } else if (fin.centralRate == null) {
+          fin.centralRate = r1;
+        }
+        fin.yrNet = 0; fin.yrMonths = 0;
+      }
+    }
 
     // 亏损计数与财务危机判定（国铁公司不受破产危机限制）
     if (isSR) {

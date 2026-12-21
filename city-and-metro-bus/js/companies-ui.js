@@ -280,11 +280,13 @@
             (isPrivateCo(c) && PV && PV.nextReview ? ' · 下次评估 ' + PV.nextReview(g, c) + ' 月后' : '') +
             (ugCount > 0 ? ' · 造城 ' + ugCount + ' 处' : '')));
 
+          const centralCo = isInvestCo(c) ? ((c.fin && c.fin.centralMonth) || 0) : 0;
+          const coRateTxt = isInvestCo(c) && c.kind === 'private' && c.fin && c.fin.centralRate != null ? '（按运营缺口 ' + Math.round(c.fin.centralRate * 100) + '%）' : '';
           card.appendChild(h('div', { class: 'pv-kpi-grid' },
             h('div', { class: 'pv-kpi' }, h('small', null, '票款' + (L.cleared ? '（' + U.fmtPct(L.share || 0, 0) + '）' : '')), h('b', { style: { color: '#0f7f5c' } }, U.fmtMoney(L.fare || 0))),
-            h('div', { class: 'pv-kpi' }, h('small', null, '商业/补贴' + (isInvestCo(c) ? '(分红计入)' : '')), h('b', { style: { color: '#185fa5' } }, U.fmtMoney((L.commerce || 0) + (L.sub || 0)))),
+            h('div', { class: 'pv-kpi' }, h('small', null, '商业/补贴' + (isInvestCo(c) ? '(含国家补贴)' : '')), h('b', { style: { color: '#185fa5' }, title: centralCo ? '其中国家（中央）补贴 +' + U.fmtMoney(centralCo) + '/月' + coRateTxt : null }, U.fmtMoney((L.commerce || 0) + (L.sub || 0) + centralCo))),
             h('div', { class: 'pv-kpi' }, h('small', null, '运营成本'), h('b', { style: { color: '#b42318' } }, U.fmtMoney(L.outcome || 0))),
-            h('div', { class: 'pv-kpi' }, h('small', null, '月净收益' + (L.cover != null ? ' · ' + U.fmtPct(L.cover, 0) : '')), h('b', { style: { color: (L.net || 0) >= 0 ? '#0f7f5c' : '#b42318' } }, U.fmtMoney(L.net || 0)))));
+            h('div', { class: 'pv-kpi' }, h('small', null, '月净收益' + (L.cover != null ? ' · ' + U.fmtPct(L.cover, 0) : '') + (isInvestCo(c) ? '(含国家补贴)' : '')), h('b', { style: { color: (L.net || 0) + centralCo >= 0 ? '#0f7f5c' : '#b42318' } }, U.fmtMoney((L.net || 0) + centralCo)))));
 
           // 统一股权投资与国铁 L1/L2/L3 区块
           if (isInvestCo(c) && PV && PV.companyValue) {

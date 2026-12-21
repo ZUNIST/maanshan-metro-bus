@@ -178,12 +178,37 @@ const allOrgs = C.Private.orgs(g);
 const uniqNames = new Set(allOrgs.map(x => x.name));
 ok(allOrgs.length === 10 && uniqNames.size === 10, '支持引入至多 10 家私营交通公司且全部不重名（当前 ' + allOrgs.length + ' 家）');
 
+// v5.62 国家对私铁补贴：「基准 50% + 年度自动调节」，允许亏损但不是总亏
 const fBeforeCentral = g.econ.funds;
-const cBeforeCentral = orgB.fin.cash;
 orgB.fin.cash = 1000;
 C.Private.settle(g, orgB);
 ok(Math.abs(g.econ.funds - fBeforeCentral) < 0.01, '中央财政支援不扣除玩家一分钱');
-ok((orgB.fin.centralMonth || 0) > 0 && orgB.fin.cash > 1000, '中央财政按月向私企发放专项补助（+' + Math.round(orgB.fin.centralMonth || 0) + ' 万）');
+{
+  const origPnl = C.Clearing.pnl;
+  // 有运营缺口的合成损益（缺口 1000）：政府按 35% 补 350，公司自身仍亏 650
+  C.Clearing.pnl = function () { const o = {}; o[orgB.id] = { fare: 100, commerce: 0, cost: 1100, gap: 1000, sub: 350, net: -650 }; return o; };
+  // 1) 缺省按基准 50% 补：公司仍自担一部分亏损（不是全额保本）
+  Object.assign(orgB.fin, { cash: 1000000, centralRate: undefined, yrNet: 0, yrMonths: 0 });
+  C.Private.settle(g, orgB);
+  ok(orgB.fin.centralMonth === Math.round(1000 * C.Private.PRIV_RATE_INIT) && orgB.fin.bookNet < 0,
+    '私铁默认按缺口 50% 补贴，仍自担亏损（补贴 ' + orgB.fin.centralMonth + '，补贴后净利 ' + Math.round(orgB.fin.bookNet) + '）');
+  // 2) 亏损满 12 个月后，国家补贴率上调一档（+8%）
+  Object.assign(orgB.fin, { cash: 1000000, centralRate: 0.5, yrNet: 0, yrMonths: 0 });
+  for (let k = 0; k < 12; k++) C.Private.settle(g, orgB);
+  ok(Math.abs(orgB.fin.centralRate - 0.58) < 1e-6, '亏损一年后国家补贴率自动上调一档（50% → ' + Math.round(orgB.fin.centralRate * 100) + '%）');
+  // 3) 盈利一年后补贴率下调一档（−8%），盈利公司不领补贴
+  C.Clearing.pnl = function () { const o = {}; o[orgB.id] = { fare: 2000, commerce: 0, cost: 1100, gap: -900, sub: 0, net: 900 }; return o; };
+  Object.assign(orgB.fin, { cash: 1000000, centralRate: 0.8, yrNet: 0, yrMonths: 0 });
+  for (let k = 0; k < 12; k++) C.Private.settle(g, orgB);
+  ok(Math.abs(orgB.fin.centralRate - 0.72) < 1e-6, '盈利一年后国家补贴率自动下调一档（80% → ' + Math.round(orgB.fin.centralRate * 100) + '%）');
+  ok(orgB.fin.centralMonth === 0, '盈利（无缺口）的私铁不领国家补贴');
+  // 4) 上限封顶 80%：无政府补贴且亏损时（即使国家补 80% 仍亏），补贴率最多升到 80%
+  C.Clearing.pnl = function () { const o = {}; o[orgB.id] = { fare: 100, commerce: 0, cost: 1100, gap: 1000, sub: 0, net: -1000 }; return o; };
+  Object.assign(orgB.fin, { cash: 100000000, centralRate: 0.8, yrNet: 0, yrMonths: 0 });
+  for (let k = 0; k < 12; k++) C.Private.settle(g, orgB);
+  ok(Math.abs(orgB.fin.centralRate - 0.8) < 1e-6 && orgB.fin.bookNet < 0, '国家补贴率封顶 80%：长期亏损也不会被无限兜底（仍自担 ' + Math.round(-orgB.fin.bookNet) + '/月）');
+  C.Clearing.pnl = origPnl;
+}
 
 // 马鞍山中小城：公私合建公交与有轨电车当场落地并自动配属对应制式车辆
 const gms = boot('ms');
