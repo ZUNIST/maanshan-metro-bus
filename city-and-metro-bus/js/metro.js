@@ -2997,8 +2997,13 @@
         if (site && !M.isBus(line) && (part.herM > 1 || part.guardM > 1) && type !== 'underground' && part.herHit && !s.inherited && touched.has(id)) conflict({ type: 'protected', kind: 'seg', ref: id, x: part.herHit[0], y: part.herHit[1], msg: part.herHit[3] === 2 ? lbl + '：地面/高架轨道将穿过「' + part.herHit[2] + '」，这里只能走地下' : lbl + '：地面/高架轨道将穿过历史城区「' + part.herHit[2] + '」，这里只能走地下', how: part.herHit[3] === 2 ? '改为地下线，或绕开保护范围。' : '改为地下线，或绕开历史城区。' });
         if (site && !M.isBus(line) && part.protM > 1 && type !== 'underground' && (!s.inherited || touched.has(id))) conflict({ type: 'protected', kind: 'seg', ref: id, x: part.protHit[0], y: part.protHit[1], msg: lbl + '：地面/高架轨道将穿过受保护建筑「' + part.protNames.join('、') + '」', how: '历史建筑和重要地标不能拆除。改为地下从下方穿越（需加固费用），或调整线形绕开。', fixes: [toUnder, editSeg] });
         if (site && !M.isBus(line) && part.airM > 1 && type !== 'underground') conflict({ type: 'airport', kind: 'seg', ref: id, x: part.airHit[0], y: part.airHit[1], msg: lbl + '：' + (D.airport.name || '机场') + '照常运营，范围内不能建地面或高架轨道', how: '机场范围内只能以隧道穿越。把这段轨道改为地下，或调整线形绕开机场。', fixes: [toUnder, editSeg] });
-        const crossings = site && type === 'surface' && part.railS > 0 && !M.isLight(line) ? part.railSurf.filter(p =>
-          !s.tk || !(base || []).some(b => off.segments[b].tk === s.tk && U.distToPoly(p[0], p[1], getOffGeom(b).pts) <= 0.32)) : [];
+        // 既有铁路干线（v5.57）：沿原线位（车站间加站、微调线形）仍与背景铁路走廊重合的接触不算新增平交；
+        // 真正改线到走廊外横穿其他铁路时仍按平交提示。接管铁路（tk）沿用原线位的部分同样豁免。
+        const crossings = site && type === 'surface' && part.railS > 0 && !M.isLight(line) ? part.railSurf.filter(p => {
+          if (s.tk && (base || []).some(b => off.segments[b] && off.segments[b].tk === s.tk && U.distToPoly(p[0], p[1], getOffGeom(b).pts) <= 0.32)) return false;
+          if (line && line.railway && (base || []).some(b => off.segments[b] && U.distToPoly(p[0], p[1], getOffGeom(b).pts) <= 0.32)) return false;
+          return true;
+        }) : [];
         if (crossings.length) {
           const p = crossings[0];
           conflict({ type: 'rail', kind: 'seg', ref: id, x: p[0], y: p[1], msg: lbl + '：地面轨道与铁路平面交叉（' + crossings.length + ' 处）', how: '地铁不能与铁路平交。把这段轨道改为高架（上跨铁路）或地下（下穿铁路），每处交叉会增加相应的跨越费用；也可以调整线形，在铁路的高架段下方通过。', fixes: [{ label: '改为高架', op: 'segType', seg: id, value: 'elevated' }, toUnder, editSeg] });

@@ -176,6 +176,7 @@
       if (L.name) net.lines[lid].name = L.name;
       if (L.speed) net.lines[lid].speed = L.speed;
       if (L.model) net.lines[lid].model0 = L.model;   // 开局列车的车型
+      if (L.railway) net.lines[lid].railway = true;   // 既有国铁/城际干线（v5.57）：沿背景铁路走廊铺设，不按地铁平交规则校验
       if (L.co != null && coId[L.co] != null) {       // 归属到现实里的运营主体（私铁 / 市营 / JR）
         net.lines[lid].coId = coId[L.co];
         net.lines[lid].coHist = [[0, coId[L.co]]];
@@ -1693,6 +1694,12 @@
       g.model.setDayType(CM.Model.dayType(g.clock.y, g.clock.m, g.clock.d));
       g.model.buildZones(); g.model.buildDemand();
       g.net = s.net;
+      // v5.57：旧存档补标既有铁路线（railway = true），使其在车站间加站、微调线形时同样不误报「地面轨道与铁路平面交叉」
+      if (D.initialNetwork && D.initialNetwork.lines) {
+        const rnames = new Set();
+        for (const L of D.initialNetwork.lines) if (L.railway && L.name) rnames.add(L.name);
+        if (rnames.size) for (const lid in g.net.lines) { const L = g.net.lines[lid]; if (L && rnames.has(L.name)) L.railway = true; }
+      }
       g.companies = s.companies;
       g.coRule = s.coRule;
       g.ppp = s.ppp || null;

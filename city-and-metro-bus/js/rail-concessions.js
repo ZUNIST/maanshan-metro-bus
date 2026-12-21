@@ -205,6 +205,7 @@
       line.coId = coId;
       line.coHist = [[0, coId]];
       line.inherited = true;
+      line.railway = true;
       line.baseRailFreq = meta.freq || 4;
       line.railFreq = line.baseRailFreq;
       changed = true;

@@ -102,7 +102,7 @@
       ],
       coRule: { xfer: 2 },
       lines: [{
-        co: 'jd_nr', name: '南北铁路', color: '#7c5a38', type: 'surface', year: 1936, model: 'gen-steel',
+        co: 'jd_nr', name: '南北铁路', color: '#7c5a38', type: 'surface', year: 1936, model: 'gen-steel', railway: true,
         stations: [
           ['嘉定总站', 94.60, 132.92, 'L', 1936, 'surface', []],
           ['旧邑', 98.14, 117.57, 'M', 1936, 'surface', [[92.08, 131.53], [91.94, 129.72]]],
