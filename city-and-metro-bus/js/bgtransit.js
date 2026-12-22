@@ -18,6 +18,7 @@
     const out = [];
     for (const r of (CM.Geo && CM.Geo.rail) || []) {
       if ((r.flags & 2) || !CM.City.railActiveAt(r, year)) continue;
+      if (CM.Geo.railHidden && CM.Geo.railHidden(r)) continue;   // 已做成独立运营线路的铁路不再跑背景列车
       const p = r.p; let pts = [];
       const flush = function () {
         if (pts.length >= 2) { const cum = U.cumLen(pts), total = cum[cum.length - 1]; if (total >= 2) out.push({ pts: pts, cum: cum, total: total, hsr: !!(r.flags & 16), key: pts[0][0].toFixed(2) + ',' + pts[0][1].toFixed(2) + ':' + total.toFixed(1) }); }

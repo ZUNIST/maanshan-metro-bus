@@ -1461,6 +1461,7 @@
     const RD = TH.road;
     for (const r of nearby('rail', Geo.rail)) {
       if (!inBox(r.bbox, 0.5) || (r.flags & 2)) continue;
+      if (Geo.railHidden && Geo.railHidden(r)) continue;   // 已做成独立运营线路（国铁/私铁/有轨电车）的铁路不在底图重复画
       if (!CM.City.railActiveAt(r, g.clock.y)) continue;   // 按通车、停运年份和本地图的高铁年份出现
       const railPath = this.featurePath(r, false);
       ctx.strokeStyle = RD.railCase; ctx.lineWidth = Math.max(0.05, px * 2.6); ctx.stroke(railPath);
@@ -1471,6 +1472,7 @@
     // 隧道、有盖路段和很短的数据缺口处的连接段：线路不断开，长隧道画虚线（v2.9）
     for (const r of Geo.railJoins()) {
       if (!inBox(r.bbox, 0.5) || !CM.City.railActiveAt(r, g.clock.y)) continue;
+      if (Geo.railHidden && Geo.railHidden(r)) continue;   // 连接段继承线路名，同样跳过
       const railPath = this.featurePath(r, false);
       if (r.dash) {   // 长隧道：淡色虚线，只示意线路在地下继续
         ctx.globalAlpha = 0.55; ctx.setLineDash([0.16, 0.12]);

@@ -716,7 +716,7 @@
       this.sig.rail = rk;
       this.groundVersion++;
       const rail = Geo.rail || [], J = Geo.railJoins ? Geo.railJoins() : [], n = rail.length + J.length, y = g.clock.y;
-      const tex = this.flagTex('railTex', n, function (k) { return CM.City.railActiveAt(k < rail.length ? rail[k] : J[k - rail.length], y); });
+      const tex = this.flagTex('railTex', n, function (k) { const r = k < rail.length ? rail[k] : J[k - rail.length]; return CM.City.railActiveAt(r, y) && !(CM.Geo.railHidden && CM.Geo.railHidden(r)); });
       for (const nm of ['railCase', 'railCore', 'joinDash', 'joinCase', 'joinCore']) { const L = this.layers.get(nm); if (L) { L.mat.uniforms.uFlags.value = tex; L.mat.uniforms.uFlagsW.value = 1024; } }
     }
   };

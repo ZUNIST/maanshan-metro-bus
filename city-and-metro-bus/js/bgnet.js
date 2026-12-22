@@ -241,9 +241,11 @@
   const lenOf = function (p) { let L = 0; for (let i = 0; i + 3 < p.length; i += 2) L += U.dist(p[i], p[i + 1], p[i + 2], p[i + 3]); return L; };
   const surfaceCache = new WeakMap(), NO_RAIL = [];
   function surfaceRail(D) {
-    const ck = (CM.Geo && CM.Geo.rail) || NO_RAIL; let S = surfaceCache.get(ck); if (S) return S;
-    S = ((CM.Geo && CM.Geo.rail) || []).filter(function (r) { return !(r.flags & 2) && CM.Geo.railShown(r); }).concat(CM.Geo ? CM.Geo.railJoins() : []);   // 连接段让线路不在隧道处断开
-    surfaceCache.set(ck, S); return S;
+    const ck = (CM.Geo && CM.Geo.rail) || NO_RAIL, H = (D && D.baseRailHide) || null, sig = H ? H.join('|') : '';
+    let C = surfaceCache.get(ck); if (C && C.sig === sig) return C.S;
+    const hid = function (r) { return CM.Geo.railHidden && CM.Geo.railHidden(r); };
+    const S = ((CM.Geo && CM.Geo.rail) || []).filter(function (r) { return !(r.flags & 2) && CM.Geo.railShown(r) && !hid(r); }).concat(CM.Geo ? CM.Geo.railJoins().filter(function (r) { return !hid(r); }) : []);   // 连接段让线路不在隧道处断开；已做成独立运营线路的铁路（DATA.baseRailHide）不再算背景铁路
+    surfaceCache.set(ck, { sig: sig, S: S }); return S;
   }
   // 标注的主要车站：铁路设施和铁路地标
   function majorStations(D) {
@@ -284,14 +286,14 @@
     }
     const rail = Array.from(byName.values()).sort(function (a, b) { return (a.name ? 1 : 0) - (b.name ? 1 : 0) || a.km - b.km; });   // 无名线路先画，有名线路压在上面
     // 枢纽设施里也有不通铁路的（如公路口岸），约 300 m 内要有铁路（隧道段也算，大中央这样的地下车站不能漏）才算铁路站
-    const onRail = function (s) { for (const r of (CM.Geo && CM.Geo.rail) || []) { const b = r.bbox; if (s.x < b[0] - 1.2 || s.x > b[2] + 1.2 || s.y < b[1] - 1.2 || s.y > b[3] + 1.2 || CM.Geo.railIsMetro(r) || !CM.City.railActiveAt(r, t)) continue; for (let i = 0; i + 3 < r.p.length; i += 2) if (U.distToSeg(s.x, s.y, r.p[i], r.p[i + 1], r.p[i + 2], r.p[i + 3]) <= 1.2) return true; } return false; };
+    const onRail = function (s) { for (const r of (CM.Geo && CM.Geo.rail) || []) { const b = r.bbox; if (s.x < b[0] - 1.2 || s.x > b[2] + 1.2 || s.y < b[1] - 1.2 || s.y > b[3] + 1.2 || CM.Geo.railIsMetro(r) || (CM.Geo.railHidden && CM.Geo.railHidden(r)) || !CM.City.railActiveAt(r, t)) continue; for (let i = 0; i + 3 < r.p.length; i += 2) if (U.distToSeg(s.x, s.y, r.p[i], r.p[i + 1], r.p[i + 2], r.p[i + 3]) <= 1.2) return true; } return false; };
     const stations = majorStations(D).filter(function (s) { return t >= s.y0 && (s.y1 == null || t < s.y1) && onRail(s); });
     return (autoCache = { key: key, src: D, rail: rail, stations: stations, named: rail.filter(function (L) { return L.name; }).sort(function (a, b) { return b.km - a.km; }), km: rail.reduce(function (s, L) { return s + L.km; }, 0) });
   };
   // 没写 DATA.bg 的地图：把标注的主要车站沿同名铁路两两串起来（高铁不算，它和市内通勤几乎不竞争），加上标注了码头的渡轮航线
   const linesCache = new WeakMap();
   function autoLines(D) {
-    const ck = (CM.Geo && CM.Geo.rail) || NO_RAIL; if (linesCache.has(ck)) return linesCache.get(ck);   // CM.DATA 切换地图时是同一个对象，缓存要按各图自己的铁路数据
+    const ck = (CM.Geo && CM.Geo.rail) || NO_RAIL, H = (D && D.baseRailHide) || null, sig = H ? H.join('|') : ''; { const C = linesCache.get(ck); if (C && C.sig === sig) return C.res; }   // CM.DATA 切换地图时是同一个对象，缓存要按各图自己的铁路数据
     const out = [], byName = new Map();
     for (const r of surfaceRail(D)) { if (!r.name || (r.flags & 16)) continue; let a = byName.get(r.name); if (!a) byName.set(r.name, a = []); a.push(r); }
     const major = majorStations(D);
@@ -316,7 +318,7 @@
     });
     const res = out.length ? out : null;
     if (res) res.auto = true;
-    linesCache.set(ck, res); return res;
+    linesCache.set(ck, { sig: sig, res: res }); return res;
   }
   // 某年运营的渡轮：只有标注了码头的航线（真实线路的车站、或 DATA.bgViz.ferries 的 piers）
   BgNet.ferries = function (t, visual) {

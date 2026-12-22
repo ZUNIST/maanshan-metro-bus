@@ -366,6 +366,8 @@
   }
   Geo.railIsMetro = function (r) { return NOT_RAIL.test(r.name || ''); };
   Geo.railShown = function (r) { return r.p.length >= 4 && !NOT_RAIL.test(r.name || '') && (r.dated || !(r.name && undergroundNames(Geo.rail).has(r.name))); };   // 写了通车年份的隧道线（如高铁）通车后要显示
+  // 地图数据指定不再显示在底图上的背景铁路（线名在 DATA.baseRailHide 中）：这些铁路已做成独立的国铁/私铁/有轨电车线路，底图不再重复绘制
+  Geo.railHidden = function (r) { const H = CM.DATA && CM.DATA.baseRailHide; return !!(H && H.length && r && r.name && H.indexOf(r.name) >= 0); };
   // 线路自己的开通年份优先。只有未标年份的高铁才用地图的统一年份。
   Geo.railOpenYear = function (r) { return r.year || ((r.flags & 16) ? (CM.DATA.hsrYear || 2009) : 0); };
   // 连接段：地面图和图层都不画隧道，线路在隧道、有盖路段和很短的数据缺口处会断开。这里找出「地面段—隧道链—地面段」和相距很近的同线路断头，
