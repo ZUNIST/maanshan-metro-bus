@@ -23,6 +23,8 @@
     return v;
   };
   const d = cp(base.data);
+  // 底图铁路去重：巢马城际、宁安城际已由国铁实体线路运营，底图不再重复绘制同名铁路
+  d.baseRailHide = ['巢马高速线', '宁安客专线', '马鞍山南联络线'];
 
   // 本文件的经纬度按高德（GCJ-02）填写，与 2000 年剧本相同：先换算成 OSM 的 WGS-84 再投影到 250 m 格
   const G = base.geo, P = G.proj;

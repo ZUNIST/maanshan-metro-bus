@@ -71,7 +71,7 @@
     for (const f of Geo.water) f.rings = f.rings.filter(function (r) { if (r.outer) return true; const s = ringStat(r.p); return !(s[0] < 0.06 || (s[0] < 1.5 && s[0] / (s[1] || 1) < 0.065)); });
     Geo.roads = G.roads.map(function (r) { const p = dec(r[3]); return { name: names[r[0]] || '', cls: r[1], flags: r[2], p: p, bbox: bboxOf(p) }; });
     Geo.streets = G.streets ? G.streets.split('!').map(function (s) { const p = dec(s); return { p: p, bbox: bboxOf(p) }; }) : [];
-    Geo.rail = G.rail.map(function (r) { const p = dec(r[2]); return { name: names[r[0]] || '', flags: r[1], p: p, bbox: bboxOf(p), year: r[3] || 0 }; });   // year：开通年份（可缺省）
+    Geo.rail = G.rail.map(function (r, i) { const p = dec(r[2]); return { name: names[r[0]] || '', flags: r[1], p: p, bbox: bboxOf(p), year: r[3] || 0, i: i }; });   // year：开通年份（可缺省）；i：原始段序号，供 DATA.baseRailHideIdx 按要素隐藏
     // 地图数据的 railYears（v2.9）：线路名（完全相同或前缀）→ 通车年份，或 [通车, 停运]；写了年份的线路 dated，通车后即使全在隧道里也显示
     { const RY = CM.DATA.railYears; if (RY) for (const r of Geo.rail) {
       if (!r.name) continue;
@@ -366,8 +366,12 @@
   }
   Geo.railIsMetro = function (r) { return NOT_RAIL.test(r.name || ''); };
   Geo.railShown = function (r) { return r.p.length >= 4 && !NOT_RAIL.test(r.name || '') && (r.dated || !(r.name && undergroundNames(Geo.rail).has(r.name))); };   // 写了通车年份的隧道线（如高铁）通车后要显示
-  // 地图数据指定不再显示在底图上的背景铁路（线名在 DATA.baseRailHide 中）：这些铁路已做成独立的国铁/私铁/有轨电车线路，底图不再重复绘制
-  Geo.railHidden = function (r) { const H = CM.DATA && CM.DATA.baseRailHide; return !!(H && H.length && r && r.name && H.indexOf(r.name) >= 0); };
+  // 地图数据指定不再显示在底图上的背景铁路（线名在 DATA.baseRailHide 中，或段序号在 DATA.baseRailHideIdx 中）：这些铁路已做成独立的国铁/私铁/有轨电车线路，底图不再重复绘制
+  Geo.railHidden = function (r) {
+    const D = CM.DATA; if (!D || !r) return false;
+    const H = D.baseRailHide; if (H && H.length && r.name && H.indexOf(r.name) >= 0) return true;
+    const I = D.baseRailHideIdx; return !!(I && I.length && r.i != null && I.indexOf(r.i) >= 0);
+  };
   // 线路自己的开通年份优先。只有未标年份的高铁才用地图的统一年份。
   Geo.railOpenYear = function (r) { return r.year || ((r.flags & 16) ? (CM.DATA.hsrYear || 2009) : 0); };
   // 连接段：地面图和图层都不画隧道，线路在隧道、有盖路段和很短的数据缺口处会断开。这里找出「地面段—隧道链—地面段」和相距很近的同线路断头，

@@ -29,6 +29,8 @@
     return v;
   };
   const d = cp(base.data);
+  // 底图铁路去重：巢马城际、宁安城际已由国铁实体线路运营，底图不再重复绘制同名铁路
+  d.baseRailHide = ['巢马高速线', '宁安客专线', '马鞍山南联络线'];
   // v3.51：存档默认名写进 data 对象本身（映射声明上的 saveName 只供选图页用，Game.create 读的是 data）
   d.city = '和县'; d.saveName = '和县';
   const G = base.geo, PM = CM.GEOS.ms.proj, PH = G.proj;
