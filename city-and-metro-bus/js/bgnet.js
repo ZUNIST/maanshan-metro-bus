@@ -240,8 +240,10 @@
   const thin = function (p, gap) { const out = [p[0], p[1]]; for (let i = 2; i + 1 < p.length - 2; i += 2) if (Math.abs(p[i] - out[out.length - 2]) + Math.abs(p[i + 1] - out[out.length - 1]) >= gap) out.push(p[i], p[i + 1]); out.push(p[p.length - 2], p[p.length - 1]); return out; };
   const lenOf = function (p) { let L = 0; for (let i = 0; i + 3 < p.length; i += 2) L += U.dist(p[i], p[i + 1], p[i + 2], p[i + 3]); return L; };
   const surfaceCache = new WeakMap(), NO_RAIL = [];
+  // 底图铁路隐藏规则的缓存签名：按线名与段序号一起算，避免切图后沿用上一张图的过滤结果
+  const hideSig = function (D) { return D ? ((D.baseRailHide || []).join('|') + '#' + (D.baseRailHideIdx || []).join(',')) : ''; };
   function surfaceRail(D) {
-    const ck = (CM.Geo && CM.Geo.rail) || NO_RAIL, H = (D && D.baseRailHide) || null, sig = H ? H.join('|') : '';
+    const ck = (CM.Geo && CM.Geo.rail) || NO_RAIL, sig = hideSig(D);
     let C = surfaceCache.get(ck); if (C && C.sig === sig) return C.S;
     const hid = function (r) { return CM.Geo.railHidden && CM.Geo.railHidden(r); };
     const S = ((CM.Geo && CM.Geo.rail) || []).filter(function (r) { return !(r.flags & 2) && CM.Geo.railShown(r) && !hid(r); }).concat(CM.Geo ? CM.Geo.railJoins().filter(function (r) { return !hid(r); }) : []);   // 连接段让线路不在隧道处断开；已做成独立运营线路的铁路（DATA.baseRailHide）不再算背景铁路
@@ -293,7 +295,7 @@
   // 没写 DATA.bg 的地图：把标注的主要车站沿同名铁路两两串起来（高铁不算，它和市内通勤几乎不竞争），加上标注了码头的渡轮航线
   const linesCache = new WeakMap();
   function autoLines(D) {
-    const ck = (CM.Geo && CM.Geo.rail) || NO_RAIL, H = (D && D.baseRailHide) || null, sig = H ? H.join('|') : ''; { const C = linesCache.get(ck); if (C && C.sig === sig) return C.res; }   // CM.DATA 切换地图时是同一个对象，缓存要按各图自己的铁路数据
+    const ck = (CM.Geo && CM.Geo.rail) || NO_RAIL, sig = hideSig(D); { const C = linesCache.get(ck); if (C && C.sig === sig) return C.res; }   // CM.DATA 切换地图时是同一个对象，缓存要按各图自己的铁路数据
     const out = [], byName = new Map();
     for (const r of surfaceRail(D)) { if (!r.name || (r.flags & 16)) continue; let a = byName.get(r.name); if (!a) byName.set(r.name, a = []); a.push(r); }
     const major = majorStations(D);

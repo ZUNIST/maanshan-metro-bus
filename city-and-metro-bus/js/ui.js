@@ -2841,6 +2841,7 @@
       case 'bgt': {
         // 背景交通（v2.9）：铁路与渡轮分开看；有线路数据的地图按真实线路分走沿线出行，列出各线路的日客流和与基准相比的变化；其他地图用通用数据自动生成（BgNet.auto）
         opts('bgK', [['rail', '铁路'], ['ferry', '渡轮']]);
+        opts('bgtLines', [[0, '隐藏轨道'], [1, '显示轨道']]);   // v5.64：默认隐藏地铁线网，只看背景交通自身
         const g = self.g(), BN = CM.BgNet, ls = BN && BN.lines(), ferry = R.layerOpt.bgK === 'ferry', t = g ? g.year() : 2000, kind = ferry ? 'ferry' : 'rail';
         const yr = function (v) { return Array.isArray(v) ? v[0] + ' 年 ' + v[1] + ' 月' : v + ' 年'; };
         // 图例图标和地图上一致：铁路黑白相间、车站方块；渡轮蓝色虚线、码头菱形

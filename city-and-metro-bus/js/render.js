@@ -110,7 +110,7 @@
     this.overview = null; this.overviewStale = true; this.overviewAt = 0;
     this.frame = 0; this.time = 0;
     this.layer = 'none'; this.modeFilter = null; this.modeOtherSt = true; this.coFilter = null; this.coOtherSt = false; this._coFilterGame = null;
-    this.layerOpt = { flow: 'all', station: 'all', stView: 'flow', stDt: 'avg', cover: 'time', facP: 'all', facDt: 'wd', gapDt: 'wd', shareDt: 'wd', devK: 'pop', devB: 'era', bgK: 'rail', bgDt: 'avg', econK: 'gdp', econLines: 0, coColor: 'co' };
+    this.layerOpt = { flow: 'all', station: 'all', stView: 'flow', stDt: 'avg', cover: 'time', facP: 'all', facDt: 'wd', gapDt: 'wd', shareDt: 'wd', devK: 'pop', devB: 'era', bgK: 'rail', bgDt: 'avg', bgtLines: 0, econK: 'gdp', econLines: 0, coColor: 'co' };
     this.heat = null; this.heatKey = '';
     this.roadVer = -1;
     this.labelsOn = true;
@@ -4805,7 +4805,7 @@
   Renderer.prototype.blitMetroLayer = function (ctx, C, ix, rs, lw, hlLine, lyrDim) {
     const w = this.w, h = this.h, dpr = this.dpr, mx = Math.round(w * 0.18), my = Math.round(h * 0.18), z = this.z, ox = this.ox, oy = this.oy, cam = this.cam, now = performance.now();
     const coKey = this.layer === 'co' ? (this.layerOpt.coColor || 'co') + ':' + this.coFilterSig() : '';
-    const key = ix.seq + '|' + rs.sig + '|' + (hlLine || '') + '|' + (this.modeFilter || '') + '|' + (this.modeOtherSt === false ? 0 : 1) + '|' + coKey + '|' + (this.layer === 'econ' ? (this.layerOpt.econLines ? 1 : 0) : 1) + '|' + Math.round(lyrDim * 40) + '|' + this.detail.tier + '|' + this.game.netVersion + '|' + (this.game.city.terrainVer || 0) + '|' + w + '|' + h + '|' + (rs.mnet ? rs.xLinks.length : -1);
+    const key = ix.seq + '|' + rs.sig + '|' + (hlLine || '') + '|' + (this.modeFilter || '') + '|' + (this.modeOtherSt === false ? 0 : 1) + '|' + coKey + '|' + (this.layer === 'econ' ? (this.layerOpt.econLines ? 1 : 0) : (this.layer === 'bgt' ? (this.layerOpt.bgtLines ? 1 : 0) : 1)) + '|' + Math.round(lyrDim * 40) + '|' + this.detail.tier + '|' + this.game.netVersion + '|' + (this.game.city.terrainVer || 0) + '|' + w + '|' + h + '|' + (rs.mnet ? rs.xLinks.length : -1);
     let L = this._mLayer, redo = !L || L.key !== key;
     if (!redo) {
       const k = z / L.z;
@@ -4967,8 +4967,9 @@
     const v = this.view;
     const sel = ui ? ui.selection : null;
     const hlLine = ui && ui.highlightLine;
-    // 拥堵、出行方向图层下淡化地铁；区域经济图层默认整层隐藏（v3.72，图例里可以再打开）
-    const lyrDim = this.layer === 'cong' || this.layer === 'flow' ? 1 - 0.65 * (this.layerFade || 0) : (this.layer === 'econ' ? (this.layerOpt.econLines ? 1 : 0) : 1);
+    // 拥堵、出行方向图层下淡化地铁；区域经济与背景交通图层默认整层隐藏线路（v3.72/v5.64，图例里可再打开）
+    const hideTracks = (this.layer === 'econ' && !this.layerOpt.econLines) || (this.layer === 'bgt' && !this.layerOpt.bgtLines);
+    const lyrDim = this.layer === 'cong' || this.layer === 'flow' ? 1 - 0.65 * (this.layerFade || 0) : (hideTracks ? 0 : 1);
     ctx.lineJoin = 'round'; ctx.lineCap = 'round';
     if (!this.segPx) this.segPx = new SegPx(this);
     // 草案中被删除的正式轨道（虚影）
@@ -4998,7 +4999,7 @@
     const ix = this.metroOrder, rs = this.stationInfo(C, ix);
     // 三维轨道：WebGL 网格一次包含全部区段（GPU 自己裁剪），只在线网或外观变化时重建；以前随视野变化每帧重建，线路多时平移缩放明显卡顿
     const coKey = this.layer === 'co' ? (this.layerOpt.coColor || 'co') + ':' + this.coFilterSig() : '';
-    const fKey = (this.modeFilter || '') + '|' + (this.modeOtherSt === false ? 0 : 1) + '|' + coKey + '|' + (this.layer === 'econ' ? (this.layerOpt.econLines ? 1 : 0) : 1);
+    const fKey = (this.modeFilter || '') + '|' + (this.modeOtherSt === false ? 0 : 1) + '|' + coKey + '|' + (this.layer === 'econ' ? (this.layerOpt.econLines ? 1 : 0) : (this.layer === 'bgt' ? (this.layerOpt.bgtLines ? 1 : 0) : 1));
     if (this.p3 && this.v3.beginTracks(this, C, ix.seq + '|' + (hlLine || '') + '|' + lyrDim.toFixed(2) + '|' + under.toFixed(2) + '|' + rs.sig + '|' + fKey)) {
       for (const it of ix.order) {
         const cs = it.cs, s = cs.seg, line = C.net.lines[s.line];
@@ -5061,7 +5062,7 @@
     const show = tool === 'line' || tool === 'edit' || tool === 'select' || tool === 'demolish';
     this._vnPx = null;
     // 经济图层隐藏轨道时，虚拟换乘节点一并隐藏（节点与站外换乘虚线同属轨道线路信息）
-    if (this.layer === 'econ' && !this.layerOpt.econLines) return;
+    if ((this.layer === 'econ' && !this.layerOpt.econLines) || (this.layer === 'bgt' && !this.layerOpt.bgtLines)) return;
     if (!net || (!show && !(sel && sel.kind === 'station' && net.stations[sel.id] && net.stations[sel.id].v))) return;
     const px = this._vnPx = [];   // 本帧虚拟节点的屏幕位置（拾取用，见 pickStation）
     const r = U.clamp(this.z * 0.07, 2.6, 6), tmp = this._vnTmp || (this._vnTmp = { x: 0, y: 0 }), M = CM.Metro;
@@ -7181,7 +7182,7 @@
     this.labA = U.clamp((this.labA == null ? (this.labelsOn ? 1 : 0) : this.labA) + (this.labelsOn ? step : -step), 0, 1);
     this.mapLabA = U.clamp((this.mapLabA == null ? (this.mapLabelsOn !== false ? 1 : 0) : this.mapLabA) + (this.mapLabelsOn !== false ? step : -step), 0, 1);
     if (this.labA < 0.01 && this.mapLabA < 0.01 && !this.labelsOn && this.mapLabelsOn === false && this.layer === 'none') { this.labelImage = null; return; }
-    const sig = [this.w, this.h, this.dpr, this.cam.under, this.tEase > 0.5, this.bFade > 0.5, g.city.version, g.clock.y, g.clock.m, g.netVersion, this.layer, this.modeFilter || '', this.modeOtherSt === false ? 0 : 1, this.coFilterSig(), this.layer === 'co' ? (this.layerOpt.coColor || 'co') : '', this.layer === 'econ' ? (this.layerOpt.econLines ? 1 : 0) : 1, AX.flag(), this.themeName, document.fonts ? document.fonts.status : '', this.layerSig(), !!this.labelsOn, this.mapLabelsOn !== false, !!CM.Settings.get('lineTags')].join('|');
+    const sig = [this.w, this.h, this.dpr, this.cam.under, this.tEase > 0.5, this.bFade > 0.5, g.city.version, g.clock.y, g.clock.m, g.netVersion, this.layer, this.modeFilter || '', this.modeOtherSt === false ? 0 : 1, this.coFilterSig(), this.layer === 'co' ? (this.layerOpt.coColor || 'co') : '', this.layer === 'econ' ? (this.layerOpt.econLines ? 1 : 0) : (this.layer === 'bgt' ? (this.layerOpt.bgtLines ? 1 : 0) : 1), AX.flag(), this.themeName, document.fonts ? document.fonts.status : '', this.layerSig(), !!this.labelsOn, this.mapLabelsOn !== false, !!CM.Settings.get('lineTags')].join('|');
     const camKey = this.z + ':' + this.ox + ':' + this.oy + ':' + this.hs + ':' + this.projKey, now = performance.now(), moving = camKey !== this._lblCam;
     this._lblCam = camKey;
     let L = this.labelImage;
@@ -7285,7 +7286,7 @@
         const cs = C.segs.get(id), line = cs && C.net.lines[cs.seg.line];
         if (!line || arr.length < 4 || count >= 48) continue;
         if (!this.lineVisible(line)) continue;
-        if (this.layer === 'econ' && !this.layerOpt.econLines) continue;
+        if ((this.layer === 'econ' && !this.layerOpt.econLines) || (this.layer === 'bgt' && !this.layerOpt.bgtLines)) continue;
         const old = seen.get(line.id) || [];
         if (old.length >= 3 || U.dist(arr[0], arr[1], arr[arr.length - 2], arr[arr.length - 1]) < 70) continue;
         const label = AX.enabled() ? AX.number(line) : CM.Metro.lineBadge(line), w = Math.max(22, this.textW('800 11px ' + FONT, label) + 10), col = AX.line(line);
@@ -7307,7 +7308,7 @@
     const named = this.layer === 'station' && this._layerRectsFor === 'station' ? this._layerNamed : null;
     for (const it of mapLabels) if (it.hub) drawMapLabel(it);
     // 区域经济图层默认不显示轨道（线、站圈、站名一起藏），图例里可以打开
-    if (C && this.stPx && z >= 8.5 && labOn && !(this.layer === 'econ' && !this.layerOpt.econLines)) {
+    if (C && this.stPx && z >= 8.5 && labOn && !((this.layer === 'econ' && !this.layerOpt.econLines) || (this.layer === 'bgt' && !this.layerOpt.bgtLines))) {
       const fs = 12, ix = this.metroOrder;
       // 排版顺序（线路多、规模大的站优先）每个编译结果只排一次
       let ord = ix && ix.C === C ? ix.lblOrder : null;
