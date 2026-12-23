@@ -43,7 +43,7 @@
     if (!c || (c.kind !== 'private' && c.kind !== 'state_rail')) return null;
     if (!c.equity || typeof c.equity !== 'object') c.equity = { govPct: 0, invested: 0, divTotal: 0, l2Unlocked: false, l1Boost: 0 };
     if (c.equity.govPct == null || !isFinite(c.equity.govPct)) c.equity.govPct = 0;
-    c.equity.govPct = U.clamp(Math.round(c.equity.govPct), 0, 100);
+    c.equity.govPct = U.clamp(Math.round(c.equity.govPct * 100) / 100, 0, 100);
     if (c.equity.invested == null || !isFinite(c.equity.invested)) c.equity.invested = 0;
     if (c.equity.divTotal == null || !isFinite(c.equity.divTotal)) c.equity.divTotal = 0;
     if (c.equity.l1Boost == null || !isFinite(c.equity.l1Boost)) c.equity.l1Boost = 0;

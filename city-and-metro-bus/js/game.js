@@ -83,6 +83,7 @@
       lp(0.74, '建立交通模型');
       g.econ = new CM.Economy(g.mode, g.clock.y, g.clock.m);
       if (CM.Guangfo) CM.Guangfo.seed(g.econ);
+      if (CM.Finance && CM.Finance.migrate) CM.Finance.migrate(g);
       g.model.fare = g.econ.fare; g.model.crossFee = g.econ.cross;
       g.model.fareTram = g.econ.fareTram;
       g.model.fareBus = g.econ.fareBus;
@@ -2571,6 +2572,7 @@
       g.ppp = s.ppp || null;
       g.priv = s.priv || null;
       if (CM.Companies) CM.Companies.ensure(g);   // 旧档兜底：默认单公司
+      if (CM.Finance && CM.Finance.migrate) CM.Finance.migrate(g);   // v5.69 统一融资层：私铁贷款旧档迁移
       if (CM.Private && CM.Private.recolorDuplicateLines) CM.Private.recolorDuplicateLines(g);
       g.railConcession = s.railConcession || null;   // 国铁运营权合同（v3.17，按线存储，兼容旧扁平格式）
       if (CM.RailConcessions && CM.RailConcessions.migrateLegacySave) CM.RailConcessions.migrateLegacySave(g);

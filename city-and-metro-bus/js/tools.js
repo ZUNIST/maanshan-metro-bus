@@ -858,7 +858,7 @@
     }
     const fromSt = this.chain && net.stations[this.chain];
     const xy = fromSt ? [fromSt.x, fromSt.y] : null;
-    if (M.autoLineName) return M.autoLineName(net, this.newLineSys, g, xy) + '（新）';
+    if (M.autoLineName) return M.autoLineName(net, this.newLineSys, g, xy, this.newLineGrade) + '（新）';
     // 制式独立命名：地铁「N 号线」、电车「有轨N号线」、公交「公交N路」——三套序列互不混排
     const prefix = { tram: '有轨', bus: '公交' }[this.newLineSys];
     if (prefix) return prefix + M.lineNumberFor(net, this.newLineSys) + (this.newLineSys === 'bus' ? '路' : '号线') + '（新）';
@@ -1433,7 +1433,7 @@
         const fromSt = net.stations[from];
         const autoNm = (pvOrg && CM.Private.autoLineName)
           ? CM.Private.autoLineName(g, net, pvOrg, self.newLineSys || 'metro')
-          : (M.autoLineName ? M.autoLineName(net, self.newLineSys, g, fromSt ? [fromSt.x, fromSt.y] : null) : null);
+          : (M.autoLineName ? M.autoLineName(net, self.newLineSys, g, fromSt ? [fromSt.x, fromSt.y] : null, self.newLineGrade) : null);
         lid = M.newLine(net, autoNm, self.newLineSys, pvOrg ? pvOrg.id : 0);
         if (pvOrg) {
           net.lines[lid].owner = pvOrg.id;

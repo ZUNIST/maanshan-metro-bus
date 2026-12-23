@@ -3078,6 +3078,8 @@
     opts = opts || {};
     if (kind === 'takeover') { this.openOpsApp('takeover', id); return; }
     if (kind === 'finance' && id === 'fare') { this.openOpsApp('fare'); return; }
+    // v5.69 融资功能迁入公司运营 · 融资中心：旧的财政「融资」页签路径自动转到融资中心
+    if (kind === 'finance' && id === 'debt') { this._coTab = 'finance'; kind = 'companies'; id = 'finance'; opts = Object.assign({}, opts, { root: true }); }
     // 居民满意度详情（v2.3）融入「地铁圈」App 的满意度视图，不再从右侧面板打开
     if (kind === 'metric' && id === 'sat' && this.openVoicesApp) { this.openVoicesApp('sat'); return; }
     const top = this.stack[this.stack.length - 1];

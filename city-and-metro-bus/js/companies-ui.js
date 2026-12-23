@@ -133,17 +133,20 @@
           h('div', { style: { width: Math.min(100, cap > 0 ? used / cap * 100 : 0).toFixed(1) + '%', background: cap > 0 && used / cap > 0.9 ? '#c0392b' : '#2b7ea8' } }))));
     dash.appendChild(sumBar);
 
-    // 2) 3 个内部页签（默认直达核心「公司与股权」）
-    if (!self._coTab || (self._coTab === 'ppp' && !PPP)) self._coTab = 'orgs';
-    const tabsEl = h('div', { class: 'co-tabs' });
+    // 2) 4 个独立栏目（v5.69 方案 B′）：我的本体公司 / 投资与股权 / 融资中心 / 招商与协议
+    if (!self._coTab || ['orgs', 'ppp', 'rules'].indexOf(self._coTab) >= 0) self._coTab = 'mine';
+    const tabsEl = h('div', { class: 'co-tabs', role: 'tablist' });
+    const invCount = srList.length + pvList.length;
+    const dealBadge = (liveContracts || 0) + propCount;
     const tabDefs = [
-      ['orgs', '公司与股权（' + g.companies.length + '）', 0],
-      PPP ? ['ppp', '招商与提案' + (liveContracts ? ' · ' + liveContracts : ''), propCount] : null,
-      ['rules', '协议与补贴', 0],
-    ].filter(Boolean);
+      ['mine', '我的本体公司（' + pubList.length + '）', 0],
+      ['invest', '投资与股权（' + invCount + '）', 0],
+      ['finance', '融资中心' + (g.econ && g.econ.isFree && g.econ.isFree() ? '' : ' · 未偿 ' + U.fmtMoney(CM.Finance && CM.Finance.debtTotal ? CM.Finance.debtTotal(g, 'gov') : 0)), 0],
+      ['deals', '招商与协议' + (dealBadge ? ' · ' + dealBadge : ''), dealBadge],
+    ];
     tabDefs.forEach(function (t) {
       tabsEl.appendChild(h('button', {
-        class: 'co-tab-btn' + (self._coTab === t[0] ? ' on' : ''),
+        class: 'co-tab-btn' + (self._coTab === t[0] ? ' on' : ''), role: 'tab', 'aria-selected': self._coTab === t[0] ? 'true' : 'false',
         onclick: function () { self._coTab = t[0]; rerender(); },
       }, t[1], t[2] > 0 ? h('span', { class: 'co-tab-badge' }, String(t[2])) : null));
     });
@@ -153,18 +156,19 @@
     dash.appendChild(tabBody);
     body.appendChild(dash);
 
-    // ---------------- 页签 1：公司与股权 ----------------
-    if (self._coTab === 'orgs') {
+    // ---------------- 栏目 1/2：我的本体公司 · 投资与股权 ----------------
+    if (self._coTab === 'mine' || self._coTab === 'invest') {
+      const lookingAtInvest = self._coTab === 'invest';
       const led = UI.ledger(g);
       const styleCls = function (id) {
         return ({ trunk: 'pv-c-trunk', suburb: 'pv-c-suburb', tram: 'pv-c-tram', bus: 'pv-c-bus', feeder: 'pv-c-feeder' })[id] || 'pv-c-feeder';
       };
 
-      // 单行快捷新建条（左侧新建公营子公司，右侧引入商业私企）
+      // 单行快捷新建条（本体公司栏：新建公营子公司；投资与股权栏：引入商业私企）
       const addIn = h('input', { type: 'text', placeholder: '新公营公司名称', maxlength: 16, 'aria-label': '新公司名称', style: { width: '130px', padding: '3px 7px', fontSize: '12px' } });
       const maxCo = R.maxFor ? R.maxFor(g) : R.MAX;
       const fullCo = g.companies.length >= maxCo;
-      const leftQuick = h('div', { class: 'row', style: { gap: '6px', flexWrap: 'wrap' } },
+      const leftQuick = !lookingAtInvest ? h('div', { class: 'row', style: { gap: '6px', flexWrap: 'wrap' } },
         addIn,
         h('button', {
           class: 'btn xs' + (fullCo ? ' ghost' : ''),
@@ -175,10 +179,10 @@
             if (id < 0) { self.toast('最多 ' + maxCo + ' 家公司', 'info'); return; }
             changed('已新建公司，把线路划给它即可开始运营');
           },
-        }, fullCo ? '已达上限' : '+ 新建公司'));
+        }, fullCo ? '已达上限' : '+ 新建公营公司')) : null;
 
       let rightQuick = null;
-      if (privOn && pppS) {
+      if (lookingAtInvest && privOn && pppS) {
         const maxPriv = PV.maxPrivate ? PV.maxPrivate(g) : PV.MAX_PRIVATE;
         const addStyle = pppS._addStyle || '';
         rightQuick = pvList.length < maxPriv
@@ -200,14 +204,21 @@
               }, '+ 引入私企 (' + pvList.length + '/' + maxPriv + ')'))
           : h('span', { class: 'pv-chip pv-c-good' }, '私企已满 ' + maxPriv + ' 家');
       }
-      tabBody.appendChild(h('div', { class: 'co-quick-bar' }, leftQuick, rightQuick));
+      tabBody.appendChild(h('div', { class: 'co-quick-bar' },
+        lookingAtInvest
+          ? h('span', { class: 'tiny muted' }, '股权投资、增持与分红；国铁与私铁的线路规划仍可在各自公司卡片中直接操作。')
+          : h('span', { class: 'tiny muted' }, '公营主网（公司 0）与既有铁路/市营公司：本体线网的运营、划转与人员车辆。'),
+        lookingAtInvest ? rightQuick : leftQuick));
 
       const ug = CM.UrbanGrowth && CM.UrbanGrowth.enabled(g) ? CM.UrbanGrowth.ensure(g) : null;
-      const groups = [
-        { title: '国铁与特许合作', list: srList, fullSingle: true },
-        { title: '商业私铁', list: pvList, fullSingle: true },
-        { title: '公营主网与既有铁路', list: pubList, fullSingle: true },
-      ];
+      const groups = lookingAtInvest
+        ? [
+            { title: '国铁与特许合作', list: srList, fullSingle: true },
+            { title: '商业私铁', list: pvList, fullSingle: true },
+          ]
+        : [
+            { title: '公营主网与既有铁路', list: pubList, fullSingle: true },
+          ];
 
       groups.forEach(function (grp) {
         if (!grp.list.length) return;
@@ -481,13 +492,27 @@
       });
     }
 
-    // ---------------- 页签 2：招商与提案 ----------------
-    if (self._coTab === 'ppp' && PPP) {
+    // ---------------- 栏目 3：融资中心（公营债券 + 私铁贷款统一管理） ----------------
+    if (self._coTab === 'finance') {
+      UI.renderFinance(self, tabBody);
+    }
+
+    // ---------------- 栏目 4：招商与协议（招商与提案 / 协议与补贴） ----------------
+    if (self._coTab === 'deals') {
+      if (self._dealSub !== 'rules' && self._dealSub !== 'ppp') self._dealSub = PPP ? 'ppp' : 'rules';
+      const subBar = h('div', { class: 'co-tabs', style: { marginTop: '2px' } });
+      if (PPP) subBar.appendChild(h('button', { class: 'co-tab-btn' + (self._dealSub === 'ppp' ? ' on' : ''), onclick: function () { self._dealSub = 'ppp'; rerender(); } }, '招商与提案' + (propCount ? '（' + propCount + '）' : '')));
+      subBar.appendChild(h('button', { class: 'co-tab-btn' + (self._dealSub === 'rules' || !PPP ? ' on' : ''), onclick: function () { self._dealSub = 'rules'; rerender(); } }, '协议与补贴'));
+      tabBody.appendChild(subBar);
+    }
+
+    // ---------------- 招商与提案 ----------------
+    if (self._coTab === 'deals' && self._dealSub !== 'rules' && PPP) {
       PPP.render(self, tabBody, { skipHero: false, skipOrgCards: true });
     }
 
-    // ---------------- 页签 3：协议与补贴 ----------------
-    if (self._coTab === 'rules') {
+    // ---------------- 协议与补贴 ----------------
+    if (self._coTab === 'deals' && (self._dealSub === 'rules' || !PPP)) {
       const ruleGrid = h('div', { class: 'co-rule-grid' });
 
       // 左栏：公司对换乘协议
@@ -617,6 +642,149 @@
 
       ruleGrid.appendChild(rightCol);
       tabBody.appendChild(ruleGrid);
+    }
+  };
+
+  // ---------------- 栏目 3：融资中心（v5.69 统一公营债券与私铁贷款） ----------------
+  UI.renderFinance = function (self, body) {
+    const g = self.g(), h = U.h, F = CM.Finance, P = CM.Private, E = g.econ;
+    const rerender = function () { self.renderPage(false); };
+    const act = function (msg) {
+      g.touch(); self.markUnsaved();
+      if (typeof g.refreshOperations === 'function') g.refreshOperations();
+      rerender(); if (msg) self.toast(msg, 'good');
+    };
+    if (!F) { body.appendChild(h('div', { class: 'note' }, '融资模块未加载')); return; }
+    F.migrate(g);
+    const free = E.isFree();
+    const tot = F.totals(g);
+    const pvList = (g.companies || []).filter(function (c) { return c && c.kind === 'private'; });
+
+    // 顶部 4 列总览
+    body.appendChild(h('div', { class: 'co-summary-bar' },
+      h('div', { class: 'co-sum-item' }, h('small', null, '公营债券未偿'), h('b', { style: { color: '#b45309' } }, U.fmtMoney(tot.publicDebt)), h('div', { class: 'co-sum-sub' }, tot.bonds + ' 笔未到期')),
+      h('div', { class: 'co-sum-item' }, h('small', null, '私铁贷款未偿'), h('b', { style: { color: '#7c3aed' } }, U.fmtMoney(tot.privateDebt)), h('div', { class: 'co-sum-sub' }, tot.loans + ' 笔未到期')),
+      h('div', { class: 'co-sum-item' }, h('small', null, '全网未偿债务'), h('b', null, U.fmtMoney(tot.total)), h('div', { class: 'co-sum-sub' }, '公营 + 私营铁路')),
+      h('div', { class: 'co-sum-item' }, h('small', null, '融资规则'), h('b', { style: { fontSize: '12.5px' } }, '公营发债 · 私铁显式借款'), h('div', { class: 'co-sum-sub' }, '不再自动借还'))));
+
+    // ---------- 公营主网：城市财政债券 ----------
+    const pubCard = h('div', { class: 'tk-card' });
+    pubCard.appendChild(h('div', { class: 'row between', style: { gap: '6px', flexWrap: 'wrap' } },
+      h('b', null, CM.icon('bank', 15), ' 公营主网 · 城市财政债券'),
+      h('span', { class: 'tiny muted' }, '地方一般债 / 轨交专项债 / 政策性基建贷 / 城投债')));
+    if (free) {
+      pubCard.appendChild(h('div', { class: 'note', style: { marginTop: '6px' } }, '自由建造模式资金不限，不发行债券与政策性贷款。'));
+    } else {
+      const cr = F.credit(g, 'gov');
+      pubCard.appendChild(h('div', { class: 'callout', style: { margin: '6px 0 8px', padding: '7px 10px' } },
+        h('div', { class: 'row between', style: { gap: '6px', flexWrap: 'wrap' } },
+          h('span', { class: 'small' }, '信用评级 ', h('b', { style: { color: cr.color, fontSize: '14px' } }, cr.grade), ' · 债务率 ' + ((cr.ratio || 0) * 100).toFixed(0) + '%'),
+          h('span', { class: 'tiny muted' }, '可用额度 ' + U.fmtMoney(cr.room || 0) + ' / 上限 ' + U.fmtMoney(cr.limit || 0)))));
+      if (typeof self.bondBlock === 'function') pubCard.appendChild(self.bondBlock());
+      if (typeof self.debtBlock === 'function') {
+        const det = h('details', { open: tot.bonds > 0 || E.overdue > (CM.Economy.MONEY_EPS || 1e-7), style: { marginTop: '8px' } },
+          h('summary', { class: 'small', style: { cursor: 'pointer', fontWeight: '600' } }, '债务明细、提前还款 / 展期与公营偿债预测'),
+          h('div', { style: { marginTop: '6px' } }, self.debtBlock()));
+        pubCard.appendChild(det);
+      }
+    }
+    body.appendChild(pubCard);
+
+    // ---------- 私营铁路：显式借款与贷款管理 ----------
+    const privWrap = h('div', { class: 'tk-card', style: { marginTop: '8px' } });
+    privWrap.appendChild(h('div', { class: 'row between', style: { gap: '6px', flexWrap: 'wrap' } },
+      h('b', null, CM.icon('train', 15), ' 私营铁路 · 商业贷款'),
+      h('span', { class: 'tiny muted' }, '银团建设贷 / TOD 开发贷 / 流动周转贷 · 借还均由玩家决定')));
+    if (!pvList.length) {
+      privWrap.appendChild(h('div', { class: 'note', style: { marginTop: '6px' } }, '当前地图没有私营铁路公司（或未启用私营交通）。'));
+    } else {
+      privWrap.appendChild(h('div', { class: 'note', style: { marginTop: '5px' } }, '已重置私铁融资：公司亏损时不再自动借「流动周转贷」、现金充裕时也不再自动提前还款；请在此显式借款、还款或展期置换（展期收 0.5% 手续费并按当前评级重定价）。'));
+      for (const c of pvList) {
+        const ent = 'co:' + c.id;
+        const cr = F.credit(g, ent);
+        const card = h('div', { class: 'pv-org-card', style: { borderLeft: '4px solid ' + (c.color || '#d4537e'), marginTop: '8px' } });
+        card.appendChild(h('div', { class: 'row between', style: { gap: '6px', flexWrap: 'wrap' } },
+          h('div', { class: 'row', style: { gap: '6px', flexWrap: 'wrap' } },
+            h('b', null, c.name),
+            h('span', { class: 'pv-chip', style: { color: cr.color || '#2f6fb6' } }, '信用 ' + (cr.grade || '—')),
+            cr.distress ? h('span', { class: 'pv-chip pv-c-bad' }, '财务危机') : null),
+          h('span', { class: 'tiny muted' }, '贷款 ' + U.fmtMoney(cr.used || 0) + ' / 授信 ' + U.fmtMoney(cr.limit || 0) + ' · 可用 ' + U.fmtMoney(cr.room || 0) + ' · 现金 ' + U.fmtMoney((c.fin && c.fin.cash) || 0))));
+        // 借款入口：每类工具一个金额输入与借款按钮
+        const kindsRow = h('div', { style: { marginTop: '6px', display: 'grid', gap: '5px' } });
+        const defRoom = Math.max(0, cr.room || 0);
+        for (const k of F.privateKinds()) {
+          const q = F.quote(g, ent, k.id);
+          if (!q || !q.ok) continue;
+          const defAmt = Math.max(500, Math.round(Math.min(defRoom, defRoom * (k.id === 'working' ? 0.15 : 0.25))));
+          const inp = h('input', { type: 'number', min: '500', step: '500', value: String(defAmt), 'aria-label': c.name + ' ' + k.name + ' 借款金额', style: { width: '96px', padding: '2px 6px', fontSize: '11.5px' } });
+          kindsRow.appendChild(h('div', { class: 'row between', style: { gap: '6px', flexWrap: 'wrap' } },
+            h('span', { class: 'tiny', style: { minWidth: '150px' } },
+              h('b', null, k.name), ' · 年利率 ' + (q.rate * 100).toFixed(2) + '% · ' + q.termMonths + ' 个月' + (q.graceMonths ? '（宽限 ' + q.graceMonths + ' 月）' : '')),
+            h('div', { class: 'row', style: { gap: '4px' } }, inp,
+              h('button', { class: 'btn xs' + (defRoom >= 500 ? ' primary' : ' ghost'), disabled: defRoom < 500 ? true : null, onclick: function () {
+                const amt = Math.round(Number(inp.value) || 0);
+                const r = F.borrow(g, ent, k.id, amt, { name: k.name });
+                if (!r || !r.ok) return self.toast((r && r.why) || '借款失败', 'bad');
+                act('【' + c.name + '】获批' + k.name + ' ' + U.fmtMoney(r.amount) + ' · 年利率 ' + (r.loan.rate * 100).toFixed(2) + '% · 期限 ' + r.loan.termMonths + ' 个月');
+              } }, '借入'))));
+        }
+        card.appendChild(kindsRow);
+        // 贷款台账
+        const loans = F.list(g, ent).filter(function (x) { return !x.done; });
+        if (!loans.length) card.appendChild(h('div', { class: 'tiny muted', style: { marginTop: '5px' } }, '当前没有未到期贷款。'));
+        for (const l of loans) {
+          const lr = l.raw;
+          const cash = Math.max(0, (c.fin && c.fin.cash) || 0);
+          const canPay = Math.min(l.remaining, cash);
+          const lbox = h('div', { class: 'debt-card', style: { marginTop: '6px' } },
+            h('div', { class: 'row between', style: { gap: '6px', flexWrap: 'wrap' } },
+              h('b', null, l.name + ' ' + l.id + ' · 余 ' + U.fmtMoney(l.remaining)),
+              h('span', { class: 'tag' }, l.rate ? (l.rate * 100).toFixed(2) + '% · ' + l.term + ' 个月' + ' · 已还 ' + l.paid + ' / ' + l.term + ' 期' : '—')),
+            h('div', { class: 'tiny muted' }, '本金 ' + U.fmtMoney(l.principal) + ' · 下月应还约 ' + U.fmtMoney(l.monthly) + (l.grace ? '（前 ' + l.grace + ' 月只付息）' : '') + ' · 开始于 ' + (lr.startedYm ? (Math.floor(lr.startedYm / 12) + '年' + (lr.startedYm % 12 + 1) + '月') : '—')),
+            h('div', { class: 'row', style: { gap: '5px', marginTop: '5px', flexWrap: 'wrap' } },
+              h('button', { class: 'btn xs ghost', disabled: canPay < 1 ? true : null, onclick: function () {
+                const r = F.repay(g, ent, l.id, canPay);
+                if (!r || !r.ok) return self.toast((r && r.why) || '还款失败', 'bad');
+                act('【' + c.name + '】已偿还 ' + l.id + ' ' + U.fmtMoney(r.paid) + '（剩余 ' + U.fmtMoney(l.raw.remaining) + '）');
+              } }, '偿还 ' + U.fmtMoney(canPay)),
+              h('button', { class: 'btn xs ghost', disabled: cash < l.remaining ? true : null, onclick: function () {
+                const r = F.repay(g, ent, l.id, l.remaining);
+                if (!r || !r.ok) return self.toast((r && r.why) || '还款失败', 'bad');
+                act('【' + c.name + '】已还清 ' + l.id + '（' + U.fmtMoney(r.paid) + '）');
+              } }, '全部还清'),
+              h('button', { class: 'btn xs ghost', onclick: function () {
+                const r = F.refinance(g, ent, l.id, {});
+                if (!r || !r.ok) return self.toast((r && r.why) || '展期失败', 'bad');
+                act('【' + c.name + '】' + l.id + ' 已展期置换，年利率 ' + (r.rate * 100).toFixed(2) + '%（手续费 ' + U.fmtMoney(r.fee) + '）');
+              } }, '展期置换')));
+          card.appendChild(lbox);
+        }
+        privWrap.appendChild(card);
+      }
+    }
+    body.appendChild(privWrap);
+
+    // ---------- 全网未来 10 年偿债预测 ----------
+    if (!free || pvList.length) {
+      const rows = F.forecast(g, 'gov', 10);
+      for (const c of pvList) {
+        const rc = F.forecast(g, 'co:' + c.id, 10);
+        for (let i = 0; i < rows.length; i++) { rows[i].interest += rc[i].interest; rows[i].principal += rc[i].principal; }
+      }
+      let any = false;
+      for (const r of rows) if (r.interest + r.principal > 1e-7) any = true;
+      const fcCard = h('div', { class: 'tk-card', style: { marginTop: '8px' } });
+      fcCard.appendChild(h('div', { class: 'row between' }, h('b', null, '全网未来 10 年偿债预测'), h('span', { class: 'tiny muted' }, '公营债券 + 私铁贷款 · 计划内本息')));
+      if (any) {
+        const t = h('table', { class: 'tbl', style: { marginTop: '6px' } }, h('tr', null, h('th', null, '年份'), h('th', null, '利息'), h('th', null, '本金'), h('th', null, '合计')));
+        for (const r of rows) {
+          const s = r.interest + r.principal;
+          if (s <= 1e-7) continue;
+          t.appendChild(h('tr', null, h('td', null, r.y + (r.y === g.clock.y ? '（余）' : '')), h('td', null, U.fmtMoney(r.interest)), h('td', null, U.fmtMoney(r.principal)), h('td', null, U.fmtMoney(s))));
+        }
+        fcCard.appendChild(h('div', { class: 'tbl-wrap' }, t));
+      } else fcCard.appendChild(h('div', { class: 'note' }, '未来 10 年没有计划内到期债务。'));
+      body.appendChild(fcCard);
     }
   };
 

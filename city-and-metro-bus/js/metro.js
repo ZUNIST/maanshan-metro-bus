@@ -998,11 +998,47 @@
     if (!cid || cid === primary) return '';
     return M.cityShortName((cfg.names && cfg.names[cid]) || '');
   };
+  // 线路自动命名分类（v5.69）：主城/单城按制式与等级分家族，各自独立占号且优先补连续空号；
+  //   地铁普线「N 号线」、快轨/市域快线（M2/M3）「S N 号线」、有轨「有轨N号线」、
+  //   公交 普通「公交N路」/ 专用道「快线N路」/ BRT「BRTN路」/ 城际「城际N路」。
+  const normLineName = function (s) { return String(s || '').trim().replace(/\s+/g, ''); };
+  const lineFamilySpec = function (sys, grade) {
+    if (sys === 'tram') return { key: 'tram', re: /^有轨(\d+)号线$/, fmt: function (n) { return '有轨' + n + '号线'; } };
+    if (sys === 'bus') {
+      const cfg = M.sysCfg('bus'), list = (cfg && cfg.grades) || [];
+      const gd = list.find(function (x) { return grade && (x.id === grade || x.name === grade); })
+        || list.find(function (x) { return x.id === (cfg && cfg.defaultGrade); }) || list[0];
+      const id = gd && gd.id, nm = (gd && gd.name) || '';
+      if (id === 'B2' || /专用道/.test(nm)) return { key: 'bus-fast', re: /^快线(\d+)路$/, fmt: function (n) { return '快线' + n + '路'; } };
+      if (id === 'B3' || /BRT/i.test(nm)) return { key: 'bus-brt', re: /^BRT(\d+)路$/i, fmt: function (n) { return 'BRT' + n + '路'; } };
+      if (id === 'B4' || /城际/.test(nm)) return { key: 'bus-inter', re: /^城际(\d+)路$/, fmt: function (n) { return '城际' + n + '路'; } };
+      return { key: 'bus', re: /^公交(\d+)(?:路|号线)$/, fmt: function (n) { return '公交' + n + '路'; } };
+    }
+    const cfg = sys === 'metro' || !sys ? CFG.metro : M.sysCfg(sys);
+    const list = (cfg && cfg.grades) || [];
+    const gd = list.find(function (x) { return grade && (x.id === grade || x.name === grade); })
+      || list.find(function (x) { return x.id === (cfg && cfg.defaultGrade); }) || list[0];
+    const express = gd && (gd.id === 'M2' || gd.id === 'M3' || /快轨|市域|快线/.test(gd.name || ''));
+    if (express) return { key: 's', re: /^(?:.*[^A-Za-z])?S(\d+)(?:号线|线)$/i, fmt: function (n) { return 'S' + n + '号线'; } };
+    return { key: 'metro', plain: true, fmt: function (n) { return n + ' 号线'; } };
+  };
+  const plainMetroNum = function (name) {
+    const s = normLineName(name);
+    if (!/号线$/.test(s)) return 0;
+    if (/有轨/.test(s) || /(?:^|[^A-Za-z])S\d+(?:号线|线)$/i.test(s)) return 0;
+    const m = /(?:^|[^0-9A-Za-z])(\d+)号线$/.exec(s);
+    return m ? +m[1] : 0;
+  };
+  const lineIsPublic = function (L) {
+    if (!L || L.rail) return false;
+    const ow = L.owner != null ? L.owner : L.coId;
+    return (ow || 0) === 0;
+  };
   // 按制式与城市自动生成线路名：
-  //   次要城市（广佛→佛山、京阪神→京都/神户/奈良/和歌山、宁马滁→马鞍山/滁州）：
+  //   次要城市（广佛→佛山、京阪神→京都/神户/奈良/和歌山、宁马滁→马鞍山/滁州）保持原样：
   //     地铁「城市名N号线」、电车「城市名有轨N号线」、公交「城市名N路」
-  //   主城或单城：保持原有「N 号线 / 有轨N号线 / 公交N路」
-  M.autoLineName = function (net, sys, g, xy) {
+  //   主城或单城：按线路等级/制式分家族连续编号（见 lineFamilySpec）
+  M.autoLineName = function (net, sys, g, xy, grade) {
     const prefixCity = M.secondaryCityPrefix(g, xy);
     if (prefixCity) {
       const esc = prefixCity.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -1026,11 +1062,21 @@
       let n = 1; while (took.has(n)) n++;
       return out(n);
     }
-    const prefix = { tram: '有轨', bus: '公交' }[sys];
-    if (prefix) return prefix + M.lineNumberFor(net, sys) + (sys === 'bus' ? '路' : '号线');
-    const used = new Set(Object.values((net && net.lines) || {}).map(function (l) { return l.num; }));
-    let n = 1; while (used.has(n)) n++;
-    return n + ' 号线';
+    const spec = lineFamilySpec(sys, grade);
+    const took = new Set();
+    for (const l of Object.values((net && net.lines) || {})) {
+      if (!lineIsPublic(l)) continue;
+      const nm = String(l.name || '').trim();
+      if (spec.plain) {
+        const k = plainMetroNum(nm);
+        if (k) took.add(k);
+      } else {
+        const m = spec.re.exec(normLineName(nm));
+        if (m) took.add(+m[1]);
+      }
+    }
+    let n = 1; while (took.has(n)) n++;
+    return spec.fmt(n);
   };
   M.lineNumberFor = function (net, sys) {
     // 公交同时识别新名「公交N路」与旧存档的「公交N号线」，避免读档后重号

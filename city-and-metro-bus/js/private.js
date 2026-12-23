@@ -731,6 +731,23 @@
     const fin = c.fin || (c.fin = { cash: 0, built: 0, lossStreak: 0 });
     if (!Array.isArray(fin.loans)) fin.loans = [];
     if (!fin.loanSeq) fin.loanSeq = 1;
+    // v5.69 旧档迁移：补齐旧贷款缺少的期限/利率/宽限/编号字段（不改变原有余额与还款进度）
+    for (const l of fin.loans) {
+      if (!l || typeof l !== 'object') continue;
+      const def = P.LOAN_DEF[l.kind] || P.LOAN_DEF.rail;
+      if (!l.kind || !P.LOAN_DEF[l.kind]) l.kind = 'rail';
+      if (!l.id) l.id = 'PL' + (fin.loanSeq++);
+      if (l.amount == null) l.amount = Math.max(0, l.remaining || 0);
+      if (l.remaining == null) l.remaining = l.done ? 0 : (l.amount || 0);
+      if (l.rate == null) l.rate = def.rate;
+      if (l.termMonths == null) l.termMonths = def.termMonths;
+      if (l.graceMonths == null) l.graceMonths = def.graceMonths || 0;
+      if (l.paidMonths == null) l.paidMonths = 0;
+      if (l.startedYm == null) l.startedYm = 0;
+      if (l.name == null) l.name = def.name;
+      l.done = !!l.done || !(l.remaining > 0.5);
+      if (l.done) l.remaining = 0;
+    }
     return fin.loans;
   };
   P.debtTotal = function (c) {
@@ -756,6 +773,58 @@
   P.creditRoom = function (g, c) {
     return Math.max(0, P.creditLimit(g, c) - P.debtTotal(c));
   };
+  // 私铁独立信用评级（v5.69 融资重置）：按 已用授信/授信上限 与经营危机状态实时计算，只影响新借款与展期定价
+  P.creditProfile = function (g, c) {
+    if (!c || c.kind !== 'private') return { grade: '—', spread: 0.02, color: '#64748b', ratio: 0, limit: 0, used: 0, room: 0, quotaMul: 0.5 };
+    const limit = P.creditLimit(g, c), used = P.debtTotal(c);
+    const ratio = limit > 0 ? used / limit : 0;
+    const distress = !!(c.fin && c.fin.distress);
+    let grade = 'AAA', spread = -0.003, color = '#0f7f5c', quotaMul = 1.15;
+    if (distress || ratio >= 0.95) { grade = 'BBB'; spread = 0.018; color = '#b42318'; quotaMul = 0.35; }
+    else if (ratio >= 0.8) { grade = 'A'; spread = 0.011; color = '#c0461a'; quotaMul = 0.6; }
+    else if (ratio >= 0.55) { grade = 'AA'; spread = 0.0045; color = '#b58900'; quotaMul = 0.85; }
+    else if (ratio >= 0.3) { grade = 'AA+'; spread = 0.001; color = '#2f6fb6'; quotaMul = 1.0; }
+    return { grade: grade, spread: spread, color: color, ratio: ratio, limit: limit, used: used, room: Math.max(0, limit - used), quotaMul: quotaMul, distress: distress };
+  };
+  P.loanRate = function (g, c, kind) {
+    const def = P.LOAN_DEF[kind] || P.LOAN_DEF.rail;
+    const cr = P.creditProfile(g, c);
+    return U.clamp(Math.round((def.rate + cr.spread) * 10000) / 10000, 0.015, 0.15);
+  };
+  // 统一贷款还款计划：每期应还利息与本金（等额本金、按月付息；graceMonths 为只付息宽限期）
+  P.loanMonthly = function (l) {
+    if (!l || l.done || !(l.remaining > 0.5)) return { interest: 0, principal: 0, total: 0 };
+    const interest = l.remaining * (l.rate || 0) / 12;
+    const paid = l.paidMonths || 0;
+    let principal = 0;
+    if (paid + 1 > (l.graceMonths || 0)) {
+      const term = Math.max(1, l.termMonths || 12);
+      const leftM = Math.max(1, term - paid);
+      principal = (paid + 1) >= term ? l.remaining : (l.remaining / leftM);
+    }
+    return { interest: interest, principal: principal, total: interest + principal };
+  };
+  // 展期置换（v5.69）：收 0.5% 手续费、按当前评级重定价并把还款期重置为原期限，须有现金付手续费
+  P.refinanceLoan = function (g, c, loanId, opts) {
+    if (!c || c.kind !== 'private' || !c.fin) return { ok: false, why: '仅私营公司支持展期置换' };
+    const loans = P.ensureLoans(c);
+    const l = loans.find(function (x) { return x && !x.done && x.id === loanId; });
+    if (!l) return { ok: false, why: '未找到该未到期贷款' };
+    const fee = Math.round(Math.max(0, l.remaining || 0) * 0.005);
+    if (fee > 0 && (c.fin.cash || 0) < fee) return { ok: false, why: '自有现金不足支付 0.5% 展期手续费（需 ' + U.fmtMoney(fee) + '）' };
+    if (fee > 0) c.fin.cash -= fee;
+    const def = P.LOAN_DEF[l.kind] || P.LOAN_DEF.rail;
+    l.rate = P.loanRate(g, c, l.kind);
+    l.termMonths = (opts && opts.termMonths > 0) ? Math.round(opts.termMonths) : def.termMonths;
+    l.graceMonths = (opts && opts.graceMonths != null) ? Math.max(0, Math.round(opts.graceMonths)) : 0;
+    l.paidMonths = 0;
+    l.startedYm = typeof g.ym === 'function' ? g.ym() : 0;
+    l.refinanced = (l.refinanced || 0) + 1;
+    l.done = false;
+    c.fin.debtTotal = P.debtTotal(c);
+    if (P.note) P.note(g, c, l.startedYm, '贷款 ' + l.id + ' 展期置换为 ' + l.termMonths + ' 个月 · 年利率 ' + (l.rate * 100).toFixed(2) + '%（手续费 ' + U.fmtMoney(fee) + '）。');
+    return { ok: true, fee: fee, loan: l, rate: l.rate, termMonths: l.termMonths };
+  };
   P.borrow = function (g, c, kind, amount, opts) {
     if (!c || c.kind !== 'private') return { ok: false, why: '仅私营公司支持商业融资贷款' };
     const def = P.LOAN_DEF[kind] || P.LOAN_DEF.rail;
@@ -772,18 +841,20 @@
       name: (opts && opts.name) || def.name,
       amount: amount,
       remaining: amount,
-      rate: def.rate,
-      termMonths: def.termMonths,
-      graceMonths: def.graceMonths || 0,
+      rate: P.loanRate(g, c, kind),
+      termMonths: (opts && opts.termMonths > 0) ? Math.round(opts.termMonths) : def.termMonths,
+      graceMonths: (opts && opts.graceMonths != null) ? Math.max(0, Math.round(opts.graceMonths)) : (def.graceMonths || 0),
       paidMonths: 0,
       startedYm: ym,
       done: false,
+      originatedYm: ym,
+      ver: 2,
     };
     loans.push(loan);
     fin.cash = (fin.cash || 0) + amount;
     fin.debtTotal = P.debtTotal(c);
     if (opts && opts.note && P.note) P.note(g, c, ym, opts.note);
-    return { ok: true, loan: loan, amount: amount };
+    return { ok: true, loan: loan, amount: amount, rate: loan.rate };
   };
   P.repayLoan = function (g, c, loanId, amount) {
     if (!c || !c.fin) return { ok: false, why: '无效公司' };
@@ -803,47 +874,33 @@
     c.fin.debtTotal = P.debtTotal(c);
     return { ok: true, paid: pay, loan: target };
   };
+  // 月度还本付息（v5.69 私铁融资重置）：只按合同扣收利息与到期本金；
+  // 不再自动兜底借「流动周转贷」、也不再自动把结余拿去提前还款——借多少、何时还、是否展期全部由玩家在「融资中心」决定。
   P.serviceLoans = function (g, c) {
     const loans = P.ensureLoans(c);
     const fin = c.fin;
     let totInt = 0, totPrin = 0;
     for (const l of loans) {
       if (!l || l.done || l.remaining <= 0.5) { if (l) { l.remaining = 0; l.done = true; } continue; }
-      const mi = l.remaining * (l.rate / 12);
+      const plan = P.loanMonthly(l);
+      const mi = plan.interest, mp = plan.principal;
       l.paidMonths = (l.paidMonths || 0) + 1;
-      let mp = 0;
-      if (l.paidMonths > (l.graceMonths || 0)) {
-        const leftM = Math.max(1, l.termMonths - l.paidMonths + 1);
-        mp = l.paidMonths >= l.termMonths ? l.remaining : (l.remaining / leftM);
-      }
       fin.cash = (fin.cash || 0) - mi - mp;
       l.remaining = Math.max(0, l.remaining - mp);
+      l.interestPaid = (l.interestPaid || 0) + mi;
+      l.principalPaid = (l.principalPaid || 0) + mp;
       if (l.remaining <= 0.5 || l.paidMonths >= l.termMonths) { l.remaining = 0; l.done = true; }
       totInt += mi; totPrin += mp;
     }
     const active = loans.filter(l => l && !l.done);
     const done = loans.filter(l => l && l.done).slice(-12);
     fin.loans = active.concat(done);
-
-    const lim = P.creditLimit(g, c);
-    let dt = P.debtTotal(c);
-    if ((fin.cash || 0) < 0 && lim > 0 && dt / lim < 0.85) {
-      const need = Math.min(Math.round(-fin.cash + Math.max(5000, P.seed(g, 0) * 0.08)), Math.max(0, Math.round(lim * 0.85 - dt)));
-      if (need >= 500) {
-        P.borrow(g, c, 'working', need, { name: '自动流动周转贷' });
-        dt = P.debtTotal(c);
-      }
-    }
-    const cushion = Math.max(25000, P.seed(g, 0) * 0.85);
-    if ((fin.cash || 0) > cushion + 2000 && dt > 100) {
-      const extra = Math.round((fin.cash - cushion) * 0.6);
-      if (extra >= 1000) P.repayLoan(g, c, null, extra);
-      dt = P.debtTotal(c);
-    }
+    const dt = P.debtTotal(c);
     fin.debtInterestM = Math.round(totInt);
     fin.debtPrincipalM = Math.round(totPrin);
     fin.debtMonthPay = Math.round(totInt + totPrin);
     fin.debtTotal = Math.round(dt);
+    fin.autoLoans = false;
     return { interest: totInt, principal: totPrin, totalDebt: dt };
   };
 
@@ -905,9 +962,11 @@
     }
     const fee = P.l2UnlockFee(g, orgId);
     const E = g.econ;
-    if (fee > 0 && E && !E.isFree() && !E.canAffordBuild(fee)) return { ok: false, why: '可用资金不足：需要 ' + U.fmtMoney(fee) };
     if (fee > 0 && E && !E.isFree()) {
-      E.spend('equityOut', fee);
+      const pooled = E.cityAccounts && CM.Guangfo && E.equityPool;
+      if (pooled ? !E.equityPool(fee).ok : !E.canAffordBuild(fee)) return { ok: false, why: '可用资金不足：需要 ' + U.fmtMoney(fee) };
+      const paid = E.spendEquityPooled ? E.spendEquityPooled('equityOut', fee) : (E.spend('equityOut', fee), { ok: true });
+      if (paid && paid.ok === false) return { ok: false, why: paid.why || '可用资金不足' };
       E.log('equityOut', -fee, 'gen', '国铁 L2 联合改造权准入费：' + c.name, { y: g.clock.y, m: g.clock.m, d: g.clock.d });
     }
     eq.l2Unlocked = true;
@@ -918,24 +977,28 @@
     return { ok: true, fee: fee };
   };
 
-  // 股权收购/增资报价
+  // 股权收购/增资报价（v5.69 重写）：按投前估值区分「受让老股」与「增资扩股」，不再用同一比例硬套；
+  //   受让老股：钱给原股东，按估值×比例作价，公司现金不变；
+  //   增资扩股：钱进公司现金，按投前估值发新股 C = 投前估值 × 目标增量/(100 − 投后目标持股)，全体老股东同比例摊薄；
+  //   100% 全资收购一律按受让老股作价（无法用有限现金增资到 100%）。
   P.equityQuote = function (g, orgId, deltaPct, opts) {
     const R = CM.Companies, c = R && R.get(g, orgId);
     if (!c || (c.kind !== 'private' && c.kind !== 'state_rail')) return null;
     const eq = R.ensureEquity(c);
     const cur = eq.govPct || 0;
     const maxD = Math.max(0, 100 - cur);
-    const dPct = U.clamp(Math.round(deltaPct || 0), 0, maxD);
+    const dPct = U.clamp(Math.round((deltaPct || 0) * 100) / 100, 0, maxD);
     const val = P.companyValue(g, orgId);
     const isDistress = c.kind === 'private' && !!(c.fin && c.fin.distress);
-    const inject = !!((opts && opts.injectCash) || isDistress);
+    let inject = !!((opts && opts.injectCash) || isDistress);
+    const nextPct = U.clamp(Math.round((cur + dPct) * 100) / 100, 0, 100);
     let cost = 0;
     if (dPct > 0) {
-      cost = inject
-        ? Math.max(500, Math.round(val.total * dPct / Math.max(10, 100 - cur)))
-        : Math.max(500, Math.round(val.total * dPct / 100));
+      if (inject && nextPct < 100) cost = Math.round(val.total * (nextPct - cur) / Math.max(0.01, 100 - nextPct));
+      else { inject = false; cost = Math.round(val.total * dPct / 100); }
+      cost = Math.max(500, cost);
     }
-    return { curPct: cur, deltaPct: dPct, nextPct: cur + dPct, cost: cost, injectCash: inject, val: val, isDistress: isDistress };
+    return { curPct: cur, deltaPct: dPct, nextPct: nextPct, cost: cost, injectCash: inject, val: val, isDistress: isDistress };
   };
 
   // 执行股权入股 / 增持 / 危机折价注资纾困
@@ -945,9 +1008,14 @@
     const q = P.equityQuote(g, orgId, deltaPct, opts);
     if (!q || q.deltaPct <= 0) return { ok: false, why: '已达 100% 完全控股' };
     const E = g.econ;
-    if (E && !E.isFree() && !E.canAffordBuild(q.cost)) return { ok: false, why: '可用资金不足：需要 ' + U.fmtMoney(q.cost) };
+    // v5.69：多城地图把各城财政视作一个账户支付股权投资款，剩余按付款前各城占比分回；单城维持原口径
+    const pooled = E && !E.isFree() && E.equityPool && E.cityAccounts && CM.Guangfo;
+    if (E && !E.isFree() && (pooled ? !E.equityPool(q.cost).ok : !E.canAffordBuild(q.cost))) {
+      return { ok: false, why: pooled ? ('多城合计一般资金不足：需要 ' + U.fmtMoney(q.cost) + '，合计仅 ' + U.fmtMoney(E.equityPool(q.cost).total)) : ('可用资金不足：需要 ' + U.fmtMoney(q.cost)) };
+    }
     if (E && !E.isFree()) {
-      E.spend('equityOut', q.cost);
+      const paid = E.spendEquityPooled ? E.spendEquityPooled('equityOut', q.cost) : (E.spend('equityOut', q.cost), { ok: true });
+      if (paid && paid.ok === false) return { ok: false, why: paid.why || '可用资金不足' };
       E.log('equityOut', -q.cost, 'gen', (q.isDistress ? '折价注资纾困：' : (q.injectCash ? '增资入股：' : '受让股权：')) + c.name + ' (+' + q.deltaPct + '%)', { y: g.clock.y, m: g.clock.m, d: g.clock.d });
     }
     const eq = R.ensureEquity(c);
@@ -1549,7 +1617,13 @@
           for (const cid of CM.Guangfo.ids) scaledAccounts[cid] = {};
           scaledAccounts[A.active] = { construction: govUpfront };
         }
-        for (const cid of CM.Guangfo.ids) {
+        // v5.69：股权投资补差走多城财政合并账户（各城一般资金+建设专项资金合并支付），不再逐城卡余额；其余补差方式仍按路段所在城市分别校验
+        if (coPayMode === 'equity' && g.econ.canAffordBuildPooled) {
+          if (!g.econ.canAffordBuildPooled(govUpfront)) {
+            afford = false;
+            reason = '多城合计财政不足（禁止负财政出资，需 ' + U.fmtMoney(govUpfront) + '）';
+          }
+        } else for (const cid of CM.Guangfo.ids) {
           const obj = scaledAccounts[cid] || {};
           let cityCost = 0;
           for (const bk in obj) cityCost += obj[bk] || 0;
@@ -1639,12 +1713,16 @@
         if (v > 0) { byKind[k] = v; sum += v; }
       }
       if (sum !== pv.govUpfront) byKind.construction = (byKind.construction || 0) + (pv.govUpfront - sum);
-      g.econ.spendBuild(byKind, '私铁合作建设补差（' + org.name + '）', { y: g.clock.y, m: g.clock.m, d: g.clock.d }, false, pv.accounts);
+      if (pv.coPayMode === 'equity' && g.econ.cityAccounts && CM.Guangfo) g.econ.spendBuildPooled(byKind, '私铁合作建设补差（' + org.name + '）', { y: g.clock.y, m: g.clock.m, d: g.clock.d });
+      else g.econ.spendBuild(byKind, '私铁合作建设补差（' + org.name + '）', { y: g.clock.y, m: g.clock.m, d: g.clock.d }, false, pv.accounts);
       if (pv.coPayMode === 'equity' && CM.Companies && CM.Companies.ensureEquity) {
         const eq = CM.Companies.ensureEquity(org);
         const val = P.companyValue ? P.companyValue(g, org.id).total : 50000;
-        const gain = U.clamp(Math.round(pv.govUpfront / Math.max(1, val + pv.govUpfront) * 100), 1, Math.max(0, 100 - eq.govPct));
-        eq.govPct = Math.min(100, eq.govPct + gain);
+        // 股权投资新线走公司层面增资（v5.69）：投前估值 val，玩家出资 govUpfront 后
+        // 玩家新持股 = (原持股对应估值 + 本次出资) / (投前估值 + 本次出资)
+        const cur = eq.govPct || 0;
+        const postPct = (val * cur / 100 + pv.govUpfront) / Math.max(1, val + pv.govUpfront) * 100;
+        eq.govPct = U.clamp(Math.round(Math.min(100, postPct) * 100) / 100, 0, 100);
         eq.invested = (eq.invested || 0) + pv.govUpfront;
         if (org.kind === 'state_rail' && eq.govPct > 25) eq.l2Unlocked = true;
       }

@@ -299,23 +299,31 @@
         const nextLv = lv === 0 ? 1 : lv + 1;
         const nextCost = CM.UrbanGrowth.privStationTodCost(g, id, nextLv);
         const lvNm = (T.LEVELS[nextLv] && T.LEVELS[nextLv].name) || (nextLv + ' 级');
+        const doTod = function (payer, mode) {
+          const res = CM.UrbanGrowth.buildPrivStationTod(g, id, { payer: payer, mode: mode });
+          if (!res || !res.ok) return self.toast((res && res.why) || '建设失败', 'bad');
+          if (self.R) { self.R._tod = null; self.R._todL = null; }
+          if (res.suggested && !res.built) return self.toast(res.why || '已向公司提交建议', 'info');
+          if (res.suggested && res.built) self.toast('公司采纳建议：「' + s.name + '」已升至 ' + lvNm, 'good');
+          else self.toast('已为【' + res.org.name + '】将「' + s.name + '」升至 ' + lvNm, 'good');
+          if (after) after(); else self.rerenderPage();
+        };
         if (todOwner.controlled) {
-          const doTod = function (payer) {
-            const res = CM.UrbanGrowth.buildPrivStationTod(g, id, { payer: payer });
-            if (!res || !res.ok) return self.toast((res && res.why) || '建设失败', 'bad');
-            if (self.R) { self.R._tod = null; self.R._todL = null; }
-            self.toast('已为【' + res.org.name + '】将「' + s.name + '」升至 ' + lvNm, 'good');
-            if (after) after(); else self.rerenderPage();
-          };
           b.appendChild(h('div', { class: 'callout', style: { marginTop: '8px' } },
             h('div', { class: 'small', style: { marginBottom: '5px' } },
-              '控股公司操作：你已控股【' + todOwner.org.name + '】（持股 ' + todOwner.govPct + '%），可手动建设站体 TOD 提升商业收益。'),
+              '控股公司操作：你已控股【' + todOwner.org.name + '】（持股 ' + todOwner.govPct + '%），可强制指令建设站体 TOD（公司多数站点仍由私铁 AI 自主开发）。'),
             h('div', { class: 'row', style: { gap: '6px', flexWrap: 'wrap' } },
-              h('button', { class: 'btn xs primary', onclick: function () { doTod('org'); } }, '指令公司升至' + lvNm + ' · ' + U.fmtMoney(nextCost)),
-              h('button', { class: 'btn xs', onclick: function () { doTod('gov'); } }, '政府代资帮建 · ' + U.fmtMoney(nextCost)))));
+              h('button', { class: 'btn xs primary', onclick: function () { doTod('org', 'force'); } }, '指令公司升至' + lvNm + ' · ' + U.fmtMoney(nextCost)),
+              h('button', { class: 'btn xs', onclick: function () { doTod('gov', 'force'); } }, '政府代资帮建 · ' + U.fmtMoney(nextCost)))));
+        } else if (todOwner.govPct > 0) {
+          b.appendChild(h('div', { class: 'callout', style: { marginTop: '8px' } },
+            h('div', { class: 'small', style: { marginBottom: '5px' } },
+              '股东建议：你持有【' + todOwner.org.name + '】' + todOwner.govPct + '% 股份，可建议公司建设站体 TOD；是否采纳由公司按自身资金与回报评估（私铁 TOD 绝大多数仍由公司 AI 自主开发，增持至 ≥51% 可强制指令）。'),
+            h('div', { class: 'row', style: { gap: '6px', flexWrap: 'wrap' } },
+              h('button', { class: 'btn xs primary', onclick: function () { doTod('org', 'suggest'); } }, '建议公司升至' + lvNm))));
         } else {
           b.appendChild(h('div', { class: 'note tiny', style: { marginTop: '6px' } },
-            '本站由【' + todOwner.org.name + '】运营（当前持股 ' + todOwner.govPct + '%），在「公司运营」增持至 ≥51% 控股后可手动指令建站体 TOD。'));
+            '本站由【' + todOwner.org.name + '】运营（当前持股 0%）：取得股份后可向公司建议建设 TOD，持股 ≥51% 可强制指令；私铁 TOD 主要由公司 AI 自主开发。'));
         }
       }
       b.appendChild(h('div', { class: 'row', style: { marginTop: '6px', gap: '6px' } },
@@ -1935,7 +1943,7 @@
     else requestAnimationFrame(apply);
   };
   const snd2 = function (n) { if (CM.Sound) CM.Sound.play(n); };
-  // 顶栏「资金」打开的右侧面板：收支、经济、财政、融资（v2.7：票价单独在地铁芯的「票价管理」调，收支页有入口）
+  // 顶栏「资金」打开的右侧面板：收支、经济、财政（融资功能已迁入「公司运营 · 融资中心」）
   UI.prototype.page_finance = function (id) {
     const g = this.g(), E = g.econ, self = this, free = E.isFree();
     const mv = CM.Macro && g.macro ? CM.Macro.view(g) : null;
@@ -1944,7 +1952,6 @@
     tabs.push(['fisc', '财政', 'bank']);
     if (E.cityAccounts && CM.Guangfo) tabs.push(['gf', CM.Guangfo.tabLabel(), 'coin']);
     if (CM.Twin && CM.Twin.on(g)) tabs.push(['tw', '双城账户', 'coin']);
-    if (!free && E.canBorrow()) tabs.push(['debt', '融资', 'wallet']);
     let tab = id || this.finTab || 'ov';
     if (!tabs.some(function (t) { return t[0] === tab; })) tab = 'ov';
     this.finTab = tab;
@@ -1960,7 +1967,6 @@
     if (tab === 'tw' && CM.Twin && CM.Twin.on(g)) this.finTwin(body);
     else if (tab === 'econ') this.finEcon(body, mv);
     else if (tab === 'fisc') this.finFiscal(body, mv);
-    else if (tab === 'debt') this.finDebt(body);
     else this.finOverview(body, mv);
     if (g.macroError) body.appendChild(this.callout('warn', 'warn', g.macroError));
     return { title: '财政与经济', el: el };
@@ -2031,6 +2037,12 @@
   // ---------- 概览 ----------
   UI.prototype.finOverview = function (el, mv) {
     const g = this.g(), E = g.econ, self = this, free = E.isFree(), EPS = CM.Economy.MONEY_EPS;
+    // 融资功能迁入公司运营 · 融资中心（v5.69）
+    if (!free && E.canBorrow && E.canBorrow()) {
+      el.appendChild(h('div', { class: 'row', style: { marginBottom: '8px', gap: '6px', flexWrap: 'wrap' } },
+        h('button', { class: 'btn sm primary', onclick: function () { self._coTab = 'finance'; self.openPage('companies', 'finance', { root: true }); } }, CM.icon('wallet', 14), '前往「融资中心」'),
+        h('span', { class: 'tiny muted grow' }, '公营债券与私铁贷款已统一移至「公司运营 · 融资中心」，可按主体查看评级、借款、还款、展期与 10 年偿债预测。')));
+    }
     // 资金：一般资金 / 专项 / 债务（自由建造为不限）
     if (free) el.appendChild(h('div', { class: 'fin-free' }, h('span', { class: 'badge b-teal' }, CM.icon('sparkle')), h('div', null, h('b', null, '自由建造 · 资金不限'), h('small', null, '建设不受资金限制，没有拨款、债务与经营失败；票款、运营成本与城市经济照常计算，供参考。'))));
     else {
@@ -2448,7 +2460,7 @@
       if (!r.ok) { self.toast(r.error, 'bad'); return; }
       CM.Sound && CM.Sound.play('coin');
       self.toast('已融资 ' + D0[kind].name + ' ' + U.fmtMoney(r.bond.amount) + '，资金进入建设专项资金', 'good');
-      self.closeScreen(); self.markUnsaved(); self.finTab = 'debt'; self.openPage('finance', 'debt', { root: true });
+      self.closeScreen(); self.markUnsaved(); self._coTab = 'finance'; self.openPage('companies', 'finance', { root: true });
     } }, CM.icon('check'), '确认发行');
     const termCtl = h('div', { class: 'seg-ctl' });
     const draw = function () {
@@ -2785,12 +2797,15 @@
     return h('span', { class: 'tk-ring ' + (cls || ''), html: '<svg viewBox="0 0 40 40"><circle cx="20" cy="20" r="17" class="bg"/><circle cx="20" cy="20" r="17" class="fg" stroke-dasharray="' + C.toFixed(2) + '" stroke-dashoffset="' + (C * (1 - p)).toFixed(2) + '"/></svg><b>' + Math.round(p * 100) + '<small>%</small></b>' });
   };
   // 公司运营（v3.84）：从任务面板的「公司」分页提为顶栏并列入口，排在任务之后
-  UI.prototype.page_companies = function () {
+  UI.prototype.page_companies = function (id) {
+    const self = this;
+    if (id && ['mine', 'invest', 'finance', 'deals'].indexOf(id) >= 0) self._coTab = id;
     const el = h('div', { class: 'tk-page' });
     const body = h('div', { class: 'page-enter' });
     el.appendChild(body);
     if (CM.CompaniesUI) CM.CompaniesUI.render(this, body);
-    return { title: '公司运营', el: el };
+    const titles = { mine: '公司运营 · 我的本体公司', invest: '公司运营 · 投资与股权', finance: '公司运营 · 融资中心', deals: '公司运营 · 招商与协议' };
+    return { title: titles[self._coTab] || '公司运营', el: el };
   };
 
   UI.prototype.page_tasks = function (id) {

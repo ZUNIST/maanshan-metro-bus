@@ -2933,7 +2933,7 @@
       const govPct = eq.govPct || 0;
       const controlled = govPct >= 51;
       if (!best || (controlled && !best.controlled) || (controlled === best.controlled && govPct > best.govPct)) {
-        best = { org: co, govPct: govPct, controlled: controlled };
+        best = { org: co, govPct: govPct, held: govPct > 0, controlled: controlled };
       }
     }
     return best;
@@ -2948,7 +2948,7 @@
     return Math.round(Math.max(0, CM.TOD.cost(nextLv, y, st.size, hub) - CM.TOD.cost(curLv, y, st.size, hub)) * 0.85);
   };
 
-  UG.tickPrivateStationTod = function (g) {
+  UG.tickPrivateStationTod = function (g, onlyOrgId) {
     if (!g || !g.net || !g.net.stations || !CM.Private || !CM.Private.orgs || !CM.TOD || !CM.Metro) return 0;
     const s = UG.ensure(g);
     const orgs = CM.Private.orgs(g);
@@ -2962,14 +2962,27 @@
 
     for (const org of orgs) {
       if (!org || !org.fin || org.fin.distress) continue;
+      if (onlyOrgId != null && org.id !== onlyOrgId) continue;
       const last = s.privAutoLastYm['tod:' + org.id] == null ? -999 : s.privAutoLastYm['tod:' + org.id];
-      if (ym - last < gapMonths) continue;
+      // 玩家持股后的「建议」：不等公司常规开发间隔，立即按公司自己的资金/回报标准评估该站（是否建仍由公司 AI 决定）
+      const suggested = new Set();
+      for (const sid in g.net.stations) {
+        const st0 = g.net.stations[sid];
+        if (!st0) continue;
+        if (st0.tod >= 3) { delete st0.todSuggest; continue; }
+        if (st0.todSuggest && st0.todSuggest.orgId === org.id) suggested.add(sid);
+      }
+      if (onlyOrgId != null) {
+        if (!suggested.size) continue;
+      } else if (!suggested.size && ym - last < gapMonths) continue;
       let best = null;
       for (const sid in g.net.stations) {
         const st = g.net.stations[sid];
         if (!st || st.rail || CM.Metro.isVirt(st) || CM.Metro.isBusStation(g.net, sid, st)) continue;
         const ls = CM.Metro.stationLines(g.net, sid) || [];
         if (!ls.length) continue;
+        if (onlyOrgId != null && !suggested.has(sid)) continue;
+        if (onlyOrgId == null && ym - last < gapMonths && !suggested.has(sid)) continue;
         const mine = ls.some(function (lid) {
           const L = g.net.lines[lid];
           if (!L || L.rail || CM.Metro.isBus(L)) return false;
@@ -3010,6 +3023,7 @@
       org.fin.todBuilt = (org.fin.todBuilt || 0) + 1;
       best.st.tod = best.nextLv;
       best.st.privTodOrg = org.id;
+      delete best.st.todSuggest;
       s.privAutoLastYm['tod:' + org.id] = ym;
       g.rev = (g.rev || 0) + 1;
       upgraded++;
@@ -3025,6 +3039,7 @@
     return upgraded;
   };
 
+  // 站体 TOD：任意持股可向运营公司「建议」（由公司 AI 按自身资金与回报决定）；持股 ≥51% 可「强制」直接指令
   UG.buildPrivStationTod = function (g, sid, opts) {
     const st = g && g.net && g.net.stations && g.net.stations[sid];
     if (!st || !CM.TOD || !CM.Metro) return { ok: false, why: '车站不存在' };
@@ -3034,7 +3049,22 @@
     const curLv = st.tod || 0;
     if (curLv >= 3) return { ok: false, why: '已达最高级站城一体开发' };
     const info = UG.privStationTodOwner(g, sid);
-    if (!info || !info.controlled) return { ok: false, why: '需对运营该站的私铁/国铁持股达 51% 控股后才能手动指令建 TOD' };
+    if (!info || !(info.govPct > 0)) return { ok: false, why: '需持有运营该站的私铁/国铁股份：任意持股可向公司建议，持股 ≥51% 可强制指令' };
+    const mode = (opts && opts.mode === 'suggest') ? 'suggest' : (info.controlled ? 'force' : 'suggest');
+    if (mode === 'suggest') {
+      if (info.controlled && opts && opts.mode === 'suggest') {
+        // 控股时也可选择先建议；直接按强制流程更快，这里仍走公司 AI 评估
+      }
+      st.todSuggest = { orgId: info.org.id, ym: (typeof g.ym === 'function' ? g.ym() : 0) };
+      let built = false;
+      try { built = UG.tickPrivateStationTod(g, info.org.id) > 0 && (st.tod || 0) > curLv; } catch (e) { console.error(e); }
+      if ((st.tod || 0) > curLv) {
+        return { ok: true, suggested: true, built: true, level: st.tod, org: info.org };
+      }
+      return { ok: true, suggested: true, built: false, level: curLv, org: info.org,
+        why: '已向【' + info.org.name + '】建议建设 TOD，公司会按自身资金与回报自行评估（私铁 AI 仍会自主开发绝大多数站点）' };
+    }
+    if (!info.controlled) return { ok: false, why: '需持股 ≥51% 才能强制指令建 TOD；当前持股 ' + info.govPct + '% 可先向公司建议' };
     const nextLv = curLv === 0 ? 1 : curLv + 1;
     const cost = UG.privStationTodCost(g, sid, nextLv);
     const payer = (opts && opts.payer === 'gov') ? 'gov' : 'org';

@@ -162,6 +162,33 @@
     this.lastDay = { fare: fareWan, ops: ops, dt: dt || null };
   };
 
+  // 每座车站的日常运营费（万元/天，v5.69 补全：商业开发图层「车站营收」调用；口径与车站月报一致）
+  Economy.prototype.stationDailyOps = function (C, year, out) {
+    out = out || [];
+    if (!C || !C.stations) return out;
+    const g = CM.game, net = (g && g.net) || null;
+    const oi = this.opsIndex(year == null ? (g && g.clock ? g.clock.y : CFG.START.y) : year);
+    const mul = function (s) {
+      if (!s || !CM.Metro) return 1;
+      const lids = net && CM.Metro.stationLines ? CM.Metro.stationLines(net, s.id) : [];
+      if (lids.length) {
+        const allBus = lids.every(function (lid) { return net.lines[lid] && CM.Metro.isBus(net.lines[lid]); });
+        if (allBus) return lids.some(function (lid) { return net.lines[lid] && net.lines[lid].grade === 'B3'; }) ? 0.16 : 0.08;
+        const noMetro = lids.every(function (lid) { return net.lines[lid] && (CM.Metro.isBus(net.lines[lid]) || CM.Metro.isTram(net.lines[lid])); });
+        if (noMetro) return lids.some(function (lid) { return net.lines[lid] && net.lines[lid].grade === 'T3'; }) ? 0.34 : 0.26;
+      }
+      return s.type === 'elevated' ? 0.65 : s.type === 'surface' ? 0.58 : 1.0;
+    };
+    for (let k = 0; k < C.stations.length; k++) {
+      const st = C.stations[k];
+      const s = g && g.net && g.net.stations ? g.net.stations[st && st.id] : null;
+      if (!st || !s || (C.serviced && !C.serviced[k])) { out[k] = 0; continue; }
+      const base = (CM.Metro && CM.Metro.stationOpsBase) ? CM.Metro.stationOpsBase(net || st, st) : (CFG.ops.stationDaily[st.size] || 0);
+      out[k] = base * mul(s) * oi;
+    }
+    return out;
+  };
+
   Economy.prototype.dailyOps = function (daily, compiled, year, game) {
     if (!daily || !compiled) return 0;
     const privSet = Economy._privSet(game, compiled);
@@ -520,6 +547,91 @@
     if (use > 0.5) this.log('build', -use, 'capex', (note || '地铁建设') + '（专项资金）', when);
     if (gen > 0.5) this.log('build', -gen, 'gen', (note || '地铁建设') + (use > 0.5 ? '（专项不足部分）' : ''), when);
     return { total: total, capex: use, gen: gen };
+  };
+
+  // ======================== 多城财政合并支付（v5.69） ========================
+  // 股权投资等集团层面支出：多城地图把各城一般资金视作一个账户支付，支付后剩余按付款前各城资金占比分回各城；
+  // 单城地图维持原口径（可用资金含建设专项资金；实际从一般资金扣）。
+  Economy.prototype.equityPool = function (amount) {
+    if (this.isFree()) return { ok: true, free: true, total: Infinity, parts: {} };
+    const A = this.cityAccounts;
+    if (!A || !CM.Guangfo) {
+      const avail = Math.max(0, this.funds) + Math.max(0, this.capex || 0);
+      return { ok: avail + 1e-6 >= amount, single: true, total: avail };
+    }
+    CM.Guangfo.align(this);
+    const ids = CM.Guangfo.ids, pre = {};
+    let pos = 0;
+    for (const id of ids) { const v = A.cash[id] || 0; pre[id] = v; if (v > 0) pos += v; }
+    const parts = {};
+    if (pos > 0) for (const id of ids) if (pre[id] > 0) parts[id] = amount * pre[id] / pos;
+    return { ok: pos + 1e-6 >= amount, total: pos, pre: pre, parts: parts, ids: ids };
+  };
+  Economy.prototype.spendEquityPooled = function (kind, amount) {
+    amount = Math.round(amount || 0);
+    if (!(amount > 0)) return { ok: true, paid: 0, parts: {} };
+    if (this.isFree()) { this.cur[kind] = (this.cur[kind] || 0) + amount; return { ok: true, paid: amount, free: true, parts: {} }; }
+    const pool = this.equityPool(amount);
+    if (!pool.ok) return { ok: false, why: pool.single ? ('可用资金不足：需要 ' + U.fmtMoney(amount)) : ('多城合计一般资金不足：需要 ' + U.fmtMoney(amount) + '，合计仅 ' + U.fmtMoney(pool.total)) };
+    this.cur[kind] = (this.cur[kind] || 0) + amount;
+    if (pool.single) {
+      this.funds -= amount;
+      return { ok: true, paid: amount, single: true, parts: {} };
+    }
+    const A = this.cityAccounts, remain = pool.total - amount, parts = {};
+    for (const id of pool.ids) {
+      const v = pool.pre[id]; if (!(v > 0)) continue;
+      const left = remain * (v / pool.total), cost = v - left;
+      parts[id] = cost;
+      A.cash[id] = left;
+      if (A.cur[id] && Object.hasOwn(A.cur[id], kind)) A.cur[id][kind] += cost;
+    }
+    this.funds -= amount;
+    return { ok: true, paid: amount, parts: parts, total: pool.total, remain: remain };
+  };
+  // 多城建设支出合并支付：先把各城建设专项资金与一般资金合并视作一个账户，付完剩余按各城原比例分回
+  Economy.prototype.canAffordBuildPooled = function (amount) {
+    if (this.isFree() || amount <= MONEY_EPS) return true;
+    const A = this.cityAccounts;
+    if (!A || !CM.Guangfo) return this.canAffordBuild(amount);
+    CM.Guangfo.align(this);
+    let pool = 0;
+    for (const id of CM.Guangfo.ids) pool += Math.max(0, A.capital[id] || 0) + Math.max(0, A.cash[id] || 0);
+    return pool + 1e-6 >= amount;
+  };
+  Economy.prototype.spendBuildPooled = function (byKind, note, when) {
+    const A = this.cityAccounts;
+    if (!A || !CM.Guangfo) return this.spendBuild(byKind, note, when, false, null);
+    let total = 0; for (const k of BUILD_KINDS) total += byKind[k] || 0;
+    if (total <= 0) return { total: 0, capex: 0, gen: 0 };
+    for (const k of BUILD_KINDS) if (byKind[k] > 0) this.cur[k] = (this.cur[k] || 0) + byKind[k];
+    if (!this.isFree()) this.built = (this.built || 0) + total;
+    if (this.isFree()) return { total: total, capex: 0, gen: 0 };
+    CM.Guangfo.align(this);
+    const ids = CM.Guangfo.ids, preCap = {}, preCash = {};
+    let capPos = 0, cashPos = 0;
+    for (const id of ids) {
+      const c = Math.max(0, A.capital[id] || 0), h = Math.max(0, A.cash[id] || 0);
+      preCap[id] = c; preCash[id] = h; capPos += c; cashPos += h;
+    }
+    if (capPos + cashPos + 1e-6 < total) return { total: total, capex: 0, gen: 0, error: '多城合计财政不足' };
+    const capUse = Math.min(capPos, total), genNeed = total - capUse, used = {};
+    for (const id of ids) used[id] = 0;
+    if (capUse > 0) for (const id of ids) if (preCap[id] > 0) {
+      const v = capUse * preCap[id] / capPos;
+      A.capital[id] = preCap[id] - v; used[id] += v;
+    }
+    if (genNeed > 0) for (const id of ids) if (preCash[id] > 0) {
+      const v = genNeed * preCash[id] / cashPos;
+      A.cash[id] = preCash[id] - v; used[id] += v;
+    }
+    for (const id of ids) if (A.cur[id]) A.cur[id].build = (A.cur[id].build || 0) + used[id];
+    this.capex = Math.max(0, (this.capex || 0) - capUse);
+    this.funds = (this.funds || 0) - genNeed;
+    this.cur.capexUse = (this.cur.capexUse || 0) + capUse;
+    if (capUse > 0.5) this.log('build', -capUse, 'capex', (note || '地铁建设') + '（专项资金）', when);
+    if (genNeed > 0.5) this.log('build', -genNeed, 'gen', (note || '地铁建设') + (capUse > 0.5 ? '（专项不足部分）' : ''), when);
+    return { total: total, capex: capUse, gen: genNeed };
   };
 
   // ======================== 融资借债系统重构（公营 4 类工具 + 信用评级 + 等额还本 + 主动管理） ========================
