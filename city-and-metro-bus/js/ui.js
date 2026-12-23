@@ -640,7 +640,7 @@
     // 车队变化（v2.5）：正在看的线路页与车队页随之刷新
     g.on('archaeo', function (a) { self.showArchaeo(a); });
     g.on('fleet', function () {
-      if (g.draft) self.renderDraftbar();
+      if (g.draft || (g.drafts && Object.keys(g.drafts).length)) self.renderDraftbar();
       const top = self.stack[self.stack.length - 1];
       if (top && top.kind === 'build') self.refreshObjectPage();
       else if (top && (top.kind === 'line' || top.kind === 'fleet')) self.rerenderPage();
@@ -3346,7 +3346,8 @@
     d.phaseIds = Array.from(selection);
     if (totalSpanCount + renovations.length < 2) return null;
     const defaultOpen = selection.size > 0 || !!(self.tools && self.tools.phasePick);
-    const secEl = this.sec('dr-phases', '分段建设（分期实施）', selection.size ? ('已选 ' + selection.size + ' 段') : ((totalSpanCount + renovations.length) + ' 项可选'), function () {
+    let secEl = null, refreshFn = null;
+    secEl = this.sec('dr-phases', '分段建设（分期实施）', selection.size ? ('已选 ' + selection.size + ' 段') : ((totalSpanCount + renovations.length) + ' 项可选'), function () {
       const prices = new Map();
       const inputMap = new Map();
       const masterMap = new Map();
@@ -3516,7 +3517,7 @@
         const can = g.canConfirm(phase);
         const hasSel = d.phaseIds && d.phaseIds.length > 0;
         const phNet = (phase && phase.ev) ? Math.max(0, (phase.ev.total || 0) - (phase.ev.refund || 0)) : 0;
-        const sumEl = secEl.querySelector('.sec-h .sum');
+        const sumEl = secEl && secEl.querySelector('.sec-h .sum');
         if (sumEl) sumEl.textContent = hasSel ? ('已选 ' + d.phaseIds.length + ' 段' + (phase && phase.ev ? (' · ' + U.fmtMoney(phNet)) : '')) : ((totalSpanCount + renovations.length) + ' 项可选');
         costNum.textContent = hasSel && phase && phase.ev ? U.fmtMoney(phNet) : '未选择';
         costNum.style.color = !hasSel ? '' : (can.ok ? '#0f7f5c' : '#b42318');
@@ -3539,17 +3540,39 @@
       };
       const updateSelection = function () { d.phaseIds = Array.from(selection); syncAllChecks(); refresh(); self.renderDraftbar(); };
       box.append(reconciliation);
+      refreshFn = refresh;
       refresh();
       self.live.push(refresh);
       return box;
     }, defaultOpen, 'route');
+    if (refreshFn) refreshFn();
     return secEl;
   };
   UI.prototype.page_build = function () {
     const g = this.g(), self = this;
     const el = h('div');
     if (!g.draft) {
-      el.appendChild(h('div', { class: 'note' }, '还没有建设草案。用底部的「建站」「绘线」等工具开始规划；草案确认前不会扣费，也不会改变正式网络。'));
+      el.appendChild(h('div', { class: 'note' }, '当前主体还没有建设草案。用底部的「建站」「绘线」等工具开始规划；草案确认前不会扣费，也不会改变正式网络。'));
+      const others = (g.draftSummaries ? g.draftSummaries() : []).filter(function (s) { return !s.active; });
+      if (others.length) {
+        const list = h('div', { class: 'col', style: { gap: '6px', marginTop: '10px' } });
+        for (const s of others) {
+          list.appendChild(h('button', {
+            class: 'btn sm ghost',
+            style: { justifyContent: 'flex-start', gap: '8px' },
+            onclick: function () {
+              if (s.key === 'pub') self.exitPrivPlan();
+              else self.enterPrivPlan(s.orgId);
+              self.openPage('build', null, { root: true });
+            },
+          },
+            h('span', { class: 'db-slot-dot', style: { background: s.color } }),
+            '切换至【' + s.name + '】暂存草案（' + s.count + ' 项）'));
+        }
+        el.appendChild(h('div', { class: 'callout', style: { marginTop: '10px', padding: '10px' } },
+          h('div', { class: 'small', style: { fontWeight: '600', marginBottom: '4px' } }, '其他公司的暂存草案'),
+          list));
+      }
       return { title: '建设草案', el: el };
     }
     const ev = g.draftEval();

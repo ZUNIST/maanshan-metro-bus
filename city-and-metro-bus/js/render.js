@@ -3850,11 +3850,12 @@
     const access = lay === 'cover' || lay === 'gap' ? model.net : null;
     const dyn = lay === 'fac' || lay === 'gap' || lay === 'flow' || lay === 'mshare';
     const bgdReady = lay === 'bgt' && model.bgDaily && model.bgDaily[LO.bgDt || 'avg'] && model.bgDaily[LO.bgDt || 'avg'].ready ? 1 : 0;
-    const key = this.themeName + ':' + AX.flag() + ':' + lay + ':' + city.version + ':' + g.clock.y + ':' + g.clock.m + ':' + (lay === 'cover' ? g.netVersion + ':' + LO.cover : '') + (lay === 'bgt' ? LO.bgK + ':' + LO.bgDt + ':' + model.version + ':' + bgdReady + ':' + model.cycles + ':' + g.netVersion + ':' + (model.settled ? 's' : '') : '') + (lay === 'fac' ? LO.facP + ':' + LO.facDt : '') + (lay === 'gap' ? LO.gapDt + ':' + g.netVersion : '') + (lay === 'mshare' ? LO.shareDt : '') + (lay === 'dev' ? LO.devK + ':' + LO.devB + ':' + (g.eraBase ? g.eraBase.id : '') + (LO.devK === 'pull' ? ':' + g.netVersion + ':' + (model.dailyStale ? 0 : model.version) : '') : '') + (lay === 'land' ? ':' + g.netVersion + ':' + (g.urbanGrowth ? (g.urbanGrowth.zoningVer + ':' + g.urbanGrowth.hubVer) : 0) : '') + (dyn ? ':' + model.cycles + ':' + (model.settled ? 's' : '') : '') + (lay === 'econ' ? ':' + LO.econK : '');
+    const staticKey = this.themeName + ':' + AX.flag() + ':' + lay + ':' + city.version + ':' + g.clock.y + ':' + g.clock.m + ':' + (lay === 'cover' ? g.netVersion + ':' + LO.cover : '') + (lay === 'bgt' ? LO.bgK + ':' + LO.bgDt + ':' + bgdReady + ':' + g.netVersion : '') + (lay === 'fac' ? LO.facP + ':' + LO.facDt : '') + (lay === 'gap' ? LO.gapDt + ':' + g.netVersion : '') + (lay === 'mshare' ? LO.shareDt : '') + (lay === 'dev' ? LO.devK + ':' + LO.devB + ':' + (g.eraBase ? g.eraBase.id : '') + (LO.devK === 'pull' ? ':' + g.netVersion : '') : '') + (lay === 'land' ? ':' + g.netVersion + ':' + (g.urbanGrowth ? (g.urbanGrowth.zoningVer + ':' + g.urbanGrowth.hubVer) : 0) : '') + (lay === 'econ' ? ':' + LO.econK : '');
+    const key = staticKey + (lay === 'bgt' ? ':' + model.version + ':' + model.cycles + ':' + (model.settled ? 's' : '') : '') + (lay === 'dev' && LO.devK === 'pull' ? ':' + (model.dailyStale ? 0 : model.version) : '') + (dyn ? ':' + model.cycles + ':' + (model.settled ? 's' : '') : '');
     const old = this.heatLayers.get(lay);
     if (old && old.key === key && old.access === access) { this.heat = old.cv; this.heatKey = key; return; }
-    // 动态热力图节流：镜头拖动或后台交通求解尚未收敛时，每 300ms 最多重建一次，避免每次 model.cycles++ 同帧卡顿
-    if (dyn && old && old.cv && old.theme === this.themeName && (this.interacting || !model.settled)) {
+    // 动态热力图节流：仅在筛选条件未变且拖动或后台求解未收敛时，每 300ms 最多重建一次，不延迟用户切换子选项
+    if (dyn && old && old.cv && old.staticKey === staticKey && old.access === access && (this.interacting || !model.settled)) {
       const now = performance.now();
       if (now - (old.builtAt || 0) < 300) { this.heat = old.cv; return; }
     }
@@ -4078,7 +4079,7 @@
     }
     ctx.putImageData(img, 0, 0);
     this.heatRevision=(this.heatRevision||0)+1;
-    this.heatLayers.set(this.layer, { key: key, access: access, cv: this.heat, theme: this.themeName, builtAt: performance.now() });
+    this.heatLayers.set(this.layer, { key: key, staticKey: staticKey, access: access, cv: this.heat, theme: this.themeName, builtAt: performance.now() });
     // 图例写出色标的实际范围
     if (rateScale) { const S = this.rateScales || (this.rateScales = {}), was = S[lay]; S[lay] = rateScale; if ((!was || was.lo !== rateScale.lo || was.hi !== rateScale.hi) && CM.ui && CM.ui.layer === lay && CM.ui.renderDock) CM.ui.renderDock(); }
     if (lay === 'dev') {

@@ -921,8 +921,9 @@
       }
     }
     if (this.draft) {
-      if (this.draft.baseVer != null && this.draft.baseVer !== this.netVersion && this.rebaseDraft) {
-        this.rebaseDraft(this.draft);
+      if (!this.draft.liveSnap && this.draft.baseVer != null && this.draft.baseVer !== this.netVersion && this.draft._rebaseFailedVer !== this.netVersion && this.rebaseDraft) {
+        const rb = this.rebaseDraft(this.draft);
+        if (!rb || !rb.ok) this.draft._rebaseFailedVer = this.netVersion;
       }
       this.draft.evalVer = -1; this.draft.compVer = -1;
       this.invalidatePrediction('城市状态已更新（' + y + '年' + m + '月），请重新计算预测');
@@ -1337,6 +1338,7 @@
     d.net = cur;
     d.baseNet = M.clone(this.net);
     d.baseVer = this.netVersion;
+    delete d._rebaseFailedVer;
     d.undo = [];
     d.redo = [];
     d.ver++;
@@ -1455,8 +1457,9 @@
   };
   Game.prototype.draftEval = function () {
     const d = this.draft; if (!d) return null;
-    if (d.baseVer != null && d.baseVer !== this.netVersion && this.rebaseDraft) {
-      this.rebaseDraft(d);
+    if (!d.liveSnap && d.baseVer != null && d.baseVer !== this.netVersion && d._rebaseFailedVer !== this.netVersion && this.rebaseDraft) {
+      const rb = this.rebaseDraft(d);
+      if (!rb || !rb.ok) d._rebaseFailedVer = this.netVersion;
     }
     const fleetVer = this.fleet && this.fleet.ver;
     if (d.evalVer !== d.ver || d.evalFleetVer !== fleetVer || d.evalYear !== this.clock.y) {
@@ -2257,7 +2260,18 @@
     if (CM.Fleet && this.fleet) { CM.Fleet.sync(this); this.fleet.ver++; }
     this.model.cancelPredict();
     this.model.setNetwork(this.compiled);
-    const d = this.draft; if (d) { d.compVer = -1; d.evalVer = -1; this.invalidatePrediction(); }
+    const d = this.draft;
+    if (d) {
+      // 运营组织调整（调交路/配车）未增删正式线网拓扑时，直接同步 baseVer/baseNet 保留玩家撤销栈
+      const bn = d.baseNet;
+      if (bn && Object.keys(bn.lines).length === Object.keys(this.net.lines).length &&
+          Object.keys(bn.stations).length === Object.keys(this.net.stations).length &&
+          Object.keys(bn.segments).length === Object.keys(this.net.segments).length) {
+        d.baseVer = this.netVersion;
+        d.baseNet = M.clone(this.net);
+      }
+      d.compVer = -1; d.evalVer = -1; this.invalidatePrediction();
+    }
     this.emit('network');
     this.emit('autosave', 'build');
   };

@@ -922,7 +922,11 @@
     const M = CM.Metro, ok = function (n) { return n && !M.validate(n) && (!n.__twin || !M.validate(n.__twin)); };
     if (!ok(saved.net)) return;
     const history = function (entries) { return Array.isArray(entries) ? entries.slice(-120).filter(function (raw) { try { return ok(JSON.parse(raw)); } catch (e) { return false; } }) : []; };
-    g.draft = { net: saved.net, undo: history(saved.undo), redo: history(saved.redo), ver: 1, evalVer: -1, compVer: -1, pred: { state: 'idle' } };
+    const ownerKey = g.activeDraftKey ? g.activeDraftKey() : 'pub';
+    const d = { ownerKey: ownerKey, orgId: ownerKey === 'pub' ? 0 : Number(ownerKey.slice(4)), baseNet: M.clone(g.net), baseVer: g.netVersion, net: saved.net, undo: history(saved.undo), redo: history(saved.redo), ver: 1, evalVer: -1, compVer: -1, pred: { state: 'idle' } };
+    g.draft = d;
+    if (!g.drafts) g.drafts = {};
+    g.drafts[ownerKey] = d;
     g.twinDraftBack = saved.carry || null;
   };
   Twin.serialize = function (g) {
