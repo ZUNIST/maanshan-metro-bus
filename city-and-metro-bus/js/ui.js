@@ -2084,13 +2084,17 @@
             '✅ ' + activePvOrg.name.slice(0, 6) + '全额自筹（本市 0 元）');
         } else {
           const payStr = pv.coPayMode === 'rnp' ? ('0（授信 ' + U.fmtMoney(pv.rnpGrant || 0) + '）')
-            : (pv.coPayMode === 'ppp' ? (U.fmtMoney(pv.govApM) + '/月') : U.fmtMoney(pv.govUpfront));
+            : (pv.coPayMode === 'loan' ? (U.fmtMoney(pv.govUpfront) + '（贷款 ' + U.fmtMoney(pv.privLoan || 0) + '）')
+            : (pv.coPayMode === 'ppp' ? (U.fmtMoney(pv.govApM) + '/月') : U.fmtMoney(pv.govUpfront)));
           const chipTxt = pv.coPayMode === 'rnp'
             ? ('⚖ 自筹 ' + U.fmtMoney(pv.privPay) + ' · 以地补铁 0 财政（授信 ' + U.fmtMoney(pv.rnpGrant || 0) + '）')
-            : ('⚖ 自筹 ' + U.fmtMoney(pv.privPay) + ' · 需本市 ' + payStr);
+            : (pv.coPayMode === 'loan'
+              ? ('🏦 自筹 ' + U.fmtMoney(pv.privPay) + ' · 银行贷 ' + U.fmtMoney(pv.privLoan || 0) + (pv.govUpfront > 0 ? (' · 需本市 ' + U.fmtMoney(pv.govUpfront)) : '（本市 0 元）'))
+              : ('⚖ 自筹 ' + U.fmtMoney(pv.privPay) + ' · 需本市 ' + payStr));
           pvChip = h('span', { class: 'pv-db-chip ' + (pv.afford ? 'warn' : 'bad'), 'data-tip': tip }, chipTxt);
           pvModes = h('div', { class: 'pv-db-copay' },
             ...[
+              ['loan', '银行贷款'],
               ['equity', '股权'],
               ['grant', '拨款'],
               ['ppp', 'PPP'],

@@ -393,6 +393,35 @@
             if (fin.lastNote) {
               eqBox.appendChild(h('div', { class: 'tiny muted', style: { marginTop: '4px' } }, '动态：' + fin.lastNote));
             }
+            if (isPrivateCo(c) && PV && PV.creditLimit) {
+              const debt = PV.debtTotal ? PV.debtTotal(c) : 0;
+              const lim = PV.creditLimit(g, c);
+              const room = Math.max(0, lim - debt);
+              const mPay = fin.debtMonthPay || 0;
+              const loanRow = h('div', { class: 'row between', style: { marginTop: '6px', paddingTop: '5px', borderTop: '1px solid rgba(100,116,139,.18)', gap: '5px', flexWrap: 'wrap', alignItems: 'center' } },
+                h('span', { class: 'tiny muted' }, '贷款 ' + U.fmtMoney(debt) + ' / 授信 ' + U.fmtMoney(lim) + (mPay > 0 ? (' · 月还 ' + U.fmtMoney(mPay)) : '') + (fin.fareMul && fin.fareMul > 1.01 ? (' · 票价 ' + fin.fareMul.toFixed(2) + '×') : '')),
+                h('div', { class: 'row', style: { gap: '4px' } },
+                  room >= 5000 ? h('button', {
+                    class: 'btn xs ghost',
+                    onclick: function () {
+                      const amt = Math.round(room * 0.25);
+                      const res = PV.borrow(g, c, 'rail', amt, { name: '银团建设贷' });
+                      if (!res || !res.ok) return self.toast((res && res.why) || '融资失败', 'bad');
+                      g.touch(); self.markUnsaved(); rerender();
+                      self.toast('【' + c.name + '】获批银团建设贷 ' + U.fmtMoney(res.amount) + '（10年期 3.8%）', 'good');
+                    },
+                  }, '借建设贷') : null,
+                  debt > 100 && cash > 1000 ? h('button', {
+                    class: 'btn xs ghost',
+                    onclick: function () {
+                      const res = PV.repayLoan(g, c, null, Math.min(debt, Math.round(cash * 0.8)));
+                      if (!res || !res.ok) return self.toast((res && res.why) || '还款失败', 'bad');
+                      g.touch(); self.markUnsaved(); rerender();
+                      self.toast('【' + c.name + '】已提前偿还贷款 ' + U.fmtMoney(res.paid), 'good');
+                    },
+                  }, '提前还债') : null));
+              eqBox.appendChild(loanRow);
+            }
             card.appendChild(eqBox);
           }
 
@@ -553,18 +582,11 @@
       });
       subBox.appendChild(seg3);
       if (privOn) {
-        const psr = CM.Economy && CM.Economy.privSubRate ? CM.Economy.privSubRate(g) : 0.35;
-        subBox.appendChild(h('div', { class: 'row between', style: { marginTop: '8px', paddingTop: '6px', borderTop: '1px solid rgba(128,128,128,.16)' } },
-          h('b', { class: 'tiny' }, '私铁/国铁补贴（公私分账实付）'),
-          h('span', { class: 'tiny muted' }, U.fmtPct(psr, 0))));
-        const segPriv = h('div', { class: 'seg-ctl sm', style: { marginTop: '5px' } });
-        [[0, '不补贴 0%'], [0.35, '补三成五'], [0.7, '补七成']].forEach(function (o) {
-          segPriv.appendChild(h('button', {
-            class: Math.abs(psr - o[0]) < 0.01 ? 'on' : '',
-            onclick: function () { g.coRule.privSubRate = o[0]; g.touch(); self.markUnsaved(); rerender(); self.toast('私铁运营补贴改为「' + o[1] + '」', 'good'); },
-          }, o[1]));
-        });
-        subBox.appendChild(segPriv);
+        subBox.appendChild(h('div', { style: { marginTop: '8px', paddingTop: '6px', borderTop: '1px solid rgba(128,128,128,.16)' } },
+          h('div', { class: 'row between' },
+            h('b', { class: 'tiny' }, '私铁政策补贴（国家财政直补）'),
+            h('span', { class: 'tiny', style: { color: '#0f7f5c' } }, '本市 0 元')),
+          h('div', { class: 'tiny muted', style: { marginTop: '4px' } }, '私铁补贴全部由国家财政专项资金发放（公益周转封顶 25% 运营费 + 动态亏损托底 20%~75%），不扣本市财政。')));
       }
       rightCol.appendChild(subBox);
 

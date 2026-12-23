@@ -2211,8 +2211,9 @@
   // pull（v2.3 地铁带动发展，可空）：{ field 每格的车站吸引, M 线网成熟度 0–1, w 车站吸引的权重 }，见 Game.metroPull
   // econ（城市经济，可空）：popGrowth 人口增速系数、jobs 就业水平系数、com 商业发展系数。只调整增速与就业水平，
   // 长期人口仍回到本城的人口曲线；地铁覆盖对人口的吸引（boost）不经过经济系数，避免重复计算
-  City.prototype.growMonth = function (ctx) {
+  City.prototype.growMonthGen = function* (ctx) {
     const N = this.N, W = this.W, year = ctx.year;
+    let sliceT = (typeof performance !== 'undefined' ? performance.now() : 0);
     // 城区外扩强度（v3.2）：默认沿用原逻辑（0 = 关闭）。数据里声明 expand 后，
     // 紧贴建成区边缘的空地获得更高的增长权重与更低的上街门槛，城区会真正向四周长出去
     const EXP = D.expand || 0;
@@ -2271,6 +2272,7 @@
     const ugPlanOpen = ug && ug.planOpen ? ug.planOpen : null;   // 1 = 本月允许在这格开新街区
     const ugInd = ug && ug.indRing ? ug.indRing : null;      // 工业单元外圈：低密度蔓延圈
     for (let c = 0; c < N; c++) {
+      if (c > 0 && (c & 4095) === 4095 && typeof performance !== 'undefined' && performance.now() - sliceT >= 4) { yield; sliceT = performance.now(); }
       const L = this.lu[c];
       if (L === LU.WATER || L === LU.HILL || L === LU.PARK || L === LU.AIRPORT || L === LU.LANDMARK) continue;
       const rk = this.region[c];
@@ -2526,6 +2528,12 @@
     if (changed.length || hillChanged) this.version++;
     return { dPop: dP, dJobs: dJ, newUrban: newUrban, streetsChanged: streetsChanged };
   };
+  City.prototype.growMonth = function (ctx) {
+    const it = this.growMonthGen(ctx);
+    let r = it.next();
+    while (!r.done) r = it.next();
+    return r.value;
+  };
   function resCap(L) {
     switch (L) { case LU.RES: return 3000; case LU.MIX: return 2200; case LU.COM: return 600; case LU.IND: return 160; case LU.INST: return 700; default: return 300; }
   }
@@ -2550,7 +2558,7 @@
 
   // ---------------- 存档 ----------------
   // 月结内原地更新的数组需要保留副本，路网和水域等整块替换的数据只保留旧引用。
-  City.prototype.monthCheckpoint = function (year) {
+  City.prototype.monthCheckpointGen = function* (year) {
     const state = { ...this, dirty: new Set(this.dirty), sites: this.sites && new Map(this.sites),
       regions: this.regions.map(r => ({ ...r })), _replan: this._replan && { ...this._replan } };
     const fields = ['pop', 'jobs', 'bh', 'lu', 'plan', 'street', 'urbanYear', 'regionOpen', 'regionOpenDate',
@@ -2560,8 +2568,22 @@
       fields.push('bmask', 'roadsBuilt', 'eArt', 'eName');
     }
     if (reclaim) fields.push('eBlock', 'isPark');
-    for (const key of fields) if (this[key]) state[key] = this[key].slice();
+    let sliceT = (typeof performance !== 'undefined' ? performance.now() : 0), n = 0;
+    for (const key of fields) {
+      if (this[key]) state[key] = this[key].slice();
+      n++;
+      if ((n % 3 === 0 || (typeof performance !== 'undefined' && performance.now() - sliceT >= 4)) && n < fields.length) {
+        yield;
+        sliceT = (typeof performance !== 'undefined' ? performance.now() : 0);
+      }
+    }
     return state;
+  };
+  City.prototype.monthCheckpoint = function (year) {
+    const it = this.monthCheckpointGen(year);
+    let r = it.next();
+    while (!r.done) r = it.next();
+    return r.value;
   };
 
   City.prototype.serialize = function () {

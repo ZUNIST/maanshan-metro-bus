@@ -209,7 +209,7 @@
     const at = function (co) {
       return out[co] || (out[co] = {
         fare: 0, commerce: 0, stationOps: 0, linkOps: 0, todCost: 0, train: 0, km: 0,
-        pkm: 0, ckm: 0, stations: 0, lines: 0,
+        pkm: 0, ckm: 0, ckmW: 0, stations: 0, lines: 0,
       });
     };
     // 车站：营业成本与商业收入按「服务该站的线路所属公司」平摊
@@ -243,6 +243,7 @@
       const t = at(R.lineCo(L.L));
       t.pkm += L.pkm || 0;
       t.ckm += L.ckm || 0;
+      t.ckmW += (L.ckmW != null ? L.ckmW : (L.ckm || 0));
       t.lines++;
     });
     // 营业里程：从编译结果取（AI 新建的线还没有车队时 ckm 会是 0，用里程兜底估车公里成本）
@@ -259,14 +260,22 @@
       const t = out[k];
       t.fare = dir ? (dir.by[k] || 0) / 10000 * 30.4 : fareM * (sh[k] || 0);
       t.share = dir ? (dir.by[k] || 0) / dir.total : (sh[k] || 0);
-      t.train = t.ckm * CFG.ops.carKmCost * oi * 30.4;
-      if (t.train <= 0 && t.km > 0) t.train = t.km * 36 * oi;   // 万元/km/月 的兜底（≈432 万/km/年）
+      t.train = (t.ckmW > 0 ? t.ckmW : t.ckm) * CFG.ops.carKmCost * oi * 30.4;
+      if (t.train <= 0 && t.km > 0) t.train = t.km * 24 * oi;   // 万元/km/月 的兜底
       const coObj = R && R.get ? R.get(g, +k) : null;
       const isPriv = !!(coObj && coObj.kind === 'private');
       if (isPriv) {
+        // 方案 2A 市场化弹性经营：
+        // 1) 自主差异化票价与增值票务溢价（正常 1.15×，连续亏损时微调至 1.25× 止血）
+        const fin = coObj.fin || {};
+        const fareMul = ((fin.lossStreak || 0) >= 3 || (fin.cash || 0) < 0) ? 1.25 : 1.15;
+        t.fare *= fareMul;
+        t.fareMul = fareMul;
+        // 2) 低谷精简排班降本（载客效率偏低时最多节省 18% 车公里费）
+        const leanMul = (t.ckm > 0 && t.pkm / t.ckm < 18) ? 0.82 : 1.0;
         t.commerce *= C.PRIV_TOD_MUL;
         t.stationOps *= C.PRIV_OPS_EFF;
-        t.train *= C.PRIV_OPS_EFF;
+        t.train *= C.PRIV_OPS_EFF * leanMul;
         t.devIncome = (CM.UrbanGrowth && CM.UrbanGrowth.privPropertyIncome) ? CM.UrbanGrowth.privPropertyIncome(g, +k, { readonly: true }) : 0;
       } else {
         t.devIncome = 0;
@@ -274,8 +283,8 @@
       t.cost = t.stationOps + t.linkOps + t.todCost + t.train;
       t.income = t.fare + t.commerce + t.devIncome;
       t.gap = t.cost - t.income;
-      const subR = isPriv ? privRate : rate;
-      t.sub = t.gap > 0 ? t.gap * subR : 0;
+      // 私铁补贴改由国家资金（火星钱）直补，不从玩家公账扣除；Clearing.pnl 中私铁 sub 归零仅作参考
+      t.sub = isPriv ? 0 : (t.gap > 0 ? t.gap * rate : 0);
       t.net = t.income + t.sub - t.cost;
       t.cover = t.cost > 0 ? t.income / t.cost : 0;
     }

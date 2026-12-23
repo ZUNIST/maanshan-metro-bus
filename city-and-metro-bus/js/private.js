@@ -17,15 +17,21 @@
   P.SEED_MIN = 20000;      // 万元
   P.SEED_MAX = 4000000;
   P.MAX_SELF = 12;         // 单家私企自建线路上限
-  // v5.66 国家对私铁补贴重构为二段式：
-  //   1) 公益客运周转补贴（按实际周转量发放，单月封顶 ops * 16%，鼓励多拉客流而非躺亏）；
-  //   2) 动态亏损托底补贴（按剩余缺口 × 公司动态补贴率发放，盈利年份下调、亏损年份上调，15%~55%）。
-  P.PRIV_PKM_SUB = 0.22;    // 万元 / 万人公里 / 月（随 opsIndex 缩放）
-  P.PRIV_RATE_INIT = 0.35;  // 基准补贴率（起步按剩余缺口的 35%）
-  P.PRIV_RATE_MIN = 0.15;   // 盈利后逐年下调的下限
-  P.PRIV_RATE_MAX = 0.55;   // 亏损后逐年上调的上限
-  P.PRIV_RATE_STEP = 0.06;  // 每年调整一档
+  // v5.68 私铁国家政策补贴全部由国家资金（火星钱）拨付，不扣玩家公账财政一分钱：
+  //   1) 公益客运周转补贴（封顶 ops * 25%，鼓励多拉客流）；
+  //   2) 动态亏损托底补贴（按剩余缺口 × 公司动态补贴率发放，20%~75%，盈利年份下调、亏损年份上调）。
+  P.PRIV_PKM_SUB = 0.28;    // 万元 / 万人公里 / 月（随 opsIndex 缩放）
+  P.PRIV_RATE_INIT = 0.45;  // 基准补贴率（起步按剩余缺口的 45%）
+  P.PRIV_RATE_MIN = 0.20;   // 盈利后逐年下调的下限
+  P.PRIV_RATE_MAX = 0.75;   // 亏损后逐年上调的上限
+  P.PRIV_RATE_STEP = 0.08;  // 每年调整一档
   P.SR_LOSS_RATE = 0.85;    // 国铁亏损补贴比例（保持 85% 不变）
+  // 私铁独立融资贷款品种定义
+  P.LOAN_DEF = {
+    rail:    { name: '银团建设贷', termMonths: 120, graceMonths: 12, rate: 0.038 },
+    tod:     { name: 'TOD 开发贷', termMonths: 96,  graceMonths: 12, rate: 0.042 },
+    working: { name: '流动周转贷', termMonths: 36,  graceMonths: 0,  rate: 0.055 },
+  };
   P.MAX_PRIVATE = 20;      // 单城最多私营交通公司数（默认；单图可在 data_*.js 中用 maxPrivate 覆盖）
   P.maxPrivate = function (g) {
     const D = CM.DATA;
@@ -344,13 +350,10 @@
     const govPct = eq.govPct || 0;
     const isSR = c.kind === 'state_rail';
 
-    // 政府实际从公账拨付给私铁/国铁的政策运营补贴（公私分账下不再虚记）
+    // 私铁所有运营补贴全部改为国家资金（火星钱）直补，不再从玩家公账扣除一分钱；
+    // 仅国铁 L1 玩家主动选择的公交化加密费从公账支出。
     const E = g && g.econ;
-    if (sub > 0.01 && E && !E.isFree()) {
-      E.spend(isSR ? 'railOut' : 'pppOut', sub);
-      E.log(isSR ? 'railOut' : 'pppOut', -sub, isSR ? 'gen' : 'ppp', (isSR ? '国铁运营补贴：' : '私营铁道运营补贴：') + c.name, { y: g.clock.y, m: g.clock.m, d: 1 });
-    }
-    if (sub > 0) fin.subTotal = (fin.subTotal || 0) + sub;
+    const localSub = 0;
 
     // 国铁 L1 公交化加密月费（按持股比例享折扣，独立记入 railOut）
     let railCoop = 0;
@@ -378,28 +381,21 @@
         if (k.orgId === c.id && k.state === 'run' && k.funded !== 'self') ap += (k.apM || 0);
       }
     }
-    const net = fare + commerce + sub + ap + railCoop - ops;
+    const net = fare + commerce + localSub + ap + railCoop - ops;
     fin.cash = (fin.cash || 0) + net;
 
-    // 国家政策补贴（私铁中央专项支援 + 国铁国家铁路政策补贴）：不动玩家财政一分钱；
-    // 严格遵守估值/分红分离：不计入收购估值，但计入持股分红！
+    // 国家政策补贴（火星钱直补，不动玩家财政一分钱；不计入收购估值，但计入持股分红！）
     let lineN = 0;
     for (const lid in (g && g.net && g.net.lines || {})) {
       const L = g.net.lines[lid];
       if (L && !L.rail && (L.owner === c.id || (R && R.lineCo(L) === c.id))) lineN++;
     }
-    // 国家政策补贴（不动玩家财政；玩家公营的政府运营补贴 privSubRate 不变）：
-    //   国铁：按比例补贴（亏损的 85% + 基础定额 baseRail），并保底到运营成本 2% 薄利，至少大致盈利。
-    //   私铁（v5.62）：按当月运营缺口 × 公司当前补贴率发放，补贴率不是写死的 65%，而是「基准 50% + 年度自动调节」：
-    //         连续亏损的年份补贴率上调一档、盈利年份下调一档（25%~80%），让私铁自己承担一部分经营风险，
-    //         可以出现亏损年份也有盈利年份，长期在盈亏平衡附近摆动，而不是国家全保；盈利（无缺口）公司不发。
     let centralPay = 0;
     if (isSR) {
       const ci = (CM.Metro && CM.Metro.costIndex) ? CM.Metro.costIndex(g.clock ? g.clock.y : 2027) : 1;
       const baseRail = Math.round(900 * ci * Math.min(8, Math.max(1, lineN)));
       const lossSupport = net < 0 ? Math.round((-net) * P.SR_LOSS_RATE) : 0;
       centralPay = baseRail + lossSupport;
-      // 保底：85% 比例 + 基础补贴后仍不足的，补足到运营成本 2% 的薄利（至少大致盈利）
       const target = Math.max(0, Math.round(ops * 0.02));
       const shortfall = target - (net + centralPay);
       if (shortfall > 0) centralPay += Math.round(shortfall);
@@ -410,10 +406,10 @@
         ps.centralTotal = (ps.centralTotal || 0) + centralPay;
       }
     } else {
-      // v5.66 二段式补贴：公益周转补贴（封顶 16% 运营成本）+ 动态亏损托底补贴（按剩余缺口 × 15%~55%）
+      // v5.68 国家资金（火星钱）二段式直补：公益周转补贴（封顶 ops * 25%）+ 动态亏损托底（20%~75%）
       const oi = (g.econ && g.econ.opsIndex) ? g.econ.opsIndex(g.clock ? g.clock.y : 2020) : 1;
       const pkmM = ((p ? (p.pkm || 0) : 0) / 10000) * 30.4;
-      const pkmSub = Math.min(Math.round(ops * 0.16), Math.round(pkmM * P.PRIV_PKM_SUB * oi));
+      const pkmSub = Math.min(Math.round(ops * 0.25), Math.round(pkmM * P.PRIV_PKM_SUB * oi));
       const remGap = Math.max(0, -net - pkmSub);
       const rate = fin.centralRate == null ? P.PRIV_RATE_INIT : fin.centralRate;
       const lossSub = Math.round(remGap * rate);
@@ -430,10 +426,16 @@
     fin.centralMonth = centralPay;
     fin.railCoop = railCoop;
     fin.ym = typeof g.ym === 'function' ? g.ym() : null;
-    fin.fare = fare; fin.commerce = commerce; fin.todCom = todCom; fin.devIncome = devInc; fin.sub = sub; fin.ops = ops; fin.ap = ap; fin.net = net;
+    fin.fare = fare; fin.fareMul = (p && p.fareMul) || 1; fin.commerce = commerce; fin.todCom = todCom; fin.devIncome = devInc; fin.sub = 0; fin.ops = ops; fin.ap = ap; fin.net = net;
 
-    // 股权分红：账面可分配净利润包含国家政策补贴（sub + centralPay），按 govPct% 分配给公营主网
-    const bookNet = net + centralPay;
+    // 私铁独立贷款月度还本付息、应急周转授信与盈利自动去杠杆
+    let debtSvc = { interest: 0, principal: 0, totalDebt: 0 };
+    if (!isSR) {
+      debtSvc = P.serviceLoans(g, c);
+    }
+
+    // 股权分红：账面可分配净利润包含国家政策补贴并扣除贷款利息，按 govPct% 分配给公营主网
+    const bookNet = net + centralPay - (debtSvc.interest || 0);
     let divPaid = 0;
     if (govPct > 0 && bookNet > 0.01 && fin.cash > 0.01) {
       divPaid = Math.min(fin.cash, bookNet * (govPct / 100));
@@ -477,22 +479,26 @@
       }
     }
 
-    // 亏损计数与财务危机判定（国铁公司不受破产危机限制）
+    // 亏损计数与财务危机判定（有授信余额时不轻易判破产；仅现金为负且授信耗尽/极高杠杆并连续亏损才触发危机）
     if (isSR) {
       fin.distress = false;
       fin.lossStreak = 0;
     } else {
-      if (fin.cash < 0 && net < -1) fin.lossStreak = (fin.lossStreak || 0) + 1;
-      else if (fin.cash >= 0) fin.lossStreak = 0;
-      const floor = -Math.max(15000, P.seed(g, 0) * 0.25);
+      const lim = P.creditLimit(g, c);
+      const room = P.creditRoom(g, c);
+      const lev = lim > 0 ? (fin.debtTotal || 0) / lim : 0;
+      if (fin.cash < 0 && bookNet < -1) fin.lossStreak = (fin.lossStreak || 0) + 1;
+      else if (fin.cash >= 0 && bookNet >= 0) fin.lossStreak = 0;
+      const floor = -Math.max(20000, P.seed(g, 0) * 0.30);
       const wasDistress = !!fin.distress;
-      if (fin.cash < floor || (fin.cash < 0 && (fin.lossStreak || 0) >= 12)) {
+      const exhausted = room < 1000 || lev >= 0.95;
+      if ((fin.cash < floor && exhausted) || (fin.cash < 0 && exhausted && (fin.lossStreak || 0) >= 12)) {
         fin.distress = true;
         if (!wasDistress && g.logEvent) g.logEvent({
           tag: '经营', title: '私营铁道陷入财务危机：' + c.name,
-          desc: c.name + ' 资金跌至 ' + U.fmtMoney(fin.cash) + '，已暂停扩张。可在「公司运营」面板按 5.5 折估值折价注资增股纾困。',
+          desc: c.name + ' 资金跌至 ' + U.fmtMoney(fin.cash) + ' 且授信耗尽，已暂停扩张。可在「公司运营」面板按 5.5 折估值折价注资增股纾困。',
         });
-      } else if (fin.cash >= 0) {
+      } else if (fin.cash >= 0 && lev < 0.85) {
         fin.distress = false;
       }
     }
@@ -704,16 +710,141 @@
     const commercialCash = Math.max(0, (fin.cash || 0) - excludedSubsidy);
     const commercialNet = Math.max(0, (fin.fare || 0) + (fin.commerce || 0) + (fin.ap || 0) - (fin.ops || 0));
     const commercialEarningVal = Math.round(commercialNet * 12 * 3.5);
+    const debtTotal = P.debtTotal ? P.debtTotal(c) : 0;
     const distressMul = (c.kind === 'private' && fin.distress) ? 0.55 : 1.0;
-    const total = Math.max(15000, Math.round((lineVal + commercialCash + commercialEarningVal) * distressMul));
+    const gross = lineVal + commercialCash + commercialEarningVal;
+    const total = Math.max(15000, Math.round(Math.max(lineVal * 0.35, gross - debtTotal) * distressMul));
     return {
       total: total,
       lineVal: Math.round(lineVal),
       commercialCash: Math.round(commercialCash),
       commercialEarningVal: commercialEarningVal,
+      debtTotal: Math.round(debtTotal),
       excludedSubsidy: Math.round(excludedSubsidy),
       distressMul: distressMul,
     };
+  };
+
+  // ---------------- 私铁独立融资借债系统（银团建设贷 / TOD 开发贷 / 流动周转贷） ----------------
+  P.ensureLoans = function (c) {
+    if (!c) return [];
+    const fin = c.fin || (c.fin = { cash: 0, built: 0, lossStreak: 0 });
+    if (!Array.isArray(fin.loans)) fin.loans = [];
+    if (!fin.loanSeq) fin.loanSeq = 1;
+    return fin.loans;
+  };
+  P.debtTotal = function (c) {
+    if (!c || !c.fin || !Array.isArray(c.fin.loans)) return 0;
+    let s = 0;
+    for (const l of c.fin.loans) if (l && !l.done) s += Math.max(0, l.remaining || 0);
+    return s;
+  };
+  P.creditLimit = function (g, c) {
+    if (!c || c.kind !== 'private') return 0;
+    const seed = P.seed(g, 0);
+    let lineVal = 0;
+    const R = CM.Companies;
+    for (const lid in (g && g.net && g.net.lines || {})) {
+      const L = g.net.lines[lid];
+      if (!L || L.rail) continue;
+      const ow = L.owner != null ? L.owner : (R ? R.lineCo(L) : 0);
+      if (ow === c.id) lineVal += P.buyoutValue(g, lid);
+    }
+    const base = Math.max(seed * 1.4, (lineVal + Math.max(0, (c.fin && c.fin.cash) || 0)) * 1.5);
+    return Math.round(base);
+  };
+  P.creditRoom = function (g, c) {
+    return Math.max(0, P.creditLimit(g, c) - P.debtTotal(c));
+  };
+  P.borrow = function (g, c, kind, amount, opts) {
+    if (!c || c.kind !== 'private') return { ok: false, why: '仅私营公司支持商业融资贷款' };
+    const def = P.LOAN_DEF[kind] || P.LOAN_DEF.rail;
+    amount = Math.round(amount);
+    if (!(amount > 0)) return { ok: false, why: '贷款金额必须大于 0' };
+    const room = P.creditRoom(g, c);
+    if (amount > room + 1) return { ok: false, why: c.name + ' 剩余银行授信不足（可用 ' + U.fmtMoney(room) + '）' };
+    const loans = P.ensureLoans(c);
+    const fin = c.fin;
+    const ym = typeof g.ym === 'function' ? g.ym() : 0;
+    const loan = {
+      id: 'PL' + (fin.loanSeq++),
+      kind: kind,
+      name: (opts && opts.name) || def.name,
+      amount: amount,
+      remaining: amount,
+      rate: def.rate,
+      termMonths: def.termMonths,
+      graceMonths: def.graceMonths || 0,
+      paidMonths: 0,
+      startedYm: ym,
+      done: false,
+    };
+    loans.push(loan);
+    fin.cash = (fin.cash || 0) + amount;
+    fin.debtTotal = P.debtTotal(c);
+    if (opts && opts.note && P.note) P.note(g, c, ym, opts.note);
+    return { ok: true, loan: loan, amount: amount };
+  };
+  P.repayLoan = function (g, c, loanId, amount) {
+    if (!c || !c.fin) return { ok: false, why: '无效公司' };
+    const loans = P.ensureLoans(c);
+    let target = loanId ? loans.find(l => l && !l.done && l.id === loanId) : null;
+    if (!target) {
+      const live = loans.filter(l => l && !l.done && l.remaining > 0.5).sort((a, b) => (b.rate - a.rate) || (b.remaining - a.remaining));
+      target = live[0];
+    }
+    if (!target) return { ok: false, why: '当前没有未还贷款' };
+    const avail = Math.max(0, c.fin.cash || 0);
+    const pay = Math.round(Math.min(target.remaining, avail, amount > 0 ? amount : target.remaining));
+    if (!(pay > 0)) return { ok: false, why: '可用自有现金不足' };
+    c.fin.cash -= pay;
+    target.remaining = Math.max(0, target.remaining - pay);
+    if (target.remaining <= 0.5) { target.remaining = 0; target.done = true; }
+    c.fin.debtTotal = P.debtTotal(c);
+    return { ok: true, paid: pay, loan: target };
+  };
+  P.serviceLoans = function (g, c) {
+    const loans = P.ensureLoans(c);
+    const fin = c.fin;
+    let totInt = 0, totPrin = 0;
+    for (const l of loans) {
+      if (!l || l.done || l.remaining <= 0.5) { if (l) { l.remaining = 0; l.done = true; } continue; }
+      const mi = l.remaining * (l.rate / 12);
+      l.paidMonths = (l.paidMonths || 0) + 1;
+      let mp = 0;
+      if (l.paidMonths > (l.graceMonths || 0)) {
+        const leftM = Math.max(1, l.termMonths - l.paidMonths + 1);
+        mp = l.paidMonths >= l.termMonths ? l.remaining : (l.remaining / leftM);
+      }
+      fin.cash = (fin.cash || 0) - mi - mp;
+      l.remaining = Math.max(0, l.remaining - mp);
+      if (l.remaining <= 0.5 || l.paidMonths >= l.termMonths) { l.remaining = 0; l.done = true; }
+      totInt += mi; totPrin += mp;
+    }
+    const active = loans.filter(l => l && !l.done);
+    const done = loans.filter(l => l && l.done).slice(-12);
+    fin.loans = active.concat(done);
+
+    const lim = P.creditLimit(g, c);
+    let dt = P.debtTotal(c);
+    if ((fin.cash || 0) < 0 && lim > 0 && dt / lim < 0.85) {
+      const need = Math.min(Math.round(-fin.cash + Math.max(5000, P.seed(g, 0) * 0.08)), Math.max(0, Math.round(lim * 0.85 - dt)));
+      if (need >= 500) {
+        P.borrow(g, c, 'working', need, { name: '自动流动周转贷' });
+        dt = P.debtTotal(c);
+      }
+    }
+    const cushion = Math.max(25000, P.seed(g, 0) * 0.85);
+    if ((fin.cash || 0) > cushion + 2000 && dt > 100) {
+      const extra = Math.round((fin.cash - cushion) * 0.6);
+      if (extra >= 1000) P.repayLoan(g, c, null, extra);
+      dt = P.debtTotal(c);
+    }
+    fin.debtInterestM = Math.round(totInt);
+    fin.debtPrincipalM = Math.round(totPrin);
+    fin.debtMonthPay = Math.round(totInt + totPrin);
+    fin.debtTotal = Math.round(dt);
+    return { interest: totInt, principal: totPrin, totalDebt: dt };
   };
 
   // 国铁 L1 公交化加密月费（按持股比例享折扣，最高 5 折）
@@ -959,7 +1090,7 @@
     }
     if (org.kind === 'private' && org.fin && org.fin.distress) return { ok: false, why: org.name + ' 处于财务危机中，请先折价注资纾困后再规划新线' };
     const cur = P.planState(g);
-    const mode = (coPayMode === 'grant' || coPayMode === 'ppp' || coPayMode === 'equity' || coPayMode === 'rnp') ? coPayMode : 'equity';
+    const mode = (coPayMode === 'grant' || coPayMode === 'ppp' || coPayMode === 'equity' || coPayMode === 'rnp' || coPayMode === 'loan') ? coPayMode : 'equity';
     let slotRes = null;
     if (!cur || cur.orgId !== org.id) {
       const prevKey = g.activeDraftKey ? g.activeDraftKey() : 'pub';
@@ -1000,7 +1131,7 @@
   P.setPlanCoPay = function (g, mode) {
     const cur = P.planState(g);
     if (!cur) return { ok: false, why: '当前不在私铁规划模式' };
-    if (mode !== 'equity' && mode !== 'grant' && mode !== 'ppp' && mode !== 'rnp') return { ok: false, why: '无效的合作补差方式' };
+    if (mode !== 'equity' && mode !== 'grant' && mode !== 'ppp' && mode !== 'rnp' && mode !== 'loan') return { ok: false, why: '无效的合作补差方式' };
     cur.coPayMode = mode;
     if (g.emit) g.emit('draft');
     return { ok: true, mode: mode };
@@ -1346,9 +1477,14 @@
 
     const planSt = P.planState(g);
     const coPayMode = (planSt && planSt.coPayMode) || 'equity';
-    let govUpfront = 0, govApM = 0, equityShare = 0, rnpGrant = 0;
+    let govUpfront = 0, govApM = 0, equityShare = 0, rnpGrant = 0, privLoan = 0;
     if (gap > 0) {
-      if (coPayMode === 'grant') {
+      if (coPayMode === 'loan') {
+        const room = org.kind === 'private' ? P.creditRoom(g, org) : 0;
+        const maxLoan = Math.min(room, Math.round(capex * 0.65));
+        privLoan = Math.min(gap, maxLoan);
+        govUpfront = Math.max(0, gap - privLoan);
+      } else if (coPayMode === 'grant') {
         govUpfront = Math.round(gap * 0.88);
       } else if (coPayMode === 'ppp') {
         govApM = Math.max(1, Math.round(gap * 0.0085));
@@ -1364,6 +1500,10 @@
 
     // 4) 校验本市财政可负担性（兼容双城嵌套账户，严格禁止负财政修建）
     let afford = true, reason = '';
+    if (gap > 0 && coPayMode === 'loan' && privLoan <= 0) {
+      afford = false;
+      reason = org.name + ' 银行授信已满，无法继续使用银行建设贷补差';
+    }
     if (gap > 0 && coPayMode === 'rnp' && stCount < 1) {
       afford = false;
       reason = '「以地补铁」需至少包含 1 座车站用于站域土地授信';
@@ -1465,7 +1605,7 @@
       ok: true, afford: afford, reason: reason, status: status, org: org, switched: switched,
       rawCost: rawCost, styleSaved: styleSaved, roadDiscount: totalDisc,
       capex: capex, centralGrant: centralGrant, netCapex: netCapex,
-      boardWilling: boardWilling, privPay: privPay, gap: gap,
+      boardWilling: boardWilling, privPay: privPay, privLoan: privLoan, gap: gap,
       coPayMode: coPayMode, govUpfront: govUpfront, govApM: govApM, equityShare: equityShare, rnpGrant: rnpGrant, stCount: stCount,
       estDaily: estDaily, estFareY: estFareY, estOpexY: estOpexY, estIrr: estIrr, minIrr: minIrr,
       accounts: scaledAccounts, km: effKm,
@@ -1478,6 +1618,10 @@
     const ps = P.ensure(g);
     const s = CM.PPP && CM.PPP.ensure ? CM.PPP.ensure(g) : null;
     if (org.fin) {
+      if (pv.privLoan > 0 && P.borrow) {
+        const br = P.borrow(g, org, 'rail', pv.privLoan, { name: '银团轨道建设贷', note: '融资 ' + U.fmtMoney(pv.privLoan) + ' 投入新线建设' });
+        if (br && br.ok) org.fin.cash -= pv.privLoan;
+      }
       org.fin.cash = (org.fin.cash || 0) - pv.privPay;
       org.fin.centralTotal = (org.fin.centralTotal || 0) + pv.centralGrant;
       if (pv.rnpGrant > 0) org.fin.rnpCredit = (org.fin.rnpCredit || 0) + pv.rnpGrant;

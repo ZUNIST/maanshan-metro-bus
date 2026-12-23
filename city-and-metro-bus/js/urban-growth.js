@@ -294,7 +294,7 @@
   };
 
   const cityNameOf = function (g, cid) {
-    if (!cid) return '本市';
+    if (!cid || cid === 'main') return '本市';
     if (CM.Guangfo && CM.Guangfo.names && CM.Guangfo.names[cid]) return CM.Guangfo.names[cid];
     return cid;
   };
@@ -2992,11 +2992,19 @@
         const paybackYears = cost / (gainM * 12);
         if (paybackYears > (hub ? 16 : 12)) continue;
         const cash = org.fin.cash || 0;
-        if (cash - cost < Math.max(2000, cash * 0.25)) continue;
+        const downPay = Math.round(cost * 0.30);
+        const loanNeed = Math.max(0, cost - downPay);
+        const canCash = (cash - cost >= Math.max(2000, cash * 0.25));
+        const canLoan = !canCash && CM.Private && CM.Private.creditRoom && CM.Private.creditRoom(g, org) >= loanNeed && (cash - downPay >= 1500);
+        if (!canCash && !canLoan) continue;
         const roi = gainM / cost;
-        if (!best || roi > best.roi) best = { sid: sid, st: st, nextLv: nextLv, cost: cost, gainM: gainM, roi: roi };
+        if (!best || roi > best.roi) best = { sid: sid, st: st, nextLv: nextLv, cost: cost, gainM: gainM, roi: roi, useLoan: canLoan, downPay: downPay, loanNeed: loanNeed };
       }
       if (!best) continue;
+      if (best.useLoan && CM.Private && CM.Private.borrow) {
+        const br = CM.Private.borrow(g, org, 'tod', best.loanNeed, { name: 'TOD 物业开发贷：' + best.st.name });
+        if (!br || !br.ok) continue;
+      }
       org.fin.cash = (org.fin.cash || 0) - best.cost;
       org.fin.todSpent = (org.fin.todSpent || 0) + best.cost;
       org.fin.todBuilt = (org.fin.todBuilt || 0) + 1;
@@ -3006,11 +3014,12 @@
       g.rev = (g.rev || 0) + 1;
       upgraded++;
       const lvName = (CM.TOD.LEVELS[best.nextLv] && CM.TOD.LEVELS[best.nextLv].name) || (best.nextLv + ' 级');
-      if (CM.Private.note) CM.Private.note(g, org, ym, '自主建设站体 TOD「' + best.st.name + '」升至 ' + lvName + '，投入 ' + U.fmtMoney(best.cost) + '。');
+      const finDesc = best.useLoan ? ('（首付 ' + U.fmtMoney(best.downPay) + ' + TOD 开发贷 ' + U.fmtMoney(best.loanNeed) + '）') : ('，投入 ' + U.fmtMoney(best.cost));
+      if (CM.Private.note) CM.Private.note(g, org, ym, '自主建设站体 TOD「' + best.st.name + '」升至 ' + lvName + finDesc + '。');
       if (g.logEvent) g.logEvent({
         tag: '规划',
         title: org.name + ' 自主建设站体 TOD：' + best.st.name,
-        desc: '出资 ' + U.fmtMoney(best.cost) + ' 将车站商业升级至「' + lvName + '」，预计月增净收益约 ' + U.fmtMoney(best.gainM) + '。',
+        desc: '将车站商业升级至「' + lvName + '」' + finDesc + '，预计月增净收益约 ' + U.fmtMoney(best.gainM) + '。',
       });
     }
     return upgraded;

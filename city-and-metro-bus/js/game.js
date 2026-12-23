@@ -474,7 +474,7 @@
     }
     return list;
   };
-  Game.prototype.settlementCheckpoint = function (monthEnd) {
+  Game.prototype.settlementCheckpointGen = function* (monthEnd) {
     const { clock, econ, rev } = this;
     const lastDay = { clock: { ...clock }, rev, speed: this.speed, cur: { ...econ.cur }, funds: econ.funds, lastDay: econ.lastDay,
       cityAccounts: econ.cityAccounts && { ...econ.cityAccounts, cash: { ...econ.cityAccounts.cash }, capital: { ...econ.cityAccounts.capital }, cur: M.clone(econ.cityAccounts.cur) } };
@@ -482,7 +482,10 @@
 
     const { ledger, flow, ...accounts } = econ;
     lastDay.accounts = { ...accounts, ...M.clone(accounts), revIdx: econ.revIdx, ledger: ledger.slice(), flow: flow.slice() };
-    lastDay.city = this.city.monthCheckpoint(clock.y + (clock.m === 12 ? 1 : 0));
+    yield;
+    lastDay.city = this.city.monthCheckpointGen
+      ? (yield* this.city.monthCheckpointGen(clock.y + (clock.m === 12 ? 1 : 0)))
+      : this.city.monthCheckpoint(clock.y + (clock.m === 12 ? 1 : 0));
     lastDay.trafficYear = this.model.year;
     if (this.jumping) lastDay.jumpTraffic = { lastRefresh: this.jumping.lastRefresh, deferred: this.jumping.deferred };
     const state = lastDay.state = {
@@ -502,6 +505,12 @@
       state.twinXc = this.twinXc;
     }
     return lastDay;
+  };
+  Game.prototype.settlementCheckpoint = function (monthEnd) {
+    const it = this.settlementCheckpointGen(monthEnd);
+    let r = it.next();
+    while (!r.done) r = it.next();
+    return r.value;
   };
   Game.prototype.restoreSettlementCheckpoint = function* (lastDay) {
     this.clock = lastDay.clock;
@@ -563,7 +572,7 @@
     for (let attempt = 0; ; attempt++) {
       const { y, m, d } = this.clock;
       const monthEnd = d === U.daysInMonth(y, m);
-      const lastDay = this.settlementCheckpoint(monthEnd);
+      const lastDay = yield* this.settlementCheckpointGen(monthEnd);
       const notices = this._settlementEvents = [];
       const model = this.model, previousSync = model.syncSolve;
       if (attempt) model.syncSolve = true;
@@ -719,7 +728,7 @@
     if (this.trafficChangedYm == null) this.trafficChangedYm = ym;
     // 线网刚变化时客流还在爬升，勤算；越稳定越省。半年以上的长跳看不到每月的变化，节奏再放宽（v2.6）
     const long = this.jumping && this.jumping.months >= 6;
-    const age = ym - this.trafficChangedYm, every = long ? (age < 6 ? 6 : 12) : (age < 6 ? 1 : age < 24 ? 3 : 6);
+    const age = ym - this.trafficChangedYm, every = long ? (age < 6 ? 6 : 12) : (age < 2 ? 1 : age < 18 ? 3 : 6);
     if (ym % every === 0) return true;
     // 重要设施开放或停用：设施表一变，客流去向就变
     if (CM.Fac && model.fn) { const city = this.city, key = CM.Fac.list(city).filter(function (f) { return CM.Fac.active(f, yr, city); }).map(function (f) { return f.id; }).join(','); if (key !== model.fn.key) return true; }
@@ -824,7 +833,9 @@
     // 城市发展（Starry 社区版）：本月片区分期开发计划随增长一起结算
     const development = CM.Development ? CM.Development.monthPlan(this) : null;
     const urbanGrowth = CM.UrbanGrowth ? CM.UrbanGrowth.monthGrowthCtx(this) : null;
-    const gr = city.growMonth({ year: yr, monthIndex: this.ym(), zoneAccess: model.zoneAccessNorm, cellWalk: acc ? acc.cellWalk : null, coverage: acc ? acc.coverage : 0, econ: econF, pull: this.metroPull(), development: development, urbanGrowth: urbanGrowth });
+    const gr = city.growMonthGen
+      ? (yield* city.growMonthGen({ year: yr, monthIndex: this.ym(), zoneAccess: model.zoneAccessNorm, cellWalk: acc ? acc.cellWalk : null, coverage: acc ? acc.coverage : 0, econ: econF, pull: this.metroPull(), development: development, urbanGrowth: urbanGrowth }))
+      : city.growMonth({ year: yr, monthIndex: this.ym(), zoneAccess: model.zoneAccessNorm, cellWalk: acc ? acc.cellWalk : null, coverage: acc ? acc.coverage : 0, econ: econF, pull: this.metroPull(), development: development, urbanGrowth: urbanGrowth });
     if (CM.Development) CM.Development.record(this, development);
     yield;
     // 交通刷新节奏（v2.6）：见 trafficDue。不刷新的月份沿用上次的出行结果（模型年份也不变，结果仍算有效），城市发展与经营照常按月结算
@@ -865,16 +876,13 @@
       const C = this._compKey === compKey && this.compiled ? this.compiled : CM.RailConcessions.compile(this.net, this);
       this._compKey = compKey;
       yield;
-      yield* model.refreshCityGen(C);
-      this.compiled = C;
-      // Small monthly growth uses one warm-start round; topology/facility changes get four.
       const majorTrafficChange = bigChange || model.fn.key !== oldFacKey;
-      // 跳月 / 跳年时平稳月只算工作日一轮并复用周末（#15）；结束后实时求解继续补足
-      const reuseWeekend = !!(jump && ready && !bigChange && !deadline && !last && !this.tasks.active.length &&
-        !activeContract && previousRoad === model.road && previousCompiled === C && model.fn.key === oldFacKey);
+      yield* model.refreshCityGen(C, { forceDemand: structural || model.fn.key !== oldFacKey || !model.od, forceAccess: structural || C !== previousCompiled, ym: ym });
+      this.compiled = C;
+      // 平稳月只算工作日一轮并复用周末，周末由后台 liveLoop 渐进补算，避免阻塞月初日历
+      const reuseWeekend = !!(ready && !bigChange && !structural && !deadline && !last &&
+        previousRoad === model.road && previousCompiled === C && model.fn.key === oldFacKey);
       if (jump) jump.weekendModel = reuseWeekend ? model : null;
-      // v4.31：改线后的首月原来算四轮（16 个时段 × 4 = 64 个求解任务，玩家这边就是好几秒的卡顿）。
-      // 一轮已经给出各时段的路线选择，第二轮只是把拥挤反馈揉平；之后每个月还会继续收敛，没必要一次算满。
       yield* model.solveGen(reuseWeekend ? 1 : majorTrafficChange ? 2 : 1, reuseWeekend ? ['wd'] : undefined);
       yield* this.ensureSettlementTraffic();
       if (jump) { jump.lastRefresh = ym; jump.deferred = false; }
@@ -941,7 +949,25 @@
     if (!r.ok) return r;
     const b = r.bond, D0 = CM.Economy.BOND_DEF[kind];
     this.rev++;
-    this.logEvent({ tag: '经营', title: '发行' + D0.name + ' ' + U.fmtMoney(b.amount), desc: term + ' 年期，年利率 ' + (b.rate * 100).toFixed(2) + '%，每年付息、' + (b.issued[0] + term) + '年' + b.issued[1] + '月到期还本；资金进入建设专项资金，只能用于地铁建设及改扩建。' });
+    this.logEvent({ tag: '经营', title: '发行' + D0.name + ' ' + U.fmtMoney(b.amount), desc: term + ' 年期，年利率 ' + (b.rate * 100).toFixed(2) + '%，' + (b.amort === 'equal' ? ('宽限 ' + (b.grace || 0) + ' 年后等额还本') : '每年付息、到期一次还本') + '；资金进入建设专项资金。' });
+    this.emit('finance');
+    return r;
+  };
+  Game.prototype.prepayBond = function (bondId, amount, useCapex) {
+    if (this.jumping || this.pending) return { ok: false, error: '正在结算，请稍候再操作' };
+    const r = this.econ.prepayBond(bondId, amount, { y: this.clock.y, m: this.clock.m, d: this.clock.d }, useCapex);
+    if (!r.ok) return r;
+    this.rev++;
+    this.logEvent({ tag: '经营', title: '提前偿还债务 ' + r.bond.id, desc: '提前还本 ' + U.fmtMoney(r.paid) + (r.fromCapex > 0 ? ('（其中专项资金 ' + U.fmtMoney(r.fromCapex) + '）') : '') + '，无罚息。' });
+    this.emit('finance');
+    return r;
+  };
+  Game.prototype.refinanceBond = function (bondId, newTerm, toEqual) {
+    if (this.jumping || this.pending) return { ok: false, error: '正在结算，请稍候再操作' };
+    const r = this.econ.refinanceBond(bondId, newTerm, { y: this.clock.y, m: this.clock.m, d: this.clock.d }, toEqual);
+    if (!r.ok) return r;
+    this.rev++;
+    this.logEvent({ tag: '经营', title: '债务展期置换 ' + r.bond.id, desc: '置换为 ' + r.bond.term + ' 年期 ' + (r.bond.rate * 100).toFixed(2) + '%（' + (r.bond.amort === 'equal' ? '等额还本' : '到期还本') + '），手续费 ' + U.fmtMoney(r.fee) + '。' });
     this.emit('finance');
     return r;
   };

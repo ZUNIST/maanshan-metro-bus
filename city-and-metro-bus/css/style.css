@@ -779,7 +779,7 @@ table.tbl th:first-child, table.tbl td:first-child { text-align: left; }
   gap: 4px 10px; padding: 6px 8px; border-radius: 16px; max-width: 100%; min-height: 0;
   overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; scroll-padding: 4px;
 }
-#draftbar { flex-shrink: 0; }
+#draftbar { flex-shrink: 0; max-width: 100%; flex-wrap: wrap; justify-content: center; row-gap: 4px; }
 .to-grp { display: flex; align-items: center; gap: 6px; max-width: 100%; }
 .to-grp > .seg-ctl { min-width: 0; flex-wrap: wrap; }
 .to-grp > select { min-width: 0; }
@@ -796,7 +796,7 @@ table.tbl th:first-child, table.tbl td:first-child { text-align: left; }
 .seg-ctl.sm { padding: 2px; border-radius: 10px; }
 .seg-ctl.sm button { padding: 4px 10px; font-size: 12px; border-radius: 8px; }
 .seg-ctl button .dot { width: 9px; height: 9px; }
-#draftbar .db-main { display: flex; align-items: center; gap: 8px; border: 0; background: transparent; padding: 6px 10px; border-radius: 11px; cursor: pointer; color: var(--text); font: inherit; }
+#draftbar .db-main { display: flex; align-items: center; gap: 8px; border: 0; background: transparent; padding: 6px 10px; border-radius: 11px; cursor: pointer; color: var(--text); font: inherit; min-width: 0; max-width: 100%; flex-wrap: wrap; justify-content: center; }
 #draftbar .db-main:hover { background: var(--hover); }
 #draftbar .db-sep { width: 1px; height: 22px; background: var(--line-strong); margin: 0 2px; }
 #draftbar .db-slots { display: inline-flex; align-items: center; gap: 4px; flex-wrap: wrap; }
@@ -4813,7 +4813,7 @@ input[type=range][disabled]::-webkit-slider-thumb { transform: none; box-shadow:
 :root[data-theme="dark"] .pv-db-chip.good { color: #5ad392; }
 :root[data-theme="dark"] .pv-db-chip.warn { color: #facc15; }
 :root[data-theme="dark"] .pv-db-chip.bad  { color: #fca5a5; }
-.pv-db-copay { display: inline-flex; align-items: center; gap: 3px; }
+.pv-db-copay { display: inline-flex; align-items: center; gap: 3px; flex-wrap: wrap; justify-content: center; }
 .tbtn.priv-btn {
   margin-left: 4px;
   border: 1px solid rgba(212, 83, 126, 0.25);

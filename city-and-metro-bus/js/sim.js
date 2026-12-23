@@ -1691,23 +1691,46 @@
     const skim = yield* skimLayoutGen(Z, start, o.dest, fn.hostZ, n);
     pmark('demand:skim');
     this.od = { skim: skim, start: start, dest: o.dest.subarray(0, n), t: o.t.map(function (a) { return a.subarray(0, n); }), tot: D.tot, F: F, NZ: NZ, key: fn.key };
+    let popSum = 0; for (let z = 0; z < Z; z++) popSum += this.zPop[z] || 0;
+    this._demandPop = popSum;
+    this._demandFacKey = fn.key;
     this.version++;
   };
-  // 分步版本（月度处理中使用，避免单帧长时间停顿）。进行期间暂停实时求解与预测（见 step），
-  // 使其不会读到新旧混合的小区/需求/路网状态；计算结果与一次性执行相同。
-  Model.prototype.refreshCityGen = function* (C) {
+  // 分步版本（月度处理中使用，避免单帧长时间停顿）。支持按需跳过未发生显著变化的全城 OD 与步行树重建。
+  Model.prototype.refreshCityGen = function* (C, opts) {
+    opts = opts || {};
     this.refreshing = true;
     this.cancelPredict();
-    // v4.31：游戏进行中的城市刷新（线网变动后的月度、平时的季度/半年）也按「谦让」节奏跑：
-    // 需求表分片预算从 12 ms 收到 6 ms，需求线程上限 3 —— 刷新期间帧率不再掉到个位数。
     const wasGentle = CM.__gentle;
     CM.__gentle = true;
     try {
-      this.buildZones();
-      yield;
-      yield* this.buildDemandGen();
+      const tot = this.city && this.city.totals ? this.city.totals() : null;
+      const curPop = tot ? (tot.pop || 0) : 0;
+      const popShift = (this._demandPop > 0 && curPop > 0) ? Math.abs(curPop - this._demandPop) / this._demandPop : 1;
+      const curFacKey = this.fn ? this.fn.key : '';
+      const needDemand = !!(
+        opts.forceDemand || !this.od || this.demandDirty ||
+        this.city.roadVersion !== this.roadVer ||
+        (this._demandFacKey != null && curFacKey !== this._demandFacKey) ||
+        popShift >= 0.02 ||
+        (opts.ym != null && this._demandYm != null && opts.ym - this._demandYm >= 6)
+      );
+      if (needDemand) {
+        this.demandDirty = false;
+        this.buildZones();
+        yield;
+        yield* this.buildDemandGen();
+        if (opts.ym != null) this._demandYm = opts.ym;
+      }
       if (this.city.roadVersion !== this.roadVer) { this.syncRoad(); yield; }
-      if (this.net || C) { const NC = C || this.net.C, acc = yield* this.computeAccessGen(NC); yield* this.setNetworkGen(NC, true, acc); } // 步行网络与覆盖随城市变化重算
+      const NC = C || (this.net && this.net.C);
+      const sameNet = !!(this.net && NC === this.net.C && this.city.roadVersion === this.roadVer && this.net.acc && this.net.acc.facKey === (this.fn ? this.fn.key : '') && !opts.forceAccess && !needDemand);
+      if (NC && !sameNet) {
+        const acc = yield* this.computeAccessGen(NC);
+        yield* this.setNetworkGen(NC, true, acc);
+      } else if (NC && sameNet) {
+        this.wake(1);
+      }
       this.gen = null;
     } finally {
       this.refreshing = false;

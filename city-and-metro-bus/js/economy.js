@@ -522,44 +522,83 @@
     return { total: total, capex: use, gen: gen };
   };
 
-  // ======================== 债券融资（仅经营挑战） ========================
-  // 地方债：利率较低、额度较大；城投债：利率较高、额度较小。利率在发行时按当年利率固定，6 年期另加期限溢价。
-  // 年度发行额度与总债务上限按当年基础月拨款的倍数计算（随城市与年代变化），只能用于地铁建设及改扩建。
+  // ======================== 融资借债系统重构（公营 4 类工具 + 信用评级 + 等额还本 + 主动管理） ========================
   const BOND_DEF = {
-    local: { name: '地方债', desc: '由城市政府发行，利率较低、额度较大' },
-    ct: { name: '城投债', desc: '由城市建设投资公司发行，利率较高、额度较小，有逾期时暂停发行' },
+    local: { name: '地方一般债', desc: '由城市政府发行，利率较低、到期一次还本', terms: [3, 6, 10], amort: 'bullet', grace: 0, quotaMul: 1.0, capMul: 1.0, spread: 0 },
+    special: { name: '轨交专项债', desc: '轨道交通建设专用，额度最大、宽限 2 年后逐年等额还本', terms: [10, 15], amort: 'equal', grace: 2, quotaMul: 1.35, capMul: 1.6, spread: 0.0035 },
+    policy: { name: '政策性基建贷', desc: '政策性银行低息贷款，逐年等额还本、逾期即停发', terms: [8, 12], amort: 'equal', grace: 0, quotaMul: 0.75, capMul: 0.9, spread: -0.0035 },
+    ct: { name: '城投债', desc: '由城投公司发行，利率较高、应急补位，有逾期时暂停发行', terms: [3, 6], amort: 'bullet', grace: 0, quotaMul: 1.0, capMul: 1.0, spread: 0.015 },
   };
   Economy.BOND_DEF = BOND_DEF;
+  Economy.BOND_ORDER = ['local', 'special', 'policy', 'ct'];
   Economy.prototype.bondCfg = function () { return CFG.economy.bonds || null; };
   Economy.prototype.canBorrow = function () { return !this.isFree() && !!this.bondCfg(); };
-  // 当年基础月拨款（含财力系数，不含满意度与任务调整）：融资额度与债务上限按此计算
   Economy.prototype.baseGrant = function (y) { return this.grantQuota(y, 1) * this.fiscalFactor(); };
-  // 新发行债券的利率报价：有城市经济时按经济环境与财政状况浮动（macro.js）；已发行债券按合同利率，不受影响
+  // 公营信用评级（按总债务 ÷ 年基础拨款 & 逾期状况实时计算）
+  Economy.prototype.creditProfile = function (y) {
+    const annual = Math.max(1, this.baseGrant(y) * 12);
+    const ratio = this.debtTotal() / annual;
+    const odM = this.overdueMonths || 0;
+    if (odM >= 3 || ratio >= 4.5) return { grade: 'BBB', spread: 0.015, quotaMul: 0.35, ratio: ratio, color: '#b42318' };
+    if (odM >= 1 || ratio >= 3.2) return { grade: 'A', spread: 0.0085, quotaMul: 0.60, ratio: ratio, color: '#c46b1a' };
+    if (ratio >= 2.0) return { grade: 'AA', spread: 0.0035, quotaMul: 0.85, ratio: ratio, color: '#b58900' };
+    if (ratio >= 1.0) return { grade: 'AA+', spread: 0, quotaMul: 1.00, ratio: ratio, color: '#2f6fb6' };
+    return { grade: 'AAA', spread: -0.003, quotaMul: 1.15, ratio: ratio, color: '#0f7f5c' };
+  };
   Economy.prototype.bondQuote = function (kind, y, term) {
-    if (this.quoteFn) { try { const q = this.quoteFn(kind, y, term); if (q && isFinite(q.rate)) return q; } catch (e) { console.error(e); } }
+    const def = BOND_DEF[kind] || BOND_DEF.local;
     const B = this.bondCfg(); if (!B) return { rate: 0, parts: [] };
     const local = U.interp(B.local.rate, y);
-    const parts = [{ k: 'base', label: '基准利率（' + y + ' 年市场水平）', v: local }];
     let r = local;
-    if (kind === 'ct') { const sp = B.ct.rate ? U.interp(B.ct.rate, y) - local : (B.ct.spread || 0.015); parts.push({ k: 'ct', label: '城投债利差', v: sp }); r += sp; }
-    if (term === 6) { const tp = B.term6 || 0.004; parts.push({ k: 'term', label: '6 年期期限溢价', v: tp }); r += tp; }
-    return { rate: r, parts: parts };
+    const parts = [{ k: 'base', label: '基准利率（' + y + ' 年市场水平）', v: local }];
+    if (this.quoteFn) {
+      try {
+        const q = this.quoteFn(kind === 'ct' ? 'ct' : 'local', y, term);
+        if (q && isFinite(q.rate)) {
+          // 保留宏观经济环境利差，按新品种重算品种与期限利差
+          const baseLocal = local + (term === 6 ? (B.term6 || 0.004) : 0);
+          const macroDiff = q.rate - (kind === 'ct' ? (B.ct.rate ? U.interp(B.ct.rate, y) : local + (B.ct.spread || 0.015)) + (term === 6 ? (B.term6 || 0.004) : 0) : baseLocal);
+          if (Math.abs(macroDiff) > 0.0001) { parts.push({ k: 'macro', label: '宏观环境浮动', v: macroDiff }); r += macroDiff; }
+        }
+      } catch (e) { console.error(e); }
+    }
+    if (kind === 'ct') {
+      const sp = B.ct.rate ? U.interp(B.ct.rate, y) - local : (B.ct.spread || 0.015);
+      parts.push({ k: 'ct', label: '城投债利差', v: sp }); r += sp;
+    } else if (def.spread) {
+      parts.push({ k: kind, label: def.name + '利差', v: def.spread }); r += def.spread;
+    }
+    const tp = term >= 15 ? 0.008 : term >= 10 ? 0.006 : term >= 8 ? 0.005 : term === 6 ? (B.term6 || 0.004) : 0;
+    if (tp > 0) { parts.push({ k: 'term', label: term + ' 年期期限溢价', v: tp }); r += tp; }
+    const cr = this.creditProfile(y);
+    if (cr.spread !== 0) { parts.push({ k: 'credit', label: '信用评级 ' + cr.grade, v: cr.spread }); r += cr.spread; }
+    return { rate: Math.max(0.012, r), parts: parts, credit: cr };
   };
   Economy.prototype.bondRate = function (kind, y, term) { return this.bondQuote(kind, y, term).rate; };
-  Economy.prototype.bondQuota = function (kind, y) { const B = this.bondCfg(); return B ? B[kind].quotaMonths * this.baseGrant(y) : 0; };
-  Economy.prototype.bondCap = function (kind, y) { const B = this.bondCfg(); return B ? B[kind].capMonths * this.baseGrant(y) : 0; };
+  Economy.prototype.bondQuota = function (kind, y) {
+    const B = this.bondCfg(); if (!B) return 0;
+    const def = BOND_DEF[kind] || BOND_DEF.local;
+    const src = B[kind] || B.local;
+    const cr = this.creditProfile(y);
+    return src.quotaMonths * (B[kind] ? 1 : def.quotaMul) * cr.quotaMul * this.baseGrant(y);
+  };
+  Economy.prototype.bondCap = function (kind, y) {
+    const B = this.bondCfg(); if (!B) return 0;
+    const def = BOND_DEF[kind] || BOND_DEF.local;
+    const src = B[kind] || B.local;
+    return src.capMonths * (B[kind] ? 1 : def.capMul) * this.baseGrant(y);
+  };
   Economy.prototype.issuedIn = function (kind, y) { const a = this.bondIssued[y]; return a ? (a[kind] || 0) : 0; };
-  Economy.prototype.outstanding = function (kind) { let s = 0; for (const b of this.bonds) if (!b.done && (!kind || b.kind === kind)) s += b.amount; return s; };
-  // 已到期但尚未偿还的本金仍占用债务上限，不能通过逾期腾出发行空间。
+  Economy.prototype.bondRem = function (b) { return b.remaining != null ? Math.max(0, b.remaining) : (b.done ? 0 : b.amount); };
+  Economy.prototype.outstanding = function (kind) { let s = 0; for (const b of this.bonds) if (!b.done && (!kind || b.kind === kind)) s += this.bondRem(b); return s; };
   Economy.prototype.principalDebt = function (kind) { let s = this.outstanding(kind); for (const b of this.bonds) if (b.done && (!kind || b.kind === kind)) s += b.principalArrears || 0; return s; };
   Economy.prototype.bondSettled = function (b) { return !!b.done && (b.interestArrears || 0) <= MONEY_EPS && (b.principalArrears || 0) <= MONEY_EPS; };
   Economy.prototype.debtTotal = function () { return this.outstanding() + this.overdue; };
-  // 融资限制：有逾期时暂停城投债；逾期满 6 个月暂停全部发行
   Economy.prototype.bondBlock = function (kind) {
     if (!this.canBorrow()) return '只有经营挑战可以发行债券';
     if (this.failed) return '经营挑战已失败';
-    if (this.overdueMonths >= 6) return '逾期已满 ' + this.overdueMonths + ' 个月，暂停全部债券发行（还清逾期后恢复）';
-    if (kind === 'ct' && this.overdue > MONEY_EPS) return '存在逾期债务，城投债暂停发行（还清逾期后恢复）';
+    if (this.overdueMonths >= 6) return '逾期已满 ' + this.overdueMonths + ' 个月，暂停全部融资（还清逾期后恢复）';
+    if ((kind === 'ct' || kind === 'policy') && this.overdue > MONEY_EPS) return '存在逾期债务，' + BOND_DEF[kind].name + '暂停发行（还清逾期后恢复）';
     return null;
   };
   Economy.prototype.bondRoom = function (kind, y) {
@@ -567,32 +606,103 @@
       const id = this.cityAccounts.active, w = CM.Guangfo.grantWeights(y), sum = CM.Guangfo.sum(w) || 1, fraction = w[id] / sum;
       const defId = CM.Guangfo.ids[0];
       const bonds = this.bonds.filter(b => b.kind === kind && (b.account || defId) === id);
-      const issued = bonds.reduce((sum, b) => sum + (b.issued[0] === y ? b.amount : 0), 0);
-      const outstanding = bonds.reduce((sum, b) => sum + (b.done ? b.principalArrears || 0 : b.amount), 0);
+      const issued = bonds.reduce((sum2, b) => sum2 + (b.issued[0] === y ? b.amount : 0), 0);
+      const outstanding = bonds.reduce((sum2, b) => sum2 + (b.done ? b.principalArrears || 0 : this.bondRem(b)), 0);
       return Math.max(0, Math.min(this.bondQuota(kind, y) * fraction - issued, this.bondCap(kind, y) * fraction - outstanding));
     }
     return Math.max(0, Math.min(this.bondQuota(kind, y) - this.issuedIn(kind, y), this.bondCap(kind, y) - this.principalDebt(kind)));
   };
   Economy.prototype.issueBond = function (kind, term, amount, when) {
-    if (!BOND_DEF[kind]) return { ok: false, error: '债券类型无效' };
+    const def = BOND_DEF[kind];
+    if (!def) return { ok: false, error: '融资类型无效' };
     const y = when.y, block = this.bondBlock(kind);
     if (block) return { ok: false, error: block };
-    if (term !== 3 && term !== 6) return { ok: false, error: '期限只能是 3 年或 6 年' };
+    if (def.terms.indexOf(term) < 0) return { ok: false, error: def.name + '期限仅支持 ' + def.terms.join(' / ') + ' 年' };
     amount = Math.round(amount);
     if (!(amount > 0)) return { ok: false, error: '发行金额必须大于 0' };
     const room = this.bondRoom(kind, y);
-    if (amount > room + MONEY_EPS) return { ok: false, error: '超出本年度可发行额度（剩余 ' + U.fmtMoney(room) + '）' };
+    if (amount > room + MONEY_EPS) return { ok: false, error: '超出本年度可融额度（剩余 ' + U.fmtMoney(room) + '）' };
     const q = this.bondQuote(kind, y, term), rate = q.rate;
-    // 合同利率在发行时固定，并记录当时的报价构成（之后的市场与财政变化不影响已发行债券）
-    const b = { id: 'B' + (this.bondSeq++), account: this.cityAccounts?.active, kind: kind, amount: amount, rate: rate, term: term, issued: [when.y, when.m, when.d || 1], ym0: U.ymIndex(when.y, when.m), paidYears: 0, interestPaid: 0, interestArrears: 0, principalArrears: 0, done: false,
-      quote: q.parts.map(function (p) { return [p.label, Math.round(p.v * 1e6) / 1e6]; }) };
+    const b = {
+      id: 'B' + (this.bondSeq++), account: this.cityAccounts?.active, kind: kind,
+      amount: amount, remaining: amount, amort: def.amort, grace: def.grace || 0,
+      rate: rate, term: term, issued: [when.y, when.m, when.d || 1], ym0: U.ymIndex(when.y, when.m),
+      paidYears: 0, interestPaid: 0, principalPaid: 0, interestArrears: 0, principalArrears: 0, done: false,
+      quote: q.parts.map(function (p) { return [p.label, Math.round(p.v * 1e6) / 1e6]; }),
+    };
     this.bonds.push(b);
-    (this.bondIssued[y] || (this.bondIssued[y] = { local: 0, ct: 0 }))[kind] += amount;
+    const bi = (this.bondIssued[y] || (this.bondIssued[y] = { local: 0, special: 0, policy: 0, ct: 0 }));
+    bi[kind] = (bi[kind] || 0) + amount;
     this.capex += amount;
     if (this.cityAccounts && CM.Guangfo) CM.Guangfo.align(this);
     this.cur.bond = (this.cur.bond || 0) + amount;
-    this.log('bond', amount, 'capex', BOND_DEF[kind].name + ' ' + term + ' 年期 · 年利率 ' + (rate * 100).toFixed(2) + '%', when);
+    this.log('bond', amount, 'capex', def.name + ' ' + term + ' 年期 · 年利率 ' + (rate * 100).toFixed(2) + '%（' + (def.amort === 'equal' ? '等额还本' : '到期还本') + '）', when);
     return { ok: true, bond: b };
+  };
+  // 主动债务管理：提前还本（无罚息，兼容双城子账户）
+  Economy.prototype.prepayBond = function (bondId, amount, when, useCapex) {
+    const b = this.bonds.find(x => x.id === bondId && !x.done);
+    if (!b) return { ok: false, error: '未找到该未到期债务' };
+    const rem = this.bondRem(b);
+    amount = Math.round(Math.min(rem, amount > 0 ? amount : rem));
+    if (!(amount > 0)) return { ok: false, error: '还款金额无效' };
+    const A = this.cityAccounts && CM.Guangfo ? this.cityAccounts : null;
+    const cid = b.account || (A ? A.active : null);
+    if (A) CM.Guangfo.align(this);
+    const availCapex = useCapex ? Math.max(0, A ? A.capital[cid] : this.capex) : 0;
+    const availFunds = Math.max(0, A ? A.cash[cid] : this.funds);
+    if (availCapex + availFunds < amount) return { ok: false, error: '可用资金不足（需 ' + U.fmtMoney(amount) + '）' };
+    const fromCapex = Math.min(availCapex, amount);
+    const fromGen = amount - fromCapex;
+    if (fromCapex > 0) {
+      this.capex -= fromCapex;
+      if (A) A.capital[cid] -= fromCapex;
+      this.log('principal', -fromCapex, 'capex', '提前偿还 ' + BOND_DEF[b.kind].name + ' ' + b.id + '（专项资金）', when);
+    }
+    if (fromGen > 0) {
+      this.funds -= fromGen;
+      if (A) CM.Guangfo.booking(this, 'debt', fromGen, false, cid);
+      this.log('principal', -fromGen, 'gen', '提前偿还 ' + BOND_DEF[b.kind].name + ' ' + b.id, when);
+    }
+    this.cur.principal = (this.cur.principal || 0) + amount;
+    b.remaining = Math.max(0, rem - amount);
+    b.principalPaid = (b.principalPaid || 0) + amount;
+    if (b.remaining <= MONEY_EPS) { b.remaining = 0; b.done = true; if (this.bondSettled(b)) b.repaid = [when.y, when.m]; }
+    return { ok: true, paid: amount, fromCapex: fromCapex, fromGen: fromGen, bond: b };
+  };
+  // 主动债务管理：展期置换（收 0.5% 手续费，按当前市场+评级重定价并可转为等额摊还，兼容双城子账户）
+  Economy.prototype.refinanceBond = function (bondId, newTerm, when, toEqual) {
+    if (this.overdueMonths >= 6) return { ok: false, error: '逾期已满 6 个月，暂停展期置换' };
+    const b = this.bonds.find(x => x.id === bondId && !x.done);
+    if (!b) return { ok: false, error: '未找到该未到期债务' };
+    const rem = this.bondRem(b);
+    if (!(rem > MONEY_EPS)) return { ok: false, error: '该债务已还清' };
+    const A = this.cityAccounts && CM.Guangfo ? this.cityAccounts : null;
+    const cid = b.account || (A ? A.active : null);
+    if (A) CM.Guangfo.align(this);
+    const fee = Math.round(rem * 0.005);
+    if (Math.max(0, A ? A.cash[cid] : this.funds) < fee) return { ok: false, error: '一般资金不足支付 0.5% 置换费（' + U.fmtMoney(fee) + '）' };
+    if (fee > 0) {
+      this.funds -= fee;
+      if (A) CM.Guangfo.booking(this, 'debt', fee, false, cid);
+      this.cur.interest = (this.cur.interest || 0) + fee;
+      this.log('interest', -fee, 'gen', '展期置换手续费：' + b.id, when);
+    }
+    const def = BOND_DEF[b.kind] || BOND_DEF.local;
+    const t = [6, 10, 12, 15].indexOf(newTerm) >= 0 ? newTerm : 10;
+    const q = this.bondQuote(b.kind, when.y, t);
+    b.amount = Math.round(rem);
+    b.remaining = Math.round(rem);
+    b.term = t;
+    b.rate = q.rate;
+    b.amort = (toEqual || def.amort === 'equal') ? 'equal' : 'bullet';
+    b.grace = b.amort === 'equal' ? 1 : 0;
+    b.issued = [when.y, when.m, when.d || 1];
+    b.ym0 = U.ymIndex(when.y, when.m);
+    b.paidYears = 0;
+    b.quote = q.parts.map(function (p) { return [p.label, Math.round(p.v * 1e6) / 1e6]; });
+    this.log('bond', 0, 'gen', '债务展期置换：' + b.id + ' → ' + t + ' 年期 ' + (b.rate * 100).toFixed(2) + '%（' + (b.amort === 'equal' ? '等额还本' : '到期还本') + '）', when);
+    return { ok: true, fee: fee, bond: b };
   };
   // 从一般资金付款：只用正的余额；不足部分记为逾期
   Economy.prototype.payFromFunds = function (kind, amount, note, when, bond, account) {
@@ -644,15 +754,33 @@
     for (const b of this.bonds) {
       const dueYears = Math.min(b.term, Math.floor((ym - b.ym0) / 12));
       if (b.done || dueYears <= b.paidYears) continue;
-      const name = BOND_DEF[b.kind].name + ' ' + b.id + '（' + b.issued[0] + '年' + b.issued[1] + '月发行）';
-      const it = b.amount * b.rate;
+      if (b.remaining == null) b.remaining = b.amount;
+      const name = (BOND_DEF[b.kind] ? BOND_DEF[b.kind].name : '债券') + ' ' + b.id + '（' + b.issued[0] + '年' + b.issued[1] + '月发行）';
       for (let k = b.paidYears + 1; k <= dueYears; k++) {
         b.paidYears = k;
+        const curRem = Math.max(0, b.remaining);
+        const it = curRem * b.rate;
         this.payFromFunds('interest', it, name + ' 第 ' + k + ' 年利息', when, b);
+        if (b.amort === 'equal' && curRem > MONEY_EPS) {
+          const grace = b.grace || 0;
+          if (k > grace) {
+            const leftTerms = Math.max(1, b.term - k + 1);
+            const dueP = k >= b.term ? curRem : Math.round(curRem / leftTerms);
+            if (dueP > 0) {
+              this.payFromFunds('principal', dueP, name + (k >= b.term ? ' 到期尾款还本' : (' 第 ' + k + ' 年等额还本')), when, b);
+              b.remaining = Math.max(0, curRem - dueP);
+              b.principalPaid = (b.principalPaid || 0) + dueP;
+            }
+          }
+        }
       }
       if (dueYears >= b.term) {
         b.done = true;
-        this.payFromFunds('principal', b.amount, name + ' 到期还本', when, b);
+        if (b.amort !== 'equal' && b.remaining > MONEY_EPS) {
+          this.payFromFunds('principal', b.remaining, name + ' 到期还本', when, b);
+          b.principalPaid = (b.principalPaid || 0) + b.remaining;
+          b.remaining = 0;
+        } else b.remaining = 0;
         if (this.bondSettled(b)) b.repaid = [y, m];
       }
     }
@@ -675,14 +803,23 @@
   };
   Economy.prototype.debtForecast = function (y, m, years) {
     const ym = U.ymIndex(y, m), rows = [];
-    for (let k = 0; k < years; k++) rows.push({ y: y + k, interest: 0, principal: 0 });
+    const span = years || 10;
+    for (let k = 0; k < span; k++) rows.push({ y: y + k, interest: 0, principal: 0 });
     for (const b of this.bonds) {
       if (b.done) continue;
+      let rem = this.bondRem(b);
       for (let k = b.paidYears + 1; k <= b.term; k++) {
-        const t = b.ym0 + 12 * k; if (t < ym) continue;
-        const r = rows[Math.floor(t / 12) - y]; if (!r) continue;
-        r.interest += b.amount * b.rate;
-        if (k === b.term) r.principal += b.amount;
+        const t = b.ym0 + 12 * k;
+        const r = t >= ym ? rows[Math.floor(t / 12) - y] : null;
+        const it = rem * b.rate;
+        let dp = 0;
+        if (b.amort === 'equal' && k > (b.grace || 0)) {
+          dp = k >= b.term ? rem : Math.round(rem / Math.max(1, b.term - k + 1));
+        } else if (k >= b.term) {
+          dp = rem;
+        }
+        if (r) { r.interest += it; r.principal += dp; }
+        rem = Math.max(0, rem - dp);
       }
     }
     return rows;
@@ -858,8 +995,28 @@
     Finance._c = out;
     if (!C || !day || !sd || !ui) return out;
     const oi = g.econ.opsIndex(g.clock.y), avgFare = day.avgFare || 0, W = CFG.trips.weekWeights, plan = m.fleetOf ? m.fleetOf(net) : null;
+    // 制式车厢公里运营费率系数（修复公交/电车按重轨地铁扣费的 bug）
+    const lineCarKmMul = function (L) {
+      if (!L || !CM.Metro) return 1;
+      const sys = CM.Metro.sysOf ? CM.Metro.sysOf(L) : 'metro';
+      const gd = L.grade || '';
+      if (sys === 'bus') return gd === 'B1' ? 0.26 : gd === 'B3' ? 0.38 : gd === 'B4' ? 0.34 : 0.30;
+      if (sys === 'tram') return gd === 'T1' ? 0.52 : gd === 'T3' ? 0.62 : 0.56;
+      return gd === 'M2' ? 1.05 : gd === 'M3' ? 1.12 : 1.0;
+    };
+    const stationOpsMul = function (net0, sObj) {
+      if (!sObj || !CM.Metro) return 1;
+      const lids = CM.Metro.stationLines ? CM.Metro.stationLines(net0, sObj.id) : [];
+      if (lids.length) {
+        const allBus = lids.every(function (lid) { return net0.lines[lid] && CM.Metro.isBus(net0.lines[lid]); });
+        if (allBus) return lids.some(function (lid) { return net0.lines[lid] && net0.lines[lid].grade === 'B3'; }) ? 0.16 : 0.08;
+        const noMetro = lids.every(function (lid) { return net0.lines[lid] && (CM.Metro.isBus(net0.lines[lid]) || CM.Metro.isTram(net0.lines[lid])); });
+        if (noMetro) return lids.some(function (lid) { return net0.lines[lid] && net0.lines[lid].grade === 'T3'; }) ? 0.34 : 0.26;
+      }
+      return sObj.type === 'elevated' ? 0.65 : sObj.type === 'surface' ? 0.58 : 1.0;
+    };
     // 各路线的乘客公里与车厢公里（工作日、周末按周权重）
-    const pkm = new Float64Array(net.R), ckm = new Float64Array(net.R);
+    const pkm = new Float64Array(net.R), ckm = new Float64Array(net.R), ckmW = new Float64Array(net.R);
     for (const [dt, w] of [['wd', W.wd], ['we', W.we]]) {
       const res = m.resultsFor(dt); if (!res) continue;
       for (let p = 0; p < 4; p++) {
@@ -870,19 +1027,23 @@
           let s = 0; for (let q = 0; q < re.length; q++) s += (P.load[re[q]] || 0) * net.eKm[re[q]];
           pkm[r] += s * hh * w;
           const fd = P.freqDir && P.freqDir.length === 2 * net.R ? P.freqDir[2 * r] + P.freqDir[2 * r + 1] : 2 * (P.freq[r] || 0);
-          ckm[r] += fd * (rt.lenM / 1000) * (fp ? fp.cars : rt.cars) * (p === 3 ? 5 : hh) * w;
+          const ck = fd * (rt.lenM / 1000) * (fp ? fp.cars : rt.cars) * (p === 3 ? 5 : hh) * w;
+          ckm[r] += ck;
+          ckmW[r] += ck * lineCarKmMul(rt.line) * (fp && fp.opsF ? fp.opsF : 1);
         }
       }
     }
-    let pkmT = 0, ckmT = 0; for (let r = 0; r < net.R; r++) { pkmT += pkm[r]; ckmT += ckm[r]; }
-    const fareM = (day.fare || 0) / 10000 * 30.4, trainM = ckmT * CFG.ops.carKmCost * oi * 30.4;
-    // 车站
+    let pkmT = 0, ckmT = 0, ckmWT = 0; for (let r = 0; r < net.R; r++) { pkmT += pkm[r]; ckmT += ckm[r]; ckmWT += ckmW[r]; }
+    const fareM = (day.fare || 0) / 10000 * 30.4, trainM = ckmWT * CFG.ops.carKmCost * oi * 30.4;
+    // 车站（使用与 dailyOps 一致的制式/敷设倍率口径）
     const byId = new Map();
     C.stations.forEach(function (st, k) {
       if (!C.serviced[k]) return;
       const s = g.net.stations[st.id]; if (!s) return;
       const I = ui.todInfo(st.id), lv = s.tod || 0, nL = Math.max(1, C.stationLines[k].size);
-      const fare = (sd.inn[k] || 0) * avgFare * 30.4 / 10000, com = I && lv ? I.month(lv) : 0, ops = (CFG.ops.stationDaily[s.size] || 0) * oi * 30.4, todCost = I && lv ? I.cost(lv) : 0;
+      const baseDaily = (CM.Metro && CM.Metro.stationOpsBase) ? CM.Metro.stationOpsBase(g.net, s) : (CFG.ops.stationDaily[s.size] || 0);
+      const ops = baseDaily * stationOpsMul(g.net, s) * oi * 30.4;
+      const fare = (sd.inn[k] || 0) * avgFare * 30.4 / 10000, com = I && lv ? I.month(lv) : 0, todCost = I && lv ? I.cost(lv) : 0;
       const row = { id: st.id, name: s.name, size: s.size, lines: Array.from(C.stationLines[k]), flow: (sd.inn[k] || 0) + (sd.out[k] || 0) + (sd.xfer[k] || 0), inn: sd.inn[k] || 0, lv: lv, fare: fare, com: com, ops: ops, todCost: todCost, net: fare + com - ops - todCost, nL: nL };
       out.stations.push(row); byId.set(st.id, row);
       out.tot.com += com; out.tot.station += ops; out.tot.todCost += todCost;
@@ -891,8 +1052,8 @@
     const lines = new Map();
     for (let r = 0; r < net.R; r++) {
       const lid = C.routes[r].lineId; let L = lines.get(lid);
-      if (!L) lines.set(lid, L = { lid: lid, L: g.net.lines[lid], pkm: 0, ckm: 0, riders: 0, stations: new Set() });
-      L.pkm += pkm[r]; L.ckm += ckm[r]; L.riders += sd.routeBoard ? sd.routeBoard[r] || 0 : 0;
+      if (!L) lines.set(lid, L = { lid: lid, L: g.net.lines[lid], pkm: 0, ckm: 0, ckmW: 0, riders: 0, stations: new Set() });
+      L.pkm += pkm[r]; L.ckm += ckm[r]; L.ckmW += ckmW[r]; L.riders += sd.routeBoard ? sd.routeBoard[r] || 0 : 0;
       for (const sid of C.routes[r].stIds) L.stations.add(sid);
     }
     // 各公司分开计价（v3.89）：公司票款用仿真里各公司自己收到的钱，
@@ -911,8 +1072,8 @@
       if (!L.L) return;
       let st = 0, com = 0, todCost = 0; L.stations.forEach(function (sid) { const s = byId.get(sid); if (s) { st += s.ops / s.nL; com += s.com / s.nL; todCost += s.todCost / s.nL; } });
       const co = CM.Companies ? CM.Companies.lineCo(L.L) : 0, cpk = coPkm.get(co) || 0;
-      const fare = (coFare.size && cpk > 0 && coFare.has(co)) ? coFare.get(co) * L.pkm / cpk : (pkmT > 0 ? fareM * L.pkm / pkmT : 0), train = ckmT > 0 ? trainM * L.ckm / ckmT : 0;
-      out.lines.push({ lid: L.lid, L: L.L, riders: L.riders, nst: L.stations.size, fare: fare, train: train, station: st, com: com, todCost: todCost, cost: train + st + todCost, net: fare + com - train - st - todCost, rec: train + st > 0 ? fare / (train + st) : 0 });
+      const fare = (coFare.size && cpk > 0 && coFare.has(co)) ? coFare.get(co) * L.pkm / cpk : (pkmT > 0 ? fareM * L.pkm / pkmT : 0), train = ckmWT > 0 ? trainM * L.ckmW / ckmWT : 0;
+      out.lines.push({ lid: L.lid, L: L.L, riders: L.riders, nst: L.stations.size, pkm: L.pkm, ckm: L.ckm, ckmW: L.ckmW, fare: fare, train: train, station: st, com: com, todCost: todCost, cost: train + st + todCost, net: fare + com - train - st - todCost, rec: train + st > 0 ? fare / (train + st) : 0 });
     });
     out.tot.fare = directFare > 0 ? directFare : fareM; out.tot.train = trainM;
     out.ready = true;

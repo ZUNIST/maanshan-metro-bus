@@ -2342,45 +2342,78 @@
     }
     return box;
   };
-  // ---------- 财政：债券融资概况与发行入口 ----------
+  // ---------- 财政：债券融资概况与发行入口（4 类工具 + 信用评级） ----------
   UI.prototype.bondBlock = function () {
     const self = this, g = this.g(), E = g.econ, y = g.clock.y, D0 = CM.Economy.BOND_DEF;
+    const order = CM.Economy.BOND_ORDER || ['local', 'special', 'policy', 'ct'];
+    const cr = E.creditProfile ? E.creditProfile(y) : { grade: 'AA+', spread: 0, ratio: 0, color: '#2f6fb6', quotaMul: 1 };
     const box = h('div');
-    for (const k of ['local', 'ct']) {
+    box.appendChild(h('div', { class: 'callout', style: { marginBottom: '8px', padding: '7px 10px' } },
+      h('div', { class: 'row between', style: { gap: '6px', flexWrap: 'wrap' } },
+        h('span', { class: 'small' }, '信用评级 ', h('b', { style: { color: cr.color, fontSize: '14px' } }, cr.grade), ' · 债务率 ' + (cr.ratio * 100).toFixed(0) + '%'),
+        h('span', { class: 'tiny muted' }, '利率调节 ' + (cr.spread >= 0 ? '+' : '−') + (Math.abs(cr.spread) * 100).toFixed(2) + '% · 额度系数 ' + cr.quotaMul.toFixed(2) + '×'))));
+    for (const k of order) {
+      const def = D0[k]; if (!def) continue;
       const out = E.principalDebt(k), cap = E.bondCap(k, y), quota = E.bondQuota(k, y), used = E.issuedIn(k, y), room = E.bondRoom(k, y), block = E.bondBlock(k);
+      const t0 = def.terms[0], t1 = def.terms[def.terms.length - 1];
       box.appendChild(h('div', { class: 'bond-row' },
-        h('div', { class: 'row between' }, h('b', null, D0[k].name), h('span', { class: 'tiny muted' }, '3 年期 ' + (E.bondRate(k, y, 3) * 100).toFixed(2) + '% · 6 年期 ' + (E.bondRate(k, y, 6) * 100).toFixed(2) + '%')),
+        h('div', { class: 'row between', style: { gap: '6px', flexWrap: 'wrap' } },
+          h('b', null, def.name, h('span', { class: 'tiny muted', style: { fontWeight: '400', marginLeft: '5px' } }, def.amort === 'equal' ? ('等额还本' + (def.grace ? '·宽限' + def.grace + '年' : '')) : '到期还本')),
+          h('span', { class: 'tiny muted' }, t0 + '年 ' + (E.bondRate(k, y, t0) * 100).toFixed(2) + '% · ' + t1 + '年 ' + (E.bondRate(k, y, t1) * 100).toFixed(2) + '%')),
         h('div', { class: 'bond-bar', 'data-tip': '未偿本金 ' + U.fmtMoney(out) + ' / 上限 ' + U.fmtMoney(cap) }, h('i', { style: { width: Math.min(100, out / Math.max(1, cap) * 100).toFixed(1) + '%' } })),
-        h('div', { class: 'row between tiny' }, h('span', { class: 'muted' }, '未偿本金 ' + U.fmtMoney(out) + ' / 上限 ' + U.fmtMoney(cap)), h('span', { class: block ? 'bad' : 'muted' }, block ? '暂停发行' : '本年还可发行 ' + U.fmtMoney(room) + '（年度额度 ' + U.fmtMoney(quota) + '，已发 ' + U.fmtMoney(used) + '）'))));
+        h('div', { class: 'row between tiny' }, h('span', { class: 'muted' }, '未偿本金 ' + U.fmtMoney(out) + ' / 上限 ' + U.fmtMoney(cap)), h('span', { class: block ? 'bad' : 'muted' }, block ? '暂停发行' : '本年可融 ' + U.fmtMoney(room) + '（年额 ' + U.fmtMoney(quota) + '，已用 ' + U.fmtMoney(used) + '）'))));
     }
+    const allBlocked = order.every(k => !!E.bondBlock(k));
     box.appendChild(h('div', { class: 'row', style: { marginTop: '10px', gap: '8px' } },
-      h('button', { class: 'btn primary sm', disabled: E.bondBlock('local') && E.bondBlock('ct') ? true : null, onclick: function () { self.showBondIssue(); } }, CM.icon('plus'), '发行债券'),
-      h('span', { class: 'tiny muted grow' }, '募集资金进入建设专项资金，只能用于地铁建设及改扩建；每年付息、到期一次还本。')));
+      h('button', { class: 'btn primary sm', disabled: allBlocked ? true : null, onclick: function () { self.showBondIssue(); } }, CM.icon('plus'), '发行融资'),
+      h('span', { class: 'tiny muted grow' }, '募集资金进入建设专项资金；轨交专项债与政策性基建贷支持逐年等额还本，减轻到期集中偿债压力。')));
     return box;
   };
-  // ---------- 财政：债务详情与未来偿债预测 ----------
+  // ---------- 财政：债务详情、提前还清、展期置换与 10 年偿债预测 ----------
   UI.prototype.debtBlock = function () {
-    const g = this.g(), E = g.econ, D0 = CM.Economy.BOND_DEF, box = h('div');
+    const self = this, g = this.g(), E = g.econ, D0 = CM.Economy.BOND_DEF, box = h('div');
     const live = E.bonds.filter(function (b) { return !b.done; }), overdue = E.bonds.filter(function (b) { return b.done && !E.bondSettled(b); }), done = E.bonds.filter(function (b) { return E.bondSettled(b); });
-    if (!live.length) box.appendChild(h('div', { class: 'note' }, '目前没有未到期的债券。'));
+    if (!live.length) box.appendChild(h('div', { class: 'note' }, '目前没有未到期的债务。'));
     for (const b of live.concat(overdue)) {
-      const k = b.paidYears + 1, t = b.ym0 + 12 * k, ny = Math.floor(t / 12), nm = t % 12 + 1, due = b.amount * b.rate + (k >= b.term ? b.amount : 0);
+      const rem = E.bondRem ? E.bondRem(b) : b.amount;
+      const k = b.paidYears + 1, t = b.ym0 + 12 * k, ny = Math.floor(t / 12), nm = t % 12 + 1;
+      const nextPrin = (b.amort === 'equal' && k > (b.grace || 0)) ? (k >= b.term ? rem : Math.round(rem / Math.max(1, b.term - k + 1))) : (k >= b.term ? rem : 0);
+      const due = rem * b.rate + nextPrin;
+      const defName = (D0[b.kind] && D0[b.kind].name) || '债券';
+      const amortTag = b.amort === 'equal' ? ('等额还本' + (b.grace ? '·宽限' + b.grace + '年' : '')) : '到期还本';
+      const actRow = !b.done ? h('div', { class: 'row', style: { gap: '6px', marginTop: '6px', flexWrap: 'wrap' } },
+        h('button', { class: 'btn xs ghost', onclick: function () {
+          self.confirm('提前还清债务 ' + b.id + '？', '将优先使用闲置建设专项资金，不足部分使用一般资金，提前偿还剩余本金 ' + U.fmtMoney(rem) + '（无罚息）。', '确认还清', function () {
+            const r = g.prepayBond(b.id, rem, true);
+            if (!r.ok) return self.toast(r.error, 'bad');
+            self.markUnsaved(); self.toast('已提前偿还 ' + b.id + ' 本金 ' + U.fmtMoney(r.paid), 'good'); self.rerenderPage();
+          });
+        } }, '提前还清 · ' + U.fmtMoney(rem)),
+        h('button', { class: 'btn xs ghost', disabled: E.overdueMonths >= 6 ? true : null, onclick: function () {
+          const fee = Math.round(rem * 0.005);
+          self.confirm('展期置换 ' + b.id + '？', '将剩余本金 ' + U.fmtMoney(rem) + ' 按当前市场利率与信用评级置换为 10 年期等额还本，需支付 0.5% 手续费 ' + U.fmtMoney(fee) + '。', '确认置换', function () {
+            const r = g.refinanceBond(b.id, 10, true);
+            if (!r.ok) return self.toast(r.error, 'bad');
+            self.markUnsaved(); self.toast('已将 ' + b.id + ' 展期置换为 10 年期等额还本（' + (r.bond.rate * 100).toFixed(2) + '%）', 'good'); self.rerenderPage();
+          });
+        } }, '展期置换（10年）')) : null;
       box.appendChild(h('div', { class: 'debt-card', 'data-tip': b.quote ? '发行时报价：' + b.quote.map(function (p) { return p[0] + ' ' + (p[1] * 100).toFixed(2) + '%'; }).join('；') : null },
-        h('div', { class: 'row between' }, h('b', null, D0[b.kind].name + ' · ' + U.fmtMoney(b.amount)), h('span', { class: 'tag' + (b.done ? ' bad' : '') }, b.done ? '已到期 · 本息未还清' : b.term + ' 年期 · 合同利率 ' + (b.rate * 100).toFixed(2) + '%')),
-        h('div', { class: 'tiny muted' }, b.issued[0] + '年' + b.issued[1] + '月发行 · ' + (b.issued[0] + b.term) + '年' + b.issued[1] + '月到期 · 实付利息 ' + U.fmtMoney(b.interestPaid) + '（已结算 ' + b.paidYears + ' / ' + b.term + ' 期）'),
-        b.done ? null : h('div', { class: 'small', style: { marginTop: '3px' } }, '下次还款：' + ny + '年' + nm + '月 ' + U.fmtMoney(due) + (k >= b.term ? '（含到期本金）' : '（利息）')),
-        (b.interestArrears || 0) + (b.principalArrears || 0) > CM.Economy.MONEY_EPS ? h('div', { class: 'small bad', style: { marginTop: '3px' } }, '逾期利息 ' + U.fmtMoney(b.interestArrears || 0) + ' · 逾期本金 ' + U.fmtMoney(b.principalArrears || 0)) : null));
+        h('div', { class: 'row between', style: { gap: '6px', flexWrap: 'wrap' } }, h('b', null, defName + ' · 余 ' + U.fmtMoney(rem)), h('span', { class: 'tag' + (b.done ? ' bad' : '') }, b.done ? '已到期 · 未还清' : b.term + ' 年期 · ' + amortTag + ' · ' + (b.rate * 100).toFixed(2) + '%')),
+        h('div', { class: 'tiny muted' }, b.issued[0] + '年' + b.issued[1] + '月发行 · 原额 ' + U.fmtMoney(b.amount) + ' · 实付利息 ' + U.fmtMoney(b.interestPaid) + '（已结 ' + b.paidYears + ' / ' + b.term + ' 期）'),
+        b.done ? null : h('div', { class: 'small', style: { marginTop: '3px' } }, '下次还款：' + ny + '年' + nm + '月 ' + U.fmtMoney(due) + (nextPrin > 0 ? ('（含本金 ' + U.fmtMoney(nextPrin) + '）') : '（仅利息）')),
+        (b.interestArrears || 0) + (b.principalArrears || 0) > CM.Economy.MONEY_EPS ? h('div', { class: 'small bad', style: { marginTop: '3px' } }, '逾期利息 ' + U.fmtMoney(b.interestArrears || 0) + ' · 逾期本金 ' + U.fmtMoney(b.principalArrears || 0)) : null,
+        actRow));
     }
     if (done.length) box.appendChild(h('div', { class: 'tiny muted', style: { margin: '6px 0' } }, '已还清 ' + done.length + ' 笔，共 ' + U.fmtMoney(done.reduce(function (s, b) { return s + b.amount; }, 0))));
     if (E.overdue > CM.Economy.MONEY_EPS) { const P = E.odParts(); box.appendChild(this.kv([['逾期合计', U.fmtMoney(E.overdue), 'bad'], ['其中利息 / 本金 / 费用', U.fmtMoney(P.interest) + ' / ' + U.fmtMoney(P.principal) + ' / ' + U.fmtMoney(P.penalty)], ['已逾期', E.overdueMonths + ' 个月']])); }
-    const fc = E.debtForecast(g.clock.y, g.clock.m, 7);
-    const t = h('table', { class: 'tbl', style: { marginTop: '8px' } }, h('tr', null, h('th', null, '年份'), h('th', null, '利息'), h('th', null, '到期本金'), h('th', null, '合计')));
+    const fc = E.debtForecast(g.clock.y, g.clock.m, 10);
+    const t = h('table', { class: 'tbl', style: { marginTop: '8px' } }, h('tr', null, h('th', null, '年份'), h('th', null, '利息'), h('th', null, '本金'), h('th', null, '合计')));
     let any = false;
-    for (const r of fc) { const s = r.interest + r.principal; if (s > CM.Economy.MONEY_EPS) any = true; t.appendChild(h('tr', null, h('td', null, r.y + (r.y === g.clock.y ? '（剩余月份）' : '')), h('td', null, r.interest > CM.Economy.MONEY_EPS ? U.fmtMoney(r.interest) : '—'), h('td', null, r.principal > CM.Economy.MONEY_EPS ? U.fmtMoney(r.principal) : '—'), h('td', null, s > CM.Economy.MONEY_EPS ? U.fmtMoney(s) : '—'))); }
-    box.appendChild(h('div', { class: 'fl-h', style: { marginTop: '10px' } }, '未来偿债预测'));
+    for (const r of fc) { const s = r.interest + r.principal; if (s > CM.Economy.MONEY_EPS) any = true; t.appendChild(h('tr', null, h('td', null, r.y + (r.y === g.clock.y ? '（余）' : '')), h('td', null, r.interest > CM.Economy.MONEY_EPS ? U.fmtMoney(r.interest) : '—'), h('td', null, r.principal > CM.Economy.MONEY_EPS ? U.fmtMoney(r.principal) : '—'), h('td', null, s > CM.Economy.MONEY_EPS ? U.fmtMoney(s) : '—'))); }
+    box.appendChild(h('div', { class: 'fl-h', style: { marginTop: '10px' } }, '未来 10 年偿债预测'));
     if (any) box.appendChild(h('div', { class: 'tbl-wrap' }, t));
-    else box.appendChild(h('div', { class: 'note' }, E.overdue > CM.Economy.MONEY_EPS ? '未来几年没有新的计划内到期本息；现有逾期仍需偿还，详见上方欠款明细。' : '未来几年没有需要偿还的本息。'));
-    box.appendChild(h('div', { class: 'note', style: { marginTop: '6px' } }, '本息从一般资金支付；不足时记为逾期，收取逾期费用并限制发债。'));
+    else box.appendChild(h('div', { class: 'note' }, E.overdue > CM.Economy.MONEY_EPS ? '未来几年没有新的计划内到期本息；现有逾期仍需偿还，详见上方欠款明细。' : '未来 10 年没有需要偿还的本息。'));
+    box.appendChild(h('div', { class: 'note', style: { marginTop: '6px' } }, '计划内本息从一般资金支付；资金不足转为逾期并影响信用评级与新发债额度。'));
     return box;
   };
   // ---------- 财政：资金流水 ----------
@@ -2398,15 +2431,15 @@
     box.appendChild(h('div', { class: 'note', style: { marginTop: '6px' } }, '标「专项」的是建设专项资金账户；其余为一般资金。票款与运营成本按月汇总。'));
     return box;
   };
-  // ---------- 发行债券 ----------
+  // ---------- 发行债券 / 政策性基建贷 ----------
   UI.prototype.showBondIssue = function () {
     const self = this, g = this.g();
-    if (!g || g.pending || g.jumping) { this.toast('正在结算，请稍候再发行债券', 'info'); return; }
-    // 固定确认前的日期和条款，避免模拟跨年后实际利率、额度与还款日期偏离预览。
+    if (!g || g.pending || g.jumping) { this.toast('正在结算，请稍候再发行融资', 'info'); return; }
     this.setSpeed(0);
-    const E = g.econ, y = g.clock.y, D0 = CM.Economy.BOND_DEF;
-    let kind = !E.bondBlock('local') && E.bondRoom('local', y) > 0 ? 'local' : 'ct', term = 3, amount = 0;
-    const cards = h('div', { class: 'bond-kinds' });
+    const E = g.econ, y = g.clock.y, D0 = CM.Economy.BOND_DEF, order = CM.Economy.BOND_ORDER || ['local', 'special', 'policy', 'ct'];
+    let kind = order.find(k => !E.bondBlock(k) && E.bondRoom(k, y) > 0) || 'local';
+    let term = D0[kind].terms[0], amount = 0;
+    const cards = h('div', { class: 'bond-kinds', style: { gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))' } });
     const slider = h('input', { type: 'range', min: 0, max: 1, step: 1, value: 0, 'aria-label': '发行金额' });
     const amt = h('div', { class: 'fare-v' });
     const pv = h('div');
@@ -2414,21 +2447,23 @@
       const r = g.issueBond(kind, term, amount);
       if (!r.ok) { self.toast(r.error, 'bad'); return; }
       CM.Sound && CM.Sound.play('coin');
-      self.toast('已发行' + D0[kind].name + ' ' + U.fmtMoney(r.bond.amount) + '，资金进入建设专项资金', 'good');
+      self.toast('已融资 ' + D0[kind].name + ' ' + U.fmtMoney(r.bond.amount) + '，资金进入建设专项资金', 'good');
       self.closeScreen(); self.markUnsaved(); self.finTab = 'debt'; self.openPage('finance', 'debt', { root: true });
     } }, CM.icon('check'), '确认发行');
     const termCtl = h('div', { class: 'seg-ctl' });
     const draw = function () {
+      if (D0[kind].terms.indexOf(term) < 0) term = D0[kind].terms[0];
       cards.innerHTML = '';
-      for (const k of ['local', 'ct']) {
-        const block = E.bondBlock(k), room = E.bondRoom(k, y);
-        cards.appendChild(h('button', { class: 'bond-kind' + (kind === k ? ' on' : ''), disabled: block || room <= 0 ? true : null, 'data-silent': '1', onclick: function () { if (kind !== k) { kind = k; CM.Sound && CM.Sound.play('soft'); draw(); } } },
-          h('b', null, D0[k].name), h('small', null, D0[k].desc),
-          h('span', { class: 'bk-rate' }, (E.bondRate(k, y, term) * 100).toFixed(2) + '%', h('small', null, ' 年利率（' + term + ' 年期）')),
-          h('small', { class: block ? 'bad' : 'muted' }, block || ('本年还可发行 ' + U.fmtMoney(room)))));
+      for (const k of order) {
+        const def = D0[k]; if (!def) continue;
+        const block = E.bondBlock(k), room = E.bondRoom(k, y), tShow = def.terms.indexOf(term) >= 0 ? term : def.terms[0];
+        cards.appendChild(h('button', { class: 'bond-kind' + (kind === k ? ' on' : ''), disabled: block || room <= 0 ? true : null, 'data-silent': '1', onclick: function () { if (kind !== k) { kind = k; term = D0[k].terms[0]; CM.Sound && CM.Sound.play('soft'); draw(); } } },
+          h('b', null, def.name), h('small', null, def.desc),
+          h('span', { class: 'bk-rate' }, (E.bondRate(k, y, tShow) * 100).toFixed(2) + '%', h('small', null, ' 年利率（' + tShow + ' 年）')),
+          h('small', { class: block ? 'bad' : 'muted' }, block || ('可融 ' + U.fmtMoney(room)))));
       }
       termCtl.innerHTML = '';
-      for (const t of [3, 6]) termCtl.appendChild(h('button', { class: term === t ? 'on' : '', 'data-silent': '1', onclick: function () { if (term !== t) { term = t; CM.Sound && CM.Sound.play('soft'); draw(); } } }, t + ' 年期'));
+      for (const t of D0[kind].terms) termCtl.appendChild(h('button', { class: term === t ? 'on' : '', 'data-silent': '1', onclick: function () { if (term !== t) { term = t; CM.Sound && CM.Sound.play('soft'); draw(); } } }, t + ' 年期'));
       const room = E.bondBlock(kind) ? 0 : E.bondRoom(kind, y), step = Math.max(1, Math.round(room / 100));
       slider.max = String(Math.max(0, Math.floor(room / step) * step)); slider.step = String(step);
       if (amount > +slider.max || amount <= 0) amount = Math.min(+slider.max, Math.max(step, Math.round(room / 2 / step) * step));
@@ -2436,18 +2471,27 @@
       show();
     };
     const show = function () {
+      const def = D0[kind];
       const q = E.bondQuote(kind, y, term), rate = q.rate, it = amount * rate;
+      const totIt = def.amort === 'equal' ? Math.round(it * (term + (def.grace || 0) + 1) / 2) : Math.round(it * term);
       amt.textContent = U.fmtMoney(amount);
       pv.innerHTML = '';
-      pv.appendChild(self.kv([['年利率（发行时锁定）', (rate * 100).toFixed(2) + '%'], ['每年利息', U.fmtMoney(it)], ['利息合计（' + term + ' 年）', U.fmtMoney(it * term)],
-        ['首次付息', (g.clock.y + 1) + '年' + g.clock.m + '月'], ['到期还本', (g.clock.y + term) + '年' + g.clock.m + '月 ' + U.fmtMoney(amount)], ['发行后建设专项资金', U.fmtMoney(E.capex + amount)]]));
+      pv.appendChild(self.kv([
+        ['还款方式', def.amort === 'equal' ? ('宽限 ' + (def.grace || 0) + ' 年后等额还本') : '每年付息、到期一次还本'],
+        ['年利率（发行时锁定）', (rate * 100).toFixed(2) + '%'],
+        ['首年利息', U.fmtMoney(it)],
+        ['预估总利息（' + term + ' 年）', U.fmtMoney(totIt)],
+        ['首次付息', (g.clock.y + 1) + '年' + g.clock.m + '月'],
+        ['最终到期', (g.clock.y + term) + '年' + g.clock.m + '月'],
+        ['发行后建设专项资金', U.fmtMoney(E.capex + amount)],
+      ]));
       pv.appendChild(h('div', { class: 'qline' }, q.parts.map(function (p, i) { return h('span', { class: p.k === 'base' ? '' : (p.v > 0.00005 ? 'bad' : (p.v < -0.00005 ? 'good' : 'muted')) }, (i ? (p.v < 0 ? ' − ' : ' + ') : '') + p.label.replace(/（.*）/, '') + ' ' + (Math.abs(p.v) * 100).toFixed(2) + '%'); })));
       ok.disabled = !(amount > 0);
     };
     slider.addEventListener('input', function () { amount = +slider.value; show(); });
     draw();
     const card = h('div', { class: 'card bond-dlg' },
-      h('div', { class: 'card-head' }, h('span', { class: 'badge b-gold' }, CM.icon('wallet')), h('div', { class: 'grow' }, h('h2', null, '发行债券'), h('div', { class: 'tiny muted' }, '募集资金只能用于地铁建设及改扩建')), h('button', { class: 'iconbtn', 'data-tip': '关闭', 'data-key': 'Esc', onclick: function () { self.closeScreen(); } }, CM.icon('close'))),
+      h('div', { class: 'card-head' }, h('span', { class: 'badge b-gold' }, CM.icon('wallet')), h('div', { class: 'grow' }, h('h2', null, '发行融资 / 借贷'), h('div', { class: 'tiny muted' }, '募集资金只能用于地铁建设及改扩建')), h('button', { class: 'iconbtn', 'data-tip': '关闭', 'data-key': 'Esc', onclick: function () { self.closeScreen(); } }, CM.icon('close'))),
       cards,
       h('div', { class: 'field' }, h('label', null, '期限'), termCtl),
       h('div', { class: 'field' }, h('label', null, '发行金额'), h('div', { class: 'fare-top' }, amt), h('div', { class: 'fare-slider' }, h('span', { class: 'tiny muted' }, '0'), slider, h('span', { class: 'tiny muted' }, '本年额度'))),
