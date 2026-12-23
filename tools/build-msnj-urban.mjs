@@ -242,21 +242,45 @@ for (const [mx, my] of [
 }
 console.log('卫星实测建成格:', satCnt);
 
-// ---------- 5. 马鞍山既有贴路网先验（形状引导，非直接膨胀） ----------
+// ---------- 5. 马鞍山 2030 / 2000 真实底图（1:1 像素级替换来源） ----------
+const buildMsCity = (targetId, year) => {
+  const mCtx = {
+    console, Math, Object, Array, Number, String, Boolean, JSON, Map, Set,
+    Float32Array, Float64Array, Int32Array, Uint8Array, Uint16Array, Uint32Array, Int16Array, Int8Array,
+    performance: { now: () => 0 },
+  };
+  mCtx.window = mCtx; mCtx.self = mCtx; mCtx.globalThis = mCtx;
+  mCtx.CM = { GEOS: {}, MAP_LIST: [], DATA: { plans: CM.DATA.plans } };
+  vm.createContext(mCtx);
+  for (const f of ['util.js', 'config.js', 'geo.js', 'geo_ms.js', 'data_ms.js', 'data_ms2027_urban.js', 'data_ms2027.js', 'data_ms2030.js']) {
+    vm.runInContext(fs.readFileSync(path.join(JS_DIR, f), 'utf8'), mCtx, { filename: f });
+  }
+  const m = mCtx.CM.MAP_LIST.find(x => x.id === targetId);
+  mCtx.CM.CFG = Object.assign({}, mCtx.CM.CFG, m.cfg);
+  mCtx.CM.GEO = m.geo;
+  mCtx.CM.DATA = Object.assign({ plans: CM.DATA.plans }, m.data);
+  mCtx.CM.mapId = targetId;
+  vm.runInContext(fs.readFileSync(path.join(JS_DIR, 'city.js'), 'utf8'), mCtx, { filename: 'city.js' });
+  const cObj = new mCtx.CM.City();
+  cObj.generate(20260101, year);
+  return { city: cObj, proj: m.geo.proj };
+};
+const ms30Src = buildMsCity('ms30', 2030);
+const ms00Src = buildMsCity('ms', 2000);
+const ms30City = ms30Src.city, ms00City = ms00Src.city, PM_SRC = ms30Src.proj;
+const nj2ms = (nx, ny) => {
+  const lon = P.lon0 + nx / P.kx;
+  const lat = P.lat0 - ny / P.ky;
+  return [(lon - PM_SRC.lon0) * PM_SRC.kx, (PM_SRC.lat0 - lat) * PM_SRC.ky];
+};
+let ms30StCnt = 0, ms00StCnt = 0;
+for (let k = 0; k < ms30City.N; k++) {
+  if (ms30City.street[k]) ms30StCnt++;
+  if (ms00City.street[k]) ms00StCnt++;
+}
+console.log(`ms30 真实底图: ${ms30City.W}x${ms30City.H}, street=${ms30StCnt} (${(ms30StCnt * CELL_KM2).toFixed(1)} km²) | ms 2000 street=${ms00StCnt} (${(ms00StCnt * CELL_KM2).toFixed(1)} km²)`);
+
 const msPrior = new Uint8Array(N);
-for (const pt of CM.MS27_URBAN || []) {
-  const p = ms2nj(pt[0] + 0.5, pt[1] + 0.5);
-  const ix = Math.floor(p[0]), iy = Math.floor(p[1]);
-  if (ix >= 0 && ix < W && iy >= 0 && iy < H) msPrior[iy * W + ix] = 1;
-}
-// 同时纳入 data_ms 的 r=0.09 细格（不含卫星已替换区）
-const msMap = CM.MAP_LIST.find(m => m.id === 'ms');
-for (const ct of (msMap && msMap.data && msMap.data.centers) || []) {
-  if (ct.r > 0.2) continue;
-  const p = ms2nj(ct.x, ct.y);
-  const ix = Math.floor(p[0]), iy = Math.floor(p[1]);
-  if (ix >= 0 && ix < W && iy >= 0 && iy < H) msPrior[iy * W + ix] = 1;
-}
 
 // ---------- 6. 综合建成证据得分 evidence[c] ----------
 const evidence = new Float32Array(N);
@@ -343,44 +367,7 @@ const CLUSTERS = [
   ['后白', 'nj', 31.807, 119.184, false, 10, 2.5, 1.2, 8000, 6000, 'res'],
   ['天王', 'nj', 31.748, 119.207, false, 10, 2.5, 1.2, 8000, 6000, 'res'],
 
-  // ========== 马鞍山全境（2027 约 214 km²，2000 约 105 km²）==========
-  ['马鞍山主城', 'ms', 31.694, 118.506, true, 22, 52, 38, 21000, 18000, 'core'],
-  ['慈湖·马钢', 'ms', 31.745, 118.510, true, 16, 16, 10, 9000, 20000, 'ind'],
-  ['霍里·秀山新区', 'ms', 31.682, 118.560, true, 14, 13, 1.5, 14000, 10000, 'mix'],
-  ['雨山经开·银塘', 'ms', 31.622, 118.485, true, 16, 16, 2.5, 9000, 16000, 'ind'],
-  ['向山', 'ms', 31.662, 118.615, true, 10, 4, 2, 10000, 9000, 'ind'],
-  ['当涂县城·经开', 'ms', 31.555, 118.492, true, 18, 22, 10, 14000, 12000, 'core'],
-  ['太白', 'ms', 31.495, 118.462, true, 10, 3.5, 1.8, 8500, 6500, 'res'],
-  ['护河', 'ms', 31.425, 118.485, true, 10, 2.5, 1.2, 8000, 5500, 'res'],
-  ['石桥', 'ms', 31.380, 118.565, true, 10, 2, 1, 7500, 5500, 'res'],
-  ['乌溪', 'ms', 31.452, 118.612, true, 10, 2, 1, 7500, 5500, 'res'],
-  ['年陡', 'ms', 31.530, 118.580, true, 10, 3.5, 1.2, 8500, 8000, 'ind'],
-  ['塘南', 'ms', 31.440, 118.705, true, 10, 2, 1, 7500, 5500, 'res'],
-  ['大陇', 'ms', 31.530, 118.680, true, 10, 1.8, 1, 7500, 5500, 'res'],
-  ['湖阳', 'ms', 31.472, 118.758, true, 10, 1.5, 0.8, 7000, 5000, 'res'],
-  ['博望', 'ms', 31.558, 118.842, true, 14, 8, 2.5, 11000, 11000, 'ind'],
-  ['丹阳', 'ms', 31.608, 118.738, true, 10, 4.5, 1.8, 9500, 9000, 'ind'],
-  ['新市', 'ms', 31.538, 118.745, true, 10, 3, 1.2, 8500, 8500, 'ind'],
-  ['郑蒲港新区', 'ms', 31.645, 118.338, false, 14, 11, 0.8, 9500, 12000, 'sat'],
-  ['姥桥', 'ms', 31.602, 118.308, false, 8, 2.5, 1.2, 9000, 6500, 'sat'],
-  ['和县历阳·经开', 'ms', 31.725, 118.360, true, 14, 15, 6, 13000, 11000, 'sat'],
-  ['乌江镇区', 'ms', 31.868, 118.465, false, 9, 3.5, 1.8, 9500, 7500, 'sat'],
-  ['乌江化工园', 'ms', 31.829, 118.461, false, 9, 3.5, 0.8, 7000, 12000, 'sat'],
-  ['香泉', 'ms', 31.798, 118.318, true, 10, 2.5, 1.2, 8000, 6000, 'res'],
-  ['石杨', 'ms', 31.868, 118.232, true, 10, 2.5, 1.2, 8000, 6000, 'res'],
-  ['善厚', 'ms', 31.788, 118.188, true, 10, 2, 1, 7500, 5500, 'res'],
-  ['西埠', 'ms', 31.678, 118.282, true, 10, 2.5, 1.2, 8000, 6000, 'res'],
-  ['功桥', 'ms', 31.622, 118.208, true, 10, 2, 1, 7500, 5500, 'res'],
-  ['白桥', 'ms', 31.552, 118.248, true, 10, 2, 1, 7500, 5500, 'res'],
-  ['沈巷', 'ms', 31.482, 118.198, true, 12, 3.5, 1.5, 9000, 7500, 'res'],
-  ['含山环峰', 'ms', 31.734, 118.100, true, 16, 15, 7, 13000, 11000, 'core'],
-  ['林头', 'ms', 31.628, 118.082, true, 10, 3.5, 1.8, 9000, 7000, 'res'],
-  ['铜闸', 'ms', 31.578, 118.138, true, 10, 2.5, 1.2, 8000, 6000, 'res'],
-  ['运漕', 'ms', 31.498, 118.102, true, 10, 2.5, 1.2, 8000, 6000, 'res'],
-  ['清溪', 'ms', 31.768, 118.020, true, 10, 2.5, 1.2, 8000, 6000, 'res'],
-  ['仙踪', 'ms', 31.842, 118.062, true, 10, 2, 1, 7500, 5500, 'res'],
-  ['昭关', 'ms', 31.812, 118.148, true, 10, 2, 1, 7500, 5500, 'res'],
-  ['陶厂', 'ms', 31.678, 118.020, true, 10, 2, 1, 7500, 5500, 'res'],
+  // ========== 马鞍山全境：已改为直接 1:1 替换自 ms30 底图，不再从 CLUSTERS 合成生长 ==========
 
   // ========== 滁州图幅内 6 区县（2027 约 196 km²，2000 约 69 km²）==========
   ['滁州琅琊老城', 'cz', 32.3060, 118.3120, true, 18, 40, 22, 19000, 15000, 'core'],
@@ -540,62 +527,155 @@ CLUSTERS.forEach((cl, idx) => {
     }
   }
 
-  // 2000 年历史核心子集：按「到种子中心距离 + 证据强度」排序取前 target00 格
-  const ordered00 = picked.slice().sort((a, b) => {
-    const da = Math.hypot((a % W) + 0.5 - sx, ((a / W) | 0) + 0.5 - sy);
-    const db = Math.hypot((b % W) + 0.5 - sx, ((b / W) | 0) + 0.5 - sy);
-    return (da - evidence[a] * 0.6) - (db - evidence[b] * 0.6);
-  });
-  let got00 = 0;
-  for (let k = 0; k < Math.min(target00, ordered00.length); k++) {
-    is00[ordered00[k]] = 1;
-    got00++;
-  }
-
   for (const c of picked) {
     const d = Math.hypot((c % W) + 0.5 - sx, ((c / W) | 0) + 0.5 - sy);
-    cellMeta.set(c, { popDens: popD, jobsDens: jobsD, dist: d, maxR, kind });
+    cellMeta.set(c, { popDens: popD, jobsDens: jobsD, dist: d, maxR, kind, cx: sx, cy: sy });
   }
-  stats.push({ name, acc, target27, got27: picked.length, got00 });
+  stats.push({ name, acc, target27, target00, got27: picked.length, got00: 0, picked, idx });
 });
 
-// ---------- 9. 轻度形态学修补：填补 ≥3 个 4 邻域建成格围住的单格空洞 ----------
+// ---------- 8b. 马鞍山 2027 1:1 替换自 ms30，马鞍山 2000 严格反推自 is27 ∩ ms00 ----------
+const msDirect = new Map(); // cellIdx -> { p27, j27, is00, p0, j0 }
+let msCnt27 = 0, msCnt00 = 0;
+for (let c = 0; c < N; c++) {
+  if (regAcc[c] !== 'ms' || blocked[c]) continue;
+  const i = c % W, j = (c / W) | 0;
+  const [mx, my] = nj2ms(i + 0.5, j + 0.5);
+  const mi = Math.floor(mx), mj = Math.floor(my);
+  if (mi < 0 || mi >= ms30City.W || mj < 0 || mj >= ms30City.H) continue;
+  const k = mj * ms30City.W + mi;
+  const mrg = ms30City.regions[ms30City.region[k]];
+  if (!mrg || mrg.passOnly || mrg.empty) continue;
+  if (!ms30City.street[k]) continue;
+  is27[c] = 1;
+  owner[c] = -2; // -2 表示直接来自 ms30 底图
+  msCnt27++;
+  const in00 = !!ms00City.street[k] || (ms00City.pop[k] + ms00City.jobs[k] >= 2600);
+  if (in00) {
+    is00[c] = 1;
+    msCnt00++;
+  }
+  msDirect.set(c, {
+    p27: Math.max(0, ms30City.pop[k] || 0),
+    j27: Math.max(0, ms30City.jobs[k] || 0),
+    in00,
+    p0: Math.max(0, ms00City.pop[k] || 0),
+    j0: Math.max(0, ms00City.jobs[k] || 0),
+  });
+}
+stats.push({ name: '马鞍山全域(ms30直拷)', acc: 'ms', target27: ms30StCnt, got27: msCnt27, got00: msCnt00 });
+console.log(`马鞍山 1:1 替换完成: 2027=${msCnt27} (${(msCnt27 * CELL_KM2).toFixed(1)} km²), 2000=${msCnt00} (${(msCnt00 * CELL_KM2).toFixed(1)} km²)`);
+
+// ---------- 9. 轻度形态学修补（仅对 nj/cz 合成区填补 ≥3 邻域单格空洞，不改动 ms30 像素） ----------
 let filled = 0;
 const fillList = [];
 for (let j = 1; j < H - 1; j++) {
   for (let i = 1; i < W - 1; i++) {
     const c = j * W + i;
-    if (is27[c] || blocked[c]) continue;
-    let nb = 0, nb00 = 0, ref = -1;
+    if (is27[c] || blocked[c] || regAcc[c] === 'ms') continue;
+    let nb = 0, ref = -1;
     for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
       const nc = (j + dy) * W + (i + dx);
-      if (is27[nc]) { nb++; if (ref < 0) ref = nc; }
-      if (is00[nc]) nb00++;
+      if (is27[nc] && owner[nc] >= 0) { nb++; if (ref < 0) ref = nc; }
     }
-    if (nb >= 3 && ref >= 0) {
-      fillList.push([c, ref, nb00 >= 3]);
-    }
+    if (nb >= 3 && ref >= 0) fillList.push([c, ref]);
   }
 }
-for (const [c, ref, f00] of fillList) {
+for (const [c, ref] of fillList) {
   is27[c] = 1;
   owner[c] = owner[ref];
   cellMeta.set(c, cellMeta.get(ref));
-  if (f00) is00[c] = 1;
+  const st = stats.find(s => s.idx === owner[ref]);
+  if (st) { st.picked.push(c); st.got27 = st.picked.length; }
   filled++;
 }
-console.log('填补单格内孔:', filled);
+console.log('填补 nj/cz 单格内孔:', filled);
+
+// ---------- 9b. 南京与滁州 2000 建成区：严格以最终 2027 集合为母集，由外向内剥壳反推 ----------
+for (const s of stats) {
+  if (!s.picked || !s.picked.length) continue;
+  const target00 = Math.min(s.picked.length, s.target00 || 2);
+  const alive = new Set(s.picked);
+  const meta0 = cellMeta.get(s.picked[0]);
+  const sx = meta0 ? meta0.cx : 0, sy = meta0 ? meta0.cy : 0;
+  // 按「到核心距离 + 暴露边数*1.15 - 路网证据*0.5」由大到小剥离外围扩张格
+  while (alive.size > target00) {
+    let worst = -1, worstScore = -1e9;
+    for (const c of alive) {
+      const ci = c % W, cj = (c / W) | 0;
+      let ext = 0;
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const nc = (cj + dy) * W + (ci + dx);
+        if (!alive.has(nc) && !is00[nc]) ext++;
+      }
+      if (ext === 0) continue;
+      const d = Math.hypot(ci + 0.5 - sx, cj + 0.5 - sy);
+      const sc = d + ext * 1.15 - evidence[c] * 0.5;
+      if (sc > worstScore) { worstScore = sc; worst = c; }
+    }
+    if (worst < 0) {
+      // 极端情况（无暴露边）按最远距离剥除
+      let far = -1, farD = -1;
+      for (const c of alive) {
+        const d = Math.hypot((c % W) + 0.5 - sx, ((c / W) | 0) + 0.5 - sy);
+        if (d > farD) { farD = d; far = c; }
+      }
+      if (far < 0) break;
+      alive.delete(far);
+    } else {
+      alive.delete(worst);
+    }
+  }
+  let g0 = 0;
+  for (const c of alive) { is00[c] = 1; g0++; }
+  s.got00 = g0;
+}
 
 // ---------- 10. 生成密度与扁平数组 CM.MSNJ_URBAN ----------
 // city.js 阈值判定：(p + jb) > 2600；考虑噪声下限 ~0.68 与林地系数 (1 - 0.6*wood)
 const out = [];
-let cnt27 = 0, cnt00 = 0, roadHit = 0;
+let cnt27 = 0, cnt00 = 0, roadHit = 0, nonSubset = 0;
 for (let c = 0; c < N; c++) {
+  if (is00[c] && !is27[c]) nonSubset++;
   if (!is27[c]) continue;
   const i = c % W, j = (c / W) | 0;
+  const woodK = Math.max(0.4, 1 - 0.6 * (city.wood[c] || 0));
+  cnt27++;
+
+  // 马鞍山直拷格：直接沿用 ms30/ms 真实人口与岗位
+  if (msDirect.has(c)) {
+    roadHit++;
+    const d = msDirect.get(c);
+    let p27 = d.p27, j27 = d.j27;
+    const minSum = 4900 / woodK;
+    if (p27 + j27 < minSum) {
+      if (p27 + j27 > 1) { const k = minSum / (p27 + j27); p27 *= k; j27 *= k; }
+      else { p27 = minSum * 0.62; j27 = minSum * 0.38; }
+    }
+    let p0 = 0, j0 = 0;
+    if (is00[c]) {
+      cnt00++;
+      p0 = d.p0; j0 = d.j0;
+      const min0 = 4700 / woodK;
+      if (p0 + j0 < min0) {
+        if (p0 + j0 > 1) { const k = min0 / (p0 + j0); p0 *= k; j0 *= k; }
+        else { p0 = p27 * 0.88; j0 = j27 * 0.88; }
+      }
+    } else {
+      p0 = p27 * 0.05; j0 = j27 * 0.05;
+    }
+    out.push(
+      i, j,
+      Math.max(1, Math.round(p0 / 100)),
+      Math.max(1, Math.round(j0 / 100)),
+      Math.max(1, Math.round(p27 / 100)),
+      Math.max(1, Math.round(j27 / 100))
+    );
+    continue;
+  }
+
   const m = cellMeta.get(c);
   if (!m) continue;
-  cnt27++;
   if (rdLen[c] > 0.05 || luAny[c] || satBuilt[c] > 0 || msPrior[c] > 0) roadHit++;
 
   // 用地微调住职比
@@ -607,7 +687,6 @@ for (let c = 0; c < N; c++) {
   // 距组团中心越近密度越高，保证城心-近郊-边缘真实梯度
   const t = Math.min(1, m.dist / Math.max(2, m.maxR));
   const grad = 1.28 - 0.52 * t;
-  const woodK = Math.max(0.4, 1 - 0.6 * (city.wood[c] || 0));
   let p27 = pW * grad * CELL_KM2 * 2.2;
   let j27 = jW * grad * CELL_KM2 * 2.2;
   const minSum = 4900 / woodK;
@@ -640,6 +719,7 @@ for (let c = 0; c < N; c++) {
     Math.max(1, Math.round(j27 / 100))
   );
 }
+console.log(`反推子集校验 (is00 ∉ is27): ${nonSubset} 格`);
 
 const byAcc = { nj: [0, 0], ms: [0, 0], cz: [0, 0] };
 for (const s of stats) {
