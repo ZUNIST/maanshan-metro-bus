@@ -3849,7 +3849,8 @@
     const g = this.game, city = g.city, model = g.model, W = city.W, H = city.H, LO = this.layerOpt, lay = this.layer;
     const access = lay === 'cover' || lay === 'gap' ? model.net : null;
     const dyn = lay === 'fac' || lay === 'gap' || lay === 'flow' || lay === 'mshare';
-    const key = this.themeName + ':' + AX.flag() + ':' + lay + ':' + city.version + ':' + g.clock.y + ':' + g.clock.m + ':' + (lay === 'cover' ? g.netVersion + ':' + LO.cover : '') + (lay === 'bgt' ? LO.bgK + ':' + LO.bgDt + ':' + model.version : '') + (lay === 'fac' ? LO.facP + ':' + LO.facDt : '') + (lay === 'gap' ? LO.gapDt + ':' + g.netVersion : '') + (lay === 'mshare' ? LO.shareDt : '') + (lay === 'dev' ? LO.devK + ':' + LO.devB + ':' + (g.eraBase ? g.eraBase.id : '') + (LO.devK === 'pull' ? ':' + g.netVersion + ':' + (model.dailyStale ? 0 : model.version) : '') : '') + (lay === 'land' ? ':' + g.netVersion + ':' + (g.urbanGrowth ? (g.urbanGrowth.zoningVer + ':' + g.urbanGrowth.hubVer) : 0) : '') + (dyn ? ':' + model.cycles + ':' + (model.settled ? 's' : '') : '') + (lay === 'econ' ? ':' + LO.econK : '');
+    const bgdReady = lay === 'bgt' && model.bgDaily && model.bgDaily[LO.bgDt || 'avg'] && model.bgDaily[LO.bgDt || 'avg'].ready ? 1 : 0;
+    const key = this.themeName + ':' + AX.flag() + ':' + lay + ':' + city.version + ':' + g.clock.y + ':' + g.clock.m + ':' + (lay === 'cover' ? g.netVersion + ':' + LO.cover : '') + (lay === 'bgt' ? LO.bgK + ':' + LO.bgDt + ':' + model.version + ':' + bgdReady + ':' + model.cycles + ':' + g.netVersion + ':' + (model.settled ? 's' : '') : '') + (lay === 'fac' ? LO.facP + ':' + LO.facDt : '') + (lay === 'gap' ? LO.gapDt + ':' + g.netVersion : '') + (lay === 'mshare' ? LO.shareDt : '') + (lay === 'dev' ? LO.devK + ':' + LO.devB + ':' + (g.eraBase ? g.eraBase.id : '') + (LO.devK === 'pull' ? ':' + g.netVersion + ':' + (model.dailyStale ? 0 : model.version) : '') : '') + (lay === 'land' ? ':' + g.netVersion + ':' + (g.urbanGrowth ? (g.urbanGrowth.zoningVer + ':' + g.urbanGrowth.hubVer) : 0) : '') + (dyn ? ':' + model.cycles + ':' + (model.settled ? 's' : '') : '') + (lay === 'econ' ? ':' + LO.econK : '');
     const old = this.heatLayers.get(lay);
     if (old && old.key === key && old.access === access) { this.heat = old.cv; this.heatKey = key; return; }
     this.heatKey = key;
@@ -3891,26 +3892,88 @@
     }
     // 通勤时间（出行与通勤图层的底色）、乘地铁比例：按片区算比率，再在片区中心之间双线性插值；出行很少的片区不参与（比率没有意义）
     let rateAt = null, rateScale = null;
-    // 背景交通（v2.9）：各片区居民的出行里乘铁路（或渡轮）的比例，颜色越深，地铁在这里面对的竞争越强
+    // 背景交通（v2.9）：各片区居民的出行里乘铁路（或渡轮）的比例，颜色越深，地铁在这里面对的竞争越强；
+    // 无模拟占比数据时（如国铁已实体化、无 bg.lines 或早期线路未开通），按铁路/渡轮真实站点与走廊生成覆盖热力场
     const bgd = lay === 'bgt' && model.bgDaily ? model.bgDaily[LO.bgDt || 'avg'] : null;
+    let bgtFallback = null;
     if (lay === 'flow' || lay === 'mshare' || (bgd && bgd.ready)) {
       const Z = model.Z, ZS = CFG.ZONE, zw = W / ZS, zh = H / ZS, zv = new Float32Array(Z).fill(-1), P0 = model.resultsFor('wd').per[0];
       if (lay === 'flow') { if (P0.zCW) for (let z = 0; z < Z; z++) if (P0.zCW[z] > 5) zv[z] = P0.zCT[z] / P0.zCW[z]; }
       else if (lay === 'bgt') { const zk = LO.bgK === 'ferry' ? bgd.zF : bgd.zR; for (let z = 0; z < Z; z++) if (bgd.trips[z] > 300) zv[z] = zk[z] / bgd.trips[z]; }
       else if (fd) for (let z = 0; z < Z; z++) if (fd.trips[z] > 300) zv[z] = fd.metro[z] / fd.trips[z];
-      const vals = []; let wSum = 0;
-      for (let z = 0; z < Z; z++) if (zv[z] >= 0) { const w = lay === 'flow' ? P0.zCW[z] : lay === 'bgt' ? bgd.trips[z] : fd.trips[z]; vals.push([zv[z], w]); wSum += w; }
+      const vals = []; let wSum = 0, maxZv = 0;
+      for (let z = 0; z < Z; z++) if (zv[z] >= 0) { if (zv[z] > maxZv) maxZv = zv[z]; const w = lay === 'flow' ? P0.zCW[z] : lay === 'bgt' ? bgd.trips[z] : fd.trips[z]; vals.push([zv[z], w]); wSum += w; }
       vals.sort(function (a, b) { return a[0] - b[0]; });
       const at = function (q) { let c = 0; for (const e of vals) { c += e[1]; if (c >= wSum * q) return e[0]; } return vals.length ? vals[vals.length - 1][0] : 0; };
       if (lay === 'flow') { const lo = Math.floor(at(0.1)), hi = Math.max(lo + 8, Math.ceil(at(0.9))); rateScale = { lo: lo, hi: hi }; }
-      else rateScale = { lo: 0, hi: Math.max(0.05, Math.ceil(at(0.95) * 20) / 20) };
-      rateAt = function (x, y) {
-        const fx = U.clamp((x + 0.5) / ZS - 0.5, 0, zw - 1), fy = U.clamp((y + 0.5) / ZS - 0.5, 0, zh - 1), x0 = Math.floor(fx), y0 = Math.floor(fy), x1 = Math.min(zw - 1, x0 + 1), y1 = Math.min(zh - 1, y0 + 1), tx = fx - x0, ty = fy - y0;
-        let sum = 0, wt = 0;
-        const add = function (i, j, w) { const v = zv[j * zw + i]; if (v >= 0) { sum += v * w; wt += w; } };
-        add(x0, y0, (1 - tx) * (1 - ty)); add(x1, y0, tx * (1 - ty)); add(x0, y1, (1 - tx) * ty); add(x1, y1, tx * ty);
-        return wt > 0.001 ? sum / wt : -1;
+      else if (lay === 'bgt' && maxZv <= 0.001) { rateAt = null; rateScale = { lo: 0, hi: 0.2, fallback: true }; }
+      else {
+        const hi = Math.max(lay === 'bgt' ? 0.03 : 0.05, Math.ceil(at(0.95) * 20) / 20);
+        rateScale = { lo: 0, hi: hi };
+        rateAt = function (x, y) {
+          const fx = U.clamp((x + 0.5) / ZS - 0.5, 0, zw - 1), fy = U.clamp((y + 0.5) / ZS - 0.5, 0, zh - 1), x0 = Math.floor(fx), y0 = Math.floor(fy), x1 = Math.min(zw - 1, x0 + 1), y1 = Math.min(zh - 1, y0 + 1), tx = fx - x0, ty = fy - y0;
+          let sum = 0, wt = 0;
+          const add = function (i, j, w) { const v = zv[j * zw + i]; if (v >= 0) { sum += v * w; wt += w; } };
+          add(x0, y0, (1 - tx) * (1 - ty)); add(x1, y0, tx * (1 - ty)); add(x0, y1, (1 - tx) * ty); add(x1, y1, tx * ty);
+          return wt > 0.001 ? sum / wt : -1;
+        };
+      }
+    }
+    if (lay === 'bgt' && !rateAt && CM.BgNet) {
+      bgtFallback = new Float32Array(W * H);
+      rateScale = { lo: 0, hi: 0.2, fallback: true };
+      const tYr = g.year(), isFerry = LO.bgK === 'ferry';
+      const stamp = function (px, py, R, amp, sig) {
+        const inv = 1 / (2 * sig * sig), x0 = Math.max(0, Math.floor(px - R)), x1 = Math.min(W - 1, Math.ceil(px + R)), y0 = Math.max(0, Math.floor(py - R)), y1 = Math.min(H - 1, Math.ceil(py + R)), r2 = R * R;
+        for (let yy = y0; yy <= y1; yy++) {
+          const dy = yy - py, dy2 = dy * dy, row = yy * W;
+          for (let xx = x0; xx <= x1; xx++) {
+            const dx = xx - px, d2 = dx * dx + dy2;
+            if (d2 > r2) continue;
+            const v = amp * Math.exp(-d2 * inv);
+            if (v > bgtFallback[row + xx]) bgtFallback[row + xx] = v;
+          }
+        }
       };
+      if (isFerry) {
+        const piers = CM.BgNet.piers ? CM.BgNet.piers(tYr, city) : [];
+        for (const p of piers) stamp(p.x, p.y, 10, 0.9, 5.2);
+      } else {
+        const auto = CM.BgNet.auto ? CM.BgNet.auto(tYr) : null;
+        if (auto) {
+          for (const st of auto.stations || []) stamp(st.x, st.y, 14, 0.95, 6);
+          for (const r of auto.rail || []) {
+            for (const p of r.near || []) {
+              for (let i = 0; i + 3 < p.length; i += 2) {
+                const ax = p[i], ay = p[i + 1], bx = p[i + 2], by = p[i + 3], d = Math.hypot(bx - ax, by - ay), steps = Math.max(1, Math.ceil(d / 1.5));
+                for (let k = 0; k <= steps; k++) { const u = k / steps; stamp(ax + (bx - ax) * u, ay + (by - ay) * u, 5, 0.45, 2.5); }
+              }
+            }
+          }
+        }
+        // 已实体化为国铁公司或 railway 线路的走廊也纳入背景轨交辐射
+        const C = g.compiled;
+        if (C && C.stations && C.net && C.net.lines) {
+          const isRailLine = function (L) {
+            if (!L) return false;
+            if (L.rail) return true;
+            const ow = L.owner != null ? L.owner : (CM.Companies ? CM.Companies.lineCo(L) : (L.coId || 0));
+            const co = CM.Companies && CM.Companies.get ? CM.Companies.get(g, ow) : null;
+            return !!(co && co.kind === 'state_rail');
+          };
+          for (let i = 0; i < C.stations.length; i++) {
+            const s = C.stations[i]; if (!s || s.v || !C.serviced[i]) continue;
+            let rail = false;
+            for (const lid of C.stationLines[i]) if (isRailLine(C.net.lines[lid])) { rail = true; break; }
+            if (rail) stamp(s.x, s.y, 14, 0.9, 6);
+          }
+          for (const cs of (C.segs && C.segs.values ? C.segs.values() : [])) {
+            const L = cs && cs.seg && C.net.lines[cs.seg.line]; if (!isRailLine(L) || !cs.g || !cs.g.pts) continue;
+            const pts = cs.g.pts;
+            for (let i = 0; i + 1 < pts.length; i += 2) stamp(pts[i][0], pts[i][1], 5, 0.45, 2.5);
+          }
+        }
+      }
     }
     // 城市发展（v2.2）：与本阶段开始（或本局开始）相比，每约 1 km 方块的人口、岗位或已开发用地的增减（按方块面积折算为密度变化）
     // v2.3：色标随实际变化自适应（取变化最大的 5% 方块为满色），刚开始的几个月也看得见；方块值按双线性插值铺到各格，不再是生硬的方格；
@@ -3972,11 +4035,18 @@
           const t = U.clamp(Math.sqrt(Math.abs(v) / devFull), 0, 1);
           if (Math.abs(v) >= devMin) { col = v > 0 ? AX.ramp(devRamp, t) : AX.ramp([[0, [250, 210, 205]], [1, [200, 50, 50]]], t); a = 0.14 + 0.5 * t; }
         }
+      } else if (bgtFallback) {
+        const v = bgtFallback[c];
+        if (v > 0.06 && city.lu[c] !== CM.LU.WATER && p + jb > 200) {
+          const t = U.clamp(Math.sqrt(v), 0, 1);
+          col = LO.bgK === 'ferry' ? AX.ramp([[0, [208, 238, 236]], [0.5, [80, 182, 176]], [1, [16, 110, 120]]], t) : AX.ramp([[0, [236, 228, 210]], [0.5, [214, 150, 80]], [1, [150, 70, 30]]], t);
+          a = 0.14 + 0.42 * t;
+        }
       } else if (rateAt) {
         if (p + jb > 300 && city.lu[c] !== CM.LU.WATER) {
           const x = c % W, v = rateAt(x, (c - x) / W);
           if (v >= 0 && lay === 'flow') { col = AX.ramp([[0, [64, 170, 120]], [0.5, [245, 200, 80]], [1, [205, 50, 50]]], U.clamp((v - rateScale.lo) / (rateScale.hi - rateScale.lo), 0, 1)); a = U.clamp(0.28 + Math.sqrt((p + jb) / 90000) * 0.3, 0, 0.55); }
-          else if (v > 0.003 && lay === 'bgt') { const t = U.clamp(v / rateScale.hi, 0, 1); col = LO.bgK === 'ferry' ? AX.ramp([[0, [208, 238, 236]], [0.5, [80, 182, 176]], [1, [16, 110, 120]]], t) : AX.ramp([[0, [236, 228, 210]], [0.5, [214, 150, 80]], [1, [150, 70, 30]]], t); a = 0.12 + 0.42 * t; }
+          else if (v > 0.0005 && lay === 'bgt') { const t = U.clamp(Math.sqrt(v / Math.max(0.03, rateScale.hi)), 0, 1); col = LO.bgK === 'ferry' ? AX.ramp([[0, [208, 238, 236]], [0.5, [80, 182, 176]], [1, [16, 110, 120]]], t) : AX.ramp([[0, [236, 228, 210]], [0.5, [214, 150, 80]], [1, [150, 70, 30]]], t); a = 0.14 + 0.42 * t; }
           else if (v >= 0 && lay !== 'bgt') { const t = U.clamp(v / rateScale.hi, 0, 1); col = AX.ramp([[0, [214, 232, 245]], [0.5, [90, 160, 220]], [1, [20, 70, 159]]], t); a = 0.16 + 0.42 * t; }
         }
       } else if (lay === 'pop') {
@@ -4551,28 +4621,77 @@
   SegPx.prototype[Symbol.iterator] = function* () { for (const cs of this.visible()) yield [cs.seg.id, this.arr(cs)]; };
   // 每个编译结果的车站显示信息：是否换乘、线路颜色、站外换乘；颜色、主题或线路风格变化时重建
   Renderer.prototype.stationInfo = function (C, ix) {
-    const g = this.game, mnet = g.model && g.model.net, sig = this.themeName + '|' + 'standard' + '|' + AX.flag() + '|' + this.dpr;
+    const g = this.game, mnet = g.model && g.model.net, xferCount = mnet && mnet.C === C && mnet.acc && mnet.acc.transfers ? mnet.acc.transfers.length : -1;
+    const sig = this.themeName + '|' + 'standard' + '|' + AX.flag() + '|' + this.dpr + '|' + xferCount;
     let rs = ix.rs;
     if (rs && rs.mnet === mnet && rs.sig === sig) return rs;
     // 换乘通道（v3.7，玩家自建；取代自动的站外换乘）：按编译结果（草案里新修的也画）连线，两端都通车且线路不同时两站都按换乘站标示。
     // xLinks 每项 [a, b, 加宽, 两端都通车]
-    const xfer = new Set(), xLinks = [];
+    const xfer = new Set(), xLinks = [], outXfer = new Set();
+    const diffLines = function (ia, ib) {
+      const la = C.stationLines[ia], lb = C.stationLines[ib];
+      if (!la || !lb || !la.size || !lb.size) return false;
+      let diff = false; lb.forEach(function (l) { if (!la.has(l)) diff = true; }); la.forEach(function (l) { if (!lb.has(l)) diff = true; });
+      return diff;
+    };
+    const hasRailAt = function (idx) {
+      const ls = C.stationLines[idx];
+      if (!ls || !ls.size) return false;
+      for (const lid of ls) {
+        const L = C.net.lines[lid];
+        if (L && !(CM.Metro && CM.Metro.isBus && CM.Metro.isBus(L))) return true;
+      }
+      return false;
+    };
     for (const L of C.links || []) {
-      const ia = L.a, ib = L.b, la = C.stationLines[ia], lb = C.stationLines[ib], on = !!(C.serviced[ia] && C.serviced[ib]);
+      const ia = L.a, ib = L.b, on = !!(C.serviced[ia] && C.serviced[ib]);
       xLinks.push([ia, ib, L.w === 'wide', on]);
       if (!on) continue;
-      let diff = false; lb.forEach(function (l) { if (!la.has(l)) diff = true; }); la.forEach(function (l) { if (!lb.has(l)) diff = true; });
-      if (diff) { xfer.add(ia); xfer.add(ib); }
+      if (diffLines(ia, ib)) { xfer.add(ia); xfer.add(ib); }
+    }
+    // 站外步行换乘标：仅对涉及轨道交通（地铁/电车/国铁等，排除纯公交↔公交）的站外换乘显示换乘标与站名加粗
+    if (mnet && mnet.C === C && mnet.acc && mnet.acc.transfers) {
+      for (const tr of mnet.acc.transfers) {
+        const ia = tr.a, ib = tr.b;
+        if (ia === ib || !C.serviced[ia] || !C.serviced[ib]) continue;
+        if (!diffLines(ia, ib)) continue;
+        if (hasRailAt(ia) || hasRailAt(ib)) { outXfer.add(ia); outXfer.add(ib); }
+      }
+    } else if (C.stations && C.stations.length > 1) {
+      const maxCells = ((CFG.walk && CFG.walk.transferMaxM) || 500) / 1.25 / (CFG.CELL_M || 250);
+      const stN = C.stations.length, cellSz = Math.max(0.5, maxCells), grid = new Map();
+      const canOut = function (i) { return C.serviced[i] && C.stationLines[i] && C.stationLines[i].size > 0 && !C.stations[i].v; };
+      for (let i = 0; i < stN; i++) {
+        if (!canOut(i)) continue;
+        const s = C.stations[i], gx = Math.floor(s.x / cellSz), gy = Math.floor(s.y / cellSz), k = gx * 100003 + gy;
+        let arr = grid.get(k); if (!arr) grid.set(k, arr = []); arr.push(i);
+      }
+      const city = g && g.city;
+      for (let i = 0; i < stN; i++) {
+        if (!canOut(i)) continue;
+        const s = C.stations[i], gx = Math.floor(s.x / cellSz), gy = Math.floor(s.y / cellSz);
+        for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) {
+          const arr = grid.get((gx + dx) * 100003 + (gy + dy)); if (!arr) continue;
+          for (const j of arr) {
+            if (j <= i) continue;
+            if (U.dist(s.x, s.y, C.stations[j].x, C.stations[j].y) > maxCells) continue;
+            if (!diffLines(i, j)) continue;
+            if (!(hasRailAt(i) || hasRailAt(j))) continue;
+            if (city && city.crossesRiver && city.crossesRiver(s.x, s.y, C.stations[j].x, C.stations[j].y)) continue;
+            outXfer.add(i); outXfer.add(j);
+          }
+        }
+      }
     }
     const n = C.stations.length, inter = new Uint8Array(n), keys = new Array(n);
     for (let i = 0; i < n; i++) {
-      const lines = C.stationLines[i], f = lines.size > 1 || xfer.has(i);
+      const lines = C.stationLines[i], f = lines.size > 1 || xfer.has(i) || outXfer.has(i);
       inter[i] = f ? 1 : 0;
       let k = (C.serviced[i] ? 's' : 'u') + (f ? 'x' : 'o') + (C.stations[i].size || '');
       lines.forEach(function (id) { const L = C.net.lines[id]; k += ',' + (L ? AX.line(L) : '#888888'); });
       keys[i] = k;
     }
-    return (ix.rs = { mnet: mnet, sig: sig, xfer: xfer, xLinks: xLinks, inter: inter, keys: keys, spr: new Array(n).fill(null) });
+    return (ix.rs = { mnet: mnet, sig: sig, xfer: xfer, outXfer: outXfer, xLinks: xLinks, inter: inter, keys: keys, spr: new Array(n).fill(null) });
   };
   // 车站符号本体（不含选中、商业开发等叠加标记）：图集与直接绘制共用
   Renderer.prototype.paintStationCore = function (ctx, C, i, s, p, h, r, lw, inter, lines, serviced) {
@@ -4805,7 +4924,7 @@
   Renderer.prototype.blitMetroLayer = function (ctx, C, ix, rs, lw, hlLine, lyrDim) {
     const w = this.w, h = this.h, dpr = this.dpr, mx = Math.round(w * 0.18), my = Math.round(h * 0.18), z = this.z, ox = this.ox, oy = this.oy, cam = this.cam, now = performance.now();
     const coKey = this.layer === 'co' ? (this.layerOpt.coColor || 'co') + ':' + this.coFilterSig() : '';
-    const key = ix.seq + '|' + rs.sig + '|' + (hlLine || '') + '|' + (this.modeFilter || '') + '|' + (this.modeOtherSt === false ? 0 : 1) + '|' + coKey + '|' + (this.layer === 'econ' ? (this.layerOpt.econLines ? 1 : 0) : (this.layer === 'bgt' ? (this.layerOpt.bgtLines ? 1 : 0) : 1)) + '|' + Math.round(lyrDim * 40) + '|' + this.detail.tier + '|' + this.game.netVersion + '|' + (this.game.city.terrainVer || 0) + '|' + w + '|' + h + '|' + (rs.mnet ? rs.xLinks.length : -1);
+    const key = ix.seq + '|' + rs.sig + '|' + (hlLine || '') + '|' + (this.modeFilter || '') + '|' + (this.modeOtherSt === false ? 0 : 1) + '|' + coKey + '|' + (this.layer === 'econ' ? (this.layerOpt.econLines ? 1 : 0) : (this.layer === 'bgt' ? (this.layerOpt.bgtLines ? 1 : 0) : 1)) + '|' + Math.round(lyrDim * 40) + '|' + this.detail.tier + '|' + this.game.netVersion + '|' + (this.game.city.terrainVer || 0) + '|' + w + '|' + h + '|' + (rs.mnet ? rs.xLinks.length : -1) + '|' + (rs.outXfer ? rs.outXfer.size : 0);
     let L = this._mLayer, redo = !L || L.key !== key;
     if (!redo) {
       const k = z / L.z;
@@ -4836,7 +4955,7 @@
     const MT = CM.Metro, ix = this.metroOrder, sel = ui && ui.selection, tools = ui && ui.tools;
     const chosen = sel && sel.kind === 'station' ? sel.id : null;
     const hover = tools && tools.hover && tools.hover.kind === 'station' ? tools.hover.id : null;
-    const editLinks = tools && (tools.tool === 'edit' || tools.tool === 'demolish' || (tools.tool === 'station' && tools.stationMode === 'link'));
+    const editLinks = tools && (tools.tool === 'edit' || tools.tool === 'demolish' || (tools.tool === 'station' && (tools.stationMode === 'link' || (tools.isXferMode && tools.isXferMode()))));
     const z = this.z, v = this.view, mc = 1 / CFG.CELL_M;
     const models = !!this.p3 && CM.Settings.get('stationModels') !== false;
     const volumes = this._hub3D || (this._hub3D = []);
@@ -4847,7 +4966,7 @@
     // 异站步行通道仍是可修建、加宽和拆除的设施。仅在查看端站或编辑时揭示。
     for (const [a, b, wide, active] of rs.xLinks) {
       const A = C.stations[a], B = C.stations[b];
-      if (!A || !B || (!editLinks && chosen !== A.id && chosen !== B.id)) continue;
+      if (!A || !B || (!editLinks && chosen !== A.id && chosen !== B.id && hover !== A.id && hover !== B.id)) continue;
       const p = this.P(A.x, A.y, this.trackH(A.type)), q = this.P(B.x, B.y, this.trackH(B.type));
       ctx.setLineDash(active ? [] : [4, 4]);
       ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(q.x, q.y);
@@ -4859,7 +4978,7 @@
       ix.hubs = [];
       for (let i = 0; i < C.stations.length; i++) {
         const s = C.stations[i];
-        if (s.portal || !(C.stationLines[i].size > 1 || (s.po && C.stationLines[i].size))) continue;
+        if (s.portal || (CM.Metro.isBusStation && CM.Metro.isBusStation(C.net, s.id, s)) || !(C.stationLines[i].size > 1 || (s.po && C.stationLines[i].size))) continue;
         ix.hubs.push({ i, s, bars: null });
       }
     }
@@ -5031,6 +5150,32 @@
     if (sel && sel.kind === 'seg' && !this.p3) {
       const cs = C.segs.get(sel.id), L = cs && C.net.lines[cs.seg.line];
       if (L) { ctx.globalAlpha = 0.35; ctx.strokeStyle = AX.line(L); ctx.lineWidth = lw + 8; ctx.lineJoin = 'round'; ctx.lineCap = 'round'; this.strokeArr(ctx, this.segPx.arr(cs)); ctx.globalAlpha = 1; }
+    }
+    // 分期建设视觉分层：本期高亮翠绿光晕，远期蓝图半透明虚线罩层
+    if (draft && g.draft && ((g.draft.phaseIds && g.draft.phaseIds.length) || (ui && ui.tools && ui.tools.phasePick)) && ix.changed && !this.p3) {
+      const pSet = new Set(g.draft.phaseIds || []);
+      ctx.save(); ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+      for (const id of ix.changed) {
+        const cs = C.segs.get(id); if (!cs) continue;
+        const arr = this.segPx.arr(cs);
+        if (pSet.has(id)) {
+          ctx.setLineDash([]); ctx.globalAlpha = 0.55; ctx.strokeStyle = '#0f7f5c'; ctx.lineWidth = lw + 7;
+          this.strokeArr(ctx, arr);
+        } else {
+          ctx.setLineDash([6, 6]); ctx.globalAlpha = 0.55; ctx.strokeStyle = 'rgba(255,255,255,0.85)'; ctx.lineWidth = lw + 1;
+          this.strokeArr(ctx, arr);
+        }
+      }
+      ctx.setLineDash([]);
+      if (pSet.size && this.stPx) {
+        for (let i = 0; i < C.stations.length; i++) {
+          const st = C.stations[i]; if (!st || !pSet.has(st.id)) continue;
+          const p = this.stPx[i]; if (!p) continue;
+          ctx.globalAlpha = 0.85; ctx.strokeStyle = '#0f7f5c'; ctx.lineWidth = 3;
+          ctx.beginPath(); ctx.arc(p.x, p.y, 12, 0, Math.PI * 2); ctx.stroke();
+        }
+      }
+      ctx.restore();
     }
     this.drawWalkTransferHints(ctx, C, ui, rs.xLinks);
     this.drawStationModels(ctx, C, under);
@@ -6438,6 +6583,7 @@
   // 侧式为两条轨道夹在两侧站台之间，一岛两侧为三条站台；轻轨类按本线车辆的轨道中心距与较短的站台
   const PF_GRAY = [138, 147, 163];
   Renderer.prototype.drawPlatFoot = function (ctx, C, i, s, aU, aO, under) {
+    if (CM.Metro.isBusStation && CM.Metro.isBusStation(C.net, s.id, s)) return;
     const fv = this.game && this.game.fleet ? this.game.fleet.ver : 0;
     let pc = this._pfC; if (!pc || pc.C !== C || pc.fv !== fv) pc = this._pfC = { C: C, fv: fv, by: new Array(C.stations.length) };
     let list = pc.by[i];
@@ -6497,6 +6643,7 @@
   };
   Renderer.prototype.stationModelsOf = function (C, i, y) {
     const net = C.net, list = [], g = this.game, ds = g.draft ? g.draft.net.stations : null, s = C.stations[i];
+    if (CM.Metro.isBusStation && CM.Metro.isBusStation(net, s.id, s)) return list;
     // 停运的车站（有线路但不停靠）不画；建好还没接线的车站也画出站台（v3.9 玩家建议：方便看建设成果），接线前为灰色
     const draftNew = !!(g.draft && !g.net.stations[s.id]), noLine = !(C.stationLines[i] && C.stationLines[i].size);
     if (!C.serviced[i] && !draftNew && !(noLine && s.ax != null)) return list;
@@ -7308,6 +7455,7 @@
     const named = this.layer === 'station' && this._layerRectsFor === 'station' ? this._layerNamed : null;
     for (const it of mapLabels) if (it.hub) drawMapLabel(it);
     // 区域经济图层默认不显示轨道（线、站圈、站名一起藏），图例里可以打开
+    const rs = this.metroOrder && this.metroOrder.C === C ? this.metroOrder.rs : null;
     if (C && this.stPx && z >= 8.5 && labOn && !((this.layer === 'econ' && !this.layerOpt.econLines) || (this.layer === 'bgt' && !this.layerOpt.bgtLines))) {
       const fs = 12, ix = this.metroOrder;
       // 排版顺序（线路多、规模大的站优先）每个编译结果只排一次
@@ -7324,7 +7472,8 @@
         const s = C.stations[i];
         if (s.portal && CM.Fac && CM.Fac.isPortalStation(s)) continue;   // 接驳口车站的名称由接驳口名称牌显示
         if (named && named.has(s.id)) continue;
-        const font = C.stationLines[i].size > 1 ? TYPE.placeMajor : TYPE.place;   // 按实际字重测宽，避免换乘站名与旁边标注重叠
+        const isMajorSt = C.stationLines[i].size > 1 || !!(rs && rs.inter && rs.inter[i]);
+        const font = isMajorSt ? TYPE.placeMajor : TYPE.place;   // 按实际字重测宽，避免换乘站名与旁边标注重叠
         const w = this.textW(font, s.name);
         // 右侧放不下时依次试左侧、上方、下方（图层标注较多时站名仍尽量显示）。v2.9 玩家反馈（站名消失）：换乘站四处都被地标、
         // 设施名占住时仍写在右侧，不让主要车站的名字整个消失
@@ -7336,7 +7485,7 @@
         }
         let x = 0, y = 0, placed = false;
         for (const q of cand) { x = q[0]; y = q[1]; if (fits(x - 2, y - fs / 2 - 2, x + w + 2, y + fs / 2 + 2)) { placed = true; break; } }
-        if (!placed) { if (C.stationLines[i].size < 2) continue; x = right[0]; y = right[1]; occupy(x - 2, y - fs / 2 - 2, x + w + 2, y + fs / 2 + 2); }
+        if (!placed) { if (!isMajorSt) continue; x = right[0]; y = right[1]; occupy(x - 2, y - fs / 2 - 2, x + w + 2, y + fs / 2 + 2); }
         put(s.name, x, y, font, TH.ink, false, 0, 1, i);
       }
     }

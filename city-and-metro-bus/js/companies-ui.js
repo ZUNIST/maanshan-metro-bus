@@ -39,6 +39,7 @@
         if (!p) { out[k].income = 0; out[k].outcome = 0; out[k].net = 0; continue; }
         out[k].fare = p.fare;
         out[k].commerce = p.commerce;
+        out[k].devIncome = p.devIncome || 0;
         out[k].sub = p.sub;
         out[k].share = p.share;
         out[k].pkm = p.pkm;
@@ -278,13 +279,21 @@
             '线路 ' + L.lines + ' 条 · ' + (L.len || 0).toFixed(1) + ' km · 日上车 ' + Math.round(L.boards) + ' 人次' +
             (L.cleared ? ' · ' + U.fmtNum((L.pkm || 0) / 10000, 1) + ' 万人公里' : '') +
             (isPrivateCo(c) && PV && PV.nextReview ? ' · 下次评估 ' + PV.nextReview(g, c) + ' 月后' : '') +
-            (ugCount > 0 ? ' · 造城 ' + ugCount + ' 处' : '')));
+            (ugCount > 0 ? ' · 造城 ' + ugCount + ' 处' : '') +
+            (fin.todBuilt > 0 ? ' · 站体TOD ' + fin.todBuilt + ' 站' : '')));
 
           const centralCo = isInvestCo(c) ? ((c.fin && c.fin.centralMonth) || 0) : 0;
-          const coRateTxt = isInvestCo(c) && c.kind === 'private' && c.fin && c.fin.centralRate != null ? '（按运营缺口 ' + Math.round(c.fin.centralRate * 100) + '%）' : '';
+          const coRateTxt = isInvestCo(c) && c.kind === 'private' && c.fin && c.fin.centralRate != null ? '（托底 ' + Math.round(c.fin.centralRate * 100) + '%）' : '';
+          const comTip = isInvestCo(c)
+            ? ('站体 TOD ' + U.fmtMoney(fin.todCom || L.commerce || 0)
+              + ' + 沿线地产 ' + U.fmtMoney(fin.devIncome || L.devIncome || 0)
+              + (c.kind === 'private'
+                ? (' + 公益周转补贴 ' + U.fmtMoney(fin.pkmSub || 0) + ' + 亏损托底 ' + U.fmtMoney(fin.lossSub || 0) + coRateTxt)
+                : (' + 国家补贴 ' + U.fmtMoney(centralCo))))
+            : null;
           card.appendChild(h('div', { class: 'pv-kpi-grid' },
             h('div', { class: 'pv-kpi' }, h('small', null, '票款' + (L.cleared ? '（' + U.fmtPct(L.share || 0, 0) + '）' : '')), h('b', { style: { color: '#0f7f5c' } }, U.fmtMoney(L.fare || 0))),
-            h('div', { class: 'pv-kpi' }, h('small', null, '商业/补贴' + (isInvestCo(c) ? '(含国家补贴)' : '')), h('b', { style: { color: '#185fa5' }, title: centralCo ? '其中国家（中央）补贴 +' + U.fmtMoney(centralCo) + '/月' + coRateTxt : null }, U.fmtMoney((L.commerce || 0) + (L.sub || 0) + centralCo))),
+            h('div', { class: 'pv-kpi' }, h('small', null, '商业/补贴' + (isInvestCo(c) ? '(含国家补贴)' : '')), h('b', { style: { color: '#185fa5' }, title: comTip }, U.fmtMoney((L.commerce || 0) + (L.devIncome || 0) + (L.sub || 0) + centralCo))),
             h('div', { class: 'pv-kpi' }, h('small', null, '运营成本'), h('b', { style: { color: '#b42318' } }, U.fmtMoney(L.outcome || 0))),
             h('div', { class: 'pv-kpi' }, h('small', null, '月净收益' + (L.cover != null ? ' · ' + U.fmtPct(L.cover, 0) : '') + (isInvestCo(c) ? '(含国家补贴)' : '')), h('b', { style: { color: (L.net || 0) + centralCo >= 0 ? '#0f7f5c' : '#b42318' } }, U.fmtMoney((L.net || 0) + centralCo)))));
 

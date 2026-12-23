@@ -48,7 +48,7 @@
   CM.Economy = Economy;
   // 财政收入不含借款。运营补贴和跨境附加费已分别计入拨款与票款。
   Economy.incomeOf = function (row) {
-    return (row.grant || 0) + (row.fare || 0) + (row.reward || 0) + (row.commerce || 0) + (row.ppp || 0) + (row.fleetSale || 0) + (row.divIn || 0);
+    return (row.grant || 0) + (row.fare || 0) + (row.reward || 0) + (row.commerce || 0) + (row.ppp || 0) + (row.fleetSale || 0) + (row.divIn || 0) + (row.refund || 0);
   };
   Economy.opsOf = function (row) { return (row.ops || 0) + (row.todCost || 0); };
 

@@ -968,6 +968,70 @@
   // 按制式的独立命名序列（v3.29）：地铁「N 号线」、电车「有轨N号线」、公交「公交N路」。
   // 现实里公交线路叫「N 路」而不是「N 号线」（「线」是轨道制式的说法），三套编号各自独立、互不混排。
   // 编号 num 仍取全局最小未用值（颜色与排序用它），只有显示名按制式另算。
+  // 城市简称（用于多城市剧本次要城市线路自动命名）：去掉括号与方位词、末尾行政后缀
+  M.cityShortName = function (name) {
+    let s = String(name || '').trim();
+    if (!s) return '';
+    s = s.replace(/（.*?）|\(.*?\)/g, '').replace(/(北部|南部|东部|西部)$/, '').trim();
+    if (s.length > 2) s = s.replace(/[省市府县区]$/, '');
+    return s.trim();
+  };
+  // 若是多城市剧本（multiCity / dualCity / guangfo）且目标位置（或当前活跃城市）属于次要城市（非 ids[0]），返回城市简称；否则返回 ''
+  M.secondaryCityPrefix = function (g, xy) {
+    const D0 = (CM.DATA && (CM.DATA.multiCity || CM.DATA.dualCity || CM.DATA.guangfo)) || null;
+    const GF = CM.Guangfo;
+    const cfg = D0 || (GF && GF.cfg ? GF.cfg() : null);
+    if (!cfg || !cfg.ids || cfg.ids.length < 2) return '';
+    const primary = cfg.ids[0];
+    let cid = null;
+    if (xy && g && g.city && g.city.regionAt && Number.isFinite(xy[0]) && Number.isFinite(xy[1])) {
+      const rg = g.city.regionAt(xy[0], xy[1]);
+      if (rg && rg.account && cfg.ids.indexOf(rg.account) >= 0) cid = rg.account;
+    }
+    if (!cid && g && g.econ && g.econ.cityAccounts && g.econ.cityAccounts.active && cfg.ids.indexOf(g.econ.cityAccounts.active) >= 0) {
+      cid = g.econ.cityAccounts.active;
+    }
+    if (!cid && g && GF && GF.activeCity) {
+      const a = GF.activeCity(g);
+      if (a && cfg.ids.indexOf(a) >= 0) cid = a;
+    }
+    if (!cid || cid === primary) return '';
+    return M.cityShortName((cfg.names && cfg.names[cid]) || '');
+  };
+  // 按制式与城市自动生成线路名：
+  //   次要城市（广佛→佛山、京阪神→京都/神户/奈良/和歌山、宁马滁→马鞍山/滁州）：
+  //     地铁「城市名N号线」、电车「城市名有轨N号线」、公交「城市名N路」
+  //   主城或单城：保持原有「N 号线 / 有轨N号线 / 公交N路」
+  M.autoLineName = function (net, sys, g, xy) {
+    const prefixCity = M.secondaryCityPrefix(g, xy);
+    if (prefixCity) {
+      const esc = prefixCity.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const took = new Set();
+      let re, out;
+      if (sys === 'bus') {
+        re = new RegExp('^' + esc + '(?:公交)?\\s*(\\d+)\\s*(?:路|号线)$');
+        out = function (n) { return prefixCity + n + '路'; };
+      } else if (sys === 'tram') {
+        re = new RegExp('^' + esc + '有轨\\s*(\\d+)\\s*号线$');
+        out = function (n) { return prefixCity + '有轨' + n + '号线'; };
+      } else {
+        re = new RegExp('^' + esc + '\\s*(\\d+)\\s*号线$');
+        out = function (n) { return prefixCity + n + '号线'; };
+      }
+      for (const l of Object.values((net && net.lines) || {})) {
+        if (!l) continue;
+        const m = re.exec(String(l.name || '').trim());
+        if (m) took.add(+m[1]);
+      }
+      let n = 1; while (took.has(n)) n++;
+      return out(n);
+    }
+    const prefix = { tram: '有轨', bus: '公交' }[sys];
+    if (prefix) return prefix + M.lineNumberFor(net, sys) + (sys === 'bus' ? '路' : '号线');
+    const used = new Set(Object.values((net && net.lines) || {}).map(function (l) { return l.num; }));
+    let n = 1; while (used.has(n)) n++;
+    return n + ' 号线';
+  };
   M.lineNumberFor = function (net, sys) {
     // 公交同时识别新名「公交N路」与旧存档的「公交N号线」，避免读档后重号
     const spec = { tram: /^有轨\s*(\d+)\s*号线$/, bus: /^公交\s*(\d+)\s*(?:号线|路)$/ }[sys];
@@ -1201,6 +1265,21 @@
   // 也只修地面线路与车站（config.surfaceOnly）。这两条按制式配置读取，便于以后调参。
   M.noDemolition = function (L) { return !!(L && M.cfgOf(L).noDemolition); };
   M.surfaceOnly = function (L) { return !!(L && M.cfgOf(L).surfaceOnly); };
+  // 判定车站是否仅服务公交（含尚未接线的公交站牌）或仅服务有轨电车
+  M.isBusStation = function (net, sid, st) {
+    const s = st || (net && net.stations && net.stations[sid]);
+    if (!s) return false;
+    const lids = (net && sid && M.stationLines) ? (M.stationLines(net, sid) || []) : [];
+    if (lids.length > 0) return lids.every(function (l) { return net.lines[l] && M.isBus(net.lines[l]); });
+    return s.sys === 'bus';
+  };
+  M.isTramStation = function (net, sid, st) {
+    const s = st || (net && net.stations && net.stations[sid]);
+    if (!s) return false;
+    const lids = (net && sid && M.stationLines) ? (M.stationLines(net, sid) || []) : [];
+    if (lids.length > 0) return lids.every(function (l) { return net.lines[l] && M.isTram(net.lines[l]); });
+    return s.sys === 'tram';
+  };
   // 车站日常运营成本（万元/日）：按服务该站的线路制式取 stationOps 系数（Starry 1.6 的做法）。
   // 一站被多种制式共用时取最大系数（成本就高不就低）；没有线路时按地铁口径。
   M.stationDailyOf = function (net, sid) {
@@ -1217,12 +1296,20 @@
   };
   // 电车的「服务等级」= 四档路权（T1 混行 / T2 专用道 / T3 快速 / T4 独立路基），
   // 与运行速度无关（v3.24）：速度是运营参数，档位只管路权、道口、造价与最长编组
-  // 制式等级表：电车 T1–T3 路权、公交 B1–B4 路权；地铁没有等级表，返回 null
+  // 制式等级表：地铁 M1–M3（普线/快轨/市域快线）、电车 T1–T3 路权、公交 B1–B4 路权
   M.sysGrade = function (L) {
     const cfg = M.cfgOf(L);
     if (!cfg.grades) return null;
     const G = cfg.grades;
-    let id = (L && L.grade) || cfg.defaultGrade;
+    let id = (L && L.grade) || '';
+    if (!M.isLight(L)) {
+      if (id) { for (const x of G) if (x.id === id) return x; }
+      const kmh = (L && L.speed) || 80;
+      const autoId = kmh > 120 ? 'M3' : (kmh > 80 ? 'M2' : 'M1');
+      for (const x of G) if (x.id === autoId) return x;
+      return G[0];
+    }
+    if (!id) id = cfg.defaultGrade;
     if (M.isTram(L) && id === 'T4') id = 'T3';   // 兼容旧存档 T4 独立路基 → T3 封闭道
     for (const x of G) if (x.id === id) return x;
     return G[1] || G[0];
@@ -1275,7 +1362,10 @@
   M.warnRadius = function (L) { return M.speedGrade(L).warnR; };
   // 站距下限：**电车不设下限**（v3.24：站密到自己承担旅速损失即可），地铁沿用全局 100 m
   M.spacingOf = function (L) { return M.isLight(L) ? 0 : (M.cfgOf(L).minSpacingM || CFG.metro.minSpacingM); };
-  M.dwellOf = function (L) { return M.cfgOf(L).dwell || CFG.metro.dwell; };
+  M.dwellOf = function (L) {
+    const gd = M.isLight(L) ? M.sysGrade(L) : null;
+    return (gd && gd.dwell) || M.cfgOf(L).dwell || CFG.metro.dwell;
+  };
   // 每节定员与最长编组随制式：轻轨类再受服务等级限制（混行只适合短车，独立路基才能上长车）；公交不编组（1 辆）
   M.carCapOf = function (L) { return M.isLight(L) ? ((M.sysGrade(L) || {}).carCap || 100) : (M.cfgOf(L).carCap || CFG.metro.carCap); };
   M.carsOf = function (L, size) {
@@ -1382,7 +1472,8 @@
   M.addStation = function (net, x, y, opts, city) {
     const id = M.newId(net, 's');
     if (opts && opts.virtual) { net.stations[id] = { id: id, name: '虚拟节点', x: x, y: y, size: 'S', type: opts.type || 'underground', v: 1 }; return id; }   // 虚拟节点（v3.0）
-    net.stations[id] = { id: id, name: M.suggestName(net, x, y, city, M.nameOpts(opts && opts.sys)), x: x, y: y, size: opts.size || 'M', type: opts.type || 'underground' };
+    net.stations[id] = { id: id, name: M.suggestName(net, x, y, city, M.nameOpts(opts && opts.sys)), x: x, y: y, size: opts.size || 'M', type: (opts && opts.sys === 'bus') ? 'surface' : (opts.type || 'underground') };
+    if (opts && (opts.sys === 'bus' || opts.sys === 'tram')) net.stations[id].sys = opts.sys;
     if (opts && opts.pl && opts.sys !== 'bus' && opts.sys !== 'tram' && opts.pl !== M.defPl(net.stations[id].size) && M.PL_LIST.indexOf(opts.pl) >= 0) net.stations[id].pl = opts.pl;    // 地图外设施的接驳口车站（v2.1）：记下所接通的设施，站名取设施名
     if (opts && opts.pf && opts.sys !== 'bus' && opts.sys !== 'tram' && M.PF_LIST.indexOf(opts.pf) >= 0) net.stations[id].pf = opts.pf;   // 站台形式（v2.1）：岛式 / 侧式 / 一岛两侧
     if (opts && Number.isFinite(opts.ax)) net.stations[id].ax = opts.ax;   // 建站时定下的站台默认方向（弧度）
@@ -2156,9 +2247,11 @@
           }
           stopDist.push(length); stopPt.push(pts.length - 1);
           const Lm = cs.g.lenM;
-          // 轻轨类：标称速度由档位给出（电车 30/40/50/70、公交 15/20/25/30 km/h），不受建设方式基准速度影响；地铁与定制制式（单轨、轻轨）按 vmaxK 折算
+          // 轻轨类：标称速度由档位给出，地面混行按 mixSpeedK 做平峰折减；地铁与定制制式（单轨、轻轨）按 vmaxK 折算
           const sysMeta = M.system(line);
+          const gd = grade.grade, isSurf = cs.seg.type === 'surface';
           let vmax = light ? grade.kmh / 3.6 : mc.vmax[cs.seg.type] * vk * ((sysMeta && sysMeta.vmaxK) || 1);
+          if (light && gd && isSurf && gd.mixSpeedK && gd.mixSpeedK < 1) vmax *= gd.mixSpeedK;
           if (light && cs.g.waterM > 0) vmax = Math.min(vmax, lcfg.crossWaterKmh / 3.6);   // 跨江段限速
           if (isFinite(cs.g.minRadiusM)) {
             // 弯道限速：地铁下限定 8 m/s（28.8 km/h），轻轨类能真正低速过街角，下限放到 4 m/s
@@ -2167,7 +2260,6 @@
           }
           legLenM.push(Lm);
           // 平交道口延误与道路拥堵敏感度：仅地面段生效；高架/隧道免疫平交延误与社会车流拥堵
-          const gd = grade.grade, isSurf = cs.seg.type === 'surface';
           const dly = light && gd && isSurf ? (Lm / 1000) * (gd.crossPerKm || 0) * (gd.crossSec || 0) : 0;
           const csens = light && gd && isSurf ? (gd.congSens || 0) : 0;
           legDly.push(dly); legCongSens.push(csens);
@@ -2239,6 +2331,15 @@
       const m = C.lineDir[si] || (C.lineDir[si] = new Map()); if (m.has(r.lineId)) return;
       m.set(r.lineId, M.routeDirAt(r, k));
     });
+    C.links = [];
+    if (net.links) {
+      for (const id in net.links) {
+        const l = net.links[id]; if (!l) continue;
+        const ia = C.sIndex.get(l.a), ib = C.sIndex.get(l.b);
+        if (ia == null || ib == null || ia === ib) continue;
+        C.links.push({ id: id, a: ia, b: ib, w: l.width || 'standard' });
+      }
+    }
     return C;
   }
   const XFER_OFF = 0.5;
@@ -2276,15 +2377,20 @@
     for (const id in net.links) { const l = net.links[id]; if (l && M.linkKey(l.a, l.b) === k) return l; }
     return null;
   };
-  // 两站之间通道的规格：步行距离、换乘时间、造价（未计年代指数）、通行能力与日运营费（万元/天）
-  M.transferSpec = function (net, link) {
+  // 两站之间通道的规格：步行距离、换乘时间、造价（未计年代指数）、通行能力、跨公司加价与日运营费（万元/天）
+  M.transferSpec = function (net, link, g) {
     const LK = CFG.metro.link, A = net.stations[link.a], B = net.stations[link.b];
     const metres = (A && B) ? U.dist(A.x, A.y, B.x, B.y) * CFG.CELL_M : 0;
     const wide = link.width === 'wide', levels = !!(A && B && A.type !== B.type);
     const time = LK.baseMin + (metres * LK.detour + LK.gateM) / (wide ? LK.mPerMin.wide : LK.mPerMin.standard) + (levels ? LK.levelMin : 0);
-    const cost = (metres / 1000 * CFG.cost.trackPerKm.underground * LK.costPerKm +
+    const baseCost = (metres / 1000 * CFG.cost.trackPerKm.underground * LK.costPerKm +
       CFG.cost.station.underground.S * (levels ? LK.stationK.level : LK.stationK.same)) * (wide ? LK.wideCost : 1);
-    return { metres: metres, time: time, cost: cost, wide: wide, levels: levels,
+    const ci = linkCompanyInfo(g || CM.game, net, link.a, link.b);
+    const mult = ci.hasPrivFee ? (LK.crossPrivMult || 1.25) : 1;
+    const cost = baseCost * mult;
+    const privFee = baseCost * (mult - 1);
+    return { metres: metres, time: time, cost: cost, baseCost: baseCost, costMult: mult, privFee: privFee,
+      crossCompany: ci.crossCompany, privCos: ci.privCos, wide: wide, levels: levels,
       capacity: wide ? LK.capacity.wide : LK.capacity.standard,
       ops: CFG.ops.stationDaily.S * LK.opsK * (wide ? LK.opsWide : 1) };
   };
@@ -2307,29 +2413,56 @@
     if (lids.length) {
       k = 0;
       for (const lid of lids) {
-        const sc = M.sysCfg(M.sysOf(net.lines[lid]));
-        const sk = sc && sc.stationOps != null ? sc.stationOps : 1;
+        const L0 = net.lines[lid];
+        const sm = M.system(L0), sc = M.sysCfg(M.sysOf(L0));
+        const sk = (sm && sm.stationOps != null) ? sm.stationOps : ((sc && sc.stationOps != null) ? sc.stationOps : 1);
         if (sk > k) k = sk;
       }
     }
     return base * (k || 1);
   };
-  // 一座车站上各家公司的集合（不含国铁线路）
+  // 一座车站上各家公司的集合（含国铁/私铁线路）
   function cosAt(net, sid) {
     const out = new Set();
     for (const lid of (M.stationLines(net, sid) || [])) {
-      const L = net.lines[lid]; if (!L || L.rail) continue;
+      const L = net.lines[lid]; if (!L) continue;
       out.add(CM.Companies ? CM.Companies.lineCo(L) : (L.coId != null ? L.coId : 0));
     }
     return out;
   }
-  // 通道归哪家公司：两站共有的那一家（方案 A 保证非空）
+  function linkCompanyInfo(g, net, a, b) {
+    const ca = cosAt(net, a), cb = cosAt(net, b);
+    let shared = null;
+    for (const c of ca) if (cb.has(c)) { shared = c; break; }
+    const crossCompany = shared == null && ca.size > 0 && cb.size > 0;
+    const privCos = [];
+    if (crossCompany && g && Array.isArray(g.companies)) {
+      const pvPlan = CM.Private && CM.Private.planOrg ? CM.Private.planOrg(g) : null;
+      const seen = new Set();
+      const checkSet = function (set) {
+        for (const id of set) {
+          if (seen.has(id)) continue;
+          if (pvPlan && pvPlan.id === id) continue;
+          const co = CM.Companies && CM.Companies.get ? CM.Companies.get(g, id) : g.companies.find(function (x) { return x && x.id === id; });
+          if (co && (co.kind === 'private' || co.kind === 'state_rail')) { seen.add(id); privCos.push(id); }
+        }
+      };
+      checkSet(ca); checkSet(cb);
+    }
+    return {
+      co: shared != null ? shared : (ca.size ? ca.values().next().value : 0),
+      crossCompany: crossCompany,
+      privCos: privCos,
+      hasPrivFee: crossCompany && privCos.length > 0,
+    };
+  }
+  // 通道归哪家公司：优先返回两站共有公司，跨公司则返回首站公司
   M.linkCo = function (net, link) {
     const a = cosAt(net, link.a), b = cosAt(net, link.b);
     for (const co of a) if (b.has(co)) return co;
     return a.size ? a.values().next().value : 0;
   };
-  // 能否在 a、b 之间建通道；返回 {ok:true} 或 {error}
+  // 能否在 a、b 之间建通道；返回 {ok:true, co, crossCompany, privCos, hasPrivFee} 或 {error}
   M.canTransferLink = function (g, net, a, b, width) {
     const LK = CFG.metro.link, A = net.stations[a], B = net.stations[b];
     if (!A || !B || a === b) return { error: '请选择两座不同的车站' };
@@ -2341,16 +2474,10 @@
     let share = false;
     for (const l of la) if (lb.indexOf(l) >= 0) share = true;
     if (share) return { error: '两座车站已经有共同线路，本来就同站换乘' };
-    const ca = cosAt(net, a), cb = cosAt(net, b);
-    let co = null;
-    for (const c of ca) if (cb.has(c)) { co = c; break; }
-    if (co == null) {
-      const nm = function (set) { const R = CM.Companies; const out = []; for (const c of set) out.push(R ? R.name(g || net, c) : ('公司 ' + c)); return out.join(' / '); };
-      return { error: '跨公司：' + nm(ca) + ' 与 ' + nm(cb) + ' 不属于同一家运营公司，通道只在同一家公司的两站之间可建（跨公司仍走出站换乘）' };
-    }
+    const ci = linkCompanyInfo(g, net, a, b);
     if (g && g.city && g.city.crossesRiver(A.x, A.y, B.x, B.y)) return { error: '两站之间隔着江面，通道不能跨江；跨江换乘请走出站步行或改线设站' };
     if (M.findTransferLink(net, a, b)) return { error: '这两座车站之间已经有换乘通道了' };
-    return { ok: true, co: co };
+    return { ok: true, co: ci.co, crossCompany: ci.crossCompany, privCos: ci.privCos, hasPrivFee: ci.hasPrivFee };
   };
   M.addTransferLink = function (g, net, a, b, width) {
     const chk = M.canTransferLink(g, net, a, b, width);
@@ -2481,7 +2608,8 @@
     const ci = costIndex(year), C = CFG.cost, mode = M.segMode(g, city, line), ls = M.lightCostScale();
     let v = g.lenM / 1000 * gd.track * ls;
     // 跨江（v3.41）：公交走的是既有桥，只算桥面公交道改造费，不按新建桥梁单价计
-    v += g.waterM / 1000 * (M.isBus(line) ? (cfg.bridgeLanePerKm || 80) * ls : C.riverPerKm[type]);
+    const bLane = gd.bridgeLanePerKm != null ? gd.bridgeLanePerKm : (cfg.bridgeLanePerKm || 80);
+    v += g.waterM / 1000 * (M.isBus(line) ? bLane * ls : C.riverPerKm[type]);
     if (mode === 'own') v *= cfg.ownTrackFactor || 1.45;
     // 与地面铁路平交：轻轨类可以平交（地铁不行），每处铺道口、做信号与防护，按 0.15 km 的档位单价计
     if (type === 'surface' && g.railS > 0) v += g.railS * 0.15 * gd.track * ls;
@@ -2557,32 +2685,81 @@
     return { cost: cost * costIndex(year), cells: cells };
   };
 
-  // 地面、高架车站的占地拆迁（v3.0 玩家建议）：车站比轨道宽，站台、站房、站前广场和出入口要整片征地。沿站台方向取车站全长
-  // （与画面上的站台一致：小型 150 m、中型 200 m、大型 250 m、超大型 310 m），按建设方式取占地宽度，覆盖到的每一格按开发强度计费，
-  // 与沿线拆迁分开结算；地下车站只拆出入口，仍按车站所在格计算
-  const ST_FOOT = { S: 0.6, M: 0.8, L: 1.0, XL: 1.24 };
-  M.stationDemolition = function (city, net, sid, year) {
-    const s = net.stations[sid], F = (CFG.cost.stationFoot || {})[s && s.type];
-    if (!s || !F) return null;
-    let a = null; for (const lid of M.stationLines(net, sid)) { a = M.platformDir(net, sid, lid); if (a != null) break; }
-    if (a == null) a = 0;
-    const L = ST_FOOT[M.platKey(s)] || 0.8, ca = Math.cos(a), sa = Math.sin(a), step = 0.05, area = new Map();
-    for (let u = -L / 2 + step / 2; u < L / 2; u += step) for (let v = -F.w / 2 + step / 2; v < F.w / 2; v += step) {
-      const c = city.cellAt(s.x + u * ca - v * sa, s.y + u * sa + v * ca); if (c >= 0) area.set(c, (area.get(c) || 0) + step * step);
-    }
+  // 有轨电车沿线拆迁：沿道路周边时显著缩小拆迁范围与补偿费
+  M.tramTrackDemolition = function (city, g, type, year, scale) {
+    const f = CFG.cost.demolishFactor.track[type];
+    if (!f) return { cost: 0, cells: [] };
     let cost = 0; const cells = [];
-    area.forEach(function (ar, c) { const df = M.devFactor(city, c); if (df <= 0) return; cost += CFG.cost.demolishPerCell * df * ar * F.k; cells.push({ c: c, frac: Math.min(0.9, ar * 1.5) }); });
+    g.cellLen.forEach(function (len, c) {
+      const x = (c % city.W) + 0.5, y = ((c / city.W) | 0) + 0.5;
+      const d = city && city.roadDistM ? city.roadDistM(x, y) : Infinity;
+      const rk = d <= 60 ? 0.15 : (d <= 140 ? 0.45 : 0.85);
+      const fracK = d <= 60 ? 0.25 : (d <= 140 ? 0.5 : 0.8);
+      const fr = Math.min(0.6, len * 0.16) * f * rk * (scale === undefined ? 1 : scale);
+      const df = M.devFactor(city, c);
+      if (df <= 0 || fr <= 0) return;
+      cost += CFG.cost.demolishPerCell * df * fr;
+      if (fr * fracK > 0.01) cells.push({ c: c, frac: fr * fracK });
+    });
     return { cost: cost * costIndex(year), cells: cells };
   };
 
-  M.evaluate = function (draft, off, city, year) { return M.withSegIndex([draft, off], function () { return evaluate(draft, off, city, year); }); };
-  function evaluate(draft, off, city, year) {
-    const res = { items: [], total: 0, byKind: { construction: 0, demolition: 0, upgrade: 0, relocation: 0 }, conflicts: [], warnings: [], demolitions: [], changes: { add: [], mod: [], del: [] }, affectedLines: new Set(), notes: [] };
+  // 地面、高架车站的占地拆迁（v3.0 玩家建议）：车站比轨道宽，站台、站房、站前广场和出入口要整片征地。沿站台方向取车站全长
+  // （与画面上的站台一致：小型 150 m、中型 200 m、大型 250 m、超大型 310 m），按建设方式取占地宽度，覆盖到的每一格按开发强度计费，
+  // 与沿线拆迁分开结算；地下车站只拆出入口，仍按车站所在格计算；有轨电车沿道路设站显著缩小占地拆迁范围。
+  const ST_FOOT = { S: 0.6, M: 0.8, L: 1.0, XL: 1.24 };
+  M.stationDemolition = function (city, net, sid, year) {
+    const s = net.stations[sid], F = (CFG.cost.stationFoot || {})[s && s.type];
+    if (!s || !F || M.isBusStation(net, sid, s)) return null;
+    const isTram = M.isTramStation(net, sid, s);
+    const roadD = isTram && city && city.roadDistM ? city.roadDistM(s.x, s.y) : Infinity;
+    const lenK = isTram ? (roadD <= 60 ? 0.45 : 0.65) : 1;
+    const widK = isTram ? (roadD <= 60 ? 0.4 : 0.65) : 1;
+    const feeK = isTram ? (roadD <= 60 ? 0.25 : 0.5) : 1;
+    let a = null; for (const lid of M.stationLines(net, sid)) { a = M.platformDir(net, sid, lid); if (a != null) break; }
+    if (a == null) a = 0;
+    const L = (ST_FOOT[M.platKey(s)] || 0.8) * lenK, Wd = F.w * widK, ca = Math.cos(a), sa = Math.sin(a), step = 0.05, area = new Map();
+    for (let u = -L / 2 + step / 2; u < L / 2; u += step) for (let v = -Wd / 2 + step / 2; v < Wd / 2; v += step) {
+      const c = city.cellAt(s.x + u * ca - v * sa, s.y + u * sa + v * ca); if (c >= 0) area.set(c, (area.get(c) || 0) + step * step);
+    }
+    let cost = 0; const cells = [];
+    area.forEach(function (ar, c) { const df = M.devFactor(city, c); if (df <= 0) return; cost += CFG.cost.demolishPerCell * df * ar * F.k * feeK; cells.push({ c: c, frac: Math.min(0.9, ar * 1.5 * feeK) }); });
+    return { cost: cost * costIndex(year), cells: cells };
+  };
+
+  M.busRefundRate = function (L) {
+    if (!L || !M.isBus(L)) return 0;
+    const gd = M.sysGrade(L);
+    return (gd && gd.refundRate > 0) ? gd.refundRate : 0;
+  };
+  M.evaluate = function (draft, off, city, year, game) { return M.withSegIndex([draft, off], function () { return evaluate(draft, off, city, year, game); }); };
+  function evaluate(draft, off, city, year, game) {
+    const res = { items: [], total: 0, refund: 0, refundItems: [], byKind: { construction: 0, demolition: 0, upgrade: 0, relocation: 0 }, conflicts: [], warnings: [], demolitions: [], changes: { add: [], mod: [], del: [] }, affectedLines: new Set(), notes: [] };
     const C = CFG.cost, ci = costIndex(year);
     const item = function (kind, label, amount, ref) {
       if (amount <= 0.5) return;
       res.items.push({ kind: kind, label: label, amount: amount, ref: ref });
       res.total += amount; res.byKind[kind] += amount;
+    };
+    const addRefund = function (label, amount, ref, x, y) {
+      if (!(amount > 0.5)) return;
+      res.refundItems.push({ label: label, amount: amount, ref: ref, x: x, y: y });
+      res.refund += amount;
+    };
+    const builtYear = function (obj) {
+      const by = (obj && obj.built && obj.built[0]) ? obj.built[0] : (CFG.START ? CFG.START.y : year);
+      return Math.min(year, by);
+    };
+    const stationBusRefundRate = function (net0, sid, st) {
+      if (!st || st.size === 'XL' || !M.isBusStation(net0, sid, st)) return 0;
+      const ls = M.stationLines(net0, sid) || [];
+      if (!ls.length) return 0;
+      let rate = 1;
+      for (const lid of ls) {
+        const r = M.busRefundRate(net0.lines[lid]);
+        if (r < rate) rate = r;
+      }
+      return rate > 0 ? rate : 0;
     };
     // 冲突：类型、位置、涉及对象、原因说明、解决办法与一键修复
     const conflict = function (o) { res.conflicts.push(o); };
@@ -2592,6 +2769,17 @@
     const siteWork = new Set();     // 本次实际铺设、改线或改建的物理轨道
     // 接管站保留原址。原线位可插站，改线与改建走普通工程校验。
     const unchangedRail = new Set(), retainedRail = new Set();
+    const isRailEntityLine = function (L) {
+      if (!L) return false;
+      if (L.railway || L.rail) return true;
+      const gg = game || CM.game;
+      if (gg && CM.Companies && CM.Companies.get) {
+        const ow = L.owner != null ? L.owner : (CM.Companies.lineCo ? CM.Companies.lineCo(L) : (L.coId || 0));
+        const co = CM.Companies.get(gg, ow);
+        if (co && co.kind === 'state_rail') return true;
+      }
+      return false;
+    };
     for (const s of Object.values(draft.segments)) {
       if (!s.tk) continue;
       const original = off.segments[s.id], alignment = railAlignment(draft, s);
@@ -2674,7 +2862,9 @@
           newSite = true;
         } else if (moved > 0.5 && fromSite > C.freeMoveM) {
           res.changes.mod.push('车站「' + s.name + '」搬迁 ' + Math.round(fromSite) + ' m' + (Math.abs(fromSite - moved) > 5 ? '（自原选址累计）' : ''));
-          item('relocation', '搬迁车站 ' + s.name + '（' + Math.round(fromSite) + ' m）', M.stationCostOf(draft, id, s.type, s.size, year) * C.relocationFactor, id);
+          const busRate = stationBusRefundRate(off, id, o);
+          const relocK = busRate > 0 ? Math.max(0.1, 1 - busRate) : C.relocationFactor;
+          item('relocation', '搬迁车站 ' + s.name + '（' + Math.round(fromSite) + ' m）', M.stationCostOf(draft, id, s.type, s.size, year) * relocK, id);
           newSite = true;
         } else if (moved > 1) {
           res.changes.mod.push('车站「' + s.name + '」微调位置 ' + Math.round(moved) + ' m（免费' + (Math.abs(fromSite - moved) > 5 ? '，距原选址 ' + Math.round(fromSite) + ' m' : '') + '）');
@@ -2692,7 +2882,14 @@
             item('upgrade', '升级车站 ' + s.name + '（' + CFG.metro.sizeName[o.size] + '→' + sizeNm(s) + '）', (M.stationCostOf(draft, id, s.type, s.size, year) - M.stationCostOf(draft, id, s.type, o.size, year)) * C.upgradeFactor, id);
             for (const t of dl) if (t !== s.type && ol.indexOf(t) >= 0) item('upgrade', '升级' + CFG.metro.typeName[t] + '站台 ' + s.name, (M.stationCostOf(draft, id, t, s.size, year) - M.stationCostOf(draft, id, t, o.size, year)) * C.upgradeFactor * lvf, id);
           } else if (ord[s.size] < ord[o.size]) {
-            res.changes.mod.push('车站「' + s.name + '」缩减为' + sizeNm(s) + '（不退款）');
+            const busRate = stationBusRefundRate(off, id, o);
+            if (busRate > 0) {
+              const refAmt = Math.max(0, M.stationCostOf(off, id, o.type, o.size, builtYear(o)) - M.stationCostOf(off, id, o.type, s.size, builtYear(o))) * busRate;
+              addRefund('公交站缩减回款 · ' + s.name + '（返还 ' + Math.round(busRate * 100) + '%）', refAmt, id, s.x, s.y);
+              res.changes.mod.push('车站「' + s.name + '」缩减为' + sizeNm(s) + '（回款 ' + Math.round(busRate * 100) + '%）');
+            } else {
+              res.changes.mod.push('车站「' + s.name + '」缩减为' + sizeNm(s) + '（不退款）');
+            }
           }
         } else {
           const plO = M.platLen(o), plN = M.platLen(s), pfO = M.platForm(o), pfN = M.platForm(s);
@@ -2734,7 +2931,8 @@
         res.changes.mod.push('车站「' + s.name + '」增设' + CFG.metro.typeName[t] + '站台（天地换乘）');
         item('construction', '增设' + CFG.metro.typeName[t] + '站台 ' + s.name + '（天地换乘）', M.stationCostOf(draft, id, t, s.size, year) * lvf, id);
         touchedSt.add(id);
-        const chk = CM.Fac && CM.Fac.isPortalStation(s) ? { ok: true } : M.checkSite(city, s.x, s.y, t);
+        const onRailLv = (segsBySt.get(id) || []).some(q => q.type === t && isRailEntityLine(draft.lines[q.line]));
+        const chk = CM.Fac && CM.Fac.isPortalStation(s) ? { ok: true } : M.checkSite(city, s.x, s.y, t, undefined, onRailLv);
         if (!chk.ok) {
           const lid0 = Object.keys(s.lv || {}).find(function (l) { return s.lv[l] === t; });
           conflict({ type: 'site', kind: 'station', ref: id, x: s.x, y: s.y, msg: '车站「' + s.name + '」的' + CFG.metro.typeName[t] + '站台：' + chk.msg, how: chk.how || '把这条线路在本站的站台改为允许的建设方式，或移动车站。',
@@ -2744,12 +2942,14 @@
       if (!o || U.dist(s.x, s.y, o.x, o.y) > 1e-6 || s.type !== o.type || dl.join() !== ol.join()) touchedSt.add(id);
       if (newSite) {
         res.siteReset.push(id);
-        // 公交是虚拟站牌、无实体土建，不计拆迁；只有含非公交线路的车站才补偿
-        const stLines = M.stationLines(draft, id) || [];
-        const stBusOnly = stLines.length > 0 && stLines.every(function (l) { return draft.lines[l] && M.isBus(draft.lines[l]); });
+        // 公交是虚拟站牌、无实体土建，不计拆迁；有轨电车沿道路设站显著降低拆迁范围与费用
+        const stBusOnly = M.isBusStation(draft, id, s);
+        const stTramOnly = !stBusOnly && M.isTramStation(draft, id, s);
         if (!stBusOnly) {
           const df = M.devFactor(city, c);
-          const fr = CFG.cost.demolishFactor.station[s.type] * 0.35;
+          const roadD = stTramOnly && city && city.roadDistM ? city.roadDistM(s.x, s.y) : Infinity;
+          const tk = stTramOnly ? (roadD <= 60 ? 0.2 : 0.5) : 1;
+          const fr = CFG.cost.demolishFactor.station[s.type] * 0.35 * tk;
           if (df > 0 && fr > 0) {
             item('demolition', '车站拆迁 ' + s.name, C.demolishPerCell * df * fr * ci, id);
             res.demolitions.push({ c: c, frac: fr * 0.7 });
@@ -2760,11 +2960,11 @@
         if (sd && sd.cost > 0) { item('demolition', '车站占地拆迁 ' + s.name + '（' + CFG.metro.typeName[s.type] + '站台与站房）', sd.cost, id); for (const d of sd.cells) res.demolitions.push(d); }
       }
       if (newSite || relocated) {
-        // 公交站牌不受「只能建地下」限制（v3.40）：本站若只服务公交线路，选址按公交口径校验
-        const siteLs = M.stationLines(draft, id) || [];
-        const siteBusOnly = siteLs.length > 0 && siteLs.every(function (l) { return draft.lines[l] && M.isBus(draft.lines[l]); });
-        const rail = (segsBySt.get(id) || []).filter(q => retainedRail.has(q.id) && q.type === s.type);
-        const onRail = !o && rail.some(q => rail.some(p => p !== q && p.line === q.line && p.tk === q.tk));
+        // 公交站牌不受「只能建地下」限制（v3.40）：本站若只服务公交线路或为独立公交站牌，选址按公交口径校验
+        const siteBusOnly = M.isBusStation(draft, id, s);
+        const stSegs = segsBySt.get(id) || [];
+        const rail = stSegs.filter(q => retainedRail.has(q.id) && q.type === s.type);
+        const onRail = (!o && rail.some(q => rail.some(p => p !== q && p.line === q.line && p.tk === q.tk))) || stSegs.some(q => q.type === s.type && isRailEntityLine(draft.lines[q.line]));
         const chk = CM.Fac && CM.Fac.isPortalStation(s) ? { ok: true } : M.checkSite(city, s.x, s.y, s.type, siteBusOnly ? 'bus' : undefined, onRail);   // 地图外设施的接驳口不受选址限制
         if (!chk.ok) {
           const fixes = [{ label: '移动车站', op: 'editStation', station: id }, { label: o ? '撤回移动' : '删除车站', op: o ? 'restoreStation' : 'removeStation', station: id }];
@@ -2787,7 +2987,15 @@
         if (!ok && touchedSt.has(id)) warn('车站「' + s.name + '」周边暂无步行道路，覆盖与客流受限（城市发展后会改善）', s.x, s.y, id, 'station');
       }
     }
-    for (const id in off.stations) if ((!draft.stations[id] || M.isVirt(draft.stations[id])) && !M.isVirt(off.stations[id])) res.changes.del.push('拆除车站「' + off.stations[id].name + '」');
+    for (const id in off.stations) if ((!draft.stations[id] || M.isVirt(draft.stations[id])) && !M.isVirt(off.stations[id])) {
+      const os = off.stations[id];
+      res.changes.del.push('拆除车站「' + os.name + '」');
+      const busRate = stationBusRefundRate(off, id, os);
+      if (busRate > 0) {
+        const refAmt = M.stationCostOf(off, id, os.type, os.size, builtYear(os)) * busRate;
+        addRefund('公交撤站回款 · ' + os.name + '（返还 ' + Math.round(busRate * 100) + '%）', refAmt, id, os.x, os.y);
+      }
+    }
 
     // 轨道：按需懒计算正式网络几何，避免建 1 座站重算全图上千段既有轨道几何
     const offGeom = {};
@@ -2890,7 +3098,7 @@
             res.changes.mod.push('轨道 ' + lbl + ' 中原为' + Array.from(from).join('、') + '的 ' + U.fmtKm(pg.lenM) + ' 改为' + CFG.metro.typeName[s.type] + '（按新建计费）');
             item('construction', '改建轨道 ' + lbl + '（' + U.fmtKm(pg.lenM) + ' 改为' + CFG.metro.typeName[s.type] + '）', M.trackCostFor(pg, s.type, year, line, city), id);
             if (line && !M.noDemolition(line)) {
-              const dm = M.trackDemolition(city, g, s.type, year, U.clamp(pg.lenM / Math.max(1, g.lenM), 0, 1));
+              const dm = (M.isTram(line) ? M.tramTrackDemolition : M.trackDemolition)(city, g, s.type, year, U.clamp(pg.lenM / Math.max(1, g.lenM), 0, 1));
               item('demolition', '沿线拆迁 ' + lbl, dm.cost, id);
               res.demolitions.push.apply(res.demolitions, dm.cells);
             }
@@ -2927,7 +3135,7 @@
             res.tram[md] += part.lenM; res.tram.water += Math.min(part.waterM || 0, part.lenM);
           }
           if (line && !M.noDemolition(line)) {
-            const dm = M.trackDemolition(city, part, type, year);
+            const dm = (M.isTram(line) ? M.tramTrackDemolition : M.trackDemolition)(city, part, type, year);
             item('demolition', '沿线拆迁 ' + lbl, dm.cost, id);
             res.demolitions.push.apply(res.demolitions, dm.cells);
           }
@@ -3013,7 +3221,14 @@
       // config 里 3/6 m 只是防止线形退化（重合点、零长度段）的几何下限；地铁/电车仍严格校验。
       if (!M.isBus(line) && (touched.has(id) || respeed.has(s.line)) && isFinite(g.minRadiusM)) {
         const R = Math.round(g.minRadiusM), p = g.minRxy || [A.x, A.y], minR = M.minRadius(line), warnR = M.warnRadius(line), kmhTxt = M.lineKmh(line) !== 80 ? '（' + M.lineKmh(line) + ' km/h 线路）' : '';
-        if (R < minR && unchangedRail.has(id)) warn(lbl + '：接管的既有铁路弯道半径约 ' + R + ' m，小于 ' + minR + ' m' + kmhTxt + '，列车在这里限速通过', p[0], p[1], id);
+        const isExistingInsertRadius = !respeed.has(s.line) && base && base.length && base.some(b => !!off.segments[b]) && (
+          !off.stations[s.a] || !off.stations[s.b] ||
+          base.some(b => {
+            const og = getOffGeom(b);
+            return og && ((isFinite(og.minRadiusM) && og.minRadiusM < minR) || (og.pts && U.distToPoly(p[0], p[1], og.pts) <= 0.65));
+          })
+        );
+        if (R < minR && (unchangedRail.has(id) || (line && isRailEntityLine(line) && base && base.length) || isExistingInsertRadius)) warn(lbl + '：' + (isRailEntityLine(line) ? '既有铁路' : '既有线路加站/原线形') + '弯道半径约 ' + R + ' m，小于 ' + minR + ' m' + kmhTxt + '，列车在这里限速通过', p[0], p[1], id);
         else if (R < minR) {
           const fixes = [{ label: '自动调顺', op: 'autoFit', seg: id }, editSeg];
           const pts = s.pts || [];
@@ -3081,7 +3296,12 @@
         const turnMax = ls.every(function (s) { return s.curve === 'arc'; }) ? (tl.maxTurnArcDeg || CFG.metro.maxTurnArcDeg) : (tl.maxTurnAtStationDeg || CFG.metro.maxTurnAtStationDeg);
         if (worst > turnMax) {
           const ln = draft.lines[lid];
-          conflict({ type: 'turn', kind: 'station', ref: sid, x: S.x, y: S.y, msg: (ln ? ln.name : '') + ' 在车站「' + S.name + '」前后转向约 ' + Math.round(worst) + '°（最大 ' + turnMax + '°）', how: '站台是一段直线，列车不能在车站处急转。把车站移到转弯之前或之后，或在车站两侧增加转弯点，让线路先直行进出车站再转弯。', fixes: [{ label: '移动车站', op: 'editStation', station: sid }].concat(ls.filter(function (s) { return (s.pts || []).length; }).slice(0, 1).map(function (s) { return { label: '调整线形', op: 'editSeg', seg: s.id }; })) });
+          const isExistingInsertTurn = !off.stations[sid] && !respeed.has(lid) && worst <= 105 && ls.every(function (s) { return s.base && s.base.some(function (b) { return !!off.segments[b]; }); });
+          if (isExistingInsertTurn) {
+            warn((ln ? ln.name : '') + ' 在既有线路加站「' + S.name + '」处原线形转向约 ' + Math.round(worst) + '°，列车在这里限速通过', S.x, S.y, sid, 'station');
+          } else {
+            conflict({ type: 'turn', kind: 'station', ref: sid, x: S.x, y: S.y, msg: (ln ? ln.name : '') + ' 在车站「' + S.name + '」前后转向约 ' + Math.round(worst) + '°（最大 ' + turnMax + '°）', how: '站台是一段直线，列车不能在车站处急转。把车站移到转弯之前或之后，或在车站两侧增加转弯点，让线路先直行进出车站再转弯。', fixes: [{ label: '移动车站', op: 'editStation', station: sid }].concat(ls.filter(function (s) { return (s.pts || []).length; }).slice(0, 1).map(function (s) { return { label: '调整线形', op: 'editSeg', seg: s.id }; })) });
+          }
         }
       });
     });
@@ -3157,11 +3377,20 @@
           if (pseudo.hillM > 1) item('construction', '风景区环境保护费 · ' + gr.lbl + '（景区内 +' + U.fmtKm(pseudo.hillM) + '）', M.envTrackFee(pseudo, gr.type, year), gr.segs[0].s.id);
           const grLine = draft.lines[gr.segs[0].s.line];
           if (grLine && !M.noDemolition(grLine)) for (const x of gr.segs) {
-            const dm = M.trackDemolition(city, x.g, gr.type, year, U.clamp(extra / Math.max(1, dLen), 0, 1));
+            const dm = (M.isTram(grLine) ? M.tramTrackDemolition : M.trackDemolition)(city, x.g, gr.type, year, U.clamp(extra / Math.max(1, dLen), 0, 1));
             item('demolition', '沿线拆迁 ' + gr.lbl, dm.cost, x.s.id);
             res.demolitions.push.apply(res.demolitions, dm.cells);
           }
         } else if (Math.abs(step) > 1) {
+          if (step < -50 && !allShared) {
+            const grLine = draft.lines[gr.segs[0].s.line], rate = M.busRefundRate(grLine);
+            if (rate > 0) {
+              let baseCost = 0;
+              for (const b of gr.base) baseCost += M.trackCostFor(getOffGeom(b), off.segments[b].type, builtYear(off.segments[b]), off.lines[off.segments[b].line] || grLine, city);
+              const refAmt = (-step / Math.max(1, baseLen)) * baseCost * rate;
+              if (refAmt > 0.5) addRefund('公交改线缩短回款 · ' + gr.lbl + '（' + Math.round(step) + ' m）', refAmt, gr.segs[0].s.id, gr.segs[0].g.pts[0][0], gr.segs[0].g.pts[0][1]);
+            }
+          }
           res.changes.mod.push('调整线形 ' + gr.lbl + '（' + (step >= 0 ? '+' : '') + Math.round(step) + ' m' + (Math.abs(extra - step) > 1 ? '，自上次付费累计 ' + (extra >= 0 ? '+' : '') + Math.round(extra) + ' m' : '') + '，累计不超过 ' + C.freeLengthM + ' m 免费）');
         } else if (gr.changed && !gr.retyped) {
           res.changes.mod.push('调整线形 ' + gr.lbl + '（长度基本不变，免费）');
@@ -3176,9 +3405,16 @@
     });
     for (const id in off.segments) {
       if (draft.segments[id] || usedBase.has(id)) continue;
-      const s = off.segments[id];
-      res.changes.del.push('拆除轨道 ' + (off.lines[s.line] ? off.lines[s.line].name : '') + ' ' + off.stations[s.a].name + '—' + off.stations[s.b].name);
+      const s = off.segments[id], offLine = off.lines[s.line];
+      res.changes.del.push('拆除轨道 ' + (offLine ? offLine.name : '') + ' ' + off.stations[s.a].name + '—' + off.stations[s.b].name);
       res.affectedLines.add(s.line);
+      const rate = M.busRefundRate(offLine);
+      if (rate > 0) {
+        const og = getOffGeom(id);
+        const origCost = M.trackCostFor(og, s.type, builtYear(s), offLine, city);
+        const midX = (off.stations[s.a].x + off.stations[s.b].x) / 2, midY = (off.stations[s.a].y + off.stations[s.b].y) / 2;
+        addRefund('公交改线/撤段回款 · ' + (offLine ? offLine.name : '') + ' ' + off.stations[s.a].name + '—' + off.stations[s.b].name, origCost * rate, id, midX, midY);
+      }
     }
     // 与改动区段相接的既有区段：切线连续会改变其线形，同样检查半径
     for (const id in draft.segments) {
@@ -3208,8 +3444,12 @@
           }
           fixes.push({ label: '调整新区段线形', op: 'editSeg', seg: cause.id });
         }
-        if (unchangedRail.has(id)) {
-          warn(lbl + '：' + msg + '，接管的既有铁路弯道半径约 ' + Math.round(g.minRadiusM) + ' m（' + M.minRadius(draft.lines[s.line]) + ' m 以下），列车在这里限速通过', p[0], p[1], id);
+        const adjExistingInsert = !respeed.has(s.line) && !!off.segments[id] && (
+          (cause && cause.base && cause.base.length && cause.base.some(b => !!off.segments[b]) && (!off.stations[cause.a] || !off.stations[cause.b])) ||
+          (function () { const og = getOffGeom(id); return !!(og && isFinite(og.minRadiusM) && og.minRadiusM < M.minRadius(draft.lines[s.line])); })()
+        );
+        if (unchangedRail.has(id) || isRailEntityLine(draft.lines[s.line]) || adjExistingInsert) {
+          warn(lbl + '：' + msg + '，' + (isRailEntityLine(draft.lines[s.line]) ? '既有铁路' : '既有线路加站/原线形') + '弯道半径约 ' + Math.round(g.minRadiusM) + ' m（' + M.minRadius(draft.lines[s.line]) + ' m 以下），列车在这里限速通过', p[0], p[1], id);
           continue;
         }
         fixes.push({ label: '自动调顺', op: 'autoFit', seg: id });
@@ -3244,6 +3484,29 @@
       }
       else {
         if (ol.name !== line.name || ol.color !== line.color) res.changes.mod.push('线路信息修改：' + line.name);
+        // 轻轨类（公交/有轨电车）等级变更：升级收费，非 BRT 公交降级回款
+        if (M.isLight(line)) {
+          const ga = M.sysGrade(ol), gb = M.sysGrade(line);
+          if (ga && gb && ga.id !== gb.id) {
+            res.changes.mod.push(line.name + ' 等级调整：' + ga.name + ' → ' + gb.name);
+            res.affectedLines.add(lid);
+            let km = 0, refYSum = 0, refW = 0;
+            for (const s of M.lineSegs(draft, lid)) {
+              const gm = M.segGeom(draft, s, city), skm = gm.lenM / 1000;
+              km += skm;
+              refYSum += builtYear(s) * skm; refW += skm;
+            }
+            const ls = M.lightCostScale();
+            if ((gb.track || 0) > (ga.track || 0)) {
+              const cost = km * (gb.track - ga.track) * ls * ci;
+              if (cost > 0.5) item('upgrade', '等级改造 ' + line.name + '（' + U.fmtNum(km, 1) + ' km，' + ga.name + ' → ' + gb.name + '）', cost, lid);
+            } else if ((gb.track || 0) < (ga.track || 0) && M.isBus(ol) && (ga.refundRate || 0) > 0) {
+              const refY = refW > 0 ? Math.round(refYSum / refW) : year;
+              const amt = km * (ga.track - gb.track) * ls * costIndex(refY) * ga.refundRate;
+              addRefund('公交降级回款 · ' + line.name + '（' + ga.name + ' → ' + gb.name + '，返还 ' + Math.round(ga.refundRate * 100) + '%）', amt, lid);
+            }
+          }
+        }
         // 运行速度：提速按全线长度计改造费（线路、信号与车站通过条件），降速不退款
         if (respeed.has(lid)) {
           const ga = M.speedGrade(ol), gb = M.speedGrade(line);
@@ -3300,12 +3563,12 @@
       const busL  = ls.filter(function (l) { return draft.lines[l] && M.isBus(draft.lines[l]); });
       const lightL = tramL.concat(busL);
       const metroL = ls.filter(function (l) { return draft.lines[l] && !M.isLight(draft.lines[l]); });
-      // ① 轻轨类与地铁不能共站
+      // ① 轻轨类与地铁/国铁等重轨制式不能共站
       if (lightL.length && metroL.length) {
-        const other = draft.lines[lightL[0]];
+        const other = draft.lines[lightL[0]], heavy = draft.lines[metroL[0]], heavyName = M.sysName(heavy);
         conflict({ type: 'tramShare', kind: 'station', ref: sid, x: st.x, y: st.y,
-          msg: '车站「' + st.name + '」同时被' + other.name + '（' + M.sysName(other) + '）与' + draft.lines[metroL[0]].name + '（地铁）使用',
-          how: M.sysName(other) + '与地铁不能同站换乘（站台高度与票务都不同）。把本站挪到旁边 100–500 m 处另设一站，乘客会步行过去换乘，效果与同站接近。' + (function () {
+          msg: '车站「' + st.name + '」同时被' + other.name + '（' + M.sysName(other) + '）与' + heavy.name + '（' + heavyName + '）使用',
+          how: M.sysName(other) + '与' + heavyName + '只能站外步行换乘（100–500 m），也可使用建站工具里的「换乘通道」修建站内通道（1000 m 内）。请将本站拆分为独立车站。' + (function () {
             let best = null;
             for (const id2 in draft.stations) {
               if (id2 === sid) continue;
@@ -3315,21 +3578,18 @@
               if (d2 > 600) continue;
               if (!best || d2 < best.d) best = { d: d2, name: o.name };
             }
-            return best ? ('附近可换乘的地铁站在「' + best.name + '」，约 ' + Math.round(best.d) + ' m 外。') : '';
+            return best ? ('附近可换乘的' + heavyName + '站在「' + best.name + '」，约 ' + Math.round(best.d) + ' m 外。') : '';
           })(),
           fixes: [{ label: '删除本条' + M.sysName(other) + '线路在本站的连接', op: 'removeStation', station: sid }] });
         continue;
       }
-      // ② 公交站的同站换乘（v3.55）：普通公交站（S/M/L）可以与公交、有轨电车、地铁同站换乘——
-      // 公交站就是路边站牌/候车区，与地面电车、地面地铁站共用一个站台区即可；不同平面（地铁地下/高架）同样算同站换乘。
-      // 只有 BRT 封闭站台例外：屏蔽门、闸机与专用通道自成一套票务，只能与其他公交线路同站换乘。
-      if (busL.length && (tramL.length || metroL.length) && st.size === 'XL') {
-        const other = tramL.length ? tramL[0] : metroL[0];
-        conflict({ type: 'brtShare', kind: 'station', ref: sid, x: st.x, y: st.y,
-          msg: '车站「' + st.name + '」的 BRT 站台同时被' + draft.lines[busL[0]].name + '（公交）与' + draft.lines[other].name + '（' + M.sysName(draft.lines[other]) + '）使用',
-          how: 'BRT 站台是封闭站台（屏蔽门、闸机、专用通道与水平登乘），票务体系只服务公交，不能与其他制式同站换乘。把' + M.sysName(draft.lines[other]) + '改到相邻 100–500 m 另设一站（步行换乘照常计费），或把本站降为「大型」普通公交站。',
-          fixes: [{ label: '把' + draft.lines[other].name + '移出本站', op: 'removeStation', station: sid },
-                  { label: '本站降为大型公交站', op: 'stationSize', station: sid, value: 'L' }] });
+      // ② 公交与其他制式（有轨电车、地铁、国铁）只能站外换乘或修建换乘通道，仅公交↔公交允许同站换乘
+      if (busL.length && tramL.length) {
+        conflict({ type: 'busShare', kind: 'station', ref: sid, x: st.x, y: st.y,
+          msg: '车站「' + st.name + '」同时被' + draft.lines[busL[0]].name + '（公交）与' + draft.lines[tramL[0]].name + '（有轨电车）使用',
+          how: '公交除与公交线路可同站换乘外，与有轨电车、地铁、国铁均只能站外步行换乘（100–500 m），也可使用「换乘通道」工具修建跨制式换乘通道（1000 m 内）。请把公交站与电车站分开设置。',
+          fixes: [{ label: '把' + draft.lines[busL[0]].name + '移出本站', op: 'removeStation', station: sid }] });
+        continue;
       }
       // ④ 有轨电车之间（v3.64 放宽）：同层、不同层都可以同站换乘，共线也由此可用。
       //    有轨电车不是全封闭系统——两条线共用一个地面站台、在路口十字交叉处设换乘站都是现实常态。
@@ -3377,15 +3637,19 @@
       }
       for (const lid in wasP) if (!nowP[lid] && draft.lines[lid]) res.changes.mod.push('撤销越行线 ' + s2.name);
     }
-    // 付费区换乘通道（v3.94）：新建计造价（不产生拆迁），拆除不退款
+    // 付费区换乘通道（v3.94，v5.66 跨公司 1.25× 归私铁/国铁）：新建计造价（不产生拆迁），拆除不退款
     {
       const ol = off.links || {}, nl = draft.links || {}, ci2 = costIndex(year);
       const nmOf = function (nid) { const s2 = draft.stations[nid]; return s2 ? s2.name : nid; };
+      res.linkPrivPayouts = [];
       for (const id in nl) {
         if (ol[id]) continue;
         const l = nl[id]; if (!l || !draft.stations[l.a] || !draft.stations[l.b]) continue;
-        const sp = M.transferSpec(draft, l);
-        item('construction', '换乘通道 · ' + nmOf(l.a) + '–' + nmOf(l.b) + ' · ' + Math.round(sp.metres) + ' m' + (sp.wide ? '（加宽）' : '') + (sp.levels ? ' · 天地换乘' : ''), sp.cost * ci2, id);
+        const sp = M.transferSpec(draft, l, game || CM.game);
+        item('construction', '换乘通道 · ' + nmOf(l.a) + '–' + nmOf(l.b) + ' · ' + Math.round(sp.metres) + ' m' + (sp.wide ? '（加宽）' : '') + (sp.levels ? ' · 天地换乘' : '') + (sp.privFee > 0 ? ' · 跨私铁 1.25×' : ''), sp.cost * ci2, id);
+        if (sp.privFee > 0 && sp.privCos && sp.privCos.length) {
+          res.linkPrivPayouts.push({ id: id, cos: sp.privCos.slice(), amount: sp.privFee * ci2, label: nmOf(l.a) + '–' + nmOf(l.b) });
+        }
         res.changes.add.push('换乘通道 ' + nmOf(l.a) + '–' + nmOf(l.b));
       }
       for (const id in ol) if (!nl[id]) res.changes.del.push('换乘通道');

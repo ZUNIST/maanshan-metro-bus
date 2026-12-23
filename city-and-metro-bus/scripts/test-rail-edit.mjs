@@ -46,6 +46,10 @@ for (const nm of ['京沪铁路', '宁安城际', '巢马城际', '宁启铁路'
     const ev = g.draftEval();
     const rc = ev.conflicts.filter(c => c.type === 'rail');
     assert.equal(rc.length, 0, nm + ' 在 ' + na + '—' + nb + ' 插站后不应报平交：' + rc.map(c => c.msg).join('; '));
+    const sc = ev.conflicts.filter(c => c.type === 'site' && c.msg.includes('不能建在铁路上'));
+    assert.equal(sc.length, 0, nm + ' 在 ' + na + '—' + nb + ' 插地面站不应报「不能建在铁路上」：' + sc.map(c => c.msg).join('; '));
+    const radc = ev.conflicts.filter(c => c.type === 'radius');
+    assert.equal(radc.length, 0, nm + ' 在 ' + na + '—' + nb + ' 插地面站不应报弯道硬冲突：' + radc.map(c => c.msg).join('; '));
     // 新站落在原线位上，线形基本不变
     assert.ok(U.distToPoly(mid[0], mid[1], orig.pts) <= 0.01, nm + ' 插站位置在原线位上');
   }

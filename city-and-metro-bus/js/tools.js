@@ -506,6 +506,25 @@
     this.cursor = { sx: sx, sy: sy, x: w.x, y: w.y, mod: mod, bend: bend }; this.cursorOut = false;
     this.snapPt = null;
     // 换乘通道模式（并入建站内）：仅悬停预览与提示，不在移动时触发点击
+    if (this.phasePick && g.draft && !bend) {
+      const sid = R.pickStation(sx, sy), sgId = sid ? null : R.pickSegment(sx, sy);
+      const dNet = g.draft.net;
+      if (sgId && dNet.segments[sgId] && g.draftTrackSelectable && g.draftTrackSelectable(dNet.segments[sgId])) {
+        const s = dNet.segments[sgId], sa = dNet.stations[s.a], sb = dNet.stations[s.b];
+        const on = (g.draft.phaseIds || []).indexOf(sgId) >= 0;
+        this.hover = { kind: 'seg', id: sgId };
+        this.hint = { title: (on ? '取消本期：' : '加入本期：') + (sa ? sa.name : '') + '—' + (sb ? sb.name : ''), lines: ['点击切换 · Shift+点击可连选同线区间'] };
+        this.ui.setTooltip(this.hint, sx, sy); R.cv.style.cursor = 'var(--cur-pointer)'; return;
+      }
+      if (sid && dNet.stations[sid] && ((g.draftStationEdits && g.draftStationEdits(sid).length) || (!g.net.stations[sid] && !M.stationLines(dNet, sid).length))) {
+        const st = dNet.stations[sid], on = (g.draft.phaseIds || []).indexOf(sid) >= 0;
+        this.hover = { kind: 'station', id: sid };
+        this.hint = { title: (on ? '取消本期改造：' : '加入本期改造：') + st.name, lines: ['点击切换站改/独立建站'] };
+        this.ui.setTooltip(this.hint, sx, sy); R.cv.style.cursor = 'var(--cur-pointer)'; return;
+      }
+      this.hover = null; this.hint = { title: '分期选段模式', lines: ['点选草案区段或站改加入本期 · Shift+点击连选区间'] };
+      this.ui.setTooltip(this.hint, sx, sy); R.cv.style.cursor = ''; return;
+    }
     if (this.isXferMode() && !mod && !bend) {
       const sid = R.pickStation(sx, sy), net = this.net();
       this.hover = sid ? { kind: 'station', id: sid } : null;
@@ -527,8 +546,10 @@
         } else {
           const chk = M.canTransferLink(g, net, x.a, sid, x.width);
           if (chk.ok) {
-            const sp = M.transferSpec(net, { a: x.a, b: sid, width: x.width });
-            this.hint = { title: '建换乘通道：' + net.stations[x.a].name + '–' + st.name, lines: ['长度约 ' + Math.round(sp.metres) + ' m · 站内换乘 ' + sp.time.toFixed(1) + ' 分钟 · 约 ' + U.fmtMoney(sp.cost)] };
+            const sp = M.transferSpec(net, { a: x.a, b: sid, width: x.width }, g);
+            const lines = ['长度约 ' + Math.round(sp.metres) + ' m · 站内换乘 ' + sp.time.toFixed(1) + ' 分钟 · 约 ' + U.fmtMoney(sp.cost)];
+            if (sp.privFee > 0) lines.push('含跨私铁/国铁协调费 +' + U.fmtMoney(sp.privFee) + '（1.25×，直入对方账户）');
+            this.hint = { title: '建换乘通道：' + net.stations[x.a].name + '–' + st.name, lines: lines };
           } else {
             this.hint = { title: '不可连接：' + st.name, lines: [chk.error || '不符合修建条件'] };
           }
@@ -812,11 +833,15 @@
     const curPv = (g && CM.Private && CM.Private.planOrg) ? CM.Private.planOrg(g) : null;
     const isPrivLid = function (lid) {
       const L = net.lines[lid];
-      if (!L || L.rail) return false;
+      if (!L) return false;
+      if (L.rail) return true;
       const ow = L.owner != null ? L.owner : (CM.Companies ? CM.Companies.lineCo(L) : 0);
-      return !!(g && CM.Private && CM.Private.isPrivate && CM.Private.isPrivate(g, ow));
+      if (g && CM.Private && CM.Private.isPrivate && CM.Private.isPrivate(g, ow)) return true;
+      const co = g && CM.Companies && CM.Companies.get ? CM.Companies.get(g, ow) : null;
+      return !!(co && co.kind === 'state_rail');
     };
     const sameSide = ends.filter(function (lid) { return curPv ? isPrivLid(lid) : !isPrivLid(lid); });
+    if (!curPv && !sameSide.length) return 'new';
     const pool = sameSide.length ? sameSide : ends;
     const hl = this.ui.highlightLine;
     if (hl && pool.indexOf(hl) >= 0) return hl;
@@ -829,6 +854,9 @@
     if (pvOrg && CM.Private.autoLineName) {
       return CM.Private.autoLineName(g, net, pvOrg, this.newLineSys || 'metro') + '（新）';
     }
+    const fromSt = this.chain && net.stations[this.chain];
+    const xy = fromSt ? [fromSt.x, fromSt.y] : null;
+    if (M.autoLineName) return M.autoLineName(net, this.newLineSys, g, xy) + '（新）';
     // 制式独立命名：地铁「N 号线」、电车「有轨N号线」、公交「公交N路」——三套序列互不混排
     const prefix = { tram: '有轨', bus: '公交' }[this.newLineSys];
     if (prefix) return prefix + M.lineNumberFor(net, this.newLineSys) + (this.newLineSys === 'bus' ? '路' : '号线') + '（新）';
@@ -1042,6 +1070,49 @@
   };
 
   // ---------------- 点击 ----------------
+  // 分期建设：地图直选区段 / Shift+点击连选同线区间
+  Tools.prototype.setPhasePick = function (on) {
+    const g = this.game();
+    this.phasePick = !!(on && g && g.draft);
+    if (!this.phasePick) this.phaseAnchor = null;
+    if (this.ui) {
+      this.ui.renderDraftbar();
+      this.ui.renderToolOpts();
+      if (this.phasePick) this.ui.toast('已进入分期选段模式：点草案区段勾选本期，Shift+点击连选同线区间', 'info');
+    }
+  };
+  Tools.prototype.phaseClick = function (st, seg, shiftKey) {
+    const g = this.game();
+    if (!g || !g.draft) { this.setPhasePick(false); return; }
+    const d = g.draft, net = d.net;
+    const set = new Set(d.phaseIds || []);
+    if (seg && net.segments[seg] && g.draftTrackSelectable && g.draftTrackSelectable(net.segments[seg])) {
+      if (shiftKey && this.phaseAnchor && net.segments[this.phaseAnchor] && net.segments[this.phaseAnchor].line === net.segments[seg].line) {
+        const range = g.draftSegRange(this.phaseAnchor, seg);
+        for (const id of range) set.add(id);
+        d.phaseIds = Array.from(set);
+        this.ui.toast('已连选区间 ' + range.length + ' 段', 'good');
+      } else {
+        if (set.has(seg)) set.delete(seg); else set.add(seg);
+        this.phaseAnchor = seg;
+        d.phaseIds = Array.from(set);
+      }
+      sfx('soft');
+      this.ui.renderDraftbar(); this.ui.refreshObjectPage();
+      return;
+    }
+    if (st && net.stations[st]) {
+      const canSt = (g.draftStationEdits && g.draftStationEdits(st).length > 0) || (!g.net.stations[st] && !M.stationLines(net, st).length);
+      if (canSt) {
+        if (set.has(st)) set.delete(st); else set.add(st);
+        d.phaseIds = Array.from(set);
+        sfx('soft');
+        this.ui.renderDraftbar(); this.ui.refreshObjectPage();
+        return;
+      }
+    }
+    this.ui.toast('请点击草案中可分期建设的区段或改造车站', 'info');
+  };
   // 换乘通道：两次点击选车站，校验通过后写进草案（造价在草案栏里一并确认）
   Tools.prototype.xferClick = function (sx, sy) {
     const g = this.game(), R = this.R;
@@ -1053,7 +1124,7 @@
     if (!x.a) {
       x.a = sid;
       sfx('place');
-      this.ui.toast('已选「' + st.name + '」 · 再点同一家公司的另一座车站（不同线路，800 m 内）', 'info');
+      this.ui.toast('已选「' + st.name + '」 · 再点另一座不同线路车站（1000 m 内，支持跨制式与跨公司）', 'info');
       this.ui.renderToolOpts();
       return;
     }
@@ -1156,6 +1227,8 @@
       else if (r) w = { x: r.sp.x, y: r.sp.y };
     }
     const ui = this.ui;
+    // 分期建设地图直选（点选区段/站改，Shift+点击同线区间快选）
+    if (this.phasePick && g.draft && !bend) { this.phaseClick(st, seg, !!mod); this.updateHover(sx, sy, mod, bend); return; }
     // 多选：Ctrl / Shift + 点击车站或轨道（选择、修改工具）
     if (multiKey && (st || seg) && (this.tool === 'select' || this.tool === 'edit' || this.tool === 'demolish')) { ui.toggleMulti(st ? 'station' : 'seg', st || seg); this.updateHover(sx, sy, mod); return; }
     switch (this.tool) {
@@ -1350,7 +1423,10 @@
       const created = lid === 'new' || !net.lines[lid];
       if (created) {
         const pvOrg = CM.Private && CM.Private.planOrg ? CM.Private.planOrg(g) : null;
-        const autoNm = (pvOrg && CM.Private.autoLineName) ? CM.Private.autoLineName(g, net, pvOrg, self.newLineSys || 'metro') : null;
+        const fromSt = net.stations[from];
+        const autoNm = (pvOrg && CM.Private.autoLineName)
+          ? CM.Private.autoLineName(g, net, pvOrg, self.newLineSys || 'metro')
+          : (M.autoLineName ? M.autoLineName(net, self.newLineSys, g, fromSt ? [fromSt.x, fromSt.y] : null) : null);
         lid = M.newLine(net, autoNm, self.newLineSys, pvOrg ? pvOrg.id : 0);
         if (pvOrg) {
           net.lines[lid].owner = pvOrg.id;
@@ -1363,7 +1439,10 @@
         if (M.isLight(net.lines[lid])) {
           if (self.newLineGrade) net.lines[lid].grade = self.newLineGrade;
           if (self.newLineSpeed) net.lines[lid].speed = self.newLineSpeed;
-        } else if (self.newLineSpeed && self.newLineSpeed !== 80) net.lines[lid].speed = self.newLineSpeed; }
+        } else {
+          if (self.newLineGrade && CFG.metro.grades && CFG.metro.grades.some(function (x) { return x.id === self.newLineGrade; })) net.lines[lid].grade = self.newLineGrade;
+          if (self.newLineSpeed && self.newLineSpeed !== 80) net.lines[lid].speed = self.newLineSpeed;
+        } }
       let to = st;
       if (!to && seg) { const sp = M.splitSegment(net, seg, w.x, w.y, virt ? { virtual: true } : opts, g.city); to = sp.station; }
       if (!to) to = M.addStation(net, w.x, w.y, virt ? { virtual: true, type: self.buildType } : opts, g.city);

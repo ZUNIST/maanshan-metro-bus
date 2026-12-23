@@ -1097,7 +1097,7 @@
     const d = this.draft; if (!d) return null;
     const fleetVer = this.fleet && this.fleet.ver;
     if (d.evalVer !== d.ver || d.evalFleetVer !== fleetVer || d.evalYear !== this.clock.y) {
-      d.eval = M.evaluate(d.net, this.net, this.city, this.clock.y);
+      d.eval = M.evaluate(d.net, this.net, this.city, this.clock.y, this);
       if (CM.Fleet && this.fleet) CM.Fleet.draftExtra(this, d.eval);   // 随线配车（v2.5）：新线与延长后补足最低服务所需列车，费用计入建设
       d.evalVer = d.ver;
       d.evalFleetVer = fleetVer;
@@ -1126,10 +1126,145 @@
     return edits;
   };
   Game.prototype.draftTrackSelectable = function (s) {
+    if (!s) return false;
     const before = this.net.segments[s.id];
-    if (!before) return !(s.base && s.base.length);
+    if (!before) {
+      if (!s.base || !s.base.length) return true;
+      return s.base.every(function (bid) { return !!this.net.segments[bid]; }, this);
+    }
     if (before.a !== s.a || before.b !== s.b || before.line !== s.line) return false;
     return ['type', 'transition', 'tunnel', 'pts', 'curve', 'speed', 'noiseBarrier'].some(function (key) { return JSON.stringify(before[key]) !== JSON.stringify(s[key]); });
+  };
+  Game.prototype.draftLineOrder = function (lid) {
+    const d = this.draft;
+    if (!d || !d.net || !d.net.segments) return [];
+    const segs = Object.values(d.net.segments).filter(function (s) {
+      return s && s.line === lid && this.draftTrackSelectable(s);
+    }, this);
+    if (segs.length <= 1) return segs;
+    const adj = new Map();
+    const deg = new Map();
+    for (const s of segs) {
+      if (!adj.has(s.a)) adj.set(s.a, []);
+      if (!adj.has(s.b)) adj.set(s.b, []);
+      adj.get(s.a).push(s); adj.get(s.b).push(s);
+      deg.set(s.a, (deg.get(s.a) || 0) + 1);
+      deg.set(s.b, (deg.get(s.b) || 0) + 1);
+    }
+    const nodes = Array.from(adj.keys());
+    const offHas = function (sid) { return !!this.net.stations[sid] && M.stationLines(this.net, sid).indexOf(lid) >= 0; }.bind(this);
+    const start = nodes.find(function (sid) { return offHas(sid) && deg.get(sid) === 1; })
+      || nodes.find(offHas)
+      || nodes.find(function (sid) { return deg.get(sid) === 1; })
+      || nodes[0];
+    const out = [], seen = new Set(), q = [start];
+    while (q.length) {
+      const u = q.shift();
+      for (const s of (adj.get(u) || [])) {
+        if (seen.has(s.id)) continue;
+        seen.add(s.id); out.push(s);
+        q.push(s.a === u ? s.b : s.a);
+      }
+    }
+    for (const s of segs) if (!seen.has(s.id)) out.push(s);
+    return out;
+  };
+  Game.prototype.draftSegRange = function (segA, segB) {
+    const d = this.draft;
+    if (!d || !d.net) return [];
+    const sA = d.net.segments[segA], sB = d.net.segments[segB];
+    if (!sA || !sB || sA.line !== sB.line) return sB && this.draftTrackSelectable(sB) ? [segB] : [];
+    if (segA === segB) return [segA];
+    const lid = sA.line;
+    const all = Object.values(d.net.segments).filter(function (s) { return s && s.line === lid; });
+    const adj = new Map();
+    for (const s of all) {
+      if (!adj.has(s.a)) adj.set(s.a, []);
+      if (!adj.has(s.b)) adj.set(s.b, []);
+      adj.get(s.a).push({ sid: s.b, seg: s });
+      adj.get(s.b).push({ sid: s.a, seg: s });
+    }
+    const prev = new Map(), q = [sA.a, sA.b], seen = new Set(q);
+    let endNode = null;
+    while (q.length && !endNode) {
+      const u = q.shift();
+      if (u === sB.a || u === sB.b) { endNode = u; break; }
+      for (const e of (adj.get(u) || [])) {
+        if (e.seg.id === sA.id || seen.has(e.sid)) continue;
+        seen.add(e.sid);
+        prev.set(e.sid, { from: u, seg: e.seg });
+        q.push(e.sid);
+      }
+    }
+    const ids = new Set([segA, segB]);
+    let cur = endNode;
+    while (cur && prev.has(cur)) {
+      const step = prev.get(cur);
+      if (this.draftTrackSelectable(step.seg)) ids.add(step.seg.id);
+      cur = step.from;
+    }
+    return Array.from(ids);
+  };
+  Game.prototype.draftAvailableBudget = function () {
+    if (this.econ.isFree()) return Infinity;
+    const pvOrg = CM.Private && CM.Private.planOrg ? CM.Private.planOrg(this) : null;
+    if (pvOrg) {
+      const rate = (CM.Private && CM.Private.centralMatchRate) ? CM.Private.centralMatchRate(this) : 0;
+      return Math.max(0, (pvOrg.fin && pvOrg.fin.cash) || 0) / Math.max(0.2, 1 - rate);
+    }
+    if (this.econ.cityAccounts && CM.Guangfo) {
+      CM.Guangfo.align(this.econ);
+      let sum = 0;
+      for (const id of CM.Guangfo.ids) sum += Math.max(0, this.econ.cityAccounts.cash[id] || 0) + (this.econ.cityAccounts.capital[id] || 0);
+      return sum;
+    }
+    return Math.max(0, this.econ.funds) + Math.max(0, this.econ.capex);
+  };
+  Game.prototype.draftPhaseByBudget = function (ratio) {
+    const d = this.draft;
+    if (!d) return { ids: [], phase: null, budget: 0 };
+    const r = ratio > 0 ? ratio : 1;
+    const budget = this.draftAvailableBudget() * r;
+    const lineIds = Array.from(new Set(Object.values(d.net.segments).filter(function (s) { return this.draftTrackSelectable(s); }, this).map(function (s) { return s.line; })));
+    lineIds.sort((a, b) => (this.net.lines[b] ? 1 : 0) - (this.net.lines[a] ? 1 : 0));
+    const picked = [];
+    const pickedSet = new Set();
+    const fitCost = function (ph) {
+      if (!ph || !ph.ev) return Infinity;
+      return Math.max(0, (ph.ev.total || 0) - (ph.ev.refund || 0));
+    };
+    for (const lid of lineIds) {
+      const ord = this.draftLineOrder(lid);
+      for (const s of ord) {
+        if (pickedSet.has(s.id)) continue;
+        const trial = picked.concat([s.id]);
+        const ph = this.draftPhase(trial);
+        if (ph.reason) continue;
+        const ok = this.canConfirm(ph).ok;
+        const cost = fitCost(ph);
+        if (ok && cost <= budget + 0.5) {
+          picked.push(s.id); pickedSet.add(s.id);
+        } else {
+          break;
+        }
+      }
+    }
+    // 再尝试带入独立车站改造
+    for (const sid of Object.keys(d.net.stations)) {
+      if (pickedSet.has(sid)) continue;
+      const isNewLonely = !this.net.stations[sid] && !M.stationLines(d.net, sid).length;
+      const isEdit = !!this.net.stations[sid] && this.draftStationEdits(sid).length > 0;
+      if (!isNewLonely && !isEdit) continue;
+      const trial = picked.concat([sid]);
+      const ph = this.draftPhase(trial);
+      if (ph.reason) continue;
+      if (this.canConfirm(ph).ok && fitCost(ph) <= budget + 0.5) {
+        picked.push(sid); pickedSet.add(sid);
+      }
+    }
+    d.phaseIds = picked;
+    const phase = picked.length ? this.draftPhaseQuote(picked, true) : null;
+    return { ids: picked, phase: phase, budget: budget };
   };
   Game.prototype.draftPhase = function (ids) {
     const d = this.draft;
@@ -1137,26 +1272,58 @@
     const net = M.clone(this.net), plan = d.net;
     net.nextId = plan.nextId;
     const selected = new Set(ids), stations = new Set(), lines = new Set(), tracks = [], renovations = new Set();
-    for (const id of selected) {
-      if (!this.draftStationEdits(id).length) continue;
-      const s = plan.stations[id];
-      Object.assign(net.stations[id], { size: s.size, pl: s.pl, pf: s.pf, x: s.x, y: s.y, type: s.type, elev: s.elev, passing: s.passing ? Object.assign({}, s.passing) : undefined });
-      const station = net.stations[id];
+    const autoBundled = [];
+    const applyStEdit = function (sid) {
+      if (renovations.has(sid) || !net.stations[sid] || !plan.stations[sid]) return;
+      const s = plan.stations[sid];
+      Object.assign(net.stations[sid], { size: s.size, pl: s.pl, pf: s.pf, x: s.x, y: s.y, type: s.type, elev: s.elev, passing: s.passing ? Object.assign({}, s.passing) : undefined });
+      const station = net.stations[sid];
       const lv = {};
-      for (const lid of M.stationLines(this.net, id)) {
-        const pt = M.platType(plan.lines[lid] ? s : this.net.stations[id], lid);
+      for (const lid of M.stationLines(this.net, sid)) {
+        const pt = M.platType(plan.lines[lid] ? s : this.net.stations[sid], lid);
         if (pt !== station.type) lv[lid] = pt;
       }
       station.lv = Object.keys(lv).length ? lv : undefined;
       station.pd = s.pd ? Object.assign({}, s.pd) : undefined;
-      renovations.add(id);
+      renovations.add(sid);
+    }.bind(this);
+
+    for (const id of Array.from(selected)) {
+      if (!this.draftStationEdits(id).length) continue;
+      applyStEdit(id);
     }
-    for (const id of selected) {
+    // 展开既有线插站拆分出的同组兄弟区段，防止只建一半
+    const expandedSegs = new Set();
+    const removedBases = new Set();
+    for (const id of Array.from(selected)) {
       if (renovations.has(id)) continue;
+      const s = plan.segments[id];
+      if (!s) continue;
+      expandedSegs.add(id);
+      if (s.base && s.base.length) {
+        const bKey = s.base.slice().sort().join(',');
+        for (const bid of s.base) removedBases.add(bid);
+        for (const sid2 in plan.segments) {
+          const s2 = plan.segments[sid2];
+          if (s2 && s2.base && s2.base.length && s2.base.slice().sort().join(',') === bKey && !expandedSegs.has(sid2)) {
+            expandedSegs.add(sid2);
+            autoBundled.push('同组插站区段 ' + (plan.stations[s2.a]?.name || '') + '—' + (plan.stations[s2.b]?.name || ''));
+          }
+        }
+      }
+    }
+    for (const bid of removedBases) delete net.segments[bid];
+
+    for (const id of selected) {
+      if (renovations.has(id) || expandedSegs.has(id)) continue;
       const s = plan.segments[id];
       if (!s && plan.stations[id] && !net.stations[id]) {
         net.stations[id] = M.clone(plan.stations[id]); stations.add(id); continue;
       }
+      if (!s || !this.draftTrackSelectable(s)) return { reason: '所选项目涉及线路拆分或重接，请一并确认整份草案' };
+    }
+    for (const id of expandedSegs) {
+      const s = plan.segments[id];
       if (!s || !this.draftTrackSelectable(s)) return { reason: '所选项目涉及线路拆分或重接，请一并确认整份草案' };
       net.segments[id] = M.clone(s);
       tracks.push(id);
@@ -1165,12 +1332,17 @@
     for (const id of stations) {
       if (!net.stations[id]) net.stations[id] = M.clone(plan.stations[id]);
       else if (U.dist(net.stations[id].x, net.stations[id].y, plan.stations[id].x, plan.stations[id].y) > 0.0001) {
-        return { reason: '所选区段依赖草案中的移站，请同时勾选对应车站改造' };
+        if (this.draftStationEdits(id).length) {
+          applyStEdit(id);
+          autoBundled.push('依赖移站/改建「' + plan.stations[id].name + '」');
+        } else {
+          return { reason: '所选区段依赖草案中的移站，请同时勾选对应车站改造' };
+        }
       }
     }
     for (const lid of lines) {
-      const hasNew = tracks.some(function (id) { return !this.net.segments[id] && plan.segments[id].line === lid; }, this);
-      if (hasNew && Object.values(this.net.segments).some(function (s) { return s.line === lid && (!plan.segments[s.id] || plan.segments[s.id].line !== lid); })) {
+      const hasNew = tracks.some(function (id) { return !this.net.segments[id] && !(plan.segments[id].base && plan.segments[id].base.length) && plan.segments[id].line === lid; }, this);
+      if (hasNew && Object.values(this.net.segments).some(function (s) { return s.line === lid && !removedBases.has(s.id) && (!plan.segments[s.id] || plan.segments[s.id].line !== lid); })) {
         return { reason: '所选线路含拆除或拆分，需与重建区段一起确认' };
       }
       const segs = Object.values(net.segments).filter(function (s) { return s.line === lid; });
@@ -1195,10 +1367,21 @@
         station.lv[s.line] = M.platType(plan.stations[sid], s.line);
       }
     }
+    // 自动捆绑两端车站均已在本期/正式网中落地的草案新增换乘通道
+    if (plan.links) {
+      if (!candidate.links) candidate.links = {};
+      for (const id in plan.links) {
+        if (this.net.links && this.net.links[id]) continue;
+        const lk = plan.links[id];
+        if (!lk || !candidate.stations[lk.a] || !candidate.stations[lk.b]) continue;
+        candidate.links[id] = M.clone(lk);
+        autoBundled.push('换乘通道 ' + candidate.stations[lk.a].name + '–' + candidate.stations[lk.b].name);
+      }
+    }
     M.normalizeLevels(candidate);
-    const ev = M.evaluate(candidate, this.net, this.city, this.clock.y);
+    const ev = M.evaluate(candidate, this.net, this.city, this.clock.y, this);
     if (CM.Fleet && this.fleet) CM.Fleet.draftExtra(this, ev, CM.RailConcessions.compile(candidate, this));
-    return { net: candidate, ev: ev, selected: selected, stations: stations, tracks: tracks, renovations: renovations };
+    return { net: candidate, ev: ev, selected: selected, stations: stations, tracks: tracks, renovations: renovations, autoBundled: autoBundled };
   };
   Game.prototype.draftPriceKey = function () {
     return [this.draft.ver, this.netVersion, this.clock.y, this.city.geoVer, this.city.lockVer, (this.fleet && this.fleet.ver) || 0].join('|');
@@ -1293,9 +1476,30 @@
         if (guard && !guard.ok) return guard;
       }
       const accounts = this.econ.cityAccounts && CM.Guangfo ? CM.Guangfo.building(this, ev, targetNet) : null;
-      const short = this.econ.shortBuildAccount ? this.econ.shortBuildAccount(ev.total, accounts) : null;
+      const refAmt = ev.refund || 0;
+      const refBy = (this.econ.cityAccounts && CM.Guangfo && refAmt > 0.5 && ev.refundItems && ev.refundItems.length) ? (function () {
+        const map = CM.Guangfo.pair(0, 0);
+        for (const it of ev.refundItems) {
+          const cid = (it.x != null && it.y != null) ? CM.Guangfo.cityAt(this.city, it.x, it.y) : CM.Guangfo.activeCity(this);
+          map[cid] = (map[cid] || 0) + (it.amount || 0);
+        }
+        return map;
+      }).call(this) : null;
+      let short = null;
+      if (accounts && CM.Guangfo && !this.econ.isFree()) {
+        const A = this.econ.cityAccounts; CM.Guangfo.align(this.econ);
+        short = CM.Guangfo.ids.find(function (id) {
+          let cost = 0;
+          for (const k in (accounts[id] || {})) cost += accounts[id][k] || 0;
+          const avail = Math.max(0, A.cash[id] || 0) + (A.capital[id] || 0) + (refBy ? (refBy[id] || 0) : 0);
+          return cost > 0.5 && cost > avail + 0.5;
+        }) || null;
+      } else {
+        short = this.econ.shortBuildAccount ? this.econ.shortBuildAccount(Math.max(0, ev.total - refAmt), accounts) : null;
+      }
       if (short) return { ok: false, reason: CM.Guangfo.names[short] + '账户资金不足，无法共同确认这份草案' };
-      if (!this.econ.canAffordBuild(ev.total, accounts)) return { ok: false, reason: '资金不足：需要 ' + U.fmtMoney(ev.total) + '，当前一般资金 ' + U.fmtMoney(this.econ.funds) + (this.econ.capex > 0.5 ? ' + 建设专项资金 ' + U.fmtMoney(this.econ.capex) : '') };
+      const netCost = Math.max(0, ev.total - refAmt);
+      if (!accounts && !this.econ.canAffordBuild(netCost, null)) return { ok: false, reason: '资金不足：需要 ' + U.fmtMoney(netCost) + (refAmt > 0.5 ? '（已抵扣回款 ' + U.fmtMoney(refAmt) + '）' : '') + '，当前一般资金 ' + U.fmtMoney(this.econ.funds) + (this.econ.capex > 0.5 ? ' + 建设专项资金 ' + U.fmtMoney(this.econ.capex) : '') };
     }
     if (this.jumping || this.pending) return { ok: false, reason: '正在结算，请稍候' };
     if (!phase && CM.Twin) { const joint = CM.Twin.jointCheck(this); if (joint && !joint.ok) return joint; }
@@ -1324,11 +1528,39 @@
     if (pvPlan && CM.Private.evaluateDraft && CM.Private.commitManualDraft) {
       const pv = can.priv || CM.Private.evaluateDraft(this, ev, targetNet, pvPlan);
       if (!pv || !pv.ok || !pv.afford) return { ok: false, reason: (pv && pv.reason) || '私铁董事会审查未通过' };
+      if (ev.refund > 0.5 && pvPlan.fin) pvPlan.fin.cash = (pvPlan.fin.cash || 0) + ev.refund;
       pvCommit = CM.Private.commitManualDraft(this, pv, targetNet, beforeNet, ev);
     } else {
+      // 非 BRT 公交改线/撤站回款先于扣费入账
+      if (ev.refund > 0.5) {
+        let refundAcct = null;
+        if (this.econ.cityAccounts && CM.Guangfo) {
+          refundAcct = CM.Guangfo.pair(0, 0);
+          for (const it of ev.refundItems || []) {
+            const cid = (it.x != null && it.y != null) ? CM.Guangfo.cityAt(this.city, it.x, it.y) : CM.Guangfo.activeCity(this);
+            refundAcct[cid] = (refundAcct[cid] || 0) + (it.amount || 0);
+          }
+        }
+        this.econ.income('refund', ev.refund, refundAcct);
+        this.econ.log('refund', ev.refund, 'gen', '公交改线/撤站回款', { y: this.clock.y, m: this.clock.m, d: this.clock.d });
+      }
       // 建设费用先从建设专项资金（债券募集）支付，不足部分用一般资金
       const accounts = this.econ.cityAccounts && CM.Guangfo ? CM.Guangfo.building(this, ev, targetNet) : null;
       this.econ.spendBuild(ev.byKind, '地铁建设（' + ev.changes.add.length + ' 项新建、' + ev.changes.mod.length + ' 项修改）', { y: this.clock.y, m: this.clock.m, d: this.clock.d }, false, accounts);
+    }
+    // 跨私铁/国铁换乘通道附加费（0.25×）：直接打入对应私铁/国铁公司现金账户
+    if (ev.linkPrivPayouts && ev.linkPrivPayouts.length && Array.isArray(this.companies)) {
+      for (const p of ev.linkPrivPayouts) {
+        if (!(p.amount > 0) || !p.cos || !p.cos.length) continue;
+        const share = p.amount / p.cos.length;
+        for (const cid of p.cos) {
+          const co = (CM.Companies && CM.Companies.get) ? CM.Companies.get(this, cid) : this.companies.find(function (c) { return c && c.id === cid; });
+          if (!co) continue;
+          if (!co.fin) co.fin = { cash: 0 };
+          co.fin.cash = (co.fin.cash || 0) + share;
+          co.fin.linkFeeTotal = (co.fin.linkFeeTotal || 0) + share;
+        }
+      }
     }
     // 建设凭证随车站与轨道保存（上游 v3.0）：编号标识同一笔费用，共线区段只计一次
     this.buildSeq = (this.buildSeq || 0) + 1;
@@ -1392,16 +1624,28 @@
     this._impactPlan = { before: beforeNet, version: this.netVersion, lines: Array.from(ev.affectedLines), cost: ev.total || 0, summary: summary };
     this.impactReport = { status: 'waiting', at: [this.clock.y, this.clock.m] };
     if (neighborPlan && CM.Twin) CM.Twin.commitPartner(this, neighborPlan, neighborEval, usePending);
+    let remainCount = 0;
     if (partial) {
-      // 把已落地的 built / site / paidLen / pay 同步回剩余草案，若仍有未建项目则保留草案供下期继续确认
+      // 把已落地的 built / site / paidLen / pay / links 同步回剩余草案，若仍有未建项目则保留草案供下期继续确认
       for (const id in targetNet.stations) {
         if (d.net.stations[id]) Object.assign(d.net.stations[id], { built: targetNet.stations[id].built, site: targetNet.stations[id].site, pay: targetNet.stations[id].pay });
       }
       for (const id in targetNet.segments) {
-        if (d.net.segments[id]) Object.assign(d.net.segments[id], { built: targetNet.segments[id].built, paidLen: targetNet.segments[id].paidLen, pay: targetNet.segments[id].pay, base: null });
+        if (d.net.segments[id]) {
+          Object.assign(d.net.segments[id], { built: targetNet.segments[id].built, paidLen: targetNet.segments[id].paidLen, pay: targetNet.segments[id].pay });
+          delete d.net.segments[id].base;
+          delete d.net.segments[id].tkSplit;
+        }
       }
-      const rest = M.evaluate(d.net, this.net, this.city, this.clock.y);
+      if (targetNet.links) {
+        d.net.links = d.net.links || {};
+        for (const id in targetNet.links) {
+          if (d.net.links[id]) d.net.links[id].built = targetNet.links[id].built;
+        }
+      }
+      const rest = M.evaluate(d.net, this.net, this.city, this.clock.y, this);
       if (rest.changed) {
+        remainCount = (rest.changes.add.length + rest.changes.mod.length + rest.changes.del.length);
         d.phaseIds = []; d.phaseQuote = null; d.segmentPrices = null;
         d.ver++; d.evalVer = -1; d.compVer = -1;
         this.invalidatePrediction('已确认本期建设，剩余草案需重新预测');
@@ -1420,12 +1664,16 @@
       this.emit('draft');
       this.emit('toast', { kind: 'good', text: '【' + coNm + '】建成投运（' + (pvv.gap === 0 ? '本市 0 元' : ('本市补差 ' + (pvv.coPayMode === 'ppp' ? (U.fmtMoney(pvv.govApM) + '/月') : U.fmtMoney(pvv.govUpfront)))) + '）' });
     } else {
-      this.logEvent({ tag: '建设', title: '建设完成并投入运营', desc: summary + (ev.total > 0 ? '，费用 ' + U.fmtMoney(ev.total) : '，无费用') });
+      const refAmt = ev.refund || 0;
+      const costDesc = refAmt > 0.5
+        ? (ev.total <= 0.5 ? ('，回款 +' + U.fmtMoney(refAmt)) : (ev.total >= refAmt ? ('，费用 ' + U.fmtMoney(ev.total - refAmt) + '（含公交回款 ' + U.fmtMoney(refAmt) + '）') : ('，净回款 +' + U.fmtMoney(refAmt - ev.total))))
+        : (ev.total > 0 ? '，费用 ' + U.fmtMoney(ev.total) : '，无费用');
+      this.logEvent({ tag: '建设', title: '建设完成并投入运营', desc: summary + costDesc });
       this.tasks?.quickCheck?.(this).forEach((o) => this.logTask(o));
       if (CM.Milestones) CM.Milestones.onNetwork(this);
       this.emit('network');
       this.emit('draft');
-      this.emit('toast', { kind: 'good', text: '建设完成，已投入运营' + (ev.total > 0 ? '（' + U.fmtMoney(ev.total) + '）' : '') });
+      this.emit('toast', { kind: 'good', text: (remainCount > 0 ? ('本期已建成投运，剩余 ' + remainCount + ' 项规划保留在草案蓝图中') : '建设完成，已投入运营') + (refAmt > 0.5 ? (ev.total >= refAmt ? '（净 ' + U.fmtMoney(ev.total - refAmt) + '，含回款 ' + U.fmtMoney(refAmt) + '）' : '（净回款 +' + U.fmtMoney(refAmt - ev.total) + '）') : (ev.total > 0 ? '（' + U.fmtMoney(ev.total) + '）' : '')) });
     }
     if (arch && arch.finds.length) this.emit('archaeo', arch);   // 界面自动打开城市特色页的考古发现
     this.emit('autosave', 'build');
@@ -1451,22 +1699,30 @@
     if (d.pred.state !== 'idle') d.pred = { state: 'stale', msg: msg || '草案已修改，预测需要重新计算', last: d.pred.result || d.pred.last };
     this.emit('prediction');
   };
-  Game.prototype.requestPrediction = function () {
+  Game.prototype.requestPrediction = function (phaseIds) {
     const d = this.draft; if (!d) return;
     if (this.pending || this.jumping || this._settlementTrafficNeedsRebuild || this.model.refreshing) {
       this.invalidatePrediction('正在进行城市结算，请稍后重新计算预测');
       return;
     }
-    const ev = this.draftEval();
-    const C = this.draftCompiled();
+    const usePhase = Array.isArray(phaseIds) && phaseIds.length > 0;
+    const phase = usePhase ? this.draftPhaseQuote(phaseIds, true) : null;
+    if (usePhase && (!phase || phase.reason)) {
+      this.invalidatePrediction((phase && phase.reason) || '所选本期规划无法预测');
+      return;
+    }
+    const ev = phase ? phase.ev : this.draftEval();
+    const C = phase ? CM.RailConcessions.compile(phase.net, this) : this.draftCompiled();
     const ver = d.ver;
     const affected = Array.from(ev.affectedLines);
+    const phaseLabel = phase ? ('本期（' + phase.tracks.length + ' 段' + (phase.renovations && phase.renovations.size ? ' · ' + phase.renovations.size + ' 站改建' : '') + '）') : null;
     const self = this;
-    const prediction = d.pred = { state: 'running', progress: 0, ver: ver };
+    const prediction = d.pred = { state: 'running', progress: 0, ver: ver, phaseLabel: phaseLabel };
     const gen = this.model.predict(C, affected, function (res) {
       if (self.draft !== d || d.pred !== prediction) return;
       res.conditions.y = self.clock.y; res.conditions.m = self.clock.m;
-      self.draft.pred = { state: 'done', result: res, ver: ver };
+      if (phaseLabel) res.phaseLabel = phaseLabel;
+      self.draft.pred = { state: 'done', result: res, ver: ver, phaseLabel: phaseLabel };
       self.emit('prediction');
     });
     prediction.gen = gen;

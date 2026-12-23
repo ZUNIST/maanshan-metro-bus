@@ -3,7 +3,7 @@
 (function (CM) {
   CM.CFG = {
     GAME_VERSION: '2.9.5',   // 上游引擎版本（合并到 2.9.5）
-    APP_VERSION: '5.65',     // 本分支（马鞍山公交版）的发布版本：只用于更新公告与「关于」页显示
+    APP_VERSION: '5.66',     // 本分支（马鞍山公交版）的发布版本：只用于更新公告与「关于」页显示
     TRAFFIC_MODEL: 6,      // 背景交通与共用区段采用新模型，旧可重建缓存作废
     RULES_REVISION: 25,    // 柏林 1900 与 Three.js 3D 视图
     SAVE_FORMAT: 'city-metro-save',
@@ -107,8 +107,19 @@
         { kmh: 60, minR: 150, warnR: 250, ops: 0.92, track: 0 },
         { kmh: 80, minR: 250, warnR: 400, ops: 1, track: 0 },
         { kmh: 100, minR: 400, warnR: 650, ops: 1.12, track: 0.15 },
-        { kmh: 120, minR: 600, warnR: 1000, ops: 1.25, track: 0.3 },
+        { kmh: 120, minR: 600, warnR: 1000, ops: 1.25, track: 0.30 },
+        { kmh: 140, minR: 850, warnR: 1350, ops: 1.38, track: 0.45 },
+        { kmh: 160, minR: 1150, warnR: 1800, ops: 1.52, track: 0.65 },
       ],
+      // 地铁线路等级（v5.66）：与有轨/公交统一为「等级 → 对应速度档」
+      grades: [
+        { id: 'M1', name: '普线', defaultSpeed: 80, desc: '城区常规地铁：紧凑弯道、标准造价，适合高密度城区通勤' },
+        { id: 'M2', name: '快轨', defaultSpeed: 100, desc: '大运量跨区干线：更大曲线半径与供电信号标准，兼顾速度与运量' },
+        { id: 'M3', name: '市域快线', defaultSpeed: 140, desc: '都市圈/机场超级快线：超大曲线半径、高轨道造价，适合长站距跨城快通' },
+      ],
+      defaultGrade: 'M1',
+      gradeSpeeds: { M1: [40, 60, 80], M2: [100, 120], M3: [140, 160] },
+      speedCap: { M1: 80, M2: 120, M3: 160 },
       maxTurnAtStationDeg: 60,  // 车站前后线路方向最大偏转（站台为直线段）
       maxTurnArcDeg: 120,       // 圆弧线形（v2.6.1）的上限：弯道都在站台之外，能否通过由半径决定
       platformHalfM: 70,        // 站台直线段半长
@@ -117,10 +128,11 @@
       levelFactor: 0.6,         // 天地换乘：同站增设另一层站台按该建设方式车站造价的 60% 计（共用站厅与出入口）DEFAULT
       levelXferMin: 1.5,        // 天地换乘：进出非主站台层多走的垂直通道时间（分钟，上下车各计一次）DEFAULT
 
-      // 付费区换乘通道（v3.94）：同岸 800 m 内两座车站之间修一条站内通道，进出站不用出闸机，
-      // 换乘时间按通道步行算，取代站外步行。只在同一家公司的两座不同线路车站之间可建。
+      // 付费区换乘通道（v3.94，v5.66 升级）：同岸 1000 m 内两座车站之间修一条站内通道，进出站不用出闸机，
+      // 换乘时间按通道步行算，取代站外步行；支持跨公司修建，跨私铁/国铁时费用为正常的 1.25 倍，附加费直入对方公司账户。
       link: {
-        maxM: 800,               // 两站最大距离
+        maxM: 1000,              // 两站最大距离（突破 500 m 站外换乘上限）
+        crossPrivMult: 1.25,     // 跨私铁/国铁换乘通道造价倍率（多出的 0.25× 直接打给对方公司）
         detour: 1.1,             // 通道绕行系数（直线 → 实际步行）
         gateM: 30,               // 进出闸机与站厅的等效步行距离
         baseMin: 1,              // 刷卡、找方向的固定耗时
@@ -145,17 +157,18 @@
     // 这样同一条「专用道」线可以跑 30 也可以跑 70，代价由车辆与弯道决定，而不是被档位绑死。
     tram: {
       speedCostPerKmh: 6.5,       // v3.55：电车提速改造（供电、道口、轨道条件）万元 / km / (km/h)
-      speeds: [35, 40, 50, 60, 70, 80],   // 运营速度档（与三档路权各自合法区间对应）
-      speedCap: { T1: 40, T2: 60, T3: 80 },
-      gradeSpeeds: { T1: [35, 40], T2: [50, 60], T3: [70, 80] },
+      speeds: [30, 35, 50, 60, 70, 80],   // 运营速度档（与三档路权各自合法区间对应）
+      speedCap: { T1: 35, T2: 60, T3: 80 },
+      gradeSpeeds: { T1: [30, 35], T2: [50, 60], T3: [70, 80] },
       defaultSpeed: 50,
       grades: [
         // crossPerKm：每公里平交道口数；crossSec：每个道口平均延误秒数（含减速、等待、再加速）
         // congSens：道路拥堵敏感度（0 = 免疫，1 = 与地面社会车流同步受阻）
-        // ops：车公里运营成本系数（相对专用道 = 1.00）
-        { id: 'T1', name: '混行', track: 2200, crossPerKm: 4, crossSec: 12, congSens: 0.85, maxCars: 2, carCap: 160, ops: 1.12, defaultSpeed: 35, desc: '街面与社会车辆混行：平交口密、强受早晚高峰路网拥堵拖慢，最便宜但车速与运力最低' },
-        { id: 'T2', name: '专用道', track: 3100, crossPerKm: 2.2, crossSec: 6, congSens: 0.22, maxCars: 4, carCap: 190, ops: 1.0, defaultSpeed: 50, desc: '路中专用道与路口信号优先：仅轻微受道路拥堵影响，单位运营成本最低，主力走廊首选' },
-        { id: 'T3', name: '封闭道', track: 4500, crossPerKm: 0, crossSec: 0, congSens: 0, maxCars: 5, carCap: 200, ops: 1.06, defaultSpeed: 70, desc: '全封闭独立路基、高架或浅埋：零平交道口、免疫社会车流拥堵，可跑 5 节大编组快车' },
+        // mixSpeedK：地面混行平峰巡航折减；dwell：按等级独立的单站停站秒数
+        // ops：车公里运营成本系数（相对地铁单节 310 人车厢 = 1.00）
+        { id: 'T1', name: '混行', track: 2400, crossPerKm: 4.0, crossSec: 12, congSens: 1.0, mixSpeedK: 0.78, dwell: 20, maxCars: 2, carCap: 160, ops: 0.62, defaultSpeed: 35, desc: '街面与社会车辆混行：平交口密、平峰受干扰且高峰与社会车流同堵，最便宜但车速与运力最低' },
+        { id: 'T2', name: '专用道', track: 3600, crossPerKm: 2.0, crossSec: 7, congSens: 0.20, mixSpeedK: 0.92, dwell: 16, maxCars: 4, carCap: 190, ops: 0.55, defaultSpeed: 50, desc: '路中专用道与绿波信号优先：仅轻微受道路拥堵影响，单位运营成本最低，主力走廊首选' },
+        { id: 'T3', name: '封闭道', track: 5200, crossPerKm: 0, crossSec: 0, congSens: 0, mixSpeedK: 1.0, dwell: 16, maxCars: 5, carCap: 200, ops: 0.58, defaultSpeed: 70, desc: '全封闭独立路基、高架或浅埋：零平交道口、免疫社会车流拥堵，可跑 5 节大编组快车' },
       ],
       defaultGrade: 'T2',
       dwell: 20,                  // 低地板、多车门：停站比地铁短（地铁 30 s）
@@ -194,7 +207,7 @@
       sameStationTransfer: true,
       // 车站造价折扣（相对地铁同类站台）：电车没有站厅与闸机，就是一条低站台加雨棚与售票机，
       // 现实里一座地面电车站约 800–1500 万元，是同规模地铁地面站的 1/3 左右
-      stationFactor: { surface: 0.35, elevated: 0.45, underground: 0.6 },
+      stationFactor: { surface: 0.18, elevated: 0.32, underground: 0.55 },
       carsBySize: { S: 2, M: 3, L: 5 },     // 站台可停的最长编组（封闭道大型站可停 5 节编组）
       fMin: [6, 5, 6, 4],
       fMax: 15,                   // 现实最密 5–6 分钟一班，不能当地铁开
@@ -214,21 +227,23 @@
     // 公交最大的现实特征：不铺钢轨、直接用城市道路——所以线路土建单价远低于电车/地铁，
     // 造价几乎全在站台与车辆上；B3 BRT 才有全封闭专用道与水平登乘站台，单价才接近轻轨。
     bus: {
-      // 运营速度按路权分档（普通 35–40 / 快线公交 45–50 / BRT 55–60 / 城际公交 70–80 km/h）
-      speeds: [35, 40, 45, 50, 55, 60, 70, 80],
-      speedCap: { B1: 40, B2: 50, B3: 60, B4: 80 },
-      gradeSpeeds: { B1: [35, 40], B2: [45, 50], B3: [55, 60], B4: [70, 80] },
+      // 运营速度按路权分档（普通混行 30–35 / 专用道快线 45–50 / BRT 55–60 / 城际高速快巴 70–80 km/h）
+      speeds: [30, 35, 45, 50, 55, 60, 70, 80],
+      speedCap: { B1: 35, B2: 50, B3: 60, B4: 80 },
+      gradeSpeeds: { B1: [30, 35], B2: [45, 50], B3: [55, 60], B4: [70, 80] },
       // 提速改造成本（万元 / km / (km/h)）：公交只需改信号优先、站台与限速标志，单价低；
       // 电车要改供电、道口与轨道条件，单价约为公交的 3 倍。
       speedCostPerKmh: 2.4,
       defaultSpeed: 35,
       grades: [
         // track：万元/km 的线路土建；crossPerKm / crossSec：地面平交路口延误；congSens：道路拥堵敏感度
+        // mixSpeedK：地面混行平峰巡航折减；dwell：按等级独立单站停站秒数（普巴靠边+前门刷卡较慢，BRT 预刷卡水平登乘最快）
         // carCap：该等级典型配车的「单车定员」；laneTake：沿路借道时对该道路走廊通行能力的折减系数
-        { id: 'B1', name: '普通', track: 60, crossPerKm: 3.5, crossSec: 9, congSens: 0.85, maxCars: 1, carCap: 70, ops: 0.95, laneTake: 0.97, defaultSpeed: 35, desc: '与社会车辆混行，仅站牌与候车亭，造价极低；早晚高峰强受道路拥堵影响' },
-        { id: 'B2', name: '快线公交', track: 750, crossPerKm: 2.2, crossSec: 5, congSens: 0.25, maxCars: 1, carCap: 95, ops: 1.0, laneTake: 0.78, defaultSpeed: 45, desc: '公交专用道与路口信号优先：大站快车定位，仅轻微受道路拥堵影响' },
-        { id: 'B3', name: 'BRT', track: 1600, crossPerKm: 0, crossSec: 0, congSens: 0, maxCars: 1, carCap: 160, ops: 1.04, laneTake: 0.65, defaultSpeed: 55, desc: '全封闭专用道 + 水平登乘站台 + 信号优先，免疫社会车流拥堵，18 米铰接大运量' },
-        { id: 'B4', name: '城际公交', track: 180, crossPerKm: 0.5, crossSec: 4, congSens: 0.20, maxCars: 1, carCap: 95, ops: 1.08, laneTake: 0.96, defaultSpeed: 70, desc: '走城市快速路、跨江大桥与郊区高速，大站停靠、造价低且几乎不占城区车道' },
+        // ops：车公里运营成本系数（相对地铁单节 310 人车厢 = 1.00）；bridgeLanePerKm：跨江桥面改造费；refundRate：改线撤站回款比例
+        { id: 'B1', name: '普通', track: 0, bridgeLanePerKm: 0, refundRate: 0.85, crossPerKm: 4.0, crossSec: 12, congSens: 1.0, mixSpeedK: 0.78, dwell: 25, maxCars: 1, carCap: 70, ops: 0.24, laneTake: 0.97, defaultSpeed: 35, desc: '与社会车辆混行，线路 0 土建仅花站点与配车费；改线撤站返还 85% 站点费，调线最灵活' },
+        { id: 'B2', name: '专用道', track: 150, bridgeLanePerKm: 40, refundRate: 0.65, crossPerKm: 2.8, crossSec: 9, congSens: 0.45, mixSpeedK: 0.90, dwell: 20, maxCars: 1, carCap: 95, ops: 0.26, laneTake: 0.78, defaultSpeed: 45, desc: '公交专用道划线与信号优先，改造便宜；改线撤站返还 65% 设施残值' },
+        { id: 'B3', name: 'BRT 快线', track: 1800, bridgeLanePerKm: 120, refundRate: 0, crossPerKm: 0.8, crossSec: 5, congSens: 0, mixSpeedK: 1.0, dwell: 14, maxCars: 1, carCap: 160, ops: 0.34, laneTake: 0.65, defaultSpeed: 55, desc: '全封闭专用道 + 站台预刷卡水平登乘 + 过街设施，建设投入高且固定土建变动不回款，免疫社会车流拥堵' },
+        { id: 'B4', name: '城际公交', track: 15, bridgeLanePerKm: 0, refundRate: 0.80, crossPerKm: 0.4, crossSec: 5, congSens: 0.20, mixSpeedK: 1.0, dwell: 25, maxCars: 1, carCap: 55, ops: 0.30, laneTake: 0.96, defaultSpeed: 80, desc: '全座高速/快速路客车（55 座），沿既有高快速路运行几乎仅花车站与车辆费；改线撤站返还 80%' },
       ],
       defaultGrade: 'B1',
       dwell: 12,                  // 公交停站比电车更短（电车 20s、地铁 30s）
@@ -439,7 +454,7 @@
         tip: '可地下、地面或高架；站距 100 m 起，按里程计费',
         from: 1860,
         types: ['underground', 'surface', 'elevated'],
-        maxKmh: 120, minRK: 1, stationOps: 1,
+        maxKmh: 160, minRK: 1, stationOps: 1,
         vmaxK: 1, dwell: 30,
       },
       tram: {
@@ -447,7 +462,7 @@
         tip: '地面/高架/地下都可以；不设最小站距，一票制，可贴街转弯',
         from: 1880,
         types: ['surface', 'elevated', 'underground'],   // 与 CFG.tram.allowLevels 一致
-        maxKmh: 80, minRK: 0.1, stationOps: 1,
+        maxKmh: 80, minRK: 0.1, stationOps: 0.12,
         vmaxK: 0.88, dwell: 20,
       },
       bus: {
@@ -455,7 +470,7 @@
         tip: '只在地面走、沿路借道；不设最小站距，一票制；造价最低、站密车小；占路会让车流变慢',
         from: 1900,
         types: ['surface'],                             // 与 CFG.bus.surfaceOnly 一致
-        maxKmh: 80, minRK: 0.012, stationOps: 1,
+        maxKmh: 80, minRK: 0.012, stationOps: 0.03,
         vmaxK: 0.5, dwell: 12,
       },
     },

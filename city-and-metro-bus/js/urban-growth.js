@@ -1706,22 +1706,38 @@
     return { ok: true, project: item };
   };
 
-  // 私铁月度物业/开发租金合并入口（含新版竞拍开发项目 + 旧版 privDev）
-  UG.privPropertyIncome = function (g, orgId) {
+  // 私铁月度物业/开发租金合并入口（含新版 v5 单元 + selfDev/旧土拍 + 旧版 privDev）
+  UG.privPropertyIncome = function (g, orgId, opts) {
     if (!g || !g.urbanGrowth) return 0;
+    const ro = !!(opts && opts.readonly);
     const s = g.urbanGrowth;
     let sum = 0;
     const cyc = (g.macro && CM.Macro && CM.Macro.factors) ? (CM.Macro.factors(g).com || 1) : 1;
+    const polRent = UG.macroPolicyOf ? UG.macroPolicyOf(g) : null;
+    const rentMul = (polRent && polRent.id === 'renewal') ? 1.20 : 1.00;
+    const unitProjIds = new Set();
+    if (s.unitState) {
+      for (const uid in s.unitState) {
+        const st = s.unitState[uid];
+        if (!st || st.status !== 'built' || !st.projectId) continue;
+        unitProjIds.add(st.projectId);
+      }
+    }
     if (Array.isArray(s.projects)) {
       for (const p of s.projects) {
-        if (p.ownerType !== 'private' || p.orgId !== orgId || !p.baseRentM) continue;
-        const totalM = p.devMonths || UG.DEV_MONTHS;
-        const mat = 0.45 + 0.55 * (1 - Math.max(0, p.monthsLeft || 0) / totalM);
-        const hubMul = UG.hubBonusAt(g, p.cx, p.cy).landMul || 1;
-        const inc = Math.round(p.baseRentM * mat * (0.85 + 0.25 * hubMul) * cyc);
-        p.lastRent = inc;
-        p.rentTotal = (p.rentTotal || 0) + inc;
-        sum += inc;
+        if (p.ownerType !== 'private' || p.orgId !== orgId) continue;
+        if (p.baseRentM) {
+          const totalM = p.devMonths || UG.DEV_MONTHS;
+          const mat = 0.45 + 0.55 * (1 - Math.max(0, p.monthsLeft || 0) / totalM);
+          const hubMul = UG.hubBonusAt(g, p.cx, p.cy).landMul || 1;
+          const inc = Math.round(p.baseRentM * mat * (0.85 + 0.25 * hubMul) * cyc * rentMul);
+          if (!ro) { p.lastRent = inc; p.rentTotal = (p.rentTotal || 0) + inc; }
+          sum += inc;
+        } else if (unitProjIds.has(p.id)) {
+          const inc = p.lastRent || Math.round((p.price || 0) * (UG.UNIT_RENT || 0.008) * 1.25 * cyc * rentMul);
+          if (!ro) { p.lastRent = inc; }
+          sum += inc;
+        }
       }
     }
     if (Array.isArray(s.privDev)) {
@@ -1730,9 +1746,8 @@
         const mat = 0.45 + 0.55 * (1 - Math.max(0, d.monthsLeft || 0) / 24);
         const flow = stationDailyFlow(g, d.stationId);
         const flowMul = 0.75 + Math.min(0.95, flow / 22000);
-        const inc = Math.round((d.baseRentM || 0) * mat * flowMul * cyc);
-        d.lastRent = inc;
-        d.rentTotal = (d.rentTotal || 0) + inc;
+        const inc = Math.round((d.baseRentM || 0) * mat * flowMul * cyc * rentMul);
+        if (!ro) { d.lastRent = inc; d.rentTotal = (d.rentTotal || 0) + inc; }
         sum += inc;
       }
     }
@@ -1814,7 +1829,7 @@
             if (!cellPaintable(city, c).ok) continue;
             if (zArr[c] !== 0 || occ.has(c)) continue;
             const pj = (city.pop[c] || 0) + (city.jobs[c] || 0);
-            if (pj > 900) continue;
+            if (pj > 3600) continue;
             const lp = UG.cellLandPrice(g, nx, ny).price || 300;
             cells.push({ c: c, lp: lp, d2: dx * dx + dy * dy });
           }
@@ -1853,14 +1868,16 @@
       org.fin.cash -= best.devCost;
       org.fin.devSpent = (org.fin.devSpent || 0) + best.devCost;
       const inj = calcInjectionTotals(domMode, best.cells.length, best.hubLv);
-      const months = UG.PRIV_DEV_MONTHS;
+      const avgDensity = best.cells.length ? (best.popSum + best.jobSum) / best.cells.length : 0;
+      const isRenewal = avgDensity > 900;
+      const months = isRenewal ? 18 : UG.PRIV_DEV_MONTHS;
       const popTotal = Math.round(inj.popTotal * UG.PRIV_SELF_DEV_BONUS.growthMul);
       const jobsTotal = Math.round(inj.jobsTotal * UG.PRIV_SELF_DEV_BONUS.growthMul);
-      const baseRentM = Math.max(45, Math.round(best.devCost * 0.0115 * UG.PRIV_SELF_DEV_BONUS.rentMul));
-      const modeName = (UG.ZONING_MODES[domMode] || UG.ZONING_MODES[3]).name;
+      const baseRentM = Math.max(45, Math.round(best.devCost * (isRenewal ? 0.0135 : 0.0115) * UG.PRIV_SELF_DEV_BONUS.rentMul));
+      const modeName = isRenewal ? '旧改商办' : (UG.ZONING_MODES[domMode] || UG.ZONING_MODES[3]).name;
       const proj = {
         id: 'pj' + (s.nextId++),
-        name: best.st.name + '·私铁自建' + modeName,
+        name: best.st.name + '·私铁' + (isRenewal ? modeName : ('自建' + modeName)),
         cells: best.cells.slice(),
         cellCount: best.cells.length,
         cx: best.st.x,
@@ -1870,6 +1887,7 @@
         cityId: cityAccountOf(g, best.st.x, best.st.y),
         ownerType: 'private',
         selfDev: true,
+        renewal: isRenewal,
         bonusPct: Math.round((UG.PRIV_SELF_DEV_BONUS.growthMul - 1) * 100),
         rentBonusPct: Math.round((UG.PRIV_SELF_DEV_BONUS.rentMul - 1) * 100),
         devMonths: months,
@@ -1966,7 +1984,8 @@
     }
     for (const d of s.privDev) if ((d.monthsLeft || 0) > 0) d.monthsLeft--;
 
-    // 4.5) 私铁自主沿线开发（享产城与租金额外加成）
+    // 4.5) 私铁自主建站体 TOD + 沿线开发/旧改（享产城与租金额外加成）
+    UG.tickPrivateStationTod(g);
     UG.autoDevelopPrivate(g);
     UG.tickPrivateUnits(g);
 
@@ -2822,9 +2841,8 @@
         if (org && org.fin) {
           const rent = Math.round((p.price || 0) * UG.UNIT_RENT * 1.25 * cyc * rentMul);
           p.lastRent = rent; p.rentTotal = (p.rentTotal || 0) + rent;
-          org.fin.cash = (org.fin.cash || 0) + rent;
           org.fin.devRentTotal = (org.fin.devRentTotal || 0) + rent;
-          org.fin.lastDevRent = (org.fin.lastDevRent || 0) + rent;
+          org.fin.lastDevRent = rent;
         }
       }
     }
@@ -2839,7 +2857,7 @@
     if (!orgs.length) return 0;
     const ym = typeof g.ym === 'function' ? g.ym() : 0;
     const pol = UG.macroPolicyOf(g);
-    const gapMonths = (pol && pol.id === 'private') ? 2 : 4;
+    const gapMonths = (pol && pol.id === 'private') ? 2 : 3;
     const list = UG.unitsOf(g);
     const pv = UG.planV2(g, false);
     let started = 0;
@@ -2860,8 +2878,8 @@
       const price = UG.unitPrice(g, u);
       const rnp = Math.max(0, org.fin.rnpCredit || 0);
       const cashNeed = Math.max(0, Math.round(price * 1.15) - rnp);
-      // 留足现金安全垫（至少保留 35% 或 3000 万）
-      if ((org.fin.cash || 0) - cashNeed < Math.max(3000, (org.fin.cash || 0) * 0.35)) continue;
+      // 留足现金安全垫（至少保留 25% 或 3000 万）
+      if ((org.fin.cash || 0) - cashNeed < Math.max(3000, (org.fin.cash || 0) * 0.25)) continue;
       // 若在玩家划定的片区内，自动遵循该片区的新城类型默认用途
       if (u.inRegion && pv && pv.regions && pv.regions[u.regionId]) {
         const dirObj = UG.planDirOf(pv.regions[u.regionId].dir);
@@ -2874,6 +2892,147 @@
       }
     }
     return started;
+  };
+
+  // 私铁站体 TOD 自主升级与玩家代控股私铁建 TOD
+  UG.privStationTodOwner = function (g, sid) {
+    if (!g || !g.net || !g.net.stations || !g.net.stations[sid] || !CM.Companies || !CM.Metro) return null;
+    const ls = CM.Metro.stationLines(g.net, sid) || [];
+    const seen = new Set();
+    let best = null;
+    for (const lid of ls) {
+      const L = g.net.lines[lid];
+      if (!L || L.rail || CM.Metro.isBus(L)) continue;
+      const cid = L.owner != null ? L.owner : CM.Companies.lineCo(L);
+      if (seen.has(cid)) continue;
+      seen.add(cid);
+      const co = CM.Companies.get(g, cid);
+      if (!co || (co.kind !== 'private' && co.kind !== 'state_rail')) continue;
+      const eq = CM.Companies.ensureEquity ? CM.Companies.ensureEquity(co) : (co.equity || { govPct: 0 });
+      const govPct = eq.govPct || 0;
+      const controlled = govPct >= 51;
+      if (!best || (controlled && !best.controlled) || (controlled === best.controlled && govPct > best.govPct)) {
+        best = { org: co, govPct: govPct, controlled: controlled };
+      }
+    }
+    return best;
+  };
+
+  UG.privStationTodCost = function (g, sid, nextLv) {
+    const st = g && g.net && g.net.stations && g.net.stations[sid];
+    if (!st || !CM.TOD || !CM.Metro) return 0;
+    const curLv = st.tod || 0;
+    const hub = (CM.Metro.stationLines(g.net, sid) || []).length >= 2;
+    const y = (g.clock && g.clock.y) || 2020;
+    return Math.round(Math.max(0, CM.TOD.cost(nextLv, y, st.size, hub) - CM.TOD.cost(curLv, y, st.size, hub)) * 0.85);
+  };
+
+  UG.tickPrivateStationTod = function (g) {
+    if (!g || !g.net || !g.net.stations || !CM.Private || !CM.Private.orgs || !CM.TOD || !CM.Metro) return 0;
+    const s = UG.ensure(g);
+    const orgs = CM.Private.orgs(g);
+    if (!orgs.length) return 0;
+    const ym = typeof g.ym === 'function' ? g.ym() : 0;
+    const y = (g.clock && g.clock.y) || 2020;
+    const pol = UG.macroPolicyOf ? UG.macroPolicyOf(g) : null;
+    const gapMonths = (pol && pol.id === 'private') ? 2 : 3;
+    const privMul = (CM.Clearing && CM.Clearing.PRIV_TOD_MUL) || 1.45;
+    let upgraded = 0;
+
+    for (const org of orgs) {
+      if (!org || !org.fin || org.fin.distress) continue;
+      const last = s.privAutoLastYm['tod:' + org.id] == null ? -999 : s.privAutoLastYm['tod:' + org.id];
+      if (ym - last < gapMonths) continue;
+      let best = null;
+      for (const sid in g.net.stations) {
+        const st = g.net.stations[sid];
+        if (!st || st.rail || CM.Metro.isVirt(st) || CM.Metro.isBusStation(g.net, sid, st)) continue;
+        const ls = CM.Metro.stationLines(g.net, sid) || [];
+        if (!ls.length) continue;
+        const mine = ls.some(function (lid) {
+          const L = g.net.lines[lid];
+          if (!L || L.rail || CM.Metro.isBus(L)) return false;
+          const ow = L.owner != null ? L.owner : (CM.Companies ? CM.Companies.lineCo(L) : 0);
+          return ow === org.id;
+        });
+        if (!mine) continue;
+        const curLv = st.tod || 0;
+        if (curLv >= 3) continue;
+        const nextLv = curLv === 0 ? 1 : curLv + 1;
+        const hub = ls.length >= 2;
+        const flow = stationDailyFlow(g, sid);
+        const netOf = function (lv) {
+          return CM.TOD.stationDaily(lv, flow, hub, y, g) * 30.4 * privMul - CM.TOD.stationCost(lv, y, st.size, hub) * 30.4;
+        };
+        const gainM = netOf(nextLv) - (curLv ? netOf(curLv) : 0);
+        if (!(gainM > 0)) continue;
+        const cost = UG.privStationTodCost(g, sid, nextLv);
+        if (!(cost > 0)) continue;
+        const paybackYears = cost / (gainM * 12);
+        if (paybackYears > (hub ? 16 : 12)) continue;
+        const cash = org.fin.cash || 0;
+        if (cash - cost < Math.max(2000, cash * 0.25)) continue;
+        const roi = gainM / cost;
+        if (!best || roi > best.roi) best = { sid: sid, st: st, nextLv: nextLv, cost: cost, gainM: gainM, roi: roi };
+      }
+      if (!best) continue;
+      org.fin.cash = (org.fin.cash || 0) - best.cost;
+      org.fin.todSpent = (org.fin.todSpent || 0) + best.cost;
+      org.fin.todBuilt = (org.fin.todBuilt || 0) + 1;
+      best.st.tod = best.nextLv;
+      best.st.privTodOrg = org.id;
+      s.privAutoLastYm['tod:' + org.id] = ym;
+      g.rev = (g.rev || 0) + 1;
+      upgraded++;
+      const lvName = (CM.TOD.LEVELS[best.nextLv] && CM.TOD.LEVELS[best.nextLv].name) || (best.nextLv + ' 级');
+      if (CM.Private.note) CM.Private.note(g, org, ym, '自主建设站体 TOD「' + best.st.name + '」升至 ' + lvName + '，投入 ' + U.fmtMoney(best.cost) + '。');
+      if (g.logEvent) g.logEvent({
+        tag: '规划',
+        title: org.name + ' 自主建设站体 TOD：' + best.st.name,
+        desc: '出资 ' + U.fmtMoney(best.cost) + ' 将车站商业升级至「' + lvName + '」，预计月增净收益约 ' + U.fmtMoney(best.gainM) + '。',
+      });
+    }
+    return upgraded;
+  };
+
+  UG.buildPrivStationTod = function (g, sid, opts) {
+    const st = g && g.net && g.net.stations && g.net.stations[sid];
+    if (!st || !CM.TOD || !CM.Metro) return { ok: false, why: '车站不存在' };
+    if (CM.Metro.isVirt(st) || CM.Metro.isBusStation(g.net, sid, st)) return { ok: false, why: '公交站/虚拟节点不支持站体 TOD' };
+    const ls = CM.Metro.stationLines(g.net, sid) || [];
+    if (!ls.length) return { ok: false, why: '车站尚未接入运营线路' };
+    const curLv = st.tod || 0;
+    if (curLv >= 3) return { ok: false, why: '已达最高级站城一体开发' };
+    const info = UG.privStationTodOwner(g, sid);
+    if (!info || !info.controlled) return { ok: false, why: '需对运营该站的私铁/国铁持股达 51% 控股后才能手动指令建 TOD' };
+    const nextLv = curLv === 0 ? 1 : curLv + 1;
+    const cost = UG.privStationTodCost(g, sid, nextLv);
+    const payer = (opts && opts.payer === 'gov') ? 'gov' : 'org';
+    const org = info.org;
+    if (payer === 'org') {
+      org.fin = org.fin || { cash: 0 };
+      if ((org.fin.cash || 0) < cost) return { ok: false, why: org.name + ' 现金不足：需要 ' + U.fmtMoney(cost) };
+      org.fin.cash -= cost;
+      org.fin.todSpent = (org.fin.todSpent || 0) + cost;
+    } else {
+      if (g.econ && !g.econ.isFree()) {
+        if (!g.econ.canAfford(cost)) return { ok: false, why: '公营一般资金不足：需要 ' + U.fmtMoney(cost) };
+        g.econ.spend('todCost', cost);
+        g.econ.log('todCost', -cost, 'gen', '代控股私铁建 TOD：' + st.name, { y: g.clock.y, m: g.clock.m, d: g.clock.d || 1 });
+      }
+    }
+    st.tod = nextLv;
+    st.privTodOrg = org.id;
+    org.fin = org.fin || { cash: 0 };
+    org.fin.todBuilt = (org.fin.todBuilt || 0) + 1;
+    g.rev = (g.rev || 0) + 1;
+    const lvName = (CM.TOD.LEVELS[nextLv] && CM.TOD.LEVELS[nextLv].name) || (nextLv + ' 级');
+    if (g.logEvent) g.logEvent({
+      tag: '规划',
+      title: (payer === 'gov' ? '代控股公司建站体 TOD：' : ('指令 ' + org.name + ' 建站体 TOD：')) + st.name,
+      desc: (payer === 'gov' ? '公营出资 ' : (org.name + ' 出资 ')) + U.fmtMoney(cost) + '，升至「' + lvName + '」。',
+    });
+    return { ok: true, level: nextLv, cost: cost, org: org, payer: payer };
   };
 
   // 烂尾处置：政府纾困接管（付剩余续建费的 1.2 倍），或收回重挂（单元退回未实施）

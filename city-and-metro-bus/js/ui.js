@@ -1642,36 +1642,40 @@
         T.undoBend();
         if (focused) (el.querySelector('[data-bend-undo]') || el.querySelector('[data-point="bend"]'))?.focus({ preventScroll: true });
       } }, ic('undo', 14)) : null;
-      // 服务等级与合法速度联动：不同路权有各自合法速度区间（常规 / 提速）与抗拥堵能力
+      // 服务等级与合法速度联动（v5.66：地铁/有轨/公交三制式统一分等级，移除实际旅速提示）
       const selSysLine = curSys(colorLine), lightLine = M.isLight({ sys: selSysLine }), lcfg = lightLine ? CFG[selSysLine] : null;
-      let curGrade = lcfg ? (T.newLineGrade || lcfg.defaultGrade) : null;
-      if (lcfg && CM.Fleet) {
+      const gcfg = lcfg || (CFG.metro.grades ? CFG.metro : null);
+      let curGrade = gcfg ? (T.newLineGrade && gcfg.grades.some(function (x) { return x.id === T.newLineGrade; }) ? T.newLineGrade : gcfg.defaultGrade) : null;
+      if (gcfg && CM.Fleet) {
         const gradeOk = function (gid) {
-          const sp = (lcfg.gradeSpeeds && lcfg.gradeSpeeds[gid]) || lcfg.speeds;
+          const sp = (gcfg.gradeSpeeds && gcfg.gradeSpeeds[gid]) || (lcfg ? lcfg.speeds : []);
           return sp.some(function (v) { return CM.Fleet.speedOpen(g.mapId, y, v, selSysLine).ok; });
         };
         if (!gradeOk(curGrade)) {
-          const fb = lcfg.grades.find(function (x) { return gradeOk(x.id); });
+          const fb = gcfg.grades.find(function (x) { return gradeOk(x.id); });
           if (fb) curGrade = fb.id;
         }
       }
-      const curGdObj = lcfg ? (lcfg.grades.find(function (x) { return x.id === curGrade; }) || lcfg.grades[0]) : null;
-      const gradeCtl = lcfg ? grp('等级', segc(curGrade, lcfg.grades.map(function (x) {
-        const occupy = x.laneTake && x.laneTake < 1 ? ' · 沿路段占路：道路通行能力×' + x.laneTake.toFixed(2) : '';
-        const rng = (lcfg.gradeSpeeds && lcfg.gradeSpeeds[x.id]) ? lcfg.gradeSpeeds[x.id].join('–') + ' km/h' : '';
-        const congTip = x.congSens >= 0.7 ? '高峰强受堵车影响' : (x.congSens > 0 ? '仅轻微受堵车影响' : '免疫道路拥堵');
-        return [x.id, x.name, (rng ? rng + ' · ' : '') + '造价约 ' + U.fmtMoney(x.track * (M.lightCostScale ? M.lightCostScale() : 1)) + '/km · ' + (x.crossPerKm ? '平交 ' + x.crossPerKm + ' 口/km × ' + x.crossSec + ' s/口' : '无平交道口') + ' · ' + congTip + ' · 最长 ' + x.maxCars + ' 辆 · 每辆 ' + x.carCap + ' 人 · 运营成本 ×' + x.ops.toFixed(2) + occupy + '。' + (x.desc || '')];
+      const curGdObj = gcfg ? (gcfg.grades.find(function (x) { return x.id === curGrade; }) || gcfg.grades[0]) : null;
+      const gradeCtl = gcfg ? grp('等级', segc(curGrade, gcfg.grades.map(function (x) {
+        const rng = (gcfg.gradeSpeeds && gcfg.gradeSpeeds[x.id]) ? gcfg.gradeSpeeds[x.id].join('–') + ' km/h' : '';
+        if (lightLine) {
+          const occupy = x.laneTake && x.laneTake < 1 ? ' · 沿路段占路：道路通行能力×' + x.laneTake.toFixed(2) : '';
+          const congTip = x.congSens >= 0.7 ? '高峰与车流同堵' : (x.congSens > 0 ? '轻微受堵车影响' : '免疫道路拥堵');
+          return [x.id, x.name, (rng ? rng + ' · ' : '') + '造价约 ' + U.fmtMoney(x.track * (M.lightCostScale ? M.lightCostScale() : 1)) + '/km · ' + (x.crossPerKm ? '平交 ' + x.crossPerKm + ' 口/km × ' + x.crossSec + ' s/口' : '无平交道口') + ' · ' + congTip + ' · 最长 ' + x.maxCars + ' 辆 · 每辆 ' + x.carCap + ' 人 · 运营成本 ×' + x.ops.toFixed(2) + occupy + '。' + (x.desc || '')];
+        }
+        return [x.id, x.name, (rng ? rng + ' · ' : '') + (x.desc || '')];
       }), function (v) {
         T.newLineGrade = v;
-        const gx = lcfg.grades.find(function (x) { return x.id === v; });
+        const gx = gcfg.grades.find(function (x) { return x.id === v; });
         if (gx && gx.defaultSpeed) T.newLineSpeed = gx.defaultSpeed;
         self.renderToolOpts();
       })) : null;
-      // 运行速度：地铁用速度等级；轻轨类只展示当前服务等级对应的 2 档合法速度（常规 / 提速）
-      const legalToolSpeeds = lcfg ? ((lcfg.gradeSpeeds && curGdObj && lcfg.gradeSpeeds[curGdObj.id]) || lcfg.speeds) : null;
-      const curToolSpeed = lcfg
+      // 运行速度：仅展示当前等级对应的速度档
+      const legalToolSpeeds = gcfg ? ((gcfg.gradeSpeeds && curGdObj && gcfg.gradeSpeeds[curGdObj.id]) || (lcfg ? lcfg.speeds : [])) : null;
+      const curToolSpeed = gcfg
         ? (legalToolSpeeds.indexOf(T.newLineSpeed) >= 0 ? T.newLineSpeed : ((curGdObj && curGdObj.defaultSpeed) || legalToolSpeeds[0]))
-        : (T.newLineSpeed || Math.min(80, ((M.system({ sys: selSysLine }) || {}).maxKmh) || 120));
+        : (T.newLineSpeed || Math.min(80, ((M.system({ sys: selSysLine }) || {}).maxKmh) || 160));
       const speedCtl = grp('速度', colorLine
         ? h('span', { class: 'tag', 'data-tip': (M.isBus(colorLine) ? '公交沿道路转弯，不设最小曲线半径' : '本线最小转弯半径 ' + M.minRadius(colorLine) + ' m') + '；可在线路详情「列车运营」中调整' }, M.lineKmh(colorLine) + ' km/h')
         : (lightLine
@@ -1680,16 +1684,15 @@
               const open = CM.Fleet ? CM.Fleet.speedOpen(g.mapId, y, v, selSysLine) : { ok: true };
               const vName = SYS_META[selSysLine].name;
               const tier = idx === 0 ? '常规' : '提速';
-              return [v, String(v), v + ' km/h（' + tier + '）：标称巡航速度' + (open.ok ? '' : '（当年没有能跑 ' + v + ' km/h 的' + vName + '车型' + (open.year ? '，' + open.year + ' 年开放' : '') + '）') + '；实际旅速还受站距、路口与道路拥堵影响，可在「列车运营」里改'];
+              return [v, String(v), v + ' km/h（' + tier + '）' + (open.ok ? '' : '（当年没有能跑 ' + v + ' km/h 的' + vName + '车型' + (open.year ? '，' + open.year + ' 年开放' : '') + '）')];
             }), function (v) { T.newLineSpeed = v; })
           : (function () {
-            // v3.97：速度档以地铁表为底；本图制式上限更高时（市域快轨 160）补上 140 / 160，半径按 M.gradeFor 外推
-            const maxK = ((M.system({ sys: selSysLine }) || {}).maxKmh) || 120;
-            const list = mc.speedGrades.filter(function (x) { return x.kmh <= maxK; }).map(function (x) { return x.kmh; });
-            for (const k of [140, 160, 180, 200]) if (k <= maxK && list.indexOf(k) < 0) list.push(k);
-            return segc(T.newLineSpeed || Math.min(80, maxK), list.filter(function (kmh) { return !CM.Fleet || CM.Fleet.speedOpen(g.mapId, y, kmh, selSysLine).ok; }).map(function (kmh) {
+            const maxK = ((M.system({ sys: selSysLine }) || {}).maxKmh) || 160;
+            const list = mc.speedGrades.filter(function (x) { return x.kmh <= maxK && (!legalToolSpeeds || legalToolSpeeds.indexOf(x.kmh) >= 0); }).map(function (x) { return x.kmh; });
+            const openList = list.filter(function (kmh) { return !CM.Fleet || CM.Fleet.speedOpen(g.mapId, y, kmh, selSysLine).ok; });
+            return segc(curToolSpeed, (openList.length ? openList : list).map(function (kmh) {
               const x = M.gradeFor(kmh);
-              return [kmh, String(kmh), kmh + ' km/h：最小转弯半径 ' + x.minR + ' m，运营成本 ×' + x.ops.toFixed(2)];
+              return [kmh, String(kmh), kmh + ' km/h：最小转弯半径 ' + x.minR + ' m，运营成本 ×' + x.ops.toFixed(2) + (x.track ? '，轨道造价附加 ' + Math.round(x.track * 100) + '%' : '')];
             }), function (v) { T.newLineSpeed = v; });
           })()));
       const finish = T.chain ? h('button', { class: 'btn sm ghost', 'data-tip': '结束本次绘线', 'data-key-pre': self.compact() ? null : '右键', 'data-act': 'build.finish', onclick: function () { T.endChain(); } }, ic('check'), '完成') : null;
@@ -1703,7 +1706,7 @@
       const modeNow = T.stationMode === 'xfer' ? 'xfer' : 'station';
       const modeCtl = grp('模式', segc(modeNow, [
         ['station', '建站', '点击空地新建车站，或点击既有轨道插入车站'],
-        ['xfer', '换乘通道', '在同公司两座不同线路车站间修建站内换乘通道（800 m 内、不跨江）'],
+        ['xfer', '换乘通道', '在两座不同线路车站间修建站内换乘通道（1000 m 内、不跨江；支持跨公司，跨私铁/国铁 1.25× 附加费归对方公司）'],
       ], function (v) {
         T.stationMode = v;
         if (T.xlink) T.xlink.a = null;
@@ -1713,7 +1716,7 @@
         const x = T.xlink || (T.xlink = { a: null, width: 'standard' });
         const first = x.a && net.stations[x.a] ? net.stations[x.a].name : null;
         const wCtl = grp('档位', segc(x.width, [['standard', '标准', '宽 6 m 级通道，适合一般换乘站'], ['wide', '加宽', '宽 10 m 级以上，造价与运营费 ×1.4，通行能力翻倍']], function (v) { T.xlink.width = v; self.renderToolOpts(); }));
-        el.append(modeCtl, hint('merge', first ? ('已选「' + first + '」 · 再点另一座车站') : '点两座车站建站内换乘通道 · 同公司、不同线路、800 m 内'), wCtl);
+        el.append(modeCtl, hint('merge', first ? ('已选「' + first + '」 · 再点另一座车站') : '点两座车站建站内换乘通道 · 1000 m 内 · 支持跨公司（私铁/国铁 1.25×）'), wCtl);
         if (first) el.appendChild(h('button', { class: 'btn sm ghost', onclick: function () { T.xlink.a = null; self.renderToolOpts(); } }, '重选起点'));
       } else {
         // 建站也选制式：轻轨类车站只能小型/中型，造价按该制式打折，先在这里把口径定下来
@@ -1993,7 +1996,9 @@
     const pvSt = (CM.Private && CM.Private.planState) ? CM.Private.planState(g) : null;
     const pvOrg = (pvSt && CM.Private.planOrg) ? CM.Private.planOrg(g) : null;
     const pvKey = pvSt && pvOrg ? ('|pv:' + pvSt.orgId + ':' + pvSt.coPayMode + ':' + Math.round((pvOrg.fin && pvOrg.fin.cash) || 0)) : '';
-    const key = g.draft.ver + '|' + (g.fleet && g.fleet.ver) + '|' + g.clock.y + '|' + can.ok + '|' + Math.round(g.econ.funds) + gfKey + pvKey + '|' + g.draft.pred.state + '|' + g.draft.undo.length + '|' + g.draft.redo.length;
+    const phaseIds = (g.draft.phaseIds && g.draft.phaseIds.length) ? g.draft.phaseIds : [];
+    const phasePickOn = !!(this.tools && this.tools.phasePick);
+    const key = g.draft.ver + '|' + (g.fleet && g.fleet.ver) + '|' + g.clock.y + '|' + can.ok + '|' + Math.round(g.econ.funds) + gfKey + pvKey + '|' + g.draft.pred.state + '|' + g.draft.undo.length + '|' + g.draft.redo.length + '|ph:' + phaseIds.join(',') + ':' + (phasePickOn ? 1 : 0);
     if (key === this._dbKey && ev === this._dbEval) return;
     this._dbKey = key; this._dbEval = ev;
     bar.classList.remove('hidden');
@@ -2057,9 +2062,37 @@
         onclick: function () { self.enterPrivPlan(can.canAdoptOrg.id, { keepTool: true }); },
       }, '切至' + can.canAdoptOrg.name.slice(0, 5) + '提交')
       : null;
+    const selectableCount = Object.values(g.draft.net.segments || {}).filter(function (s) { return g.draftTrackSelectable && g.draftTrackSelectable(s); }).length
+      + Object.keys(g.draft.net.stations || {}).filter(function (id) { return (g.draftStationEdits && g.draftStationEdits(id).length) || (!g.net.stations[id] && !M.stationLines(g.draft.net, id).length); }).length;
+    const phaseBtn = selectableCount >= 2
+      ? h('button', {
+        class: 'btn sm' + (phasePickOn ? ' primary' : (phaseIds.length ? '' : ' ghost')),
+        'data-tip': '开启地图分期选段：点击区段勾选本期，Shift+点击可连选同线区间',
+        onclick: function () {
+          self.tools.setPhasePick(!self.tools.phasePick);
+          self.open['dr-phases'] = true;
+          self.openPage('build', null, { root: true });
+        },
+      }, phasePickOn ? ('选段中(' + phaseIds.length + ')') : (phaseIds.length ? ('分期(' + phaseIds.length + ')') : '分期'))
+      : null;
+    const confirmPhaseBtn = phaseIds.length
+      ? h('button', {
+        class: 'btn sm primary',
+        'data-tip': '仅确认已勾选的本期建设，其余规划留在草案蓝图中',
+        onclick: function () { self.confirmDraft(phaseIds); },
+      }, ic('hammer'), '建本期(' + phaseIds.length + ')')
+      : null;
     bar.append.apply(bar, [
       h('button', { class: 'db-main', 'data-tip': '查看草案详情：变更、费用与效果预测', onclick: function () { self.openPage('build', null, { root: true }); } },
-        h('span', { class: 'pulse' }), h('b', null, '草案'), h('span', { class: 'muted' }, n + ' 项'), h('span', { class: 'cost' }, ic('coin'), U.fmtMoney(ev.total)), pvChip, (!activePvOrg && CM.Guangfo && CM.Guangfo.draftChip) ? CM.Guangfo.draftChip(g, ev) : null, CM.Twin && CM.Twin.draftChip ? CM.Twin.draftChip(g) : null),
+        h('span', { class: 'pulse' }), h('b', null, '草案'), h('span', { class: 'muted' }, n + ' 项'),
+        ev.refund > 0.5
+          ? (ev.total <= 0.5
+            ? h('span', { class: 'cost good' }, ic('coin'), '回款 +' + U.fmtMoney(ev.refund))
+            : (ev.refund > ev.total
+              ? h('span', { class: 'cost good' }, ic('coin'), '净回款 +' + U.fmtMoney(ev.refund - ev.total))
+              : h('span', { class: 'cost' }, ic('coin'), U.fmtMoney(ev.total - ev.refund), h('span', { class: 'muted', style: { marginLeft: '4px', fontSize: '11px' } }, '含回款 ' + U.fmtMoney(ev.refund)))))
+          : h('span', { class: 'cost' }, ic('coin'), U.fmtMoney(ev.total)),
+        pvChip, (!activePvOrg && CM.Guangfo && CM.Guangfo.draftChip) ? CM.Guangfo.draftChip(g, ev) : null, CM.Twin && CM.Twin.draftChip ? CM.Twin.draftChip(g) : null),
       pvModes,
       ev.conflicts.length ? h('button', { class: 'cfbadge', 'data-tip': '查看冲突位置与解决办法', onclick: function () { self.showConflicts(); } }, ic('error'), ev.conflicts.length + ' 处冲突') : null,
       ev.warnings.length && !ev.conflicts.length ? h('button', { class: 'cfbadge warn', 'data-tip': '查看提示', onclick: function () { self.open['dr-warn'] = true; self.openPage('build', null, { root: true }); } }, ic('warn'), ev.warnings.length) : null,
@@ -2067,9 +2100,11 @@
       h('span', { class: 'db-sep' }),
       h('button', { class: 'iconbtn', 'data-tip': '撤销', 'data-act': 'build.undo', onclick: function () { self.undo(); }, disabled: !g.draft.undo.length }, ic('undo')),
       h('button', { class: 'iconbtn', 'data-tip': '重做', 'data-act': 'build.redo', onclick: function () { self.redo(); }, disabled: !g.draft.redo.length }, ic('redo')),
+      phaseBtn,
+      confirmPhaseBtn,
       adoptBtn,
       h('button', { class: 'btn sm ghost danger', 'data-tip': '放弃全部修改（不产生费用）', onclick: function () { self.discardDraft(); } }, '放弃'),
-      h('button', { class: 'btn sm primary', 'data-tip': confirmTip, 'data-act': can.ok ? 'build.confirm' : null, disabled: !can.ok, onclick: function () { self.confirmDraft(); } }, ic('hammer'), confirmLabel)
+      h('button', { class: 'btn sm ' + (confirmPhaseBtn ? 'ghost' : 'primary'), 'data-tip': confirmTip, 'data-act': can.ok ? 'build.confirm' : null, disabled: !can.ok, onclick: function () { self.confirmDraft(); } }, ic('hammer'), confirmPhaseBtn ? '全建' : confirmLabel)
     ].filter(Boolean));
   };
   // 撤销 / 重做：按钮与快捷键共用；之后结束当前绘线，下一次点击重新选择起点
@@ -2124,6 +2159,7 @@
       this.tools.chain = prevChain; this.tools.bends = prevBends; this.hoverConflict = prevHover;
       this.toast(r.reason, 'bad'); snd('error'); return;
     }
+    if (!g.draft && this.tools.setPhasePick) this.tools.setPhasePick(false);
     snd('build');
     const R = this.R, net = g.net;
     const newLines = [], newSt = [], newSeg = [];
@@ -2145,7 +2181,7 @@
     const g = this.g(); if (!g.draft) return;
     const ev = g.draftEval();
     const self = this;
-    const doIt = function () { snd('discard'); g.cancelDraft(); self.tools.chain = null; self.tools.bends = []; self.hoverConflict = null; self.toast('已放弃草案，正式网络与资金未改变', 'info'); self.renderDraftbar(); self.rerenderPage(); };
+    const doIt = function () { snd('discard'); g.cancelDraft(); if (self.tools.setPhasePick) self.tools.setPhasePick(false); self.tools.chain = null; self.tools.bends = []; self.hoverConflict = null; self.toast('已放弃草案，正式网络与资金未改变', 'info'); self.renderDraftbar(); self.rerenderPage(); };
     if (!ev.changed) { doIt(); return; }
     this.confirm('放弃建设草案？', '草案中的 ' + (ev.changes.add.length + ev.changes.mod.length + ev.changes.del.length) + ' 项修改将被丢弃，不产生任何费用。', '放弃草案', doIt, true, 'trash');
   };
@@ -2609,10 +2645,10 @@
     p.style.maxWidth = Math.max(1, (v.w - 16) / z) + 'px';
     p.style.maxHeight = Math.max(1, (hi - lo - 8) / z) + 'px';
     const hh = p.offsetHeight * z, ww = p.offsetWidth * z;
-    const obstacles = [this.legendCard, this.draftbar, this.toolopts, this.toolbar, this.right, document.getElementById('coach')].filter(function (el) {
+    const obstacles = [this.draftbar, this.toolopts, this.toolbar, this.right, document.getElementById('coach')].filter(function (el) {
       return el && !el.classList.contains('hidden') && !el.classList.contains('closed') && getComputedStyle(el).display !== 'none' && getComputedStyle(el).visibility !== 'hidden';
     }).map(function (el) { return el.getBoundingClientRect(); }).filter(function (b) { return b.width && b.height; });
-    const xs = [r.right + 10, v.right - ww - 8, v.left + 8], ys = [r.top].concat(obstacles.map(b => b.bottom + 8), obstacles.map(b => b.top - hh - 8), [lo, hi - hh - 8]);
+    const xs = [r.right + 10, v.left + 8], ys = [r.top].concat(obstacles.map(b => b.bottom + 8), obstacles.map(b => b.top - hh - 8), [lo, hi - hh - 8]);
     let best = null;
     for (const x of xs) for (const y of ys) {
       const left = U.clamp(x, v.left + 8, Math.max(v.left + 8, v.right - ww - 8)), top = U.clamp(y, lo, Math.max(lo, hi - hh - 8));
@@ -2849,7 +2885,8 @@
         const stopIcon = function (col) { return h('span', { style: { display: 'inline-block', flex: 'none', width: '8px', height: '8px', margin: '0 4px', background: 'var(--surface-solid)', border: '2px solid ' + col, transform: ferry ? 'rotate(45deg)' : 'none' } }); };
         const row = function (icon, text) { box.appendChild(h('div', { class: 'li' }, icon, text)); };
         const noteParts = (...parts) => parts.filter(Boolean).map((part, i) => h('span', null, (i ? ' ' : '') + part));
-        const mix = '互补：把地铁站修到铁路站或码头旁（约 ' + BN.LINK_M + ' 米内），乘客可以换乘，这座地铁站吸引力更高，周边更多人会来这里坐地铁。竞争：沿线居民本来就有铁路、渡轮可选，地铁要更快、更直接或更便宜才争得到乘客；浅色的地方是它们照顾不到的走廊。';
+        const mix = '距车站/码头 ' + BN.LINK_M + ' m 内建地铁站可换乘引流；浅色区缺少背景轨交覆盖。';
+        const ramp = ferry ? ['#d0eeec', '#50b6b0', '#106e78'] : ['#ece4d2', '#d69650', '#96461e'];
         if (ferry && g && !BN.ferries(t).length) { box.appendChild(h('div', { class: 'tiny muted', style: { margin: '4px 0 2px' } }, '本图现在没有标注码头的渡轮航线。')); note = mix; break; }
         // 接驳：所有地图都有
         if (g) {
@@ -2857,26 +2894,26 @@
           if (LK.total) {
             box.appendChild(h('div', { class: 'lg-habit', 'data-tip': '地铁站约 ' + BN.LINK_M + ' 米内有运营中的' + (ferry ? '码头' : '铁路站') + '，可以换乘' }, h('span', null, ferry ? '接驳码头' : '接驳车站'), h('i', null, h('em', { style: { width: Math.round(LK.linked / LK.total * 100) + '%', background: '#1f9d63' } })), h('b', null, LK.linked + ' / ' + LK.total)));
             if (LK.gain >= 50) box.appendChild(h('div', { class: 'tiny muted', style: { margin: '2px 0 4px' } }, '接驳带来约 ' + U.fmtPeople(Math.round(LK.gain)) + ' 人次/日上车（估算）'));
-            if (LK.items.length) { const kl = h('div', { class: 'lg-lines' }); for (const e of LK.items.slice(0, 5)) kl.appendChild(h('div', { class: 'li', 'data-tip': '步行约 ' + e.m + ' 米，估算增加 ' + U.fmtPeople(Math.round(e.add)) + ' 人次/日' }, h('span', { class: 'swatch', style: { background: '#1f9d63' } }), e.stop.name + ' ⇄ ' + e.st.name + (e.add >= 50 ? ' · +' + U.fmtPeople(Math.round(e.add)) : ''))); box.appendChild(kl); }
+            if (LK.items.length) { const kl = h('div', { class: 'lg-lines' }); for (const e of LK.items.slice(0, 4)) kl.appendChild(h('div', { class: 'li', 'data-tip': '步行约 ' + e.m + ' 米，估算增加 ' + U.fmtPeople(Math.round(e.add)) + ' 人次/日' }, h('span', { class: 'swatch', style: { background: '#1f9d63' } }), e.stop.name + ' ⇄ ' + e.st.name + (e.add >= 50 ? ' · +' + U.fmtPeople(Math.round(e.add)) : ''))); box.appendChild(kl); }
             li('#1f9d63', '已接驳（虚线连到地铁站）', 'line');
-            row(stopIcon(ferry ? '#2f8fbf' : '#4b5563'), ferry ? '码头（空心：还没有地铁接驳）' : '车站（空心：还没有地铁接驳）');
+            row(stopIcon(ferry ? '#2f8fbf' : '#4b5563'), ferry ? '码头（空心：未接驳）' : '车站（空心：未接驳）');
           }
         }
         if (!ls) {
-          const b = g && CM.Eras ? CM.Eras.bg(t) : null, tail = b ? '客流模拟里，本图的' + b.name + '不分线路，约占非地铁出行的 ' + U.fmtPct(b.share, 0) + (b.road != null ? '，和汽车一起走道路、一起堵。' : '，在全城平均分走客流。') : '';
-          if (ferry) { const fl = h('div', { class: 'lg-lines' }); for (const f of BN.ferries(t).slice(0, 8)) fl.appendChild(h('div', { class: 'li', 'data-tip': f.piers.map(function (p) { return p[0]; }).join(' — ') }, lineIcon({ kind: 'ferry' }), f.name)); box.appendChild(fl); note = noteParts(tail, mix); break; }
+          grad(ramp, '辐射弱', '走廊核心');
+          if (ferry) { const fl = h('div', { class: 'lg-lines' }); for (const f of BN.ferries(t).slice(0, 5)) fl.appendChild(h('div', { class: 'li', 'data-tip': f.piers.map(function (p) { return p[0]; }).join(' — ') }, lineIcon({ kind: 'ferry' }), f.name)); box.appendChild(fl); note = mix; break; }
           const net = g ? BN.auto(t) : null;
-          if (!net || !net.rail.length) { box.appendChild(h('div', { class: 'tiny muted', style: { margin: '4px 0 2px' } }, '本图现在没有普通铁路。')); note = noteParts(tail, mix); break; }
-          if (net.rail.some(function (L) { return L.hsr; })) row(lineIcon({ kind: 'rail', hsr: true }), '高速铁路（红白相间线）');
-          row(lineIcon({ kind: 'rail' }), '普通铁路（黑白相间线）');
-          if (net.named.length) { const rl = h('div', { class: 'lg-lines' }); for (const L of net.named.slice(0, 8)) rl.appendChild(h('div', { class: 'li' }, lineIcon({ kind: 'rail', hsr: L.hsr }), L.name + ' · ' + Math.round(L.km) + ' km')); box.appendChild(rl); }
-          note = noteParts(tail, mix);
+          if (!net || !net.rail.length) { box.appendChild(h('div', { class: 'tiny muted', style: { margin: '4px 0 2px' } }, '本图无额外背景铁路，底色按既有轨交走廊示意。')); note = mix; break; }
+          if (net.rail.some(function (L) { return L.hsr; })) row(lineIcon({ kind: 'rail', hsr: true }), '高速铁路');
+          row(lineIcon({ kind: 'rail' }), '普通铁路');
+          if (net.named.length) { const rl = h('div', { class: 'lg-lines' }); for (const L of net.named.slice(0, 5)) rl.appendChild(h('div', { class: 'li' }, lineIcon({ kind: 'rail', hsr: L.hsr }), L.name + ' · ' + Math.round(L.km) + ' km')); box.appendChild(rl); }
+          note = mix;
           break;
         }
         opts('bgDt', [['avg', '周平均'], ['wd', '工作日'], ['we', '周末']]);
         const sc = (R.rateScales && R.rateScales.bgt) || { hi: 0.2 };
-        grad(ferry ? ['#d0eeec', '#50b6b0', '#106e78'] : ['#ece4d2', '#d69650', '#96461e'], '很少', U.fmtPct(sc.hi, 0) + ' 以上');
-        if (!ls.auto) row(lineIcon(null), ferry ? '线越粗断面客流越大；淡色为停运或未开通' : '线越粗断面客流越大；淡色虚线为停运或未开通');
+        grad(ramp, sc.fallback ? '辐射弱' : '很少', sc.fallback ? '走廊核心' : U.fmtPct(sc.hi, 0) + ' 以上');
+        if (!ls.auto) row(lineIcon(null), '线越粗客流越大；淡色为停运/未通');
         const dt = R.layerOpt.bgDt || 'avg', st = g ? BN.lineStats(g, dt) : null, d = g && g.model.bgDaily ? g.model.bgDaily[dt] : null;
         if (st && d && d.ready) {
           const ref = BN.baseline(g, dt);
@@ -2888,13 +2925,15 @@
           if (ls.auto) { const by = new Map(); for (const s of rows) { const o = by.get(s.L.name); if (!o) by.set(s.L.name, Object.assign({}, s)); else { o.on = o.on || s.on; if (s.riders != null) o.riders = (o.riders || 0) + s.riders; o.change = null; } } rows = Array.from(by.values()); }
           rows.sort(function (a, b) { return (b.riders || 0) - (a.riders || 0); });
           const list = h('div', { class: 'lg-lines' });
-          for (const s of rows.slice(0, 8)) {
+          for (const s of rows.slice(0, 5)) {
             const state = s.on ? (s.riders != null ? U.fmtPeople(Math.round(s.riders)) + ' 人次/日' + (s.change != null && Math.abs(s.change) >= 0.01 ? '，' + (s.change > 0 ? '+' : '−') + U.fmtPct(Math.abs(s.change), 0) : '') : '计算中') : (s.L.y0 && t < BN.yearOf(s.L.y0) ? yr(s.L.y0) + '开通' : '已停运');
             list.appendChild(h('div', { class: 'li', 'data-tip': s.L.name + (ls.auto ? '' : '：' + s.L.stops.length + ' 站') + (s.L.y1 && !ls.auto ? '，' + yr(s.L.y1) + '停运' : '') }, (function () { const ic2 = lineIcon(s.L); if (!s.on) ic2.style.opacity = 0.4; return ic2; })(), s.L.name + ' · ' + state));
           }
           box.appendChild(list);
-        } else box.appendChild(h('div', { class: 'tiny muted', style: { margin: '4px 0 2px' } }, '客流正在计算。'));
-        note = noteParts(ferry ? '颜色为各片区居民的出行里乘渡轮的比例。' : '颜色为各片区居民的出行里乘铁路的比例。', ls.auto ? '本图的线路由地图上标注的车站和码头串成，班次和速度按通用值估算。' : '', mix, '铁路和渡轮不归你经营，不占道路。');
+        } else box.appendChild(h('div', { class: 'tiny muted', style: { margin: '4px 0 2px' } }, '客流计算中，当前按走廊辐射示意。'));
+        note = sc.fallback
+          ? ('深色表示' + (ferry ? '渡轮' : '铁路') + '辐射走廊，' + mix)
+          : ('深色表示乘' + (ferry ? '渡轮' : '铁路') + '比例较高；' + mix);
         break;
       }
       case 'tod': {
@@ -3216,14 +3255,18 @@
   UI.prototype.flyTo = function (x, y, z) { this.R.flyTo(x, y, z || Math.max(this.R.cam.zoom, 22)); };
 
   // ======================== 页面：建设 ========================
-  // 草案分段建设（#12）：按线路勾选要先行建设的区段或车站改造
+  // 草案分段建设（一步到位）：地图直选 + Shift 连选区间 + 首尾快选 + 按预算一键切期 + 自动捆绑依赖 + 本期客流预测
   UI.prototype.draftPhaseBlock = function () {
     const g = this.g(), self = this, d = g.draft, plan = d.net, groups = new Map(), available = new Set();
+    const lineIds = [];
     for (const s of Object.values(plan.segments)) {
       if (!g.draftTrackSelectable || !g.draftTrackSelectable(s)) continue;
-      if (!groups.has(s.line)) groups.set(s.line, []);
-      groups.get(s.line).push(s);
+      if (!groups.has(s.line)) { groups.set(s.line, []); lineIds.push(s.line); }
       available.add(s.id);
+    }
+    for (const lid of lineIds) {
+      const ord = g.draftLineOrder ? g.draftLineOrder(lid) : Object.values(plan.segments).filter(function (s) { return s.line === lid && g.draftTrackSelectable(s); });
+      groups.set(lid, ord);
     }
     const renovations = [];
     for (const s of Object.values(plan.stations)) {
@@ -3236,17 +3279,53 @@
     const selection = new Set((d.phaseIds || []).filter(function (id) { return available.has(id); }));
     d.phaseIds = Array.from(selection);
     if (available.size < 2) return null;
-    return this.sec('dr-phases', '分段建设', available.size + ' 项', function () {
+    const defaultOpen = selection.size > 0 || !!(self.tools && self.tools.phasePick);
+    return this.sec('dr-phases', '分段建设（分期实施）', selection.size ? ('已选 ' + selection.size + ' / ' + available.size + ' 项') : (available.size + ' 项可选'), function () {
       const prices = new Map();
-      const box = h('div', null, h('p', { class: 'note' }, '可勾选部分区段或车站改造分期建设，未勾选的规划保留在草案中。单段报价按整份草案分摊，本期总价按实际选中项单独核算。'));
+      const inputMap = new Map();
+      const masterMap = new Map();
+      const box = h('div');
+
+      // 顶部快捷操作栏：地图直选 + 按预算一键切期 + 清空
+      const pickBtn = h('button', {
+        class: 'btn xs ' + (self.tools && self.tools.phasePick ? 'primary' : ''),
+        'data-tip': '在地图上直接点击区段勾选本期；按住 Shift 点击可连选同线区间',
+        onclick: function () {
+          self.tools.setPhasePick(!self.tools.phasePick);
+          pickBtn.classList.toggle('primary', !!self.tools.phasePick);
+          pickBtn.textContent = self.tools.phasePick ? '退出地图选段' : '地图直选';
+        },
+      }, (self.tools && self.tools.phasePick) ? '退出地图选段' : '地图直选');
+      const syncAllChecks = function () {
+        for (const [id, inp] of inputMap) inp.checked = selection.has(id);
+        for (const [lid, fn] of masterMap) fn();
+      };
+      const applyBudget = function (ratio) {
+        const res = g.draftPhaseByBudget(ratio);
+        selection.clear();
+        for (const id of res.ids) selection.add(id);
+        syncAllChecks();
+        updateSelection();
+        self.toast(res.ids.length ? ('已按 ' + Math.round(ratio * 100) + '% 预算切出 ' + res.ids.length + ' 项') : '当前预算不足以开工首段', res.ids.length ? 'good' : 'warn');
+      };
+      const toolRow = h('div', { class: 'row', style: { gap: '4px', flexWrap: 'wrap', marginBottom: '6px' } },
+        pickBtn,
+        h('button', { class: 'btn xs ghost', onclick: function () { applyBudget(1.0); } }, '按预算100%'),
+        h('button', { class: 'btn xs ghost', onclick: function () { applyBudget(0.75); } }, '留余75%'),
+        h('button', { class: 'btn xs ghost', onclick: function () { applyBudget(0.5); } }, '保守50%'),
+        h('button', { class: 'btn xs ghost', onclick: function () { selection.clear(); syncAllChecks(); updateSelection(); } }, '清空'));
+      box.appendChild(toolRow);
+      box.appendChild(h('p', { class: 'note' }, '未勾选的规划保留在远期蓝图中（地图淡出显示）。依赖移站、插站同组段及两端已落地换乘通道会自动捆绑。'));
+
       for (const [lid, segs] of groups) {
         const lineObj = plan.lines[lid];
         const master = h('input', { type: 'checkbox', 'aria-label': '全选 ' + (lineObj ? lineObj.name : lid) });
         const rows = h('div', { style: { paddingLeft: '14px' } });
         const inputs = segs.map(function (s) {
           const sa = plan.stations[s.a], sb = plan.stations[s.b];
-          const label = (g.net.segments[s.id] ? '改建 · ' : '') + (sa ? sa.name : s.a) + ' — ' + (sb ? sb.name : s.b);
+          const label = (g.net.segments[s.id] ? '改建 · ' : (s.base && s.base.length ? '插站 · ' : '')) + (sa ? sa.name : s.a) + ' — ' + (sb ? sb.name : s.b);
           const input = h('input', { type: 'checkbox', checked: selection.has(s.id) });
+          inputMap.set(s.id, input);
           input.addEventListener('change', function () {
             if (input.checked) selection.add(s.id); else selection.delete(s.id);
             syncMaster();
@@ -3261,6 +3340,7 @@
           master.checked = inputs.every(function (x) { return x.checked; });
           master.indeterminate = !master.checked && inputs.some(function (x) { return x.checked; });
         };
+        masterMap.set(lid, syncMaster);
         syncMaster();
         master.addEventListener('change', function () {
           segs.forEach(function (s, i) {
@@ -3269,14 +3349,26 @@
           });
           updateSelection();
         });
+        const quickPickLine = function (sliceArr) {
+          segs.forEach(function (s) { selection.delete(s.id); });
+          sliceArr.forEach(function (s) { selection.add(s.id); });
+          syncAllChecks(); updateSelection();
+        };
+        const half = Math.max(1, Math.ceil(segs.length / 2));
+        const quickBar = segs.length >= 2 ? h('div', { class: 'row', style: { gap: '4px', paddingLeft: '14px', marginBottom: '4px' } },
+          h('button', { class: 'btn xs ghost', onclick: function () { quickPickLine(segs.slice(0, half)); } }, '首 ' + half + ' 段'),
+          h('button', { class: 'btn xs ghost', onclick: function () { quickPickLine(segs.slice(segs.length - half)); } }, '末 ' + half + ' 段'),
+          h('button', { class: 'btn xs ghost', onclick: function () { quickPickLine(segs); } }, '全选'),
+          h('button', { class: 'btn xs ghost', onclick: function () { quickPickLine([]); } }, '清空')) : null;
         box.appendChild(h('details', { open: groups.size === 1 || segs.some(function (s) { return selection.has(s.id); }) },
           h('summary', null, (lineObj ? lineObj.name : lid) + ' · ' + segs.length + ' 段'),
-          h('label', { class: 'row small' }, master, '全选本线路'), rows));
+          h('label', { class: 'row small' }, master, '全选本线路'), quickBar, rows));
       }
       if (renovations.length) {
         const rows = h('details', { open: true }, h('summary', null, '车站改造 · ' + renovations.length + ' 项'));
         for (const it of renovations) {
           const input = h('input', { type: 'checkbox', checked: selection.has(it.id) });
+          inputMap.set(it.id, input);
           input.addEventListener('change', function () {
             if (input.checked) selection.add(it.id); else selection.delete(it.id);
             updateSelection();
@@ -3288,12 +3380,16 @@
         box.appendChild(rows);
       }
       const status = h('p', { class: 'note', role: 'status' });
+      const bundleNote = h('p', { class: 'small muted' });
       const reconciliation = h('p', { class: 'small muted' });
       let phase, lastPrices;
+      const predBtn = h('button', { class: 'btn sm ghost', disabled: true, onclick: function () {
+        if (d.phaseIds && d.phaseIds.length) { g.requestPrediction(d.phaseIds); self.toast('正在计算本期客流预测…', 'info'); }
+      } }, '预测本期客流');
       const build = h('button', { class: 'btn sm primary', disabled: true, onclick: function () {
         self.confirmDraft(d.phaseIds);
         if (g.draft === d) refresh();
-      } }, '确认所选建设');
+      } }, '确认本期建设');
       const refresh = function () {
         if (g.draft !== d) return;
         const amounts = g.draftSegmentPrices();
@@ -3314,16 +3410,22 @@
         phase = g.draftPhaseQuote(d.phaseIds);
         const can = g.canConfirm(phase);
         const splitTxt = phase && phase.ev && CM.Guangfo && CM.Guangfo.draftSplitText ? CM.Guangfo.draftSplitText(g, phase.ev, phase.net) : '';
-        const text = (phase && phase.ev ? '本期费用 ' + U.fmtMoney(phase.ev.total) + (splitTxt ? '（' + splitTxt + '）' : '') : '') + (can.ok ? ' · 资金已到位' : (phase && phase.ev ? ' · ' : '') + can.reason);
+        const text = (phase && phase.ev ? '本期费用 ' + U.fmtMoney(Math.max(0, phase.ev.total - (phase.ev.refund || 0))) + (splitTxt ? '（' + splitTxt + '）' : '') : '') + (can.ok ? ' · 资金已到位' : (phase && phase.ev ? ' · ' : '') + can.reason);
         if (status.textContent !== text) status.textContent = text;
+        if (phase && phase.autoBundled && phase.autoBundled.length) {
+          bundleNote.textContent = '已自动捆绑 ' + phase.autoBundled.length + ' 项依赖：' + phase.autoBundled.slice(0, 3).join('、') + (phase.autoBundled.length > 3 ? ' 等' : '');
+        } else {
+          bundleNote.textContent = '';
+        }
         build.disabled = !can.ok;
+        predBtn.disabled = !(d.phaseIds && d.phaseIds.length && phase && !phase.reason);
       };
-      const updateSelection = function () { d.phaseIds = Array.from(selection); refresh(); };
-      box.append(reconciliation, build, status);
+      const updateSelection = function () { d.phaseIds = Array.from(selection); refresh(); self.renderDraftbar(); };
+      box.append(reconciliation, bundleNote, h('div', { class: 'row', style: { gap: '6px', marginTop: '6px' } }, build, predBtn), status);
       refresh();
       self.live.push(refresh);
       return box;
-    }, false, 'route');
+    }, defaultOpen, 'route');
   };
   UI.prototype.page_build = function () {
     const g = this.g(), self = this;
@@ -3348,10 +3450,15 @@
       if (!nAdd && !nMod && !nDel) box.appendChild(h('div', { class: 'note' }, '草案暂无变化。'));
       return box;
     }, true, 'tasks'));
-    el.appendChild(this.sec('dr-cost', '费用', U.fmtMoney(ev.total), function () {
+    const refAmt = ev.refund || 0;
+    const costHead = refAmt > 0.5
+      ? (ev.total >= refAmt ? (U.fmtMoney(ev.total - refAmt) + '（含回款 ' + U.fmtMoney(refAmt) + '）') : ('净回款 +' + U.fmtMoney(refAmt - ev.total)))
+      : U.fmtMoney(ev.total);
+    el.appendChild(this.sec('dr-cost', '费用', costHead, function () {
       const box = h('div');
       for (const it of ev.items) box.appendChild(h('div', { class: 'chg small' }, h('span', null, it.label), h('span', { class: 'num' }, U.fmtMoney(it.amount))));
-      if (!ev.items.length) box.appendChild(h('div', { class: 'note' }, '本次修改不产生费用（拆除与小范围调整免费）。'));
+      for (const it of (ev.refundItems || [])) box.appendChild(h('div', { class: 'chg small good' }, h('span', null, it.label), h('span', { class: 'num' }, '回款 +' + U.fmtMoney(it.amount))));
+      if (!ev.items.length && !(ev.refundItems && ev.refundItems.length)) box.appendChild(h('div', { class: 'note' }, '本次修改不产生费用（拆除与小范围调整免费）。'));
       const nDem = self.R.demolitionBoxes().boxes.length;
       if (nDem) box.appendChild(h('div', { class: 'callout warn', style: { marginTop: '6px' } }, '将拆除房屋 ' + nDem + ' 栋，地图上以红色标出。'));
       const gfCashText = (!g.econ.isFree() && g.econ.cityAccounts && CM.Guangfo)

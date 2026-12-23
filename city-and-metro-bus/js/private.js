@@ -17,13 +17,14 @@
   P.SEED_MIN = 20000;      // 万元
   P.SEED_MAX = 4000000;
   P.MAX_SELF = 12;         // 单家私企自建线路上限
-  // v5.62 国家对私铁补贴：不再写死 65% 全额保本，改为「基准比例 + 年度自动调节」——
-  // 国家按当月运营缺口 × 公司当前补贴率发放；每年按过去 12 个月补贴后盈亏调一档：
-  // 亏损则上调（不让私铁总是亏、也不至于无底洞），盈利则下调（不让国家多补），在 25%~80% 区间摆动。
-  P.PRIV_RATE_INIT = 0.50;  // 基准补贴率（起步按缺口的 50%）
-  P.PRIV_RATE_MIN = 0.25;   // 盈利后逐年下调的下限
-  P.PRIV_RATE_MAX = 0.80;   // 亏损后逐年上调的上限
-  P.PRIV_RATE_STEP = 0.08;  // 每年调整一档
+  // v5.66 国家对私铁补贴重构为二段式：
+  //   1) 公益客运周转补贴（按实际周转量发放，单月封顶 ops * 16%，鼓励多拉客流而非躺亏）；
+  //   2) 动态亏损托底补贴（按剩余缺口 × 公司动态补贴率发放，盈利年份下调、亏损年份上调，15%~55%）。
+  P.PRIV_PKM_SUB = 0.22;    // 万元 / 万人公里 / 月（随 opsIndex 缩放）
+  P.PRIV_RATE_INIT = 0.35;  // 基准补贴率（起步按剩余缺口的 35%）
+  P.PRIV_RATE_MIN = 0.15;   // 盈利后逐年下调的下限
+  P.PRIV_RATE_MAX = 0.55;   // 亏损后逐年上调的上限
+  P.PRIV_RATE_STEP = 0.06;  // 每年调整一档
   P.SR_LOSS_RATE = 0.85;    // 国铁亏损补贴比例（保持 85% 不变）
   P.MAX_PRIVATE = 20;      // 单城最多私营交通公司数（默认；单图可在 data_*.js 中用 maxPrivate 覆盖）
   P.maxPrivate = function (g) {
@@ -333,8 +334,9 @@
     const pnl = (CM.Clearing && CM.Clearing.pnl) ? CM.Clearing.pnl(g) : null;
     const p = pnl && pnl[c.id];
     const fare = p ? (p.fare || 0) : 0;
-    const devInc = (CM.UrbanGrowth && CM.UrbanGrowth.privPropertyIncome) ? CM.UrbanGrowth.privPropertyIncome(g, c.id) : 0;
-    const commerce = (p ? (p.commerce || 0) : 0) + devInc;
+    const devInc = (CM.UrbanGrowth && CM.UrbanGrowth.privPropertyIncome) ? CM.UrbanGrowth.privPropertyIncome(g, c.id, { readonly: false }) : 0;
+    const todCom = p ? (p.commerce || 0) : 0;
+    const commerce = todCom + devInc;
     const sub = p ? (p.sub || 0) : 0;
     const ops = p ? (p.cost || 0) : 0;
     const R = CM.Companies;
@@ -408,10 +410,16 @@
         ps.centralTotal = (ps.centralTotal || 0) + centralPay;
       }
     } else {
-      const gap = p ? Math.max(0, p.gap || 0) : Math.max(0, ops - fare - commerce);
-      // v5.62：按公司当前的动态补贴率（默认基准 50%）发放；盈利（无缺口）公司不发。
+      // v5.66 二段式补贴：公益周转补贴（封顶 16% 运营成本）+ 动态亏损托底补贴（按剩余缺口 × 15%~55%）
+      const oi = (g.econ && g.econ.opsIndex) ? g.econ.opsIndex(g.clock ? g.clock.y : 2020) : 1;
+      const pkmM = ((p ? (p.pkm || 0) : 0) / 10000) * 30.4;
+      const pkmSub = Math.min(Math.round(ops * 0.16), Math.round(pkmM * P.PRIV_PKM_SUB * oi));
+      const remGap = Math.max(0, -net - pkmSub);
       const rate = fin.centralRate == null ? P.PRIV_RATE_INIT : fin.centralRate;
-      centralPay = Math.round(gap * rate);
+      const lossSub = Math.round(remGap * rate);
+      centralPay = pkmSub + lossSub;
+      fin.pkmSub = pkmSub;
+      fin.lossSub = lossSub;
       if (centralPay > 0) {
         fin.cash += centralPay;
         fin.centralTotal = (fin.centralTotal || 0) + centralPay;
@@ -422,7 +430,7 @@
     fin.centralMonth = centralPay;
     fin.railCoop = railCoop;
     fin.ym = typeof g.ym === 'function' ? g.ym() : null;
-    fin.fare = fare; fin.commerce = commerce; fin.devIncome = devInc; fin.sub = sub; fin.ops = ops; fin.ap = ap; fin.net = net;
+    fin.fare = fare; fin.commerce = commerce; fin.todCom = todCom; fin.devIncome = devInc; fin.sub = sub; fin.ops = ops; fin.ap = ap; fin.net = net;
 
     // 股权分红：账面可分配净利润包含国家政策补贴（sub + centralPay），按 govPct% 分配给公营主网
     const bookNet = net + centralPay;
@@ -1012,28 +1020,74 @@
     return fmt(seq);
   };
 
-  // 双向产权隔离检查：私企规划不可改公营/多企混改，延长单一其他健康私企线路时自动切企；政府不可直接改私企线
+  // 双向产权隔离检查：私企规划不可改公营/多企混改，延长单一其他健康私企线路时自动切企；政府不可直接改私企线。
+  // 同站换乘豁免：公营新线接入既有私铁/国铁车站做同站换乘（含为新线增设天地换乘站台层、扩容站厅、新建跨公司换乘通道）不视为修改对方线路。
   P.checkOwnershipGuard = function (g, ev, targetNet, planOrg) {
     if (!g || !g.net || !targetNet) return { ok: true };
+    const M = CM.Metro, U = CM.U;
     const touched = new Set();
-    if (ev && ev.affectedLines) {
-      for (const lid of ev.affectedLines) touched.add(lid);
-    }
+    const lineAttrsEq = function (a, b) {
+      if (!a || !b) return false;
+      return a.name === b.name && a.color === b.color && a.speed === b.speed &&
+        a.grade === b.grade && a.sys === b.sys && a.owner === b.owner && a.coId === b.coId &&
+        a.root === b.root && a.main === b.main &&
+        JSON.stringify(a.svcs || null) === JSON.stringify(b.svcs || null);
+    };
+    const segChanged = function (os, ns) {
+      if (!os || !ns) return true;
+      return ns.a !== os.a || ns.b !== os.b || ns.line !== os.line ||
+        ns.type !== os.type || (ns.curve || '') !== (os.curve || '') ||
+        !!ns.noiseBarrier !== !!os.noiseBarrier ||
+        JSON.stringify(ns.transition || null) !== JSON.stringify(os.transition || null) ||
+        JSON.stringify(ns.tunnel || null) !== JSON.stringify(os.tunnel || null) ||
+        JSON.stringify(ns.pts || null) !== JSON.stringify(os.pts || null);
+    };
+    // a. 线路删除或线路属性变更
     for (const lid in g.net.lines) {
-      if (!targetNet.lines || !targetNet.lines[lid]) touched.add(lid);
+      const ol = g.net.lines[lid], nl = targetNet.lines && targetNet.lines[lid];
+      if (!nl || !lineAttrsEq(ol, nl)) touched.add(lid);
     }
+    // b. 区段新增、删除或几何/属性变更（仅标记对应区段的所属线路）
     for (const sid in g.net.segments) {
       const os = g.net.segments[sid];
       const ns = targetNet.segments && targetNet.segments[sid];
-      if (!ns || ns.a !== os.a || ns.b !== os.b || ns.line !== os.line ||
-          ns.type !== os.type || JSON.stringify(ns.pts || null) !== JSON.stringify(os.pts || null)) {
+      if (!ns || segChanged(os, ns)) {
         if (os.line) touched.add(os.line);
+        if (ns && ns.line) touched.add(ns.line);
       }
     }
     for (const sid in (targetNet.segments || {})) {
       const ns = targetNet.segments[sid];
       if (!g.net.segments[sid] && ns && ns.line && g.net.lines[ns.line]) {
         touched.add(ns.line);
+      }
+    }
+    // c/d. 既有车站：仅当车站被拆、移动、改主站型，或某既有线自身的站台层/方向/越行线/配对被改时才标记该线路；
+    // 豁免：接入新线同站换乘、为新线增设 lv[newLid]、扩容站厅 size、跨公司换乘通道 links
+    const sizeRank = { S: 0, M: 1, L: 2, XL: 3 };
+    for (const sid in g.net.stations) {
+      const os = g.net.stations[sid], ns = targetNet.stations && targetNet.stations[sid];
+      if (!os || os.v) continue;
+      const oldLines = M && M.stationLines ? M.stationLines(g.net, sid) : [];
+      if (!oldLines.length) continue;
+      if (!ns || ns.v || (U ? U.dist(os.x, os.y, ns.x, ns.y) > 1e-6 : (os.x !== ns.x || os.y !== ns.y)) || os.type !== ns.type) {
+        for (const lid of oldLines) touched.add(lid);
+        continue;
+      }
+      // 站厅缩小或站台缩短视为修改原线路；扩容则豁免（兼容同站换乘自动/手动扩容）
+      const hallShrink = (sizeRank[ns.size] ?? 1) < (sizeRank[os.size] ?? 1);
+      const oldPl = M && M.platLen ? M.platLen(os) : os.size;
+      const newPl = M && M.platLen ? M.platLen(ns) : ns.size;
+      const platShrink = (sizeRank[newPl] ?? 1) < (sizeRank[oldPl] ?? 1);
+      const xpChanged = JSON.stringify(os.xp || null) !== JSON.stringify(ns.xp || null);
+      for (const lid of oldLines) {
+        if (hallShrink || platShrink || xpChanged) { touched.add(lid); continue; }
+        const ptOld = M && M.platType ? M.platType(os, lid) : os.type;
+        const ptNew = M && M.platType ? M.platType(ns, lid) : ns.type;
+        if (ptOld !== ptNew) { touched.add(lid); continue; }
+        if (((os.pd && os.pd[lid]) ?? null) !== ((ns.pd && ns.pd[lid]) ?? null)) { touched.add(lid); continue; }
+        if (JSON.stringify((os.po && os.po[lid]) || null) !== JSON.stringify((ns.po && ns.po[lid]) || null)) { touched.add(lid); continue; }
+        if (!!(os.passing && os.passing[lid]) !== !!(ns.passing && ns.passing[lid])) { touched.add(lid); continue; }
       }
     }
     const pubLines = [];

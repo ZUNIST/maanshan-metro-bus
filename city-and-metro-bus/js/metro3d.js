@@ -334,6 +334,7 @@
     });
     for (let i = 0; i < C.stations.length; i++) {
       const s = C.stations[i]; if (s.v) continue;
+      if (CM.Metro.isBusStation && CM.Metro.isBusStation(C.net, s.id, s)) continue;
       if (R.stationHidden && R.stationHidden(C, i)) continue;
       const src = (g.draft && g.draft.net.stations[s.id]) || g.net.stations[s.id] || s;
       const era = CM.Agents.eraOf(Math.max((s.built && s.built[0]) || y, y - 40, src.renov || 0));

@@ -134,6 +134,8 @@
   // 实测（ms30）纯里程下 3.7 km 的接驳线只分得 3.8%，0.3 之后升到 9.9%，
   // 而大网从 95.2% 降到 86.7%——倾斜有限，不破坏「按里程」的主体逻辑。
   C.BOARD_WEIGHT = 0.3;
+  C.PRIV_OPS_EFF = 0.72;   // 私铁运营效率系数（相比公营冗余更低，合理选线可在不计修建成本时实现微弱盈利）
+  C.PRIV_TOD_MUL = 1.65;   // 私铁站体商业开发效率溢价（东急/港铁模式）
 
   // ---------------- 各公司分开计价（v3.89） ----------------
   // 不再「全网算一笔票款再按比例分摊」，而是仿真里就按公司拆开计价：
@@ -259,11 +261,20 @@
       t.share = dir ? (dir.by[k] || 0) / dir.total : (sh[k] || 0);
       t.train = t.ckm * CFG.ops.carKmCost * oi * 30.4;
       if (t.train <= 0 && t.km > 0) t.train = t.km * 36 * oi;   // 万元/km/月 的兜底（≈432 万/km/年）
-      t.cost = t.stationOps + t.linkOps + t.todCost + t.train;
-      t.income = t.fare + t.commerce;
-      t.gap = t.cost - t.income;
       const coObj = R && R.get ? R.get(g, +k) : null;
-      const subR = (coObj && coObj.kind === 'private') ? privRate : rate;
+      const isPriv = !!(coObj && coObj.kind === 'private');
+      if (isPriv) {
+        t.commerce *= C.PRIV_TOD_MUL;
+        t.stationOps *= C.PRIV_OPS_EFF;
+        t.train *= C.PRIV_OPS_EFF;
+        t.devIncome = (CM.UrbanGrowth && CM.UrbanGrowth.privPropertyIncome) ? CM.UrbanGrowth.privPropertyIncome(g, +k, { readonly: true }) : 0;
+      } else {
+        t.devIncome = 0;
+      }
+      t.cost = t.stationOps + t.linkOps + t.todCost + t.train;
+      t.income = t.fare + t.commerce + t.devIncome;
+      t.gap = t.cost - t.income;
+      const subR = isPriv ? privRate : rate;
       t.sub = t.gap > 0 ? t.gap * subR : 0;
       t.net = t.income + t.sub - t.cost;
       t.cover = t.cost > 0 ? t.income / t.cost : 0;

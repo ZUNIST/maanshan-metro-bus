@@ -82,11 +82,12 @@
   UI.prototype.predictionBlock = function () {
     const g = this.g(), self = this, d = g.draft;
     const box = h('div', { class: 'sec open' });
-    box.appendChild(h('div', { class: 'sec-h', style: { cursor: 'default' } }, '效果预测', h('span', { class: 'sum' }, '仅供参考')));
+    const p = d && d.pred;
+    const pLabel = p && (p.phaseLabel || (p.result && p.result.phaseLabel));
+    box.appendChild(h('div', { class: 'sec-h', style: { cursor: 'default' } }, '效果预测', h('span', { class: 'sum' }, pLabel ? (pLabel + ' · 仅供参考') : '仅供参考')));
     const inner = h('div', { class: 'inner', style: { padding: '0 2px 10px' } });
     box.appendChild(inner);
     if (!d) return box;
-    const p = d.pred;
     const runBtn = function (label) { return h('button', { class: 'btn sm', onclick: function () { g.requestPrediction(); } }, label); };
     if (p.state === 'idle') {
       inner.append(h('div', { class: 'note' }, '在草案静止约 1 秒后自动计算，或手动开始。预测基于当前城市状态比较建线前后的出行选择与道路交通。'), h('div', { style: { marginTop: '6px' } }, runBtn('计算效果预测')));
@@ -293,6 +294,30 @@
     b.appendChild(h('div', { class: 'note' }, ic('trend', 13), ' 开发等级越高，车站对周边约 1 km 新增人口与岗位的吸引越强，几年后这里会更繁华；城市发展图层 →「地铁带动」可以查看。'));
     if (CM.UrbanGrowth && CM.UrbanGrowth.enabled(this.g())) {
       const g = this.g();
+      const todOwner = CM.UrbanGrowth.privStationTodOwner ? CM.UrbanGrowth.privStationTodOwner(g, id) : null;
+      if (todOwner && lv < topLv) {
+        const nextLv = lv === 0 ? 1 : lv + 1;
+        const nextCost = CM.UrbanGrowth.privStationTodCost(g, id, nextLv);
+        const lvNm = (T.LEVELS[nextLv] && T.LEVELS[nextLv].name) || (nextLv + ' 级');
+        if (todOwner.controlled) {
+          const doTod = function (payer) {
+            const res = CM.UrbanGrowth.buildPrivStationTod(g, id, { payer: payer });
+            if (!res || !res.ok) return self.toast((res && res.why) || '建设失败', 'bad');
+            if (self.R) { self.R._tod = null; self.R._todL = null; }
+            self.toast('已为【' + res.org.name + '】将「' + s.name + '」升至 ' + lvNm, 'good');
+            if (after) after(); else self.rerenderPage();
+          };
+          b.appendChild(h('div', { class: 'callout', style: { marginTop: '8px' } },
+            h('div', { class: 'small', style: { marginBottom: '5px' } },
+              '控股公司操作：你已控股【' + todOwner.org.name + '】（持股 ' + todOwner.govPct + '%），可手动建设站体 TOD 提升商业收益。'),
+            h('div', { class: 'row', style: { gap: '6px', flexWrap: 'wrap' } },
+              h('button', { class: 'btn xs primary', onclick: function () { doTod('org'); } }, '指令公司升至' + lvNm + ' · ' + U.fmtMoney(nextCost)),
+              h('button', { class: 'btn xs', onclick: function () { doTod('gov'); } }, '政府代资帮建 · ' + U.fmtMoney(nextCost)))));
+        } else {
+          b.appendChild(h('div', { class: 'note tiny', style: { marginTop: '6px' } },
+            '本站由【' + todOwner.org.name + '】运营（当前持股 ' + todOwner.govPct + '%），在「公司运营」增持至 ≥51% 控股后可手动指令建站体 TOD。'));
+        }
+      }
       b.appendChild(h('div', { class: 'row', style: { marginTop: '6px', gap: '6px' } },
         h('button', { class: 'btn xs', onclick: function () {
           const ugs = CM.UrbanGrowth.ensure(g);
@@ -549,8 +574,11 @@
         const opsD = (M.stationOpsBase ? M.stationOpsBase(g.net, C.stations[k]) : (CFG.ops.stationDaily[C.stations[k].size] || 0)) * oi;
         return self.kv([['车站容量', U.fmtInt(cap) + ' 人次/小时'], ['日运营费用', U.fmtMoney(opsD)], ['建成时间', official.built ? official.built[0] + '年' + official.built[1] + '月' : '—'], ['高峰小时客流', CM.Settings.get('detail') === 'pro' && pw && pe ? '工作日 ' + U.fmtInt(pw.peak[k]) + ' · 周末 ' + U.fmtInt(pe.peak[k]) + ' 人次' : U.fmtInt(sd.peak[k]) + ' 人次']]);
       }));
-      el.appendChild(this.todBlock(id));
-      el.appendChild(this.decorBlock(id));
+      const isBusSt = M.isBusStation ? M.isBusStation(g.net, id, s) : false;
+      if (!isBusSt) {
+        el.appendChild(this.todBlock(id));
+        el.appendChild(this.decorBlock(id));
+      }
     } else if (official && k !== undefined) {
       el.appendChild(this.callout('warn', 'warn', '尚未接入运营线路：接入线路并确认建设后才提供服务。'));
       const noWalk = !g.model.net.acc.trees[k];
@@ -570,10 +598,11 @@
     const lines = M.stationLines(net, id).map(function (l) { return net.lines[l]; }).filter(Boolean);
     const b = h('div');
     const stSys = (function () {
-      const s0 = lines.length ? M.sysOf(lines[0]) : 'metro';
-      return lines.length && lines.every(function (L) { return M.sysOf(L) === s0; }) ? s0 : 'metro';
+      const s0 = lines.length ? M.sysOf(lines[0]) : (s.sys || 'metro');
+      return lines.length && lines.every(function (L) { return M.sysOf(L) === s0; }) ? s0 : (lines.length ? 'metro' : s0);
     })();
-    const isLightSt = stSys === 'bus' || stSys === 'tram';
+    const isBusSt = stSys === 'bus';
+    const isLightSt = isBusSt || stSys === 'tram';
     const rebuild = !!official && official.type !== s.type;
     if (isLightSt) {
       b.appendChild(h('div', { class: 'field' }, h('label', null, '车站规模'), self.sizeCards({
@@ -624,9 +653,11 @@
         h('div', { class: 'tiny muted' }, hasPair ? '配对线路换乘时间减半，站内换乘能力提高 20%。' : '同层、同制式的两条线路，站台夹角不超过 15°，间距不超过 30 m。'),
         blocked.length ? h('details', { class: 'pair-details' }, h('summary', { class: 'small' }, '暂不可配对的线路 (' + blocked.length + ')'), blocked) : null));
     }
-    const tc = h('div', { class: 'seg-ctl' });
-    for (const t of ['underground', 'surface', 'elevated']) tc.appendChild(h('button', { class: s.type === t ? 'on' : '', onclick: function () { const c = latest(); if (c && c.type !== t) g.edit(function (n) { n.stations[id].type = t; delete n.stations[id].elev; M.normalizeLevels(n); }); } }, CFG.metro.typeName[t], official && official.type === t && s.type !== t ? h('small', null, '（已建）') : null));
-    b.appendChild(h('div', { class: 'field' }, h('label', null, (lines.length > 1 ? '主站台形式' : '车站形式') + (official ? '（改建按新建计费；选回已建形式即撤销改建）' : '')), tc));
+    if (!isBusSt) {
+      const tc = h('div', { class: 'seg-ctl' });
+      for (const t of ['underground', 'surface', 'elevated']) tc.appendChild(h('button', { class: s.type === t ? 'on' : '', onclick: function () { const c = latest(); if (c && c.type !== t) g.edit(function (n) { n.stations[id].type = t; delete n.stations[id].elev; M.normalizeLevels(n); }); } }, CFG.metro.typeName[t], official && official.type === t && s.type !== t ? h('small', null, '（已建）') : null));
+      b.appendChild(h('div', { class: 'field' }, h('label', null, (lines.length > 1 ? '主站台形式' : '车站形式') + (official ? '（改建按新建计费；选回已建形式即撤销改建）' : '')), tc));
+    }
     // 车站轨面标高（#17，源自 Starry 1.6）：公交站牌固定贴地，其余制式可在允许范围内调整相对地面高度
     if (stSys !== 'bus') {
       const rg = M.levelRange[s.type] || [0, 0], minZ = rg[0], maxZ = rg[1], level = M.stationLevel(s);
@@ -686,8 +717,8 @@
         h('div', { class: 'plat-levels' }, rows),
         h('div', { class: 'tiny muted' }, '快车不停车通过本站时，站站停列车在侧线待避，快车不会被堵在后面；造价按同站造价的 55% 计。')));
     }
-    // 站台方向（v2.1 玩家反馈）：每条线路的站台直线段朝向，草案中随时可调（含尚未确认建设的车站）；自动时随相邻轨道取顺直方向
-    if (lines.length) {
+    // 站台方向（v2.1 玩家反馈）：公交站牌不设站台方向；其余制式可调
+    if (lines.length && !isBusSt) {
       const box = h('div', { class: 'plat-levels' });
       const bearing = function (a) { const b = Math.round(((a * 180 / Math.PI) + 90) % 180); return b === 0 ? '南北向' : (b === 90 ? '东西向' : (b < 90 ? '北偏东 ' + b + '°' : '北偏西 ' + (180 - b) + '°')); };
       for (const l of lines) {
@@ -917,7 +948,7 @@
     const segs = M.lineSegs(net, lid);
     let len = 0; for (const s of segs) len += M.segGeom(net, s, g.city).lenM;
     const radiusTip = M.isBus(line) ? '，沿城市道路转弯、不设最小曲线半径' : '，最小转弯半径 ' + M.minRadius(line) + ' m';
-    el.appendChild(h('div', { class: 'row', style: { marginBottom: '8px', flexWrap: 'wrap' } }, h('span', { class: 'swatch', style: { background: AX.line(line), width: '22px', height: '8px' } }), h('span', { class: 'tag' }, M.TOPO_NAME[tp.topo]), (M.isLight(line) ? h('span', { class: 'tag info', 'data-tip': M.sysName(line) + ' · ' + (M.sysGrade(line) || {}).name + '：标称 ' + M.lineKmh(line) + ' km/h' + radiusTip }, M.sysName(line) + ' · ' + (M.sysGrade(line) || {}).name) : null),
+    el.appendChild(h('div', { class: 'row', style: { marginBottom: '8px', flexWrap: 'wrap' } }, h('span', { class: 'swatch', style: { background: AX.line(line), width: '22px', height: '8px' } }), h('span', { class: 'tag' }, M.TOPO_NAME[tp.topo]), (M.sysGrade(line) ? h('span', { class: 'tag info', 'data-tip': M.sysName(line) + ' · ' + M.sysGrade(line).name + '：' + M.lineKmh(line) + ' km/h' + radiusTip }, M.sysName(line) + ' · ' + M.sysGrade(line).name) : null),
       h('span', { class: 'tag', 'data-tip': '运行速度：' + (M.isBus(line) ? '公交沿道路转弯，无半径限制' : '最小转弯半径 ' + M.minRadius(line) + ' m') }, M.lineKmh(line) + ' km/h'), h('span', { class: 'tag' }, U.fmtKm(len)), h('span', { class: 'tag' }, tp.stations.length + ' 站'), !g.net.lines[lid] ? h('span', { class: 'tag info' }, '草案中') : null, h('span', { class: 'grow' }), this.favBtn('lines', lid)));
     if (!line.rail && CM.Private && CM.Private.isPrivate && self.enterPrivPlan) {
       const ow = line.owner != null ? line.owner : (CM.Companies ? CM.Companies.lineCo(line) : 0);
@@ -980,7 +1011,6 @@
           ['运营速度', spd + ' km/h（可在「列车运营」里改，与路权无关）'],
           ['平交道口', gd.crossPerKm > 0 ? gd.crossPerKm + ' 口/km × ' + gd.crossSec + ' s ≈ 每公里 ' + Math.round(dlyKm) + ' s' : '无（全独立路权）'],
           ['路权构成', '沿路 ' + U.fmtKm(along) + ' · 穿街区 ' + U.fmtKm(cross) + ' · 独立路基 ' + U.fmtKm(own)],
-          ['旅行速度', travel > 0 ? travel.toFixed(1) + ' km/h（标称 ' + spd + '，含停站与道口）' : '计算中…'],
           ['单位造价', tot > 0 && cost > 0 ? (cost / tot * 1000 / 10000).toFixed(2) + ' 亿/km' : '—'],
           ['票价', UI.fareText(fare, true, true) + '（独立票制，与地铁分开计价）'],
         ]);
