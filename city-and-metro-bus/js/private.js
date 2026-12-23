@@ -947,7 +947,7 @@
     return CM.Companies.get(g, st.orgId) || null;
   };
 
-  P.enterPlan = function (g, orgId, coPayMode) {
+  P.enterPlan = function (g, orgId, coPayMode, opts) {
     if (!P.enabled(g)) return { ok: false, why: '当前剧本未启用私营交通公司' };
     const org = (orgId != null && CM.Companies && CM.Companies.get)
       ? CM.Companies.get(g, orgId)
@@ -959,29 +959,42 @@
     }
     if (org.kind === 'private' && org.fin && org.fin.distress) return { ok: false, why: org.name + ' 处于财务危机中，请先折价注资纾困后再规划新线' };
     const cur = P.planState(g);
-    const ev = g.draft && g.draftEval ? g.draftEval() : null;
-    if (ev && ev.changed && (!cur || cur.orgId !== org.id)) {
-      const guard = P.checkOwnershipGuard(g, ev, g.draft.net, org);
-      if (!guard.ok || (guard.adoptedOrg && guard.adoptedOrg.id !== org.id)) {
-        return { ok: false, why: '请先确认或放弃当前建设草案，再切换规划主体' };
+    const mode = (coPayMode === 'grant' || coPayMode === 'ppp' || coPayMode === 'equity' || coPayMode === 'rnp') ? coPayMode : 'equity';
+    let slotRes = null;
+    if (!cur || cur.orgId !== org.id) {
+      const prevKey = g.activeDraftKey ? g.activeDraftKey() : 'pub';
+      if (g.parkActiveDraft) g.parkActiveDraft();
+      g._privPlan = { orgId: org.id, coPayMode: mode };
+      if (g.activateDraftSlot) {
+        slotRes = g.activateDraftSlot(opts && opts.adoptDraft ? { adoptFromKey: prevKey } : null);
       }
+    } else {
+      cur.coPayMode = mode;
     }
-    const mode = (coPayMode === 'grant' || coPayMode === 'ppp' || coPayMode === 'equity') ? coPayMode : 'equity';
-    g._privPlan = { orgId: org.id, coPayMode: mode };
     if (g.emit) { g.emit('privPlan', org); g.emit('draft'); }
-    return { ok: true, org: org, state: g._privPlan };
+    return {
+      ok: true,
+      org: org,
+      state: g._privPlan,
+      restored: !!(slotRes && slotRes.draft),
+      rebased: !!(slotRes && slotRes.rebased),
+      draftCount: (slotRes && slotRes.count) || 0,
+    };
   };
 
-  P.exitPlan = function (g, force) {
+  P.exitPlan = function (g) {
     const cur = P.planState(g);
-    if (!cur) return { ok: true };
-    const ev = g && g.draft && g.draftEval ? g.draftEval() : null;
-    if (!force && ev && ev.changed) {
-      return { ok: false, why: '请先确认或放弃当前私企草案，再退出私铁规划模式' };
-    }
+    if (!cur) return { ok: true, restored: false, rebased: false, draftCount: 0 };
+    if (g && g.parkActiveDraft) g.parkActiveDraft();
     g._privPlan = null;
+    const slotRes = (g && g.activateDraftSlot) ? g.activateDraftSlot() : null;
     if (g && g.emit) { g.emit('privPlan', null); g.emit('draft'); }
-    return { ok: true };
+    return {
+      ok: true,
+      restored: !!(slotRes && slotRes.draft),
+      rebased: !!(slotRes && slotRes.rebased),
+      draftCount: (slotRes && slotRes.count) || 0,
+    };
   };
 
   P.setPlanCoPay = function (g, mode) {

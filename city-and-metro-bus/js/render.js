@@ -3853,6 +3853,11 @@
     const key = this.themeName + ':' + AX.flag() + ':' + lay + ':' + city.version + ':' + g.clock.y + ':' + g.clock.m + ':' + (lay === 'cover' ? g.netVersion + ':' + LO.cover : '') + (lay === 'bgt' ? LO.bgK + ':' + LO.bgDt + ':' + model.version + ':' + bgdReady + ':' + model.cycles + ':' + g.netVersion + ':' + (model.settled ? 's' : '') : '') + (lay === 'fac' ? LO.facP + ':' + LO.facDt : '') + (lay === 'gap' ? LO.gapDt + ':' + g.netVersion : '') + (lay === 'mshare' ? LO.shareDt : '') + (lay === 'dev' ? LO.devK + ':' + LO.devB + ':' + (g.eraBase ? g.eraBase.id : '') + (LO.devK === 'pull' ? ':' + g.netVersion + ':' + (model.dailyStale ? 0 : model.version) : '') : '') + (lay === 'land' ? ':' + g.netVersion + ':' + (g.urbanGrowth ? (g.urbanGrowth.zoningVer + ':' + g.urbanGrowth.hubVer) : 0) : '') + (dyn ? ':' + model.cycles + ':' + (model.settled ? 's' : '') : '') + (lay === 'econ' ? ':' + LO.econK : '');
     const old = this.heatLayers.get(lay);
     if (old && old.key === key && old.access === access) { this.heat = old.cv; this.heatKey = key; return; }
+    // 动态热力图节流：镜头拖动或后台交通求解尚未收敛时，每 300ms 最多重建一次，避免每次 model.cycles++ 同帧卡顿
+    if (dyn && old && old.cv && old.theme === this.themeName && (this.interacting || !model.settled)) {
+      const now = performance.now();
+      if (now - (old.builtAt || 0) < 300) { this.heat = old.cv; return; }
+    }
     this.heatKey = key;
     this.heat = old && old.cv.width === W && old.cv.height === H ? old.cv : makeCanvas(W, H);
     const ctx = this.heat.getContext('2d');
@@ -4073,7 +4078,7 @@
     }
     ctx.putImageData(img, 0, 0);
     this.heatRevision=(this.heatRevision||0)+1;
-    this.heatLayers.set(this.layer, { key: key, access: access, cv: this.heat });
+    this.heatLayers.set(this.layer, { key: key, access: access, cv: this.heat, theme: this.themeName, builtAt: performance.now() });
     // 图例写出色标的实际范围
     if (rateScale) { const S = this.rateScales || (this.rateScales = {}), was = S[lay]; S[lay] = rateScale; if ((!was || was.lo !== rateScale.lo || was.hi !== rateScale.hi) && CM.ui && CM.ui.layer === lay && CM.ui.renderDock) CM.ui.renderDock(); }
     if (lay === 'dev') {

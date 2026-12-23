@@ -626,7 +626,8 @@
 
   // ---------------- C2. 全图实时地价引擎与季度土地拍卖 ----------------
   // O(N) 刷新全城逐格地价属性 city.landPrice[c]（单位：万元/格），供地价图层、控规悬停与土拍估值统一复用
-  UG.updateLandPrices = function (g) {
+  // 分片生成器版本供月结调用（单步 <= 4ms），同步版本直接 drain
+  UG.updateLandPricesGen = function* (g) {
     if (!g || !g.city) return null;
     const city = g.city, W = city.W, H = city.H, N = city.N;
     if (!(city.landPrice instanceof Float32Array) || city.landPrice.length !== N) {
@@ -691,8 +692,13 @@
     let min = Infinity, max = 0, sum = 0, cnt = 0;
     const BINS = 64;
     const hist = new Int32Array(BINS);
+    let sliceT = (typeof performance !== 'undefined' ? performance.now() : 0);
 
     for (let gy = 0, c = 0; gy < H; gy++) {
+      if (gy > 0 && (gy & 15) === 0 && typeof performance !== 'undefined' && performance.now() - sliceT >= 4) {
+        yield;
+        sliceT = performance.now();
+      }
       for (let gx = 0; gx < W; gx++, c++) {
         const lu = luArr[c];
         if (lu === 5 || lu === 7 || lu === 8 || lu === 9 || lu === 10 || (lfArr && lfArr[c] < 0.35)) {
@@ -748,6 +754,12 @@
     city.landPriceStats = stats;
     city.landPriceVer = (city.landPriceVer || 0) + 1;
     return stats;
+  };
+  UG.updateLandPrices = function (g) {
+    const it = UG.updateLandPricesGen(g);
+    let r = it.next();
+    while (!r.done) r = it.next();
+    return r.value;
   };
 
   UG.cellLandPrice = function (g, gx, gy) {
@@ -1925,16 +1937,18 @@
   // v5 旧档兼容策略（有意不做强制迁移）：旧 s.auctions / s.projects / todHoldings /
   // landBank / privDev 继续按 legacy 规则结算到自然结清；新挂牌一律走开发单元状态机。
   // 强迁移会打断旧合同、造成两套价格与工期并行，反而损伤旧档；这些存量已在「土地市场 → 存量合同」集中展示。
-  // ---------------- 月度总结算（O(N) 轻量刷新，无卡顿） ----------------
-  UG.monthly = function (g) {
+  // ---------------- 月度总结算（分片生成器，单步 <= 4ms） ----------------
+  UG.monthlyGen = function* (g) {
     if (!UG.enabled(g)) return;
     const s = UG.ensure(g);
     const ym = typeof g.ym === 'function' ? g.ym() : 0;
     const cyc = (g.macro && CM.Macro && CM.Macro.factors) ? (CM.Macro.factors(g).com || 1) : 1;
 
-    // 1) 刷新枢纽能级与都市圈阶段，并同步全图实时地价
+    // 1) 刷新枢纽能级与都市圈阶段，并分片同步全图实时地价
     UG.refreshHubs(g);
-    UG.updateLandPrices(g);
+    yield;
+    yield* UG.updateLandPricesGen(g);
+    yield;
 
     // 2) 推进土拍在建项目
     for (const p of s.projects) {
@@ -1949,6 +1963,7 @@
     UG.refreshTodLevels(g);
     UG.planMonthly(g);            // 规划到期入历史（加成本身按月衰减，不在这里删）
     UG.regionMonthly(g);          // 五年片区：30 月评审，不取消就自动续期（加成 ×0.92）
+    yield;
 
     // 3) 推进政府自持 TOD 并结算商业租金
     for (const t of s.todHoldings) {
@@ -1985,9 +2000,11 @@
     for (const d of s.privDev) if ((d.monthsLeft || 0) > 0) d.monthsLeft--;
 
     // 4.5) 私铁自主建站体 TOD + 沿线开发/旧改（享产城与租金额外加成）
+    yield;
     UG.tickPrivateStationTod(g);
     UG.autoDevelopPrivate(g);
     UG.tickPrivateUnits(g);
+    yield;
 
     // 5) 旧版季度挂牌停止新增（v5 定案）：新挂牌一律走开发单元状态机；
     //    s.auctions 只保留旧档存量，继续落槌/捂地到自然结清。
@@ -2008,6 +2025,10 @@
       if (s.planHist.length > 8) s.planHist.pop();
       s.plan = null;
     }
+  };
+  UG.monthly = function (g) {
+    const it = UG.monthlyGen(g);
+    while (!it.next().done) { /* sync drain */ }
   };
 
   // ================== 开发单元（v5，P0：数据骨架 + 只读面板） ==================

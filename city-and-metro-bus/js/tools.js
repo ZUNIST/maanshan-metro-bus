@@ -510,10 +510,12 @@
       const sid = R.pickStation(sx, sy), sgId = sid ? null : R.pickSegment(sx, sy);
       const dNet = g.draft.net;
       if (sgId && dNet.segments[sgId] && g.draftTrackSelectable && g.draftTrackSelectable(dNet.segments[sgId])) {
-        const s = dNet.segments[sgId], sa = dNet.stations[s.a], sb = dNet.stations[s.b];
-        const on = (g.draft.phaseIds || []).indexOf(sgId) >= 0;
+        const grp = g.draftVirtualGroup ? g.draftVirtualGroup(sgId) : { segIds: [sgId], a: dNet.segments[sgId].a, b: dNet.segments[sgId].b, hasVirt: false };
+        const sa = dNet.stations[grp.a], sb = dNet.stations[grp.b];
+        const pSet = new Set(g.draft.phaseIds || []);
+        const on = grp.segIds.every(function (id) { return pSet.has(id); });
         this.hover = { kind: 'seg', id: sgId };
-        this.hint = { title: (on ? '取消本期：' : '加入本期：') + (sa ? sa.name : '') + '—' + (sb ? sb.name : ''), lines: ['点击切换 · Shift+点击可连选同线区间'] };
+        this.hint = { title: (on ? '取消本期：' : '加入本期：') + (sa ? sa.name : '') + '—' + (sb ? sb.name : '') + (grp.hasVirt ? '（含虚拟节点）' : ''), lines: ['点击整段切换 · Shift+点击可连选同线区间'] };
         this.ui.setTooltip(this.hint, sx, sy); R.cv.style.cursor = 'var(--cur-pointer)'; return;
       }
       if (sid && dNet.stations[sid] && ((g.draftStationEdits && g.draftStationEdits(sid).length) || (!g.net.stations[sid] && !M.stationLines(dNet, sid).length))) {
@@ -1087,13 +1089,18 @@
     const d = g.draft, net = d.net;
     const set = new Set(d.phaseIds || []);
     if (seg && net.segments[seg] && g.draftTrackSelectable && g.draftTrackSelectable(net.segments[seg])) {
+      const expandGrp = function (sid) { return g.draftVirtualGroup ? g.draftVirtualGroup(sid).segIds : [sid]; };
       if (shiftKey && this.phaseAnchor && net.segments[this.phaseAnchor] && net.segments[this.phaseAnchor].line === net.segments[seg].line) {
         const range = g.draftSegRange(this.phaseAnchor, seg);
-        for (const id of range) set.add(id);
+        let added = 0;
+        for (const id of range) for (const gid of expandGrp(id)) if (!set.has(gid)) { set.add(gid); added++; }
         d.phaseIds = Array.from(set);
-        this.ui.toast('已连选区间 ' + range.length + ' 段', 'good');
+        this.ui.toast('已连选区间（新增 ' + added + ' 段）', 'good');
       } else {
-        if (set.has(seg)) set.delete(seg); else set.add(seg);
+        const grpIds = expandGrp(seg);
+        const allOn = grpIds.every(function (id) { return set.has(id); });
+        if (allOn) grpIds.forEach(function (id) { set.delete(id); });
+        else grpIds.forEach(function (id) { set.add(id); });
         this.phaseAnchor = seg;
         d.phaseIds = Array.from(set);
       }

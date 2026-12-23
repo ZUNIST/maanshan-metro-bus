@@ -1639,7 +1639,7 @@
     const basis = { Z: Z, F: F, A: A, Ls: Ls, lut: lut, act: act, corr: corr, RN: RN, zReg: this.zReg, fA: fA, fL: fL, rate: rate, rw: rate.map(function (r) { return r / rsum; }),
       zPop: this.zPop, zCx: this.zCx, zCy: this.zCy, nx: fn.nx, ny: fn.ny, hostZ: fn.hostZ, kmPerCell: kmPerCell, hubs: hubs, hubTours: hubTours };
     const D = demandWork(basis, ob), start = new Int32Array(Z + 1);
-    const buildMs = CM.__gentle ? 6 : (CFG.perf && CFG.perf.trafficBuildMs) || 12;
+    const buildMs = CM.__gentle ? 4 : (CFG.perf && CFG.perf.trafficBuildMs) || 12;
     let sliceAt = performance.now(), pooled = false;
     // v4.05：开局/读档期间不走线程池——主线程已经算好了这份需求表，池只会再算一遍还占着进度条。
     // v4.28：改成「确认线程活着才用」。载入一开始就预热了池（main.js runLoad），城市生成那三秒同步做完了
@@ -1679,7 +1679,7 @@
       } finally { DemandPool.cancel(req); }
     }
     if (!pooled) for (let i = 0; i < Z; i++) {
-      if (i > 0 && (i & 3) === 0 && performance.now() - sliceAt >= buildMs) { yield; sliceAt = performance.now(); }
+      if (i > 0 && (i & 1) === 0 && performance.now() - sliceAt >= buildMs) { yield; sliceAt = performance.now(); }
       if (D.out.cap - D.n < per) D.out = this._odBufs[this._odFlip] = odGrow(D.out, D.n, Math.max(D.out.cap * 2, D.n + per * 64));
       demandOrigin(D, i);
       start[i + 1] = D.n;
@@ -1704,9 +1704,10 @@
     CM.__gentle = true;
     try {
       this.buildZones();
+      yield;
       yield* this.buildDemandGen();
       if (this.city.roadVersion !== this.roadVer) { this.syncRoad(); yield; }
-      if (this.net || C) { const NC = C || this.net.C, acc = yield* this.computeAccessGen(NC); this.setNetwork(NC, true, acc); } // 步行网络与覆盖随城市变化重算
+      if (this.net || C) { const NC = C || this.net.C, acc = yield* this.computeAccessGen(NC); yield* this.setNetworkGen(NC, true, acc); } // 步行网络与覆盖随城市变化重算
       this.gen = null;
     } finally {
       this.refreshing = false;
@@ -1831,8 +1832,10 @@
       if (!arr) stBk.set(bkKey, arr = []);
       arr.push(m2);
     }
+    const yieldMs = CM.__gentle ? 4 : 5;
+    let sliceT = performance.now();
     for (let k = 0; k < N; k++) {
-      if ((k & 31) === 31) yield;
+      if (k > 0 && performance.now() - sliceT >= yieldMs) { yield; sliceT = performance.now(); }
       const st = C.stations[k];
       const myMax = accM && accM[k] ? accM[k] : maxM;   // 这座车站的步行接驳半径
       trees.push(null);
@@ -2077,6 +2080,7 @@
       }
     }
     // 人口覆盖率
+    yield;
     let pc = 0, pt = 0;
     for (let c = 0; c < nC; c++) { pt += city.pop[c]; if (cellWalk[c] <= maxM) pc += city.pop[c]; }
     return { cellWalk: cellWalk, cellStation: cellStation, cellMax: cellMax, zl: zl, zCov: zCov, zWalk: zWalk, trees: trees, accessible: accessible, catchPop: catchPop, transfers: transfers, coverage: pt > 0 ? pc / pt : 0, zFeedS: zFeedS, zFeedD: zFeedD, NZ: NZ, facKey: fn ? fn.key : '', bgLinks: bgLinks };  };
@@ -2423,6 +2427,35 @@
     }
   };
   // 设置正式运营网络：车站位置/服务/接驳半径未变化时复用既有步行接驳表 acc，显著降低调线改速落地延迟
+  Model.prototype.setNetworkGen = function* (C, keepState, acc0) {
+    this.wake(keepState ? 1 : 4);
+    const oldNet = this.net;
+    const accKey = [
+      this.roadVer || 0, this.year || 0, this.fn ? this.fn.key : '', this.demolishVer || 0,
+      CFG.walk.maxAccessM, CFG.walk.transferMaxM, CFG.CELL_M, C.stations.length,
+      C.stations.map(function (s, i) {
+        return s.id + '@' + s.x + ',' + s.y + ':' + (C.serviced && C.serviced[i] ? 1 : 0) + ':' + (C.accM ? (C.accM[i] || 0) : 0);
+      }).join(';')
+    ].join('|');
+    if (!acc0 && oldNet && oldNet.acc && oldNet._accKey === accKey) acc0 = oldNet.acc;
+    yield;
+    const net = this.buildMetro(C, acc0);
+    net._accKey = accKey;
+    yield;
+    if(!oldNet||oldNet.N!==net.N||oldNet.R!==net.R||oldNet.nE!==net.nE)this.results=null;
+    if (oldNet && (oldNet.N !== net.N || oldNet.nE !== net.nE || oldNet.nNodes !== net.nNodes)) { this.liveBuf = {}; this.predBuf = {}; this.pipeBufs = null; this.predBufs = null; }
+    for (const dt of DT) for (let p = 0; p < this.ctxs[dt].per.length; p++) {
+      const P = this.ctxs[dt].per[p], old = { freq: P.freq, freqDir: P.freqDir, needDir: P.needDir, load: P.load, crowd: P.crowd, stIn: P.stIn, stOut: P.stOut, stXfer: P.stXfer, stBoard: P.stBoard, stDelay: P.stDelay };
+      this.initMetroPer(P, net, p, old, oldNet);
+    }
+    this.net = net;
+    this.busLaneDirty = true;   // 线路变了，公交占路折减要按新线网重算
+    if (this.habitAge) this.setHabit(this.habitAge);
+    this.live=this.resultsFor(this.dayType);
+    this.gen = null;
+    if (!keepState || !this.stDaily || this.stDaily.inn.length !== net.N) this.dailyStale = true;
+    this.version++;
+  };
   Model.prototype.setNetwork = function (C, keepState, acc0) {
     this.wake(keepState ? 1 : 4);
     const oldNet = this.net;
@@ -2580,9 +2613,11 @@
     // 没有工作线程（或线程出错）：在主线程计算，路径表放在这份存储里
     store.parts = null;
     if (!store.dq) { store.dq = new Uint16Array(N * nn); store.order = new Int32Array(N * nn); store.nOrd = new Int32Array(N); }
+    const yieldMs = CM.__gentle ? 4 : 5;
+    let sliceT = performance.now();
     for (let s = 0; s < N; s++) {
       metroTree(net, cost, tAct, s, work, store, this.heap, prm.xpen);
-      if ((s & 3) === 3) yield;
+      if (s + 1 < N && performance.now() - sliceT >= yieldMs) { yield; sliceT = performance.now(); }
     }
     store.skimKey=key;store.transferPen=prm.xpen;store.valid=true;
   };
@@ -2823,7 +2858,14 @@
       }
     }
     pmark(odDone ? 'iter:odpool' : 'iter:odmain');
-    if (!odDone) for (let i = 0; i < Z; i++) { odOrigin(K, i); if ((i & 7) === 7) yield; }
+    if (!odDone) {
+      const yieldMs = CM.__gentle ? 4 : 5;
+      let sliceT = performance.now();
+      for (let i = 0; i < Z; i++) {
+        odOrigin(K, i);
+        if ((i & 1) === 1 && performance.now() - sliceT >= yieldMs) { yield; sliceT = performance.now(); }
+      }
+    }
     pmark('iter:choice');
     st.trips = S[0]; st.metro = S[1]; st.car = S[2]; st.timeSum = S[3]; st.carTime = S[4]; st.metroTime = S[5]; st.fare = S[6]; st.metroPkm = S[7]; st.carPkm = S[8]; st.vkt = S[9];
     // 各公司自收票款（v3.89）：键是公司 id，值为该时段该公司的票款（元）
@@ -2998,19 +3040,22 @@
         auxB = r.aux;
       } else {
         auxB = work.auxB; auxB.fill(0);
+        const yieldMs = CM.__gentle ? 4 : 5;
+        let sliceT = performance.now();
         for (let i = i0; i < i1; i++) {
           const o = runList[i], a0 = pS[o], a1 = pS[o + 1], len = a1 - a0;
           if (!rowT || rowT.length < len) { rowT = work.rowT = new Float32Array(Math.max(len, 256)); rowK = work.rowK = new Float32Array(rowT.length); }
           rowT.fill(NaN, 0, len); rowK.fill(NaN, 0, len);
           carOriginRow(G, time, o, pD, a0, a1, carDem, work, rowT, rowK, a0, auxB);
           merge(a0, len, rowT, rowK, 0);
-          if ((i & 1) === 1) yield;
+          if (performance.now() - sliceT >= yieldMs) { yield; sliceT = performance.now(); }
         }
       }
       for (let a = 0; a < nA; a++) aux[a] += auxB[a];
       yield; // 分块合并也遵守主线程时间切片，避免一次吞掉所有工作线程的结果。
     }
     pmark('car:merge');
+    if (!net.surfaceRoad || net.surfaceRoad.road !== this.road) yield;
     const A = CFG.road.bprA, capF = this.capF || 1, laneMul = this.busLaneMul, surface = this.surfaceRoadImpact(net);
     pmark('car:surface');
     // 公交占路与地面重轨平交折减后的有效容量（未占路且无地面重轨交叉时等价于原式）
@@ -3031,7 +3076,7 @@
         let total=0;for(let a=0;a<nA;a++)total+=P.arcVol[a]*P.arcTime[a];
         lam=first>Math.max(1,total)*.001?Math.min(.2,1/(P.solveSteps+1)):0;
       }
-      else if(derivative(1)>0){let lo=0,hi=1;for(let k=0;k<20;k++){const mid=(lo+hi)/2;if(derivative(mid)>0)hi=mid;else lo=mid;if((k&3)===3)yield;}lam=(lo+hi)/2;}
+      else if(derivative(1)>0){let lo=0,hi=1,sliceT=performance.now();const yieldMs=CM.__gentle?4:5;for(let k=0;k<20;k++){const mid=(lo+hi)/2;if(derivative(mid)>0)hi=mid;else lo=mid;if(performance.now()-sliceT>=yieldMs){yield;sliceT=performance.now();}}lam=(lo+hi)/2;}
       yield;
     }
     let timeError=0,timeWeight=0,cost=0,gap=0;
@@ -3125,6 +3170,10 @@
     this.computeDaily();this.gen=null;this.settled=true;
     this.settledAt={year:this.year,fare:Model.fareKeyAll(this),city:this.city.version,road:this.city.roadVersion,net:this.net,od:this.od};
   };
+  Model.prototype.finishTrafficGen=function*(){
+    yield* this.computeDailyGen();this.gen=null;this.settled=true;
+    this.settledAt={year:this.year,fare:Model.fareKeyAll(this),city:this.city.version,road:this.city.roadVersion,net:this.net,od:this.od};
+  };
   Model.prototype.liveLoop = function* () {
     const self=this;
     for(;;){
@@ -3138,9 +3187,9 @@
       }
       const order=this.dayType==='we'?['we','wd']:['wd','we'],jobs=[];
       for(const dt of order)for(let p=0;p<NP;p++){const P=this.ctxs[dt].per[p],limit=Math.max(this.solveLimit||2,this.periodCurrent(P)?P.reviewLimit||0:0);if(this.needsWork(P,limit))jobs.push([dt,p]);}
-      if(!jobs.length){this.finishTraffic();return;}
+      if(!jobs.length){yield* this.finishTrafficGen();return;}
       yield* this.pipeline(jobs,(j,buf)=>self.iterate(self.net,self.ctxs[j[0]].per[j[1]],j[1],{fullSkim:!self.periodCurrent(self.ctxs[j[0]].per[j[1]]),noSmooth:true,buf}));
-      this.cycles++;this.computeDaily();if(this.reviewObserver)this.reviewObserver();if(this.reviewEnough&&this.reviewEnough())this.clearReviews();yield;
+      this.cycles++;yield* this.computeDailyGen();if(this.reviewObserver)this.reviewObserver();if(this.reviewEnough&&this.reviewEnough())this.clearReviews();yield;
     }
   };
   // 空闲时释放多余的求解缓冲（v2.7.1 性能）：时段流水线每个并行槽位约有 4 个「车站数²」的浮点矩阵（八百站的线网每槽约 19 MB）。
@@ -3197,7 +3246,7 @@
         if(this.onSolveProgress)this.onSolveProgress((c+1)/cycles);   // 载入界面的进度（每完成一轮）
         pmark('solve:prog1');
       }
-      if(DT.every(dt=>this.ctxs[dt].per.every(P=>this.periodUsable(P))))this.finishTraffic();else{this.computeDaily();this.gen=null;}
+      if(DT.every(dt=>this.ctxs[dt].per.every(P=>this.periodUsable(P))))yield* this.finishTrafficGen();else{yield* this.computeDailyGen();this.gen=null;}
     }finally{this.solving--;}
   };
   Model.prototype.solveReviewsGen=function*(){
@@ -3206,10 +3255,10 @@
       for(let c=0;c<REVIEW_ROUNDS;c++){
         const jobs=[];for(const dt of DT)for(let p=0;p<NP;p++){const P=this.ctxs[dt].per[p];if(P.reviewLimit&&this.needsWork(P,P.reviewLimit))jobs.push([dt,p]);}
         if(!jobs.length)break;
-        yield* this.pipeline(jobs,(j,buf)=>self.iterate(self.net,self.ctxs[j[0]].per[j[1]],j[1],{buf,noSmooth:true}));this.cycles++;if(this.reviewObserver){this.computeDaily();this.reviewObserver();}
+        yield* this.pipeline(jobs,(j,buf)=>self.iterate(self.net,self.ctxs[j[0]].per[j[1]],j[1],{buf,noSmooth:true}));this.cycles++;if(this.reviewObserver){yield* this.computeDailyGen();this.reviewObserver();}
         if(this.reviewEnough&&this.reviewEnough()){this.clearReviews();break;}
       }
-      this.finishTraffic();
+      yield* this.finishTrafficGen();
     }finally{this.solving--;}
   };
   Model.prototype.resultsFor=function(dt){return this.results&&this.results[dt==='we'?'we':'wd']||this.ctxs[dt==='we'?'we':'wd'];};
@@ -3328,7 +3377,22 @@
     }
     return o;
   };
-  Model.prototype.computeDaily = function () {
+  const COPY_KEYS = ['arcVol','arcTime','freq','freqDir','needDir','load','stIn','stOut','stXfer','stDelay','stBoard','zTrips','zMetro','zCW','zCT','desTot','desMetro'];
+  function copyPeriodInto(src, dst) {
+    if (!dst) dst = {};
+    for (let i = 0; i < COPY_KEYS.length; i++) {
+      const k = COPY_KEYS[i], s = src[k];
+      if (!s) { dst[k] = undefined; continue; }
+      pmark('copy:' + k);
+      const d = dst[k];
+      if (d && d.length === s.length && d.constructor === s.constructor) d.set(s);
+      else dst[k] = s.slice();
+    }
+    dst.stats = src.stats;
+    dst.stable = src.stable;
+    return dst;
+  }
+  Model.prototype.computeDailyGen = function* () {
     pmark('daily:begin');
     const net = this.net;
     const dW = this.aggregate(this.ctxs.wd.per, net), dE = this.aggregate(this.ctxs.we.per, net);
@@ -3337,6 +3401,7 @@
     this.dailyWk = dW; this.dailyWe = dE;
     this.daily = this.weekAvg(dW, dE, net);
     this.dailyNow = this.dayType === 'we' ? dE : dW;
+    yield;
     if (net) {
       const a = this.stationDaily(this.ctxs.wd.per, net), b = this.stationDaily(this.ctxs.we.per, net), W = CFG.trips.weekWeights;
       const mix = function (x, y) { const o = new Float32Array(x.length); for (let i = 0; i < x.length; i++) o[i] = x[i] * W.wd + y[i] * W.we; return o; };
@@ -3346,6 +3411,7 @@
       this.dailyStale = false;
     }
     pmark('daily:station');
+    yield;
     this.facDaily = { wd: this.attractDaily(this.ctxs.wd.per), we: this.attractDaily(this.ctxs.we.per) };
     this.bgDaily = CM.BgNet && CM.BgNet.lines() ? CM.BgNet.daily(this) : null;   // 背景交通线路的日客流（v2.9）
     pmark('daily:fac');
@@ -3355,11 +3421,34 @@
     this.zoneAccessNorm = new Float32Array(this.Z);
     if (mx > 0) for (let z = 0; z < this.Z; z++) this.zoneAccessNorm[z] = Math.sqrt(za[z] / mx);
     pmark('daily:access');
-    const copy=P=>{const o={};for(const k of ['arcVol','arcTime','freq','freqDir','needDir','load','stIn','stOut','stXfer','stDelay','stBoard','zTrips','zMetro','zCW','zCT','desTot','desMetro'])if(P[k]){pmark('copy:'+k);o[k]=P[k].slice();}o.stats=P.stats;o.stable=P.stable;return o;};
-    this.results={wd:{per:this.ctxs.wd.per.map(copy)},we:{per:this.ctxs.we.per.map(copy)}};
-    this.live=this.resultsFor(this.dayType);
+    yield;
+    if (!this._resPool) { this._resPool = [null, null]; this._resFlip = 0; }
+    const nextFlip = this._resFlip ^ 1;
+    let nextRes = this._resPool[nextFlip];
+    if (!nextRes) nextRes = this._resPool[nextFlip] = { wd: { per: [] }, we: { per: [] } };
+    const wdSrc = this.ctxs.wd.per, weSrc = this.ctxs.we.per;
+    let sliceT = performance.now(), copied = 0;
+    for (let p = 0; p < wdSrc.length; p++) {
+      nextRes.wd.per[p] = copyPeriodInto(wdSrc[p], nextRes.wd.per[p]);
+      copied++;
+      if ((copied & 1) === 0 || performance.now() - sliceT >= 4) { yield; sliceT = performance.now(); }
+    }
+    nextRes.wd.per.length = wdSrc.length;
+    for (let p = 0; p < weSrc.length; p++) {
+      nextRes.we.per[p] = copyPeriodInto(weSrc[p], nextRes.we.per[p]);
+      copied++;
+      if ((copied & 1) === 0 && p + 1 < weSrc.length || (performance.now() - sliceT >= 4 && p + 1 < weSrc.length)) { yield; sliceT = performance.now(); }
+    }
+    nextRes.we.per.length = weSrc.length;
+    this._resFlip = nextFlip;
+    this.results = nextRes;
+    this.live = this.resultsFor(this.dayType);
     this.version++;
     pmark('daily:copy');
+  };
+  Model.prototype.computeDaily = function () {
+    const it = this.computeDailyGen();
+    while (!it.next().done) { /* sync drain */ }
   };
   // 设施启停期间只提供与当前设施表对应且四时段均已完成的数据。
   Model.prototype.facData = function (dt) {
