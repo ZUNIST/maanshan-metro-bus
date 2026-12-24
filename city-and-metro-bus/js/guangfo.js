@@ -707,7 +707,7 @@
     const anyShort = rows.some(function (r) { return !r.ok; });
     const box = h('div', { class: 'callout ' + (anyShort ? 'bad' : 'info'), style: { marginBottom: '10px' } });
     box.appendChild(h('div', { class: 'row between', style: { fontWeight: 600, marginBottom: '4px' } },
-      h('span', null, '双城建设费用分摊'),
+      h('span', null, ((G.ids && G.ids.length > 2) ? '多城' : '双城') + '建设费用分摊'),
       h('span', { class: 'num' }, '合计 ' + U.fmtMoney(ev.total))));
     for (const r of rows) {
       const rightTxt = '花费 ' + U.fmtMoney(r.cost) + (free ? '' : (' · 可用 ' + U.fmtMoney(r.avail) + (r.ok ? '' : '（差 ' + U.fmtMoney(r.cost - r.avail) + '）')));

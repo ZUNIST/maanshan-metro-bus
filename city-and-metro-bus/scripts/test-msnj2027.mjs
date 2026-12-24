@@ -166,11 +166,11 @@ assert.ok(mc27.funds.cz > 0 && mc27.grants.cz.length >= 4 && mc27.debtLimit.cz <
   const W2 = g.city.W, H2 = g.city.H, cells = {};
   for (let c = 0; c < W2 * H2; c++) if (g.city.street[c]) { const rg = g.city.regions[g.city.region[c]]; const a = rg && rg.account || 'nj'; cells[a] = (cells[a] || 0) + 1; }
   const km = n => (n || 0) * 0.0625;
-  assert.ok(km(cells.cz) > 160 && km(cells.cz) < 260, '滁州 2027 建成区约 200 km²（实测 ' + km(cells.cz).toFixed(0) + '）');
+  assert.ok(km(cells.cz) > 120 && km(cells.cz) < 200, '滁州 2027 建成区约 150 km²（实测 ' + km(cells.cz).toFixed(0) + '）');
   let jurong = 0; for (let c = 0; c < W2 * H2; c++) if (g.city.street[c]) { const rg = g.city.regions[g.city.region[c]]; if (rg && (rg.id === 'jurong_core' || rg.id === 'jurong_outer')) jurong++; }
   const njKm = km(cells.nj) - km(jurong);
-  assert.ok(njKm > 780 && njKm < 980, '南京 2027 建成区约 900 km²（实测 ' + njKm.toFixed(0) + '）');
-  assert.ok(km(cells.ms) > 200 && km(cells.ms) < 300, '马鞍山 2027 建成区约 250 km²（实测 ' + km(cells.ms).toFixed(0) + ' km²）');
+  assert.ok(njKm > 680 && njKm < 850, '南京 2027 建成区约 760 km²（实测 ' + njKm.toFixed(0) + '）');
+  assert.ok(km(cells.ms) > 170 && km(cells.ms) < 260, '马鞍山 2027 建成区约 205 km²（源自 ms27 剧本，实测 ' + km(cells.ms).toFixed(0) + ' km²）');
 }
 
 // 市界：宁马、宁滁（与宁马同款）都能算出边界
@@ -205,7 +205,7 @@ for (const pr of [['nj', 'ms'], ['nj', 'cz'], ['ms', 'cz']]) assert.ok(CM.DualCi
     if (rg && /^hexi/.test(rg.id)) hexi[rg.id] = (hexi[rg.id] || 0) + 1;
   }
   const km = n => (n || 0) * 0.0625;
-  assert.ok(km(cells.cz) > 55 && km(cells.cz) < 110, '2000 滁州建成区约 75 km²（实测 ' + km(cells.cz).toFixed(0) + '）');
+  assert.ok(km(cells.cz) > 45 && km(cells.cz) < 85, '2000 滁州建成区约 65 km²（实测 ' + km(cells.cz).toFixed(0) + '）');
   const hexiKm = km((hexi.hexi || 0) + (hexi.hexi_cbd || 0) + (hexi.hexi_n || 0));
   assert.ok(hexiKm > 18, '2000 河西建成区合理（实测 ' + hexiKm.toFixed(0) + ' km²）');
 }

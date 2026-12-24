@@ -124,11 +124,11 @@
     this.top = h('header', { id: 'hudTop', class: 'hud hidden' },
       h('div', { class: 'cluster glass citybar' },
         datePill,
-        this.cityChip = h('button', { class: 'pill citychip hidden', 'data-tip': '双城切换', onclick: function () {
+        this.cityChip = h('button', { class: 'pill citychip hidden', 'data-tip': '多城切换', onclick: function () {
           const g = self.g();
           if (CM.Twin && CM.Twin.on(g)) { CM.Twin.switchTo(self); return; }
           if (CM.Guangfo && CM.Guangfo.on()) { const nx = CM.Guangfo.next(g); if (nx) CM.Guangfo.switchTo(g, self, nx); }
-        } }, h('span', { class: 'badge b-blue' }, ic('network')), h('span', { class: 'tx' }, h('span', { class: 'k' }, '双城'), h('span', { class: 'v' }, ''))),
+        } }, h('span', { class: 'badge b-blue' }, ic('network')), h('span', { class: 'tx' }, h('span', { class: 'k' }, '多城'), h('span', { class: 'v' }, ''))),
         h('div', { class: 'speed' }, spd('pause', '', 0, '暂停 / 继续', 'pause'), timeFold('speed', '运行倍速与高峰慢放')),
         h('div', { class: 'jumps' }, jmp('month', '+1月', 1, '推进 1 个月', 'jumpMonth'), timeFold('jump', '更多时间推进选项'))),
       h('div', { class: 'spacer' }),
@@ -2700,7 +2700,8 @@
     const nm = function (id) { return (G.names && G.names[id]) || id; };
     if (kEl) kEl.textContent = '当前 · ' + nm(cur);
     if (vEl) vEl.textContent = '⇄ ' + nm(nx);
-    chip.setAttribute('data-tip', '双城免刷新：拖地图越过市界自动切换「' + nm(cur) + ' / ' + nm(nx) + '」财政（不刷新地图）；点击或按 ' + (CM.Keys.hint('city.switch') || 'Q') + ' 飞镜切换');
+    const multiWord = (G.ids && G.ids.length > 2) ? '多城' : '双城';
+    chip.setAttribute('data-tip', multiWord + '免刷新：拖地图越过市界自动切换「' + nm(cur) + ' / ' + nm(nx) + '」财政（不刷新地图）；点击或按 ' + (CM.Keys.hint('city.switch') || 'Q') + ' 飞镜切换');
     syncLayout();
   };
   UI.prototype.placeLayerPanel = function () {

@@ -94,7 +94,7 @@ const luRes = new Float32Array(N);
 const luInd = new Float32Array(N);
 const luCom = new Float32Array(N);
 const luAny = new Uint8Array(N);
-const cacheDir = path.join(ROOT, 'tools', 'osm-cache-nj');
+const cacheDir = process.env.CM_NJ_CACHE || path.join(ROOT, 'tools', 'osm-cache-nj');
 const inRing = (x, y, flat) => {
   let hit = false;
   const n = flat.length >> 1;
@@ -166,9 +166,10 @@ const addLine = (flat, wt, segWt) => {
 };
 for (const r of G.roads || []) {
   const cls = r[1];
-  if (cls === 0) continue; // 高速/快速路不作为城镇建成证据
-  const wt = cls === 1 ? 0.25 : 1.0; // 国道/省道降权，城市主次支路满权
-  const segWt = cls === 1 ? 0 : 1;
+  // geo_msnj 道路分类：4=高速/快速路，3=国道/省道/主干道，2=次干路/支路/街巷
+  if (cls >= 4) continue; // 高速/快速路不作为城镇建成证据，避免沿高速形成农田假带
+  const wt = cls === 3 ? 0.25 : 1.0; // 主干道降权，次干路与支路满权
+  const segWt = cls === 3 ? 0 : 1;
   addLine(dec(r[3]), wt, segWt);
 }
 for (const s of String(G.streets || '').split('!')) {
@@ -242,7 +243,7 @@ for (const [mx, my] of [
 }
 console.log('卫星实测建成格:', satCnt);
 
-// ---------- 5. 马鞍山 2030 / 2000 真实底图（1:1 像素级替换来源） ----------
+// ---------- 5. 马鞍山 2027 / 2000 真实剧本数据（2027 建成区 1:1 取自马鞍山 2027 剧本） ----------
 const buildMsCity = (targetId, year) => {
   const mCtx = {
     console, Math, Object, Array, Number, String, Boolean, JSON, Map, Set,
@@ -252,7 +253,7 @@ const buildMsCity = (targetId, year) => {
   mCtx.window = mCtx; mCtx.self = mCtx; mCtx.globalThis = mCtx;
   mCtx.CM = { GEOS: {}, MAP_LIST: [], DATA: { plans: CM.DATA.plans } };
   vm.createContext(mCtx);
-  for (const f of ['util.js', 'config.js', 'geo.js', 'geo_ms.js', 'data_ms.js', 'data_ms2027_urban.js', 'data_ms2027.js', 'data_ms2030.js']) {
+  for (const f of ['util.js', 'config.js', 'geo.js', 'geo_ms.js', 'data_ms.js', 'data_ms2027_urban.js', 'data_ms2027.js']) {
     vm.runInContext(fs.readFileSync(path.join(JS_DIR, f), 'utf8'), mCtx, { filename: f });
   }
   const m = mCtx.CM.MAP_LIST.find(x => x.id === targetId);
@@ -265,20 +266,20 @@ const buildMsCity = (targetId, year) => {
   cObj.generate(20260101, year);
   return { city: cObj, proj: m.geo.proj };
 };
-const ms30Src = buildMsCity('ms30', 2030);
+const ms27Src = buildMsCity('ms27', 2027);
 const ms00Src = buildMsCity('ms', 2000);
-const ms30City = ms30Src.city, ms00City = ms00Src.city, PM_SRC = ms30Src.proj;
+const ms27City = ms27Src.city, ms00City = ms00Src.city, PM_SRC = ms27Src.proj;
 const nj2ms = (nx, ny) => {
   const lon = P.lon0 + nx / P.kx;
   const lat = P.lat0 - ny / P.ky;
   return [(lon - PM_SRC.lon0) * PM_SRC.kx, (PM_SRC.lat0 - lat) * PM_SRC.ky];
 };
-let ms30StCnt = 0, ms00StCnt = 0;
-for (let k = 0; k < ms30City.N; k++) {
-  if (ms30City.street[k]) ms30StCnt++;
+let ms27StCnt = 0, ms00StCnt = 0;
+for (let k = 0; k < ms27City.N; k++) {
+  if (ms27City.street[k]) ms27StCnt++;
   if (ms00City.street[k]) ms00StCnt++;
 }
-console.log(`ms30 真实底图: ${ms30City.W}x${ms30City.H}, street=${ms30StCnt} (${(ms30StCnt * CELL_KM2).toFixed(1)} km²) | ms 2000 street=${ms00StCnt} (${(ms00StCnt * CELL_KM2).toFixed(1)} km²)`);
+console.log(`ms27 真实底图: ${ms27City.W}x${ms27City.H}, street=${ms27StCnt} (${(ms27StCnt * CELL_KM2).toFixed(1)} km²) | ms 2000 street=${ms00StCnt} (${(ms00StCnt * CELL_KM2).toFixed(1)} km²)`);
 
 const msPrior = new Uint8Array(N);
 
@@ -324,78 +325,78 @@ const CLUSTERS = [
   ['江北新区核心区', 'nj', 32.078, 118.668, false, 16, 18, 3, 15000, 17000, 'core'],
   ['浦口江浦', 'nj', 32.056, 118.625, false, 16, 24, 12, 16000, 12000, 'mix'],
   ['大厂·盘城', 'nj', 32.222, 118.738, false, 18, 34, 18, 12000, 18000, 'ind'],
-  ['禄口空港新城', 'nj', 31.776, 118.862, false, 18, 20, 4, 11000, 14000, 'ind'],
+  ['禄口空港新城', 'nj', 31.776, 118.862, false, 18, 14, 3.5, 11000, 14000, 'ind'],
 
   // ========== 南京远郊卫星城与重点镇（2027 约 205 km²，2000 约 75 km²）==========
-  ['桥林新城', 'nj', 31.950, 118.534, false, 16, 14, 3, 11000, 13000, 'ind'],
-  ['星甸', 'nj', 32.034, 118.446, false, 12, 4.5, 2, 9000, 7000, 'res'],
-  ['汤泉', 'nj', 32.090, 118.513, false, 12, 4.5, 2, 9000, 7000, 'res'],
-  ['永宁', 'nj', 32.134, 118.567, false, 12, 4, 2, 9000, 7000, 'res'],
-  ['六合雄州·龙池', 'nj', 32.332, 118.828, false, 18, 34, 16, 15000, 13000, 'core'],
-  ['龙袍', 'nj', 32.205, 118.949, false, 12, 3, 1.5, 8000, 6000, 'res'],
-  ['横梁', 'nj', 32.321, 118.925, false, 12, 3, 1.5, 8000, 6000, 'res'],
-  ['竹镇', 'nj', 32.502, 118.676, false, 12, 3.5, 1.8, 8500, 5500, 'res'],
-  ['程桥', 'nj', 32.385, 118.732, false, 12, 2.5, 1.2, 8000, 5500, 'res'],
-  ['冶山六合', 'nj', 32.515, 118.842, false, 10, 2, 1, 7500, 6000, 'ind'],
-  ['金牛湖', 'nj', 32.468, 118.959, false, 12, 3, 1.2, 8500, 6500, 'res'],
-  ['龙潭新城', 'nj', 32.181, 119.058, false, 16, 18, 5, 9500, 14000, 'ind'],
-  ['汤山', 'nj', 32.060, 119.053, false, 14, 10, 3.5, 11000, 10000, 'mix'],
-  ['湖熟', 'nj', 31.863, 118.975, false, 12, 5, 2.5, 9000, 7500, 'res'],
-  ['江宁滨江', 'nj', 31.856, 118.590, false, 16, 12, 2.5, 10000, 13000, 'ind'],
-  ['铜井', 'nj', 31.793, 118.552, false, 12, 4.5, 2, 9500, 9500, 'ind'],
-  ['横溪', 'nj', 31.723, 118.777, false, 12, 4, 2, 9000, 7000, 'res'],
-  ['溧水永阳', 'nj', 31.662, 119.039, false, 18, 30, 12, 14000, 12000, 'core'],
-  ['溧水柘塘', 'nj', 31.756, 118.914, false, 16, 14, 3, 10000, 13000, 'ind'],
-  ['石湫', 'nj', 31.651, 118.901, false, 12, 3.5, 1.5, 8500, 7000, 'res'],
-  ['洪蓝', 'nj', 31.611, 118.979, false, 12, 3.5, 1.5, 8500, 7000, 'res'],
-  ['东屏', 'nj', 31.678, 119.124, false, 12, 3, 1.2, 8000, 6500, 'res'],
-  ['白马', 'nj', 31.578, 119.152, false, 12, 2.5, 1, 8000, 6000, 'res'],
-  ['高淳淳溪·古柏', 'nj', 31.348, 118.894, false, 18, 26, 11, 14000, 11000, 'core'],
-  ['高淳桠溪', 'nj', 31.371, 119.161, false, 12, 3, 1.5, 8500, 6000, 'res'],
-  ['固城', 'nj', 31.362, 118.976, false, 10, 2.5, 1.2, 8000, 5500, 'res'],
-  ['漆桥', 'nj', 31.385, 119.028, false, 10, 2, 1, 7500, 5500, 'res'],
-  ['东坝', 'nj', 31.298, 119.058, false, 10, 2.5, 1.2, 8000, 5500, 'res'],
-  ['阳江', 'nj', 31.288, 118.782, false, 10, 2.5, 1.2, 8000, 5500, 'res'],
+  ['桥林新城', 'nj', 31.950, 118.534, false, 16, 9, 2.5, 11000, 13000, 'ind'],
+  ['星甸', 'nj', 32.034, 118.446, false, 12, 3, 1.5, 9000, 7000, 'res'],
+  ['汤泉', 'nj', 32.090, 118.513, false, 12, 3, 1.5, 9000, 7000, 'res'],
+  ['永宁', 'nj', 32.134, 118.567, false, 12, 2.8, 1.5, 9000, 7000, 'res'],
+  ['六合雄州·龙池', 'nj', 32.332, 118.828, false, 18, 26, 14, 15000, 13000, 'core'],
+  ['龙袍', 'nj', 32.205, 118.949, false, 12, 2.2, 1.2, 8000, 6000, 'res'],
+  ['横梁', 'nj', 32.321, 118.925, false, 12, 2.2, 1.2, 8000, 6000, 'res'],
+  ['竹镇', 'nj', 32.502, 118.676, false, 12, 2.5, 1.4, 8500, 5500, 'res'],
+  ['程桥', 'nj', 32.385, 118.732, false, 12, 1.8, 1, 8000, 5500, 'res'],
+  ['冶山六合', 'nj', 32.515, 118.842, false, 10, 1.5, 0.8, 7500, 6000, 'ind'],
+  ['金牛湖', 'nj', 32.468, 118.959, false, 12, 2.2, 1, 8500, 6500, 'res'],
+  ['龙潭新城', 'nj', 32.181, 119.058, false, 16, 11, 4, 9500, 14000, 'ind'],
+  ['汤山', 'nj', 32.060, 119.053, false, 14, 7, 2.8, 11000, 10000, 'mix'],
+  ['湖熟', 'nj', 31.863, 118.975, false, 12, 3.5, 2, 9000, 7500, 'res'],
+  ['江宁滨江', 'nj', 31.856, 118.590, false, 16, 9, 2, 10000, 13000, 'ind'],
+  ['铜井', 'nj', 31.793, 118.552, false, 12, 3.2, 1.6, 9500, 9500, 'ind'],
+  ['横溪', 'nj', 31.723, 118.777, false, 12, 3, 1.5, 9000, 7000, 'res'],
+  ['溧水永阳', 'nj', 31.662, 119.039, false, 18, 23, 10, 14000, 12000, 'core'],
+  ['溧水柘塘', 'nj', 31.756, 118.914, false, 16, 9, 2.5, 10000, 13000, 'ind'],
+  ['石湫', 'nj', 31.651, 118.901, false, 12, 2.5, 1.2, 8500, 7000, 'res'],
+  ['洪蓝', 'nj', 31.611, 118.979, false, 12, 2.5, 1.2, 8500, 7000, 'res'],
+  ['东屏', 'nj', 31.678, 119.124, false, 12, 2.2, 1, 8000, 6500, 'res'],
+  ['白马', 'nj', 31.578, 119.152, false, 12, 1.8, 0.8, 8000, 6000, 'res'],
+  ['高淳淳溪·古柏', 'nj', 31.348, 118.894, false, 18, 18, 9, 14000, 11000, 'core'],
+  ['高淳桠溪', 'nj', 31.371, 119.161, false, 12, 2.2, 1.2, 8500, 6000, 'res'],
+  ['固城', 'nj', 31.362, 118.976, false, 10, 1.8, 1, 8000, 5500, 'res'],
+  ['漆桥', 'nj', 31.385, 119.028, false, 10, 1.5, 0.8, 7500, 5500, 'res'],
+  ['东坝', 'nj', 31.298, 119.058, false, 10, 1.8, 1, 8000, 5500, 'res'],
+  ['阳江', 'nj', 31.288, 118.782, false, 10, 1.8, 1, 8000, 5500, 'res'],
 
   // ========== 句容（归 nj 账户，2027 约 64 km²，2000 约 25 km²）==========
-  ['句容主城', 'nj', 31.948, 119.166, false, 18, 28, 12, 14000, 12000, 'core'],
-  ['宝华新城', 'nj', 32.142, 119.038, false, 14, 12, 3, 13000, 10000, 'mix'],
-  ['下蜀', 'nj', 32.171, 119.180, false, 12, 6, 2.5, 9500, 10000, 'ind'],
-  ['郭庄', 'nj', 31.808, 119.031, false, 12, 6, 2.5, 9500, 9000, 'mix'],
-  ['黄梅', 'nj', 32.012, 119.145, false, 12, 4, 1.5, 9000, 7500, 'res'],
-  ['边城', 'nj', 32.085, 119.175, false, 10, 2.5, 1.2, 8000, 6000, 'res'],
-  ['后白', 'nj', 31.807, 119.184, false, 10, 2.5, 1.2, 8000, 6000, 'res'],
-  ['天王', 'nj', 31.748, 119.207, false, 10, 2.5, 1.2, 8000, 6000, 'res'],
+  ['句容主城', 'nj', 31.948, 119.166, false, 18, 21, 10, 14000, 12000, 'core'],
+  ['宝华新城', 'nj', 32.142, 119.038, false, 14, 10, 2.8, 13000, 10000, 'mix'],
+  ['下蜀', 'nj', 32.171, 119.180, false, 12, 4.2, 2, 9500, 10000, 'ind'],
+  ['郭庄', 'nj', 31.808, 119.031, false, 12, 4.2, 2, 9500, 9000, 'mix'],
+  ['黄梅', 'nj', 32.012, 119.145, false, 12, 3, 1.2, 9000, 7500, 'res'],
+  ['边城', 'nj', 32.085, 119.175, false, 10, 1.8, 1, 8000, 6000, 'res'],
+  ['后白', 'nj', 31.807, 119.184, false, 10, 1.8, 1, 8000, 6000, 'res'],
+  ['天王', 'nj', 31.748, 119.207, false, 10, 1.8, 1, 8000, 6000, 'res'],
 
   // ========== 马鞍山全境：已改为直接 1:1 替换自 ms30 底图，不再从 CLUSTERS 合成生长 ==========
 
   // ========== 滁州图幅内 6 区县（2027 约 196 km²，2000 约 69 km²）==========
-  ['滁州琅琊老城', 'cz', 32.3060, 118.3120, true, 18, 40, 22, 19000, 15000, 'core'],
-  ['滁州城北经开区', 'cz', 32.3340, 118.2930, true, 16, 18, 7, 10000, 18000, 'ind'],
-  ['南谯新城·龙蟠', 'cz', 32.2452, 118.3291, true, 16, 22, 5, 15000, 11000, 'mix'],
-  ['苏滁产业园·大王', 'cz', 32.2650, 118.3950, true, 18, 26, 2, 10000, 18000, 'ind'],
-  ['腰铺·滁州高铁站', 'cz', 32.1997, 118.3217, true, 12, 7, 1, 11000, 10000, 'mix'],
-  ['乌衣（南谯）', 'cz', 32.2005, 118.4260, true, 12, 8, 2.5, 11000, 8000, 'mix'],
-  ['汊河新城·汊河', 'cz', 32.2253, 118.5888, true, 16, 12, 2.5, 11000, 11000, 'mix'],
-  ['全椒襄河', 'cz', 32.0727, 118.2737, true, 16, 19, 7.5, 13000, 10000, 'core'],
-  ['来安新安', 'cz', 32.4542, 118.4311, true, 16, 17, 6.5, 13000, 10000, 'core'],
-  ['水口', 'cz', 32.3265, 118.4712, true, 10, 3.5, 1.5, 8500, 7000, 'res'],
-  ['沙河', 'cz', 32.4270, 118.2544, true, 10, 2, 1, 8000, 6000, 'res'],
-  ['施官', 'cz', 32.4609, 118.5735, true, 10, 2, 1, 8000, 6000, 'res'],
-  ['张八岭', 'cz', 32.5061, 118.2130, true, 10, 1.8, 0.9, 7500, 5500, 'res'],
-  ['珠龙', 'cz', 32.5600, 118.1600, true, 10, 1.8, 0.9, 7500, 5500, 'res'],
-  ['施集', 'cz', 32.4800, 118.1000, true, 10, 1.5, 0.8, 7500, 5500, 'res'],
-  ['大柳', 'cz', 32.3900, 118.3700, true, 10, 1.5, 0.8, 7500, 5500, 'res'],
-  ['古河', 'cz', 31.9080, 117.9685, true, 10, 2.2, 1, 8000, 6000, 'res'],
-  ['大墅', 'cz', 32.0202, 117.9418, true, 10, 2.2, 1, 8000, 6000, 'res'],
-  ['武岗', 'cz', 31.9700, 118.2000, true, 10, 1.5, 0.8, 7500, 5500, 'res'],
-  ['二郎口', 'cz', 32.0900, 118.1200, true, 10, 1.5, 0.8, 7500, 5500, 'res'],
-  ['马厂', 'cz', 32.1600, 118.1100, true, 10, 1.5, 0.8, 7500, 5500, 'res'],
-  ['石沛', 'cz', 32.1900, 118.0200, true, 10, 1.5, 0.8, 7500, 5500, 'res'],
-  ['十字', 'cz', 32.0900, 118.3500, true, 10, 1.8, 0.8, 7500, 6000, 'res'],
-  ['秦栏', 'cz', 32.6035, 119.1701, true, 10, 3.5, 1.5, 9000, 9500, 'ind'],
-  ['冶山天长', 'cz', 32.6098, 119.0151, true, 10, 2, 1, 8000, 7500, 'ind'],
-  ['三界', 'cz', 32.5766, 118.1194, true, 10, 1.8, 0.9, 7500, 5500, 'res'],
+  ['滁州琅琊老城', 'cz', 32.3060, 118.3120, true, 18, 36, 20, 19000, 15000, 'core'],
+  ['滁州城北经开区', 'cz', 32.3340, 118.2930, true, 16, 12, 5, 10000, 18000, 'ind'],
+  ['南谯新城·龙蟠', 'cz', 32.2452, 118.3291, true, 16, 16, 4.5, 15000, 11000, 'mix'],
+  ['苏滁产业园·大王', 'cz', 32.2650, 118.3950, true, 18, 20, 2, 10000, 18000, 'ind'],
+  ['腰铺·滁州高铁站', 'cz', 32.1997, 118.3217, true, 12, 5, 1, 11000, 10000, 'mix'],
+  ['乌衣（南谯）', 'cz', 32.2005, 118.4260, true, 12, 5.5, 2, 11000, 8000, 'mix'],
+  ['汊河新城·汊河', 'cz', 32.2253, 118.5888, true, 16, 8.5, 2, 11000, 11000, 'mix'],
+  ['全椒襄河', 'cz', 32.0727, 118.2737, true, 16, 13, 6.5, 13000, 10000, 'core'],
+  ['来安新安', 'cz', 32.4542, 118.4311, true, 16, 11, 5.5, 13000, 10000, 'core'],
+  ['水口', 'cz', 32.3265, 118.4712, true, 10, 2.5, 1.2, 8500, 7000, 'res'],
+  ['沙河', 'cz', 32.4270, 118.2544, true, 10, 1.5, 0.8, 8000, 6000, 'res'],
+  ['施官', 'cz', 32.4609, 118.5735, true, 10, 1.5, 0.8, 8000, 6000, 'res'],
+  ['张八岭', 'cz', 32.5061, 118.2130, true, 10, 1.4, 0.8, 7500, 5500, 'res'],
+  ['珠龙', 'cz', 32.5600, 118.1600, true, 10, 1.4, 0.8, 7500, 5500, 'res'],
+  ['施集', 'cz', 32.4800, 118.1000, true, 10, 1.2, 0.8, 7500, 5500, 'res'],
+  ['大柳', 'cz', 32.3900, 118.3700, true, 10, 1.2, 0.8, 7500, 5500, 'res'],
+  ['古河', 'cz', 31.9080, 117.9685, true, 10, 1.7, 0.9, 8000, 6000, 'res'],
+  ['大墅', 'cz', 32.0202, 117.9418, true, 10, 1.7, 0.9, 8000, 6000, 'res'],
+  ['武岗', 'cz', 31.9700, 118.2000, true, 10, 1.2, 0.8, 7500, 5500, 'res'],
+  ['二郎口', 'cz', 32.0900, 118.1200, true, 10, 1.2, 0.8, 7500, 5500, 'res'],
+  ['马厂', 'cz', 32.1600, 118.1100, true, 10, 1.2, 0.8, 7500, 5500, 'res'],
+  ['石沛', 'cz', 32.1900, 118.0200, true, 10, 1.2, 0.8, 7500, 5500, 'res'],
+  ['十字', 'cz', 32.0900, 118.3500, true, 10, 1.4, 0.8, 7500, 6000, 'res'],
+  ['秦栏', 'cz', 32.6035, 119.1701, true, 10, 2.6, 1.2, 9000, 9500, 'ind'],
+  ['冶山天长', 'cz', 32.6098, 119.0151, true, 10, 1.5, 0.9, 8000, 7500, 'ind'],
+  ['三界', 'cz', 32.5766, 118.1194, true, 10, 1.4, 0.8, 7500, 5500, 'res'],
 ];
 
 // ---------- 8. 优先队列贴路生长算法 ----------
@@ -470,6 +471,7 @@ CLUSTERS.forEach((cl, idx) => {
       const c = j * W + i;
       if (blocked[c] || owner[c] !== -1) continue;
       if (Math.hypot(i + 0.5 - sx, j + 0.5 - sy) > seedR) continue;
+      if (!(rdLen[c] > 0.05 || luAny[c] || satBuilt[c] > 0)) continue;
       const s = scoreAt(c);
       if (s > bestS) { bestS = s; seed = c; }
     }
@@ -488,8 +490,9 @@ CLUSTERS.forEach((cl, idx) => {
     const [sc, c] = heapPop(pq);
     if (owner[c] !== -1) continue;
     // 软下限：如果完全无道路无用地无卫星先验（得分极低）且已达到一定规模，停止盲目吃农田
-    const hasEvidence = rdLen[c] > 0.05 || luAny[c] || satBuilt[c] > 0 || msPrior[c] > 0;
-    if (!hasEvidence && picked.length >= Math.round(target27 * 0.45) && sc < -0.5) continue;
+    const hasEvidence = rdLen[c] > 0.05 || luAny[c] || satBuilt[c] > 0;
+    // 贴路网硬约束：宁滁合成组团只允许落在道路/OSM 用地/卫星实测证据格上，绝不凭空吃农田
+    if (!hasEvidence) continue;
     owner[c] = idx;
     is27[c] = 1;
     picked.push(c);
@@ -513,7 +516,7 @@ CLUSTERS.forEach((cl, idx) => {
       for (let i = Math.max(0, Math.floor(sx - maxR)); i <= Math.min(W - 1, Math.ceil(sx + maxR)); i++) {
         const c = j * W + i;
         if (blocked[c] || owner[c] !== -1) continue;
-        if (!(rdLen[c] > 0.08 || luAny[c] || satBuilt[c] > 0 || msPrior[c] > 0)) continue;
+        if (!(rdLen[c] > 0.08 || luAny[c] || satBuilt[c] > 0)) continue;
         const s = scoreAt(c);
         if (s > -1e8) cands.push([s, c]);
       }
@@ -534,7 +537,7 @@ CLUSTERS.forEach((cl, idx) => {
   stats.push({ name, acc, target27, target00, got27: picked.length, got00: 0, picked, idx });
 });
 
-// ---------- 8b. 马鞍山 2027 1:1 替换自 ms30，马鞍山 2000 严格反推自 is27 ∩ ms00 ----------
+// ---------- 8b. 马鞍山 2027 建成区直接取马鞍山 2027 剧本（ms27）数据，2000 严格反推自 is27 ∩ ms00 ----------
 const msDirect = new Map(); // cellIdx -> { p27, j27, is00, p0, j0 }
 let msCnt27 = 0, msCnt00 = 0;
 for (let c = 0; c < N; c++) {
@@ -542,13 +545,13 @@ for (let c = 0; c < N; c++) {
   const i = c % W, j = (c / W) | 0;
   const [mx, my] = nj2ms(i + 0.5, j + 0.5);
   const mi = Math.floor(mx), mj = Math.floor(my);
-  if (mi < 0 || mi >= ms30City.W || mj < 0 || mj >= ms30City.H) continue;
-  const k = mj * ms30City.W + mi;
-  const mrg = ms30City.regions[ms30City.region[k]];
+  if (mi < 0 || mi >= ms27City.W || mj < 0 || mj >= ms27City.H) continue;
+  const k = mj * ms27City.W + mi;
+  const mrg = ms27City.regions[ms27City.region[k]];
   if (!mrg || mrg.passOnly || mrg.empty) continue;
-  if (!ms30City.street[k]) continue;
+  if (!ms27City.street[k]) continue;
   is27[c] = 1;
-  owner[c] = -2; // -2 表示直接来自 ms30 底图
+  owner[c] = -2; // -2 表示直接来自 ms27 剧本数据
   msCnt27++;
   const in00 = !!ms00City.street[k] || (ms00City.pop[k] + ms00City.jobs[k] >= 2600);
   if (in00) {
@@ -556,15 +559,15 @@ for (let c = 0; c < N; c++) {
     msCnt00++;
   }
   msDirect.set(c, {
-    p27: Math.max(0, ms30City.pop[k] || 0),
-    j27: Math.max(0, ms30City.jobs[k] || 0),
+    p27: Math.max(0, ms27City.pop[k] || 0),
+    j27: Math.max(0, ms27City.jobs[k] || 0),
     in00,
     p0: Math.max(0, ms00City.pop[k] || 0),
     j0: Math.max(0, ms00City.jobs[k] || 0),
   });
 }
-stats.push({ name: '马鞍山全域(ms30直拷)', acc: 'ms', target27: ms30StCnt, got27: msCnt27, got00: msCnt00 });
-console.log(`马鞍山 1:1 替换完成: 2027=${msCnt27} (${(msCnt27 * CELL_KM2).toFixed(1)} km²), 2000=${msCnt00} (${(msCnt00 * CELL_KM2).toFixed(1)} km²)`);
+stats.push({ name: '马鞍山全域(ms27直拷)', acc: 'ms', target27: ms27StCnt, got27: msCnt27, got00: msCnt00 });
+console.log(`马鞍山 1:1 替换完成（源自 ms27 剧本）: 2027=${msCnt27} (${(msCnt27 * CELL_KM2).toFixed(1)} km²), 2000=${msCnt00} (${(msCnt00 * CELL_KM2).toFixed(1)} km²)`);
 
 // ---------- 9. 轻度形态学修补（仅对 nj/cz 合成区填补 ≥3 邻域单格空洞，不改动 ms30 像素） ----------
 let filled = 0;
@@ -578,7 +581,8 @@ for (let j = 1; j < H - 1; j++) {
       const nc = (j + dy) * W + (i + dx);
       if (is27[nc] && owner[nc] >= 0) { nb++; if (ref < 0) ref = nc; }
     }
-    if (nb >= 3 && ref >= 0) fillList.push([c, ref]);
+    const okFill = rdLen[c] > 0.05 || luAny[c] || satBuilt[c] > 0;
+    if (nb === 4 && okFill && ref >= 0) fillList.push([c, ref]);
   }
 }
 for (const [c, ref] of fillList) {
@@ -734,9 +738,7 @@ for (const [k, [c0, c27]] of Object.entries(byAcc)) {
 }
 console.log('=== 重点组团检查 ===');
 for (const s of stats) {
-  if (/乌江|秀山|郑蒲港|姥桥|滁州|苏滁|汊河|全椒|来安|江北新区核心|九龙湖|禄口|六合雄州|高淳淳溪|溧水永阳|马鞍山主城|当涂县城|博望/.test(s.name)) {
-    console.log(`  [${s.acc}] ${s.name.padEnd(14)} 2000: ${(s.got00 * CELL_KM2).toFixed(1).padStart(5)} km² | 2027: ${(s.got27 * CELL_KM2).toFixed(1).padStart(5)} km² (目标 ${(s.target27 * CELL_KM2).toFixed(1)} km²)`);
-  }
+  console.log(`  [${s.acc}] ${s.name.padEnd(14)} 2000: ${(s.got00 * CELL_KM2).toFixed(1).padStart(5)} km² | 2027: ${(s.got27 * CELL_KM2).toFixed(1).padStart(5)} km² (目标 ${(s.target27 * CELL_KM2).toFixed(1)} km²)`);
 }
 
 const body = `'use strict';

@@ -280,7 +280,7 @@ export const ROAD_OVERRIDE = {
 };
 
 // 汉越音节自动转译表（支持次级坊社、支路与聚落）
-const SYLLABLES = {
+export const SYLLABLES = {
   'an': '安', 'âm': '阴', 'ấn': '印', 'âu': '欧',
   'ba': '巴', 'bà': '婆', 'bắc': '北', 'bạch': '白', 'bàn': '盘', 'bàng': '旁', 'bảo': '保', 'bảy': '七',
   'bến': '滨', 'bình': '平', 'biên': '边', 'bửu': '宝', 'bùi': '裴',
