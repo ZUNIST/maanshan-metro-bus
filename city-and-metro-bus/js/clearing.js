@@ -58,7 +58,8 @@
           if (!(km > 0)) continue;
           const line = lines[e];
           if (!line) continue;
-          const v = q * km * w * h;
+          const fMul = (CM.Metro && CM.Metro.sysGrade) ? (((CM.Metro.sysGrade(line) || {}).fareMul) || ((CM.Metro.system && (CM.Metro.system(line) || {}).fareMul)) || 1) : 1;
+          const v = q * km * w * h * fMul;
           if (line.rail) { railTotal += v; continue; }   // 国铁不属于城市轨道运营公司，单列出来只用于自查
           const co = CM.Companies ? CM.Companies.lineCo(line) : 0;
           by[co] = (by[co] || 0) + v;

@@ -92,6 +92,18 @@
     M({ id: 'gen-eco', name: '节能变频车', short: '节能车', from: 2008, to: 9999, cap: 300, price: 460, ops: 0.85, kmh: 100, look: 'paint', desc: '永磁电机与再生制动，运营费用低' }),
     M({ id: 'gen-auto', name: '全自动无人驾驶车', short: '无人驾驶车', from: 2025, to: 9999, cap: 320, price: 540, ops: 0.75, kmh: 120, look: 'future', desc: '无人驾驶、贯通客室，运营费用最低' }),
     M({ id: 'gen-express', name: '市域快线车（160 km/h）', short: '市域快车', from: 2014, to: 9999, cap: 290, price: 500, ops: 0.90, kmh: 160, look: 'future', desc: '流线型市域快速列车，最高 160 km/h，适配 M3 市域快线' }),
+    // 统一高铁制式车型（sys: 'hsr'，grades: ['IC'] 城际 200–250 / ['HSR'] 高速 300–350）
+    M({ id: 'ic-crh1a', sys: 'hsr', grades: ['IC'], name: 'CRH1A/1A-A 城际动车组', short: 'CRH1A', from: 2007, to: 9999, cap: 220, price: 540, ops: 0.98, life: 30, max: 16, kmh: 200, look: 'white', lookX: { band: '#0d9488' }, desc: '广深城际、广珠城际经典主力动车组，最高 200 km/h' }),
+    M({ id: 'ic-crh2a', sys: 'hsr', grades: ['IC'], name: 'CRH2A 城际动车组', short: 'CRH2A', from: 2007, to: 9999, cap: 215, price: 580, ops: 1.00, life: 30, max: 16, kmh: 250, look: 'white', lookX: { band: '#0284c7' }, desc: '250 km/h 级城际与客专主力和谐号动车组' }),
+    M({ id: 'ic-crh6a', sys: 'hsr', grades: ['IC'], name: 'CRH6A 城际动车组', short: 'CRH6A', from: 2013, to: 9999, cap: 260, price: 520, ops: 0.91, life: 30, max: 16, kmh: 200, look: 'whiteNew', lookX: { band: '#0f766e' }, desc: '大载客量公交化城际动车，四线贯通主力，最高 200 km/h' }),
+    M({ id: 'ic-cr300', sys: 'hsr', grades: ['IC'], name: 'CR300AF/BF 城际复兴号', short: 'CR300', from: 2020, to: 9999, cap: 235, price: 620, ops: 0.93, life: 30, max: 16, kmh: 250, look: 'future', lookX: { band: '#0ea5e9' }, desc: '新一代 250 km/h 高速城际复兴号动车组，能耗更低' }),
+    // 高速铁路车型（sys: 'hsr', grades: ['HSR']，300–350 km/h）
+    M({ id: 'hsr-crh2c', sys: 'hsr', grades: ['HSR'], name: 'CRH2C/3C 和谐号', short: 'CRH2C', from: 2008, to: 2025, cap: 210, price: 780, ops: 1.08, life: 30, max: 16, kmh: 300, look: 'white', lookX: { band: '#2563eb' }, desc: '首批 300 km/h 高速动车组，适用于客专与干线高铁' }),
+    M({ id: 'hsr-crh380', sys: 'hsr', grades: ['HSR'], name: 'CRH380A/B 高速动车组', short: 'CRH380', from: 2010, to: 9999, cap: 220, price: 860, ops: 1.02, life: 30, max: 16, kmh: 350, look: 'whiteNew', lookX: { band: '#1d4ed8' }, desc: '武广、广深港高铁主力高速动车组，最高 350 km/h' }),
+    M({ id: 'hsr-vibrant', sys: 'hsr', grades: ['HSR'], name: 'CRH380A 动感号', short: '动感号', from: 2018, to: 9999, cap: 225, price: 880, ops: 0.99, life: 30, max: 16, kmh: 300, look: 'paint', lookX: { band: '#ea580c' }, desc: '广深港高铁港铁高速动车组，服务西九龙直达班次，最高 300 km/h' }),
+    M({ id: 'hsr-cr400', sys: 'hsr', grades: ['HSR'], name: 'CR400AF/BF 复兴号', short: 'CR400', from: 2017, to: 9999, cap: 230, price: 920, ops: 0.95, life: 30, max: 16, kmh: 350, look: 'future', lookX: { band: '#dc2626' }, desc: '中国标准动车组复兴号，能耗更低、最高 350 km/h' }),
+    M({ id: 'hsr-cr400z', sys: 'hsr', grades: ['HSR'], name: 'CR400AF-Z/BF-Z 智能复兴号', short: 'CR400Z', from: 2021, to: 9999, cap: 238, price: 980, ops: 0.91, life: 30, max: 16, kmh: 350, look: 'future', lookX: { band: '#f59e0b' }, desc: '复兴号智能动车组，流线降阻与静音优化，最高 350 km/h' }),
+    M({ id: 'hsr-cr450', sys: 'hsr', grades: ['HSR'], name: 'CR450 新一代高铁', short: 'CR450', from: 2026, to: 9999, cap: 242, price: 1050, ops: 0.87, life: 30, max: 16, kmh: 350, look: 'future', lookX: { band: '#b91c1c' }, desc: '2026 年新一代超低阻高铁动车组，最高运行 350 km/h' }),
     // 广州
     M({ id: 'gz-a1', maps: ['gz', 'gf'], name: '广州地铁 A1 型（西门子）', short: 'A1 型', from: 1995, to: 2004, cap: 310, price: 560, ops: 0.97, max: 6, look: 'white', desc: '1 号线引进车，白色车身配线路色带' }),
     M({ id: 'gz-l4', maps: ['gz', 'gf'], name: '广州地铁直线电机 L4 型', short: 'L4 型', from: 2005, to: 2016, cap: 240, price: 420, ops: 0.93, max: 6, kmh: 90, look: 'paint', desc: '4、5 号线直线电机车，爬坡与过弯能力强' }),
@@ -257,7 +269,7 @@
     if (need > 80) { const fast = a.filter(function (m) { return m.kmh >= need; }); if (fast.length) return fast[0]; }
     const pick = a.find(function (m) { return !m.fastStock; });
     if (pick) return pick;
-    const fallback = { tram: 'tram-classic', bus: 'bus-standard' }[sys] || 'gen-early';
+    const fallback = { tram: 'tram-classic', bus: 'bus-standard', intercity: 'ic-crh1a', hsr: 'hsr-crh380' }[sys] || 'gen-early';
     return BY.get(fallback);  };
   // 线路运行速度能否选用：地铁 80 km/h 及以下不限车型；轻轨类（电车/公交）每一档都要求当年买得到跑得动的车
   F.speedOpen = function (mapId, y, kmh, sys) {
@@ -1183,7 +1195,8 @@
     let tight = Infinity; for (const s of MM.lineSegs(net, lid)) { const v = MM.segGeom(net, s, g.city).minRadiusM; if (isFinite(v)) tight = Math.min(tight, v); }
     // 轻轨类与地铁统一支持「等级 → 合法速度档」（v5.66）；移除实际旅速预估提示
     const curGd = MM.sysGrade(L);
-    const mcfg = lightSys ? lcfg : (CFG.metro.grades ? CFG.metro : null);
+    const scfg = MM.cfgOf ? MM.cfgOf(L) : null;
+    const mcfg = lightSys ? lcfg : ((scfg && scfg.grades) ? scfg : (CFG.metro.grades ? CFG.metro : null));
     const legalSpeeds = lightSys
       ? ((lcfg.gradeSpeeds && curGd && lcfg.gradeSpeeds[curGd.id]) || lcfg.speeds).slice()
       : null;
@@ -1626,8 +1639,8 @@
     el.appendChild(h('div', { class: 'note', style: { marginTop: '8px' } }, '在线路的「列车运营」分页也可以调入车辆段的列车，或为单个交路买车。'));
     // 车型一览：三种制式分别列出（v3.29）。此前只列地铁车型，公交/电车玩家看不到自己的车。
     const y = g.clock.y, ml = h('div', { class: 'fo-units' });
-    const SYS_LABEL = { metro: '地铁', tram: '有轨电车', bus: '公共汽车' };
-    for (const sys of ['metro', 'tram', 'bus']) {
+    const SYS_LABEL = { metro: '地铁', hsr: '高铁', tram: '有轨电车', bus: '公共汽车' };
+    for (const sys of ['metro', 'hsr', 'tram', 'bus']) {
       for (const m of F.available(g.mapId, y, sys).concat(F.upcoming(g.mapId, y, sys))) {
         const on = m.from <= y;
         ml.appendChild(h('div', { class: 'fo-unit' + (on ? '' : ' locked') },

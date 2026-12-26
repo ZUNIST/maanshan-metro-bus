@@ -147,7 +147,7 @@
     // 跨公司换乘的时间代价由公司对四档协议决定（直通 0 / 一票 2.5 / 出站 8 / 不通 18 分钟，见 companies.js）。
     const coId = {};
     if (IN.companies && IN.companies.length && CM.Companies) {
-      g.companies = IN.companies.map(function (c, i) { return { id: i, name: c.name, color: c.color, kind: c.kind }; });
+      g.companies = IN.companies.map(function (c, i) { return { id: i, name: c.name, short: c.short || '', color: c.color, kind: c.kind }; });
       IN.companies.forEach(function (c, i) { coId[c.key] = i; });
       // v5.30：私铁是真正的私营运营主体（有自有资本金、参与月度分账、可被收购国有化）；
       // JR 与三家市营地下铁是「既有铁路」，不参与私营财务循环。开局按线路规模给私铁备一笔资本金，
@@ -156,10 +156,24 @@
       for (const L of IN.lines) if (L.co != null) lineN[L.co] = (lineN[L.co] || 0) + 1;
       for (const c of g.companies) {
         if (c.kind !== 'private' && c.kind !== 'state_rail') continue;
-        const n = lineN[IN.companies[c.id].key] || 1;
-        c.style = c.style || 'trunk';
+        const spec = IN.companies[c.id] || {};
+        const n = lineN[spec.key] || 1;
+        c.style = spec.style || c.style || 'trunk';
         c.legacy = true;      // 剧本自带的既有私铁/国铁：老牌运营主体，不领中央财政交通专项支援
-        c.fin = { cash: 60000 + 28000 * n, built: n, lossStreak: 0, distress: false, centralTotal: 0, centralMonth: 0, subTotal: 0 };
+        const initCash = Number.isFinite(spec.cash) ? spec.cash : (60000 + 28000 * n);
+        c.fin = { cash: initCash, built: n, lossStreak: 0, distress: false, centralTotal: 0, centralMonth: 0, subTotal: 0, divRecv: 0, divRecvMonth: 0 };
+        const pct = Number.isFinite(spec.govPct) ? U.clamp(Math.round(spec.govPct * 100) / 100, 0, 100) : 0;
+        const holders = [];
+        if (Array.isArray(spec.holders)) {
+          for (const h of spec.holders) {
+            if (h && h.key != null && coId[h.key] != null && coId[h.key] !== c.id && h.pct > 0) {
+              holders.push({ coId: coId[h.key], pct: Math.round(h.pct * 100) / 100 });
+            }
+          }
+        }
+        if (Number.isFinite(spec.govPct) || holders.length) {
+          c.equity = { govPct: pct, invested: 0, divTotal: 0, l2Unlocked: c.kind === 'state_rail' ? pct > 25 : false, l1Boost: 0, holders: holders };
+        }
       }
       if (!g.coRule) g.coRule = { xfer: 1, fareShare: 0, boardWeight: 0.3 };
       if (IN.coRule) Object.assign(g.coRule, IN.coRule);
@@ -177,6 +191,7 @@
       if (L.color) net.lines[lid].color = L.color;
       if (L.name) net.lines[lid].name = L.name;
       if (L.speed) net.lines[lid].speed = L.speed;
+      if (L.grade) net.lines[lid].grade = L.grade;
       if (L.model) net.lines[lid].model0 = L.model;   // 开局列车的车型
       if (L.railway) net.lines[lid].railway = true;   // 既有国铁/城际干线（v5.57）：沿背景铁路走廊铺设，不按地铁平交规则校验
       if (L.co != null && coId[L.co] != null) {       // 归属到现实里的运营主体（私铁 / 市营 / JR）
@@ -199,24 +214,25 @@
         if (!s) return false;
         const lineLight = M.isLight(net.lines[lid]);
         const lineSys = M.systemId(net.lines[lid]);
-        let maxD = 0.56;
+        const scaleK = 250 / (CFG.CELL_M || 250);
+        let maxD = 0.56 * scaleK;
         if (!g.companies) {
           for (const lid0 of M.stationLines(net, sid)) {
             const L0 = net.lines[lid0];
             if (!L0) continue;
             if (M.isLight(L0) !== lineLight || M.systemId(L0) !== lineSys) return false;
           }
-          maxD = 0.60;
+          maxD = 0.60 * scaleK;
         } else {
           for (const lid0 of M.stationLines(net, sid)) {
             const L0 = net.lines[lid0];
             if (!L0) continue;
             if (M.isLight(L0) !== lineLight || M.systemId(L0) !== lineSys) return false;
             const c0 = L0.coId != null ? L0.coId : 0;
-            if (isThruCo(c0, lineCo)) maxD = 0.60;
+            if (isThruCo(c0, lineCo)) maxD = 0.60 * scaleK;
           }
         }
-        return U.dist(s.x, s.y, x, y) <= maxD;
+        return U.dist(s.x, s.y, x, y) <= Math.max(0.28, maxD);
       };
       const stationOf = function (st) {
         let sid = 0;

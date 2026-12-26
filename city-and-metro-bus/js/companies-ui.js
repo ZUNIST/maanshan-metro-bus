@@ -87,10 +87,11 @@
     const isStateRailCo = function (c) { return c && c.kind === 'state_rail'; };
     const isPrivateCo = function (c) { return c && c.kind === 'private'; };
     const isInvestCo = function (c) { return isPrivateCo(c) || isStateRailCo(c); };
+    const isFullSub = function (c) { return isInvestCo(c) && c.equity && c.equity.govPct >= 100; };
 
-    const pubList = g.companies.filter(function (c) { return !isInvestCo(c); });
-    const srList = g.companies.filter(isStateRailCo);
-    const pvList = g.companies.filter(isPrivateCo);
+    const pubList = g.companies.filter(function (c) { return !isInvestCo(c) || isFullSub(c); });
+    const srList = g.companies.filter(function (c) { return isStateRailCo(c) && !isFullSub(c); });
+    const pvList = g.companies.filter(function (c) { return isPrivateCo(c) && !isFullSub(c); });
 
     let pMetro = 0, pTram = 0, pBus = 0;
     for (const lid in (g.net && g.net.lines || {})) {
@@ -139,7 +140,7 @@
     const invCount = srList.length + pvList.length;
     const dealBadge = (liveContracts || 0) + propCount;
     const tabDefs = [
-      ['mine', '我的本体公司（' + pubList.length + '）', 0],
+      ['mine', '公营主体（' + pubList.length + '）', 0],
       ['invest', '投资与股权（' + invCount + '）', 0],
       ['finance', '融资中心' + (g.econ && g.econ.isFree && g.econ.isFree() ? '' : ' · 未偿 ' + U.fmtMoney(CM.Finance && CM.Finance.debtTotal ? CM.Finance.debtTotal(g, 'gov') : 0)), 0],
       ['deals', '招商与协议' + (dealBadge ? ' · ' + dealBadge : ''), dealBadge],
@@ -164,8 +165,8 @@
         return ({ trunk: 'pv-c-trunk', suburb: 'pv-c-suburb', tram: 'pv-c-tram', bus: 'pv-c-bus', feeder: 'pv-c-feeder' })[id] || 'pv-c-feeder';
       };
 
-      // 单行快捷新建条（本体公司栏：新建公营子公司；投资与股权栏：引入商业私企）
-      const addIn = h('input', { type: 'text', placeholder: '新公营公司名称', maxlength: 16, 'aria-label': '新公司名称', style: { width: '130px', padding: '3px 7px', fontSize: '12px' } });
+      // 单行快捷新建条（公营主体栏：新建公营子公司；投资与股权栏：引入商业私企）
+      const addIn = h('input', { type: 'text', placeholder: '新公营公司名称', maxlength: 24, 'aria-label': '新公司名称', style: { width: '150px', padding: '3px 7px', fontSize: '12px' } });
       const maxCo = R.maxFor ? R.maxFor(g) : R.MAX;
       const fullCo = g.companies.length >= maxCo;
       const leftQuick = !lookingAtInvest ? h('div', { class: 'row', style: { gap: '6px', flexWrap: 'wrap' } },
@@ -232,7 +233,7 @@
             style: { borderLeft: '4px solid ' + c.color },
           });
           const head = h('div', { class: 'row between', style: { gap: '6px', flexWrap: 'wrap' } });
-          const nameIn = h('input', { type: 'text', value: c.name, maxlength: 16, 'aria-label': '公司名称', style: { width: '132px', padding: '2px 6px', fontSize: '12.5px', fontWeight: '600' } });
+          const nameIn = h('input', { type: 'text', value: c.name, maxlength: 24, 'aria-label': '公司名称', style: { width: '198px', padding: '2px 6px', fontSize: '12.5px', fontWeight: '600' } });
           nameIn.onchange = function () { R.rename(g, c.id, nameIn.value); changed(); };
           const colorIn = h('input', { type: 'color', value: c.color, 'aria-label': '公司颜色', style: { width: '24px', height: '24px', padding: 0, border: 'none', background: 'none' } });
           colorIn.onchange = function () { R.recolor(g, c.id, colorIn.value); changed(); };
@@ -241,11 +242,13 @@
           const rightHead = h('div', { class: 'row', style: { gap: '5px', flexWrap: 'wrap' } });
           const eq = (CM.Companies && CM.Companies.ensureEquity) ? CM.Companies.ensureEquity(c) : (c.equity || { govPct: 0, l2Unlocked: false, l1Boost: 0 });
           const caps = (CM.Companies && CM.Companies.orgCaps) ? CM.Companies.orgCaps(g, c.id) : { canEdit: true, fullSub: false };
-          if (c.kind === 'state_rail') {
-            rightHead.appendChild(h('span', { class: 'pv-chip pv-c-trunk' }, caps.fullSub ? '全资国铁' : '国铁 · ' + (caps.canEdit ? 'L2' : 'L0/L1')));
+          if (isFullSub(c)) {
+            rightHead.appendChild(h('span', { class: 'pv-chip pv-c-good', title: '公营 100% 控股全资子公司，独立运营核算' }, '全资子公司'));
+          } else if (c.kind === 'state_rail') {
+            rightHead.appendChild(h('span', { class: 'pv-chip pv-c-trunk' }, '国铁 · ' + (caps.canEdit ? 'L2' : 'L0/L1')));
           } else if (c.kind === 'private') {
             const st = PV && PV.styleOf ? PV.styleOf(c) : { id: 'trunk', name: '私营' };
-            rightHead.appendChild(h('span', { class: 'pv-chip ' + styleCls(st.id) }, caps.fullSub ? '全资私铁' : st.name));
+            rightHead.appendChild(h('span', { class: 'pv-chip ' + styleCls(st.id) }, st.name));
           } else if (c.kind === 'existing') {
             rightHead.appendChild(h('span', { class: 'pv-chip pv-c-central', title: '现实里已有的运营主体' }, '既有铁路'));
           } else {
@@ -308,26 +311,42 @@
             h('div', { class: 'pv-kpi' }, h('small', null, '运营成本'), h('b', { style: { color: '#b42318' } }, U.fmtMoney(L.outcome || 0))),
             h('div', { class: 'pv-kpi' }, h('small', null, '月净收益' + (L.cover != null ? ' · ' + U.fmtPct(L.cover, 0) : '') + (isInvestCo(c) ? '(含国家补贴)' : '')), h('b', { style: { color: (L.net || 0) + centralCo >= 0 ? '#0f7f5c' : '#b42318' } }, U.fmtMoney((L.net || 0) + centralCo)))));
 
-          // 统一股权投资与国铁 L1/L2/L3 区块
+          // 统一股权投资与国铁 L1/L2/L3 + 企业交叉持股/控股子公司区块
           if (isInvestCo(c) && PV && PV.companyValue) {
             const valObj = PV.companyValue(g, c.id);
             const val = (valObj && typeof valObj === 'object') ? (valObj.total || 0) : (valObj || 0);
             const pct = Math.max(0, Math.min(100, eq.govPct || 0));
+            const holders = (R.holdersOf ? R.holdersOf(g, c.id) : []);
+            const subs = (R.subsOf ? R.subsOf(g, c.id) : []);
+            const sumHPct = holders.reduce(function (s, hd) { return s + (hd.pct || 0); }, 0);
+            const freeFloat = Math.max(0, Math.round((100 - pct - sumHPct) * 100) / 100);
             const cash = fin.cash || 0;
             const distress = !!fin.distress;
             const eqBox = h('div', { style: { marginTop: '7px', padding: '7px 9px', borderRadius: '9px', background: 'var(--bg-soft, rgba(15,23,42,.04))' } });
+            const holderTxt = holders.length
+              ? (' · ' + holders.map(function (hd) { return hd.name + (hd.pct >= 50 ? ' 控股 ' : ' 持股 ') + hd.pct + '%'; }).join(' · '))
+              : '';
             eqBox.appendChild(h('div', { class: 'row between', style: { gap: '6px', flexWrap: 'wrap' } },
               h('span', { class: 'tiny' },
-                h('b', null, '持股 ' + pct + '%'),
+                h('b', null, '公营 ' + pct + '%'),
+                holderTxt,
                 ' · 估值 ' + U.fmtMoney(val) + '（不含补贴）· 现金 ',
                 h('span', { style: { color: cash >= 0 ? '#0f7f5c' : '#b42318', fontWeight: '600' } }, U.fmtMoney(cash))),
               distress ? h('span', { class: 'pv-chip pv-c-bad' }, '财务危机 · 0.55×') : null));
 
-            const bar = h('div', { style: { position: 'relative', height: '7px', background: 'rgba(100,116,139,.2)', borderRadius: '99px', margin: '5px 0 3px' } },
-              h('div', { style: { width: pct + '%', height: '100%', background: c.color || '#0f7f5c', borderRadius: '99px', transition: 'width .2s' } }),
+            const bar = h('div', { style: { position: 'relative', display: 'flex', height: '7px', background: 'rgba(100,116,139,.2)', borderRadius: '99px', margin: '5px 0 3px', overflow: 'hidden' } },
+              pct > 0 ? h('div', { title: '公营主体 ' + pct + '%', style: { width: pct + '%', height: '100%', background: '#2563eb' } }) : null,
+              ...holders.map(function (hd) {
+                return h('div', { title: hd.name + ' ' + hd.pct + '%', style: { width: hd.pct + '%', height: '100%', background: hd.color || '#0d9488' } });
+              }),
               c.kind === 'state_rail' ? h('span', { title: '超过 25% 自动免除 L2 准入费', style: { position: 'absolute', left: '25%', top: '-2px', width: '2px', height: '11px', background: '#d97706' } }) : null,
-              h('span', { title: '51% 控股', style: { position: 'absolute', left: '51%', top: '-2px', width: '2px', height: '11px', background: '#2563eb' } }));
+              h('span', { title: '51% 控股', style: { position: 'absolute', left: '51%', top: '-2px', width: '2px', height: '11px', background: '#0f172a' } }));
             eqBox.appendChild(bar);
+            if (subs.length) {
+              eqBox.appendChild(h('div', { class: 'tiny', style: { margin: '3px 0 4px', color: '#0f7f5c' } },
+                '参控股子公司：' + subs.map(function (sb) { return sb.name + '（' + sb.pct + '%）'; }).join(' · ') +
+                (fin.divRecv > 0 ? (' · 累计收分红 ' + U.fmtMoney(fin.divRecv)) : '')));
+            }
 
             if (pct < 100 && PV.investEquity) {
               self._capInc = self._capInc || {};
@@ -400,6 +419,35 @@
                     changed('已将【' + c.name + '】吸收合并入公营主网');
                   },
                 }, '吸收合并入公营主网')));
+            }
+            if (pct < 100 && freeFloat > 0.5 && PV.crossInvest) {
+              const buyers = g.companies.filter(function (b) { return b && b.id !== c.id && (b.kind === 'private' || b.kind === 'state_rail'); });
+              if (buyers.length) {
+                self._crossBuyer = self._crossBuyer || {};
+                const curBuyer = buyers.some(function (b) { return b.id === self._crossBuyer[c.id]; }) ? self._crossBuyer[c.id] : buyers[0].id;
+                const bSel = h('select', {
+                  'aria-label': '交叉持股出资方',
+                  style: { fontSize: '11px', padding: '1px 4px', maxWidth: '155px' },
+                  onchange: function () { self._crossBuyer[c.id] = +bSel.value; },
+                }, ...buyers.map(function (b) { return h('option', { value: b.id, selected: b.id === curBuyer ? 'selected' : null }, b.short || b.name); }));
+                const mkCross = function (lbl, dp) {
+                  const actual = Math.min(dp, freeFloat);
+                  return h('button', {
+                    class: 'btn xs ghost',
+                    onclick: function () {
+                      const res = PV.crossInvest(g, +bSel.value, c.id, actual);
+                      if (!res || !res.ok) return self.toast((res && res.why) || '参股失败', 'bad');
+                      changed('交叉持股成功：增持 ' + res.deltaPct + '%，出资 ' + U.fmtMoney(res.cost));
+                    },
+                  }, lbl);
+                };
+                eqBox.appendChild(h('div', { class: 'row', style: { gap: '4px', marginTop: '5px', flexWrap: 'wrap', alignItems: 'center' } },
+                  h('span', { class: 'tiny muted' }, '企业参股（流通 ' + freeFloat + '%）：'),
+                  bSel,
+                  mkCross('+10%', 10),
+                  freeFloat >= 25 ? mkCross('+25%', 25) : null,
+                  freeFloat >= 51 ? mkCross('控股51%', 51) : null));
+              }
             }
             if (fin.lastNote) {
               eqBox.appendChild(h('div', { class: 'tiny muted', style: { marginTop: '4px' } }, '动态：' + fin.lastNote));

@@ -3,7 +3,7 @@
 (function (CM) {
   CM.CFG = {
     GAME_VERSION: '2.9.5',   // 上游引擎版本（合并到 2.9.5）
-    APP_VERSION: '5.72',     // 本分支（马鞍山公交版）的发布版本：只用于更新公告与「关于」页显示
+    APP_VERSION: '5.73',     // 本分支（马鞍山公交版）的发布版本：只用于更新公告与「关于」页显示
     TRAFFIC_MODEL: 6,      // 背景交通与共用区段采用新模型，旧可重建缓存作废
     RULES_REVISION: 26,    // 方案 B′：公司运营四栏目 / 统一融资层 / 私铁融资重置 / 股权公式重写
     SAVE_FORMAT: 'city-metro-save',
@@ -110,6 +110,10 @@
         { kmh: 120, minR: 600, warnR: 1000, ops: 1.25, track: 0.30 },
         { kmh: 140, minR: 850, warnR: 1350, ops: 1.38, track: 0.45 },
         { kmh: 160, minR: 1150, warnR: 1800, ops: 1.52, track: 0.65 },
+        { kmh: 200, minR: 1600, warnR: 2400, ops: 1.68, track: 0.85 },
+        { kmh: 250, minR: 2200, warnR: 3200, ops: 1.85, track: 1.15 },
+        { kmh: 300, minR: 3200, warnR: 4800, ops: 2.10, track: 1.65 },
+        { kmh: 350, minR: 4500, warnR: 6500, ops: 2.35, track: 2.15 },
       ],
       // 地铁线路等级（v5.66）：与有轨/公交统一为「等级 → 对应速度档」
       grades: [
@@ -472,6 +476,23 @@
         types: ['surface'],                             // 与 CFG.bus.surfaceOnly 一致
         maxKmh: 80, minRK: 0.012, stationOps: 0.03,
         vmaxK: 0.5, dwell: 12,
+      },
+      hsr: {
+        name: '高铁', short: '高铁',
+        tip: '统一高速与城际铁路制式：内分「城际铁路（200–250 km/h）」与「高速铁路（300–350 km/h）」两个等级',
+        from: 1900,
+        types: ['elevated', 'surface', 'underground'],
+        maxKmh: 350, minRK: 1, minSpacingM: 1000, stationOps: 1.65,
+        vmaxK: 1, dwell: 60, carCap: 230,
+        carsBySize: { S: 8, M: 8, L: 16, XL: 16 },
+        accessMaxM: 2800, fareMul: 1.75, costMul: 1.35,
+        defaultGrade: 'IC', defaultSpeed: 200,
+        grades: [
+          { id: 'IC', name: '城际铁路', defaultSpeed: 200, accessMaxM: 2800, minSpacingM: 1000, dwell: 45, fareMul: 1.45, costMul: 1.18, stationOps: 1.35, carKmMul: 1.25, desc: '城际与市域干线铁路：200–250 km/h，站距 1 km 起，接驳辐射 2.8 km' },
+          { id: 'HSR', name: '高速铁路', defaultSpeed: 300, accessMaxM: 4500, minSpacingM: 2500, dwell: 90, fareMul: 2.35, costMul: 1.85, stationOps: 2.2, carKmMul: 1.85, desc: '干线高速铁路：300–350 km/h，站距 2.5 km 起，接驳辐射 4.5 km' },
+        ],
+        gradeSpeeds: { IC: [200, 250], HSR: [300, 350] },
+        speedCap: { IC: 250, HSR: 350 },
       },
     },
   };

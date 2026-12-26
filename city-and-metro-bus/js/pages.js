@@ -1977,14 +1977,17 @@
     CM.Guangfo.align(E);
     for (const id of CM.Guangfo.ids) {
       const row = A.cur[id], active = A.active === id;
+      const mo = CM.Guangfo.moneyOf ? CM.Guangfo.moneyOf(id) : undefined;
+      const fxTag = (mo && mo.div && mo.div !== 1) ? h('span', { style: { whiteSpace: 'nowrap', flexShrink: 0, width: 'auto', padding: '2px 7px', fontSize: '11px', fontWeight: 600, borderRadius: '999px', background: 'rgba(13, 148, 136, 0.14)', color: '#0f766e' } }, '1 ' + (mo.unit || mo.code) + ' = ' + mo.div + ' 人民币') : null;
+      const fm = function (v) { return U.fmtMoney(v, undefined, mo); };
       body.appendChild(h('section', { class: 'fin-box' },
-        h('div', { class: 'row wrap' }, h('h3', { class: 'grow' }, CM.Guangfo.names[id]),
+        h('div', { class: 'row wrap' }, h('h3', { class: 'grow' }, CM.Guangfo.names[id]), fxTag,
           h('button', { class: 'btn sm' + (active ? ' ghost' : ''), disabled: active ? true : null, 'data-tip': active ? '当前所在城市' : '切换融资账户并把镜头移到该城', onclick: function () {
             if (!CM.Guangfo.switchTo(g, self, id)) { A.active = id; g.touch(); self.markUnsaved(); self.rerenderPage(); }
           } }, active ? '当前所在' : '切换到该城')),
-        this.kv([['一般资金', E.isFree() ? '无限' : U.fmtMoney(A.cash[id])], ['建设专项资金', U.fmtMoney(A.capital[id])],
-          ['本月政府拨款', U.fmtMoney(row.grant)], ['本月票款', U.fmtMoney(row.fare)], ['本月运营费', U.fmtMoney(row.ops)],
-          ['本月建设支出', U.fmtMoney(row.build)], ['本地任务奖励', U.fmtMoney(row.reward)], ['本月债务支出', U.fmtMoney(row.debt)]])));
+        this.kv([['一般资金', E.isFree() ? '无限' : fm(A.cash[id])], ['建设专项资金', fm(A.capital[id])],
+          ['本月政府拨款', fm(row.grant)], ['本月票款', fm(row.fare)], ['本月运营费', fm(row.ops)],
+          ['本月建设支出', fm(row.build)], ['本地任务奖励', fm(row.reward)], ['本月债务支出', fm(row.debt)]])));
     }
     body.appendChild(h('div', { class: 'note' }, '拖动镜头越过市界会自动无缝切换当前主政城市财政（不刷新地图）；建设费用按所在城市分摊，跨市列车票款按乘客公里、运营费按行驶里程分账。按 ' + (CM.Keys.hint('city.switch') || 'Q') + ' 可快速飞镜切换。'));
   };

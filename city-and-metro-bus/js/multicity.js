@@ -22,7 +22,17 @@
       funds: raw.funds || {},
       grants: raw.grants || {},
       debtLimit: raw.debtLimit || null,
+      currencies: raw.currencies || null,
     };
+  };
+  M.moneyOf = function (cid) {
+    const c = cfgOf();
+    if (c && c.currencies && cid && c.currencies[cid]) return c.currencies[cid];
+    return (CM.CFG && CM.CFG.money) || { wan: '万元', yi: '亿元' };
+  };
+  M.activeMoney = function (g) {
+    const cid = M.activeCity ? M.activeCity(g) : null;
+    return M.moneyOf(cid);
   };
   M.cfg = cfgOf;
   M.info = function (mp) {
@@ -503,7 +513,7 @@
     if (!rows || !rows.length) return '';
     const live = rows.filter(function (r) { return r.cost > 0.5; });
     if (!live.length) return '';
-    return live.map(function (r) { return r.name + ' ' + U.fmtMoney(r.cost); }).join(' · ');
+    return live.map(function (r) { return r.name + ' ' + U.fmtMoney(r.cost, undefined, M.moneyOf(r.id)); }).join(' · ');
   };
   M.draftChip = function (g, ev, net) {
     const c = cfgOf(); if (!c) return L.draftChip(g, ev, net);
@@ -514,7 +524,8 @@
     const h = U.h;
     const live = rows.filter(function (r) { return r.cost > 0.5; });
     const tip = live.map(function (r) {
-      return r.name + '：花费 ' + U.fmtMoney(r.cost) + '（可用 ' + U.fmtMoney(r.avail) + (r.ok ? '' : '，资金不足') + '）';
+      const mo = M.moneyOf(r.id);
+      return r.name + '：花费 ' + U.fmtMoney(r.cost, undefined, mo) + '（可用 ' + U.fmtMoney(r.avail, undefined, mo) + (r.ok ? '' : '，资金不足') + '）';
     }).join('；');
     const children = ['（'];
     live.forEach(function (r, idx) {
@@ -600,7 +611,7 @@
   };
 
   // 三城以上：所有调用点统一走本模块；两城图（广佛）自动转发给老实现
-  const API = ['info', 'on', 'tabLabel', 'pair', 'sum', 'debtLimitOf', 'seed', 'align', 'openMonth', 'closeMonth',
+  const API = ['info', 'on', 'tabLabel', 'pair', 'sum', 'debtLimitOf', 'moneyOf', 'activeMoney', 'seed', 'align', 'openMonth', 'closeMonth',
     'cityAt', 'cities', 'activeCity', 'centerOf', 'setActive', 'switchTo', 'autoSwitch', 'boundary', 'draw', 'next',
     'taskCity', 'grantWeights', 'grants', 'subsidy', 'repayArrears', 'overdue', 'booking', 'building', 'draftSplit',
     'draftSplitText', 'draftChip', 'draftSection', 'trafficWeights'];

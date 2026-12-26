@@ -1477,7 +1477,7 @@
         if (fy != null && fy <= 2000 && g.cls <= 2) {
           let L = 0;
           for (const p of g.ways) for (let k = 2; k + 1 < p.length; k += 2) L += Math.hypot(p[k] - p[k - 2], p[k + 1] - p[k - 1]);
-          if (L * 0.25 < 0.6) fy = 2002;
+          if (L * ((CFG.CELL_M || 250) / 1000) < 0.6) fy = 2002;
         }
         g.year = fy == null ? openY : Math.max(openY, fy);
         if (fy != null) g.fromField = true;   // 场已经按位置分过年，不要再被 roadEra.bands 重置
@@ -2061,7 +2061,7 @@
     const zoneConn = zoneCand.map(function (pick) {
       return pick.map(function (p) {
         const m = p[1] * CM_;
-        return { node: vertNode[p[0]], t: m / 250 + 1.0, km: m / 1000 };
+        return { node: vertNode[p[0]], t: m / (CFG.CELL_M || 250) + 1.0, km: m / 1000 };
       }).filter(function (c) { return c.node >= 0; });
     });
     this.car = { nN: nN, nA: nA, nodeVert: nodeVert, vertNode: vertNode, arcFrom: arcFrom, arcTo: arcTo, arcLen: arcLen, arcCap: arcCap, arcT0: arcT0, outStart: outStart, outArc: outArc, links: links, zoneConn: zoneConn };

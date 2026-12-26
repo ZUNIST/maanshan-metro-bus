@@ -1826,10 +1826,13 @@
   Model.prototype.computeAccessGen = function* (C) {
     const city = this.city, walk = city.walk, VW = city.VW, N = C.stations.length;
     const maxM = CFG.walk.maxAccessM, xferM = CFG.walk.transferMaxM, extra = CFG.walk.cellExtraM, mpm = CFG.walk.mPerMin;
+    const accM = C.accM;
+    let maxAccAll = maxM;
+    if (accM) for (let i = 0; i < accM.length; i++) if (accM[i] > maxAccAll) maxAccAll = accM[i];
     const nC = city.N, Z = this.Z, fn = this.fn, F = fn ? fn.F : 0, NZ = Z + F;
     const cellWalk = new Float32Array(nC).fill(Infinity), cellStation = new Int32Array(nC).fill(-1);
-    // 每个格子的接驳上限取「服务它的那座车站」的半径（电车站更小），没有车站时为 0（v3.26）
-    const cellMax = new Float32Array(nC), accM = C.accM;
+    // 每个格子的接驳上限取「服务它的那座车站」的半径（电车站更小，城际/高铁站更大），没有车站时为 0（v3.26）
+    const cellMax = new Float32Array(nC);
     const dist = this._wdist || (this._wdist = new Float64Array(city.V).fill(INF));
     if (dist.length !== city.V) { this._wdist = new Float64Array(city.V).fill(INF); }
     const D_ = this._wdist;
@@ -1839,8 +1842,8 @@
     const zMap = new Map(), fMap = new Map(), eMap = new Map();
     const cellFac = fn ? fn.cellFac : null, ringFac = fn ? fn.ringFac : null;
     const trees = [], accessible = new Uint8Array(N), catchPop = new Float32Array(N), transfers = [];
-    const limit = Math.max(maxM, xferM) + 200;
-    const treeRules = maxM + ':' + xferM + ':' + CFG.CELL_M;
+    const limit = Math.max(maxAccAll, xferM) + 200;
+    const treeRules = maxAccAll + ':' + xferM + ':' + CFG.CELL_M;
     if (this._treeWalk !== walk || this._treeRules !== treeRules) { this._treeWalk = walk; this._treeRules = treeRules; this._walkTrees = new Map(); }
     const treeCache = this._walkTrees;
     // 站外换乘空间桶索引：把 O(N²) 全部站对扫描降为 O(N) 邻桶查询（1103 站从 ~121 万次降到几千次）
@@ -1920,8 +1923,9 @@
       if (C.serviced && !C.serviced[k]) { for (const v of touched) D_[v] = INF; continue; }
       // 覆盖格（仅当附近存在步行路网时计算）
       if (hasWalkTree) {
-        for (let j = Math.max(0, cj - 6); j <= Math.min(city.H - 1, cj + 6); j++) {
-          for (let i = Math.max(0, ci - 6); i <= Math.min(city.W - 1, ci + 6); i++) {
+        const span = Math.max(6, Math.ceil(myMax / (CFG.CELL_M || 250)));
+        for (let j = Math.max(0, cj - span); j <= Math.min(city.H - 1, cj + span); j++) {
+          for (let i = Math.max(0, ci - span); i <= Math.min(city.W - 1, ci + span); i++) {
             const v0 = j * VW + i;
             const cd = Math.min(D_[v0], D_[v0 + 1], D_[v0 + VW], D_[v0 + VW + 1]) + extra;
             if (cd > myMax) continue;
@@ -1999,7 +2003,13 @@
       const m = zMap.get(z);
       if (m && zCov[z] > 0) {
         const arr = [];
-        m.forEach(function (e, s) { const own = cov > 0 ? (ownW.get(s) || 0) / cov : 0, share = e[0] / Math.max(1, tot); arr.push({ s: s, w: wOf(e[1] / e[0] / mpm, s), share: share, own: own, p: own + stPrior * share }); });
+        m.forEach(function (e, s) {
+          const own = cov > 0 ? (ownW.get(s) || 0) / cov : 0, share = e[0] / Math.max(1, tot);
+          const avgD = e[1] / e[0];
+          // 超过 1 km 的进站接驳（如城际/高铁站）按公交/驾车接驳折算时间，避免徒步罚时过大
+          const accMin = avgD > 1000 ? (1000 / mpm + (avgD - 1000) / 280 + 3) : (avgD / mpm);
+          arr.push({ s: s, w: wOf(accMin, s), share: share, own: own, p: own + stPrior * share });
+        });
         arr.sort(function (a, b) { return a.w - b.w; });
         let pick = arr;
         if (arr.length > ACC_MAX) {

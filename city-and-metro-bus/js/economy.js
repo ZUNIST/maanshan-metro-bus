@@ -1114,6 +1114,10 @@
       const gd = L.grade || '';
       if (sys === 'bus') return gd === 'B1' ? 0.26 : gd === 'B3' ? 0.38 : gd === 'B4' ? 0.34 : 0.30;
       if (sys === 'tram') return gd === 'T1' ? 0.52 : gd === 'T3' ? 0.62 : 0.56;
+      const gdObj = CM.Metro.sysGrade ? CM.Metro.sysGrade(L) : null;
+      if (gdObj && gdObj.carKmMul) return gdObj.carKmMul;
+      if (sys === 'hsr') return gd === 'IC' ? 1.25 : 1.85;
+      if (sys === 'intercity') return 1.25;
       return gd === 'M2' ? 1.05 : gd === 'M3' ? 1.12 : 1.0;
     };
     const stationOpsMul = function (net0, sObj) {

@@ -790,22 +790,25 @@
     else if (CM.Guangfo && CM.Guangfo.on() && g.econ.cityAccounts) {
       CM.Guangfo.align(g.econ);
       const cid = CM.Guangfo.activeCity(g), cnm = (CM.Guangfo.names && CM.Guangfo.names[cid]) || cid;
+      const curMo = CM.Guangfo.moneyOf ? CM.Guangfo.moneyOf(cid) : undefined;
       const f = g.econ.cityAccounts.cash[cid];
       setT(c.money.k, cnm + '资金');
       const citySwitched = this._moneyCity != null && this._moneyCity !== cid;
       if (!citySwitched && this._funds != null && Math.abs(f - this._funds) >= 300) this.moneyFloat(f - this._funds);
       if (citySwitched) {
         c.money.v._tw = null;
-        setT(c.money.v, U.fmtMoney(f));
+        setT(c.money.v, U.fmtMoney(f, undefined, curMo));
         c.money.el.classList.remove('flash-good'); void c.money.el.offsetWidth; c.money.el.classList.add('flash-good');
       } else {
-        this.tweenNum(c.money.v, this._funds == null ? f : this._funds, f, function (x) { return U.fmtMoney(x); });
+        this.tweenNum(c.money.v, this._funds == null ? f : this._funds, f, function (x) { return U.fmtMoney(x, undefined, curMo); });
       }
       this._funds = f; this._moneyCity = cid;
       c.money.v.className = 'v' + (f < 0 ? ' bad' : '');
+      const fxNote = (curMo && curMo.div && curMo.div !== 1) ? ('（汇率 1 ' + (curMo.unit || curMo.code || '') + ' = ' + curMo.div + ' 人民币，内核统一人民币记账）') : '';
       c.money.el.setAttribute('data-tip', CM.Guangfo.ids.map(function (id) {
-        return ((CM.Guangfo.names && CM.Guangfo.names[id]) || id) + '：' + U.fmtMoney(g.econ.cityAccounts.cash[id]);
-      }).join(' · ') + ' · 合计：' + U.fmtMoney(g.econ.funds) + '（拖地图越界自动切换，不刷新地图）');
+        const m = CM.Guangfo.moneyOf ? CM.Guangfo.moneyOf(id) : undefined;
+        return ((CM.Guangfo.names && CM.Guangfo.names[id]) || id) + '：' + U.fmtMoney(g.econ.cityAccounts.cash[id], undefined, m);
+      }).join(' · ') + ' · 合计(RMB)：' + U.fmtMoney(g.econ.funds) + fxNote + '（拖地图越界自动切换，不刷新地图）');
     } else {
       setT(c.money.k, '资金'); this._moneyCity = null;
       const f = g.econ.funds;
@@ -1644,7 +1647,8 @@
       } }, ic('undo', 14)) : null;
       // 服务等级与合法速度联动（v5.66：地铁/有轨/公交三制式统一分等级，移除实际旅速提示）
       const selSysLine = curSys(colorLine), lightLine = M.isLight({ sys: selSysLine }), lcfg = lightLine ? CFG[selSysLine] : null;
-      const gcfg = lcfg || (CFG.metro.grades ? CFG.metro : null);
+      const scfg = M.sysCfg ? M.sysCfg(selSysLine) : null;
+      const gcfg = lcfg || ((scfg && scfg.grades) ? scfg : (CFG.metro.grades ? CFG.metro : null));
       let curGrade = gcfg ? (T.newLineGrade && gcfg.grades.some(function (x) { return x.id === T.newLineGrade; }) ? T.newLineGrade : gcfg.defaultGrade) : null;
       if (gcfg && CM.Fleet) {
         const gradeOk = function (gid) {
@@ -2617,7 +2621,7 @@
     this.dockBtns = {};
     const rows = [];
     const cfgSys = CM.CFG.systems || {}, sysList = this.modeSystems();
-    const SYS_COLORS = { metro: '#1d4ed8', tram: '#7c3aed', bus: '#d97706', mono: '#0891b2', lrt: '#059669', rapid: '#be123c' };
+    const SYS_COLORS = { metro: '#1d4ed8', intercity: '#0d9488', hsr: '#dc2626', tram: '#7c3aed', bus: '#d97706', mono: '#0891b2', lrt: '#059669', rapid: '#be123c' };
     const sysMeta = function (id) {
       if (!id) return { name: '全部制式', icon: 'layers', color: '#64748b' };
       const meta = cfgSys[id] || {};

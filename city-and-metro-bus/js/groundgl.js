@@ -578,12 +578,17 @@
     { const b = new LineBuf(); for (const f of Geo.view('parks')) for (const r of f.rings) b.poly(r.p, 0, 0, true); lineLayer(this, 'parkEdge', -95, b, { wp: 1.2, stWrite: ST.parkEdge, once: true }); }
     // 岸线（跳过数据按范围裁剪留下的直边，与 bankPath 相同）与水面
     { const b = new LineBuf();
-      for (const f of Geo.view('water')) for (const r of f.rings) {
-        const q = r.p, n = q.length / 2; let s = 0;
-        for (let k = 1; k <= n; k++) {
-          const i = k % n, x = q[2 * i], y = q[2 * i + 1], px = q[2 * (k - 1)], py = q[2 * (k - 1) + 1];
-          if ((x === px && (Math.abs(y - py) > 0.3 || x === Math.round(x))) || (y === py && (Math.abs(x - px) > 0.3 || y === Math.round(y)))) continue;
-          b.seg(px, py, x, y, 0, 0, s); s += Math.hypot(x - px, y - py);
+      const seaNm = (CM.DATA && CM.DATA.seaName) || '';
+      const isSea = function (f) { return !!(f && f.name && (f.name === seaNm || f.name === '南海')); };
+      for (const f of Geo.view('water')) {
+        if (isSea(f)) continue;
+        for (const r of f.rings) {
+          const q = r.p, n = q.length / 2; let s = 0;
+          for (let k = 1; k <= n; k++) {
+            const i = k % n, x = q[2 * i], y = q[2 * i + 1], px = q[2 * (k - 1)], py = q[2 * (k - 1) + 1];
+            if ((x === px && (Math.abs(y - py) > 0.3 || x === Math.round(x))) || (y === py && (Math.abs(x - px) > 0.3 || y === Math.round(y)))) continue;
+            b.seg(px, py, x, y, 0, 0, s); s += Math.hypot(x - px, y - py);
+          }
         }
       }
       lineLayer(this, 'bank', -90, b, { ww: 0.05, wp: 2.4 });
@@ -592,7 +597,7 @@
     // 浅水带（v3.3）：贴着岸线、只画在水面上的一条很浅的亮色带（约 25 m），水岸交界多一层过渡；镜头拉远时淡出。
     // 排在旧水面（未填海）之前，填海前的海面上不会露出未来的岸线
     if (this.shoreBuf) { lineLayer(this, 'shore', -87.6, this.shoreBuf, { ww: 0.2, wp: 3, stOnly: ST.water, fade: [14, 26] }); this.shoreBuf = null; }
-    { const b = new LineBuf(); for (const l of Geo.waterLines || []) b.poly(l.p, 0, l.w, false); lineLayer(this, 'waterLine', -89.5, b, { wp: 1.5, stWrite: ST.water, channel:true }); }
+    { const b = new LineBuf(); for (const l of Geo.waterLines || []) b.poly(l.p, 0, l.w, false); const wlWp = (CM.CFG && CM.CFG.CELL_M >= 500) ? 0.9 : 1.5; lineLayer(this, 'waterLine', -89.5, b, { wp: wlWp, stWrite: ST.water, channel:true }); }
     // 铁路与隧道连接段（编号 = 在各自数组里的序号，开通与否查表）
     { const b = new LineBuf(), rail = Geo.rail || []; for (let k = 0; k < rail.length; k++) { const r = rail[k]; if (!(r.flags & 2)) b.poly(r.p, k, 0, false); }
       lineLayer(this, 'railCase', -85, b, { ww: 0.05, wp: 2.6, vis: 2 }); lineLayer(this, 'railCore', -84, b, { ww: 0.025, wp: 1.2, vis: 2 }); }
@@ -653,12 +658,13 @@
     this.sig.cellVer = city.version; this.sig.cellAt = now;
     this.groundVersion++;
     const data = this.cellData || (this.cellData = new Uint8Array(W * H * 4)), col = function (s) { const c = parseColor(s); return [Math.round(c[0] * 255), Math.round(c[1] * 255), Math.round(c[2] * 255)]; };
-    const farm = G.farm.map(col), airport = col(G.airport), urban = {}; for (const k in G.urban) urban[k] = col(G.urban[k]);
+    const farm = G.farm.map(col), airport = col(G.airport), outerCol = col(TH.night ? '#1a202c' : '#e3e8ee'), urban = {}; for (const k in G.urban) urban[k] = col(G.urban[k]);
     for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) {
-      const c = j * W + i, L = city.lu[c];
+      const c = j * W + i, L = city.lu[c], rg = city.regions[city.region[c]];
       const st = city.street[c] && L !== LU.PARK;
       let v;
       if (L === LU.WATER || L === LU.HILL) v = farm[0];
+      else if (rg && rg.empty && !rg.open) v = outerCol;
       else if (L === LU.AIRPORT) v = airport;
       else if (st) v = urban[L] || urban[0];
       else v = farm[Math.floor(U.hash2(i >> 1, j >> 1, 3) * 3)];

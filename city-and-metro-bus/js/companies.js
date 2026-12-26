@@ -41,14 +41,55 @@
   R.ensureEquity = function (c) {
     if (c && c.companies && arguments[1]) c = arguments[1];
     if (!c || (c.kind !== 'private' && c.kind !== 'state_rail')) return null;
-    if (!c.equity || typeof c.equity !== 'object') c.equity = { govPct: 0, invested: 0, divTotal: 0, l2Unlocked: false, l1Boost: 0 };
+    if (!c.equity || typeof c.equity !== 'object') c.equity = { govPct: 0, invested: 0, divTotal: 0, l2Unlocked: false, l1Boost: 0, holders: [] };
     if (c.equity.govPct == null || !isFinite(c.equity.govPct)) c.equity.govPct = 0;
     c.equity.govPct = U.clamp(Math.round(c.equity.govPct * 100) / 100, 0, 100);
     if (c.equity.invested == null || !isFinite(c.equity.invested)) c.equity.invested = 0;
     if (c.equity.divTotal == null || !isFinite(c.equity.divTotal)) c.equity.divTotal = 0;
     if (c.equity.l1Boost == null || !isFinite(c.equity.l1Boost)) c.equity.l1Boost = 0;
+    if (!Array.isArray(c.equity.holders)) c.equity.holders = [];
+    // 归一化企业股东列表：去重、剔除自持/非法项，且保证 govPct + sum(holders.pct) <= 100
+    const seenH = new Map();
+    for (const h of c.equity.holders) {
+      if (!h || h.coId == null || h.coId === c.id) continue;
+      const pct = Math.round((Number(h.pct) || 0) * 100) / 100;
+      if (!(pct > 0)) continue;
+      seenH.set(h.coId | 0, (seenH.get(h.coId | 0) || 0) + pct);
+    }
+    const maxH = Math.max(0, 100 - c.equity.govPct);
+    let sumH = 0;
+    const normH = [];
+    for (const [cid, pct] of seenH.entries()) { normH.push({ coId: cid, pct: pct }); sumH += pct; }
+    if (sumH > maxH + 0.01) {
+      const k = maxH > 0 ? maxH / sumH : 0;
+      normH.forEach(function (h) { h.pct = Math.round(h.pct * k * 100) / 100; });
+    }
+    c.equity.holders = normH.filter(function (h) { return h.pct > 0.01; });
     if (c.kind === 'state_rail' && c.equity.govPct > 25) c.equity.l2Unlocked = true;
     return c.equity;
+  };
+  R.holdersOf = function (g, id) {
+    const c = R.get(g, id);
+    if (!c || !c.equity || !Array.isArray(c.equity.holders)) return [];
+    return c.equity.holders.map(function (h) {
+      const co = g.companies.find(function (x) { return x.id === h.coId; });
+      return co ? { coId: h.coId, pct: h.pct, name: co.name, short: co.short || co.name, color: co.color } : null;
+    }).filter(Boolean);
+  };
+  R.subsOf = function (g, id) {
+    const out = [];
+    for (const c of (g && g.companies) || []) {
+      if (!c || c.id === id || !c.equity || !Array.isArray(c.equity.holders)) continue;
+      const h = c.equity.holders.find(function (x) { return x.coId === id && x.pct > 0; });
+      if (h) out.push({ coId: c.id, pct: h.pct, name: c.name, short: c.short || c.name, color: c.color, kind: c.kind });
+    }
+    return out;
+  };
+  R.parentControlOf = function (g, id) {
+    const hs = R.holdersOf(g, id);
+    if (!hs.length) return null;
+    const top = hs.slice().sort(function (a, b) { return b.pct - a.pct; })[0];
+    return top && top.pct >= 50 ? top : null;
   };
   R.isFullSubsidiary = function (g, id) {
     const c = R.get(g, id);
@@ -120,15 +161,20 @@
     R.ensure(g);
     if (g.companies.length >= R.maxFor(g)) return -1;
     let id = 0; while (g.companies.some(function (c) { return c.id === id; })) id++;
-    g.companies.push({ id: id, name: String(name || ('第 ' + (id + 1) + ' 公司')).slice(0, 16), color: PALETTE[id % PALETTE.length] });
+    g.companies.push({ id: id, name: String(name || ('第 ' + (id + 1) + ' 公司')).slice(0, 24), color: PALETTE[id % PALETTE.length] });
     return id;
   };
-  R.rename = function (g, id, name) { const c = R.get(g, id); if (c) c.name = String(name || '').slice(0, 16) || c.name; };
+  R.rename = function (g, id, name) { const c = R.get(g, id); if (c) c.name = String(name || '').slice(0, 24) || c.name; };
   R.recolor = function (g, id, color) { const c = R.get(g, id); if (c && /^#[0-9a-f]{6}$/i.test(color)) c.color = color; };
   R.remove = function (g, id) {
     R.ensure(g);
     if (id === 0 || g.companies.length < 2) return false;
     g.companies = g.companies.filter(function (c) { return c.id !== id; });
+    for (const c of g.companies) {
+      if (c && c.equity && Array.isArray(c.equity.holders)) {
+        c.equity.holders = c.equity.holders.filter(function (h) { return h.coId !== id; });
+      }
+    }
     for (const lid in g.net.lines) if (R.lineCo(g.net.lines[lid]) === id) R.assign(g, lid, 0);
     // 删掉含该公司的逐对协议，避免残留孤儿 key
     if (g.coRule && g.coRule.pairs) for (const k in g.coRule.pairs) {

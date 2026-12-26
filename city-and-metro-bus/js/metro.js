@@ -1062,6 +1062,23 @@
       let n = 1; while (took.has(n)) n++;
       return out(n);
     }
+    const c0 = g && g.companies && g.companies[0];
+    if (c0 && c0.short) {
+      const base = String(c0.short).trim();
+      const esc = base.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const took = new Set();
+      let re, out;
+      if (sys === 'bus') { re = new RegExp('^' + esc + '\\s*(\\d+)\\s*(?:路|号线)$'); out = function (n) { return base + n + '路'; }; }
+      else if (sys === 'tram') { re = new RegExp('^' + esc + '有轨\\s*(\\d+)\\s*号线$'); out = function (n) { return base + '有轨' + n + '号线'; }; }
+      else { re = new RegExp('^' + esc + '\\s*(\\d+)\\s*号线$'); out = function (n) { return base + n + '号线'; }; }
+      for (const l of Object.values((net && net.lines) || {})) {
+        if (!l) continue;
+        const m = re.exec(String(l.name || '').trim());
+        if (m) took.add(+m[1]);
+      }
+      let n = 1; while (took.has(n)) n++;
+      return out(n);
+    }
     const spec = lineFamilySpec(sys, grade);
     const took = new Set();
     for (const l of Object.values((net && net.lines) || {})) {
@@ -1265,7 +1282,11 @@
   M.SYS = { metro: 'metro', tram: 'tram', bus: 'bus' };
   // ---- Starry 式制式查询（v3.93）：统一从 CFG.systems 这张表读制式元数据 ----
   // line.sys 缺省 = metro（旧档与老地图不用迁移）；systemId 是权威入口，sysOf 保留为兼容别名。
-  M.systemId = function (L) { const s = L && L.sys; return CFG.systems && CFG.systems[s] ? s : (CFG.systems ? CFG.systems.def : 'metro'); };
+  M.systemId = function (L) {
+    let s = L && L.sys;
+    if (s === 'intercity' && !(CFG.systems && CFG.systems.intercity) && CFG.systems && CFG.systems.hsr) s = 'hsr';
+    return CFG.systems && CFG.systems[s] ? s : (CFG.systems ? CFG.systems.def : 'metro');
+  };
   M.system = function (L) { return (CFG.systems && CFG.systems[M.systemId(L)]) || null; };
   M.systemOpen = function (id, year) {
     if (id === 'metro') return true;
@@ -1298,10 +1319,13 @@
   M.cfgOf = function (L) { return M.sysCfg(M.systemId(L)); };
   M.isTram = function (L) { return M.sysOf(L) === 'tram'; };
   M.isBus = function (L) { return M.sysOf(L) === 'bus'; };
+  M.isIntercity = function (L) { return M.sysOf(L) === 'hsr' && ((M.sysGrade(L) || {}).id === 'IC'); };
+  M.isHsr = function (L) { return M.sysOf(L) === 'hsr'; };
+  M.isFastRail = function (L) { return M.sysOf(L) === 'hsr'; };
   // 轻轨类（电车+公交）：站台小、站距密、造价折扣、共用一套垂直分层换乘规则
   M.isLight = function (L) { const s = M.sysOf(L); return s === 'tram' || s === 'bus'; };
   // 制式名称：优先取制式表里的 name（单轨、市域快轨这些本图专属制式都靠它），旧制式回落到固定表
-  M.sysName = function (L) { const s = M.system(L); return (s && s.name) || { metro: '地铁', tram: '有轨电车', bus: '公共汽车' }[M.sysOf(L)] || M.sysOf(L); };
+  M.sysName = function (L) { const s = M.system(L); return (s && s.name) || { metro: '地铁', tram: '有轨电车', bus: '公共汽车', intercity: '城际铁路', hsr: '高速铁路' }[M.sysOf(L)] || M.sysOf(L); };
   // 站台规模的显示名按制式取值（v3.39）：公交的 L 档叫「BRT 站台」，其余沿用 小型/中型/大型
   M.sizeText = function (L, size) {
     const cfg = M.cfgOf(L);
@@ -1335,8 +1359,9 @@
     let f = 1;
     for (const lid of ls) {
       const L = net.lines[lid]; if (!L) continue;
-      const s = M.system(L);
-      if (s && s.stationOps > f) f = s.stationOps;
+      const gd = M.sysGrade(L), s = M.system(L);
+      const opsK = (gd && gd.stationOps) || (s && s.stationOps) || 1;
+      if (opsK > f) f = opsK;
     }
     return base * f;
   };
@@ -1349,9 +1374,16 @@
     const G = cfg.grades;
     let id = (L && L.grade) || '';
     if (!M.isLight(L)) {
+      const sId = M.sysOf(L);
+      if (sId === 'hsr') {
+        if (id === 'IC1' || id === 'IC2' || id === 'IC3' || id === 'H1') id = 'IC';
+        else if (id === 'H2' || id === 'H3') id = 'HSR';
+      }
       if (id) { for (const x of G) if (x.id === id) return x; }
-      const kmh = (L && L.speed) || 80;
-      const autoId = kmh > 120 ? 'M3' : (kmh > 80 ? 'M2' : 'M1');
+      const kmh = (L && L.speed) || (sId === 'hsr' ? 200 : 80);
+      let autoId;
+      if (sId === 'hsr') autoId = kmh >= 300 ? 'HSR' : 'IC';
+      else autoId = kmh > 120 ? 'M3' : (kmh > 80 ? 'M2' : 'M1');
       for (const x of G) if (x.id === autoId) return x;
       return G[0];
     }
@@ -1362,15 +1394,15 @@
   };
   M.tramGrade = function (L) { return M.sysGrade(L); };   // 兼容旧调用
   M.lineKmh = function (L) {
-    // 轻轨类（电车/公交）运营速度按各自路权档位 speedCap 封顶；兼容旧存档超限值
+    // 轻轨类（电车/公交）及分等级铁路（如高铁 IC/HSR）运营速度按各自等级 speedCap 封顶
     const cfg = M.cfgOf(L);
-    const gd = M.isLight(L) ? M.sysGrade(L) : null;
+    const gd = (M.isLight(L) || (cfg && cfg.speedCap)) ? M.sysGrade(L) : null;
     let v;
     if (L && L.speed) {
-      if (M.isLight(L) && cfg && cfg.speedCap && gd && cfg.speedCap[gd.id]) {
+      if (cfg && cfg.speedCap && gd && cfg.speedCap[gd.id]) {
         v = Math.min(L.speed, cfg.speedCap[gd.id]);
       } else v = L.speed;
-    } else v = M.isLight(L) ? ((gd && gd.defaultSpeed) || cfg.defaultSpeed) : 80;
+    } else v = (gd && gd.defaultSpeed) || (cfg && cfg.defaultSpeed) || 80;
     const sys = M.system(L);
     return (sys && sys.maxKmh) ? Math.min(v, sys.maxKmh) : v;
   };
@@ -1407,9 +1439,13 @@
   M.minRadius = function (L) { return M.speedGrade(L).minR; };
   M.warnRadius = function (L) { return M.speedGrade(L).warnR; };
   // 站距下限：**电车不设下限**（v3.24：站密到自己承担旅速损失即可），地铁沿用全局 100 m
-  M.spacingOf = function (L) { return M.isLight(L) ? 0 : (M.cfgOf(L).minSpacingM || CFG.metro.minSpacingM); };
+  M.spacingOf = function (L) {
+    if (M.isLight(L)) return 0;
+    const gd = M.sysGrade(L);
+    return (gd && gd.minSpacingM) || M.cfgOf(L).minSpacingM || CFG.metro.minSpacingM;
+  };
   M.dwellOf = function (L) {
-    const gd = M.isLight(L) ? M.sysGrade(L) : null;
+    const gd = M.sysGrade(L);
     return (gd && gd.dwell) || M.cfgOf(L).dwell || CFG.metro.dwell;
   };
   // 每节定员与最长编组随制式：轻轨类再受服务等级限制（混行只适合短车，独立路基才能上长车）；公交不编组（1 辆）
@@ -1449,7 +1485,16 @@
     const ls = (net && M.stationLines(net, s.id)) || [];
     if (!ls.length) return CFG.walk.maxAccessM;
     const anyMetro = ls.some(function (l) { return net.lines[l] && !M.isLight(net.lines[l]); });
-    if (anyMetro) return CFG.walk.maxAccessM;
+    if (anyMetro) {
+      let bestM = CFG.walk.maxAccessM;
+      for (const lid of ls) {
+        const L = net.lines[lid]; if (!L || M.isLight(L)) continue;
+        const gd = M.sysGrade(L), sys = M.system(L);
+        const rM = (gd && gd.accessMaxM) || (sys && sys.accessMaxM) || 0;
+        if (rM > bestM) bestM = rM;
+      }
+      return bestM;
+    }
     // 一站被电车+公交共用时取较大半径（服务范围就宽不就窄）
     let best = 0;
     for (const lid of ls) { const L = net.lines[lid]; if (L && M.isLight(L)) best = Math.max(best, (M.cfgOf(L).accessM || {})[s.size] || 0); }
@@ -2563,8 +2608,8 @@
       let fk = 0;
       for (const lid of ls) {
         const L = net.lines[lid]; if (!L || M.isLight(L)) continue;
-        const sp = M.system(L), stK = sp && sp.station;
-        const k = stK == null ? 1 : (typeof stK === 'object' ? (stK[type] != null ? stK[type] : 1) : stK);
+        const sp = M.system(L), gd = M.sysGrade(L), stK = sp && sp.station;
+        const k = stK != null ? (typeof stK === 'object' ? (stK[type] != null ? stK[type] : 1) : stK) : (((gd && gd.costMul) || (sp && sp.costMul)) || 1);
         if (k > fk) fk = k;
       }
       return v * (fk || 1);
@@ -2640,13 +2685,14 @@
   // 跨江加桥隧费，独立路基再上浮；地铁仍走 trackCost
   M.trackCostFor = function (g, type, year, line, city) {
     if (!M.isLight(line)) {
-      const v = M.trackCost(g, type, year), sp = line && M.system(line);
-      // 制式表里的轨道系数（单轨高架约为地铁高架的六成）；没有该制式或没有系数时原价
-      if (sp && sp.track && sp.track[type] != null && sp.track[type] !== 1) {
+      const v = M.trackCost(g, type, year), sp = line && M.system(line), gd = line && M.sysGrade(line);
+      // 制式表里的轨道系数（单轨高架约为地铁高架的六成）或整体造价乘数（城际/高铁）；没有系数时原价
+      const tk = (sp && sp.track && sp.track[type] != null) ? sp.track[type] : (((gd && gd.costMul) || (sp && sp.costMul)) || 1);
+      if (tk !== 1) {
         // 越江与铁路交叉的附加费不随制式打折，只折轨道本体
         const ci = costIndex(year), C = CFG.cost;
         const extra = g.waterM / 1000 * C.riverPerKm[type] + M.railCrossCost(g, type) + (type === 'underground' ? (g.hillM / 1000 * C.hillPerKm + g.protM / 1000 * C.protectedPerKm + M.heritageTrack(g)) : 0);
-        return (v - extra * ci) * sp.track[type] + extra * ci;
+        return (v - extra * ci) * tk + extra * ci;
       }
       return v;
     }

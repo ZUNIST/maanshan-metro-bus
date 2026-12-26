@@ -434,21 +434,39 @@
       debtSvc = P.serviceLoans(g, c);
     }
 
-    // 股权分红：账面可分配净利润包含国家政策补贴并扣除贷款利息，按 govPct% 分配给公营主网
+    // 股权分红：账面可分配净利润包含国家政策补贴并扣除贷款利息，按 govPct% 分配给公营主网，按 eq.holders 分配给各股东公司
     const bookNet = net + centralPay - (debtSvc.interest || 0);
-    let divPaid = 0;
-    if (govPct > 0 && bookNet > 0.01 && fin.cash > 0.01) {
-      divPaid = Math.min(fin.cash, bookNet * (govPct / 100));
-      if (divPaid > 0.01) {
-        fin.cash -= divPaid;
-        eq.divTotal = (eq.divTotal || 0) + divPaid;
-        if (E && !E.isFree()) {
-          E.income('divIn', divPaid);
-          E.log('divIn', divPaid, 'gen', '股权分红：' + c.name + '（持股 ' + govPct + '%）', { y: g.clock.y, m: g.clock.m, d: 1 });
+    let divPaid = 0, divHolderPaid = 0;
+    if (bookNet > 0.01 && fin.cash > 0.01) {
+      if (govPct > 0) {
+        divPaid = Math.min(fin.cash, bookNet * (govPct / 100));
+        if (divPaid > 0.01) {
+          fin.cash -= divPaid;
+          eq.divTotal = (eq.divTotal || 0) + divPaid;
+          if (E && !E.isFree()) {
+            E.income('divIn', divPaid);
+            E.log('divIn', divPaid, 'gen', '股权分红：' + c.name + '（持股 ' + govPct + '%）', { y: g.clock.y, m: g.clock.m, d: 1 });
+          }
+        }
+      }
+      if (Array.isArray(eq.holders) && eq.holders.length && fin.cash > 0.01) {
+        for (const h of eq.holders) {
+          if (!h || !(h.pct > 0) || h.coId === c.id) continue;
+          const parent = R && R.get ? R.get(g, h.coId) : null;
+          if (!parent || (parent.kind !== 'private' && parent.kind !== 'state_rail')) continue;
+          const part = Math.min(fin.cash, bookNet * (h.pct / 100));
+          if (part <= 0.01) continue;
+          fin.cash -= part;
+          divHolderPaid += part;
+          parent.fin = parent.fin || { cash: 0, built: 0, lossStreak: 0, distress: false, centralTotal: 0, centralMonth: 0, subTotal: 0, divRecv: 0, divRecvMonth: 0 };
+          parent.fin.cash = (parent.fin.cash || 0) + part;
+          parent.fin.divRecv = (parent.fin.divRecv || 0) + part;
+          parent.fin.divRecvMonth = (parent.fin.divRecvMonth || 0) + part;
         }
       }
     }
     fin.divPaid = divPaid;
+    fin.divHolderPaid = divHolderPaid;
     fin.bookNet = bookNet;
 
     // v5.62 年度补贴率自动调节（私铁）：每满 12 个月按累计补贴后盈亏调一档。
@@ -1019,6 +1037,23 @@
       E.log('equityOut', -q.cost, 'gen', (q.isDistress ? '折价注资纾困：' : (q.injectCash ? '增资入股：' : '受让股权：')) + c.name + ' (+' + q.deltaPct + '%)', { y: g.clock.y, m: g.clock.m, d: g.clock.d });
     }
     const eq = R.ensureEquity(c);
+    // 若公营增持后 govPct + sum(holders.pct) > 100，按比例压降/受让其他企业股东的持股，受让模式下对应款项直接打入对方现金
+    if (Array.isArray(eq.holders) && eq.holders.length) {
+      const maxH = Math.max(0, 100 - q.nextPct);
+      const sumH = eq.holders.reduce(function (s, h) { return s + (h.pct || 0); }, 0);
+      if (sumH > maxH + 0.001) {
+        const cut = sumH - maxH;
+        for (const h of eq.holders) {
+          const shareCut = cut * ((h.pct || 0) / sumH);
+          h.pct = Math.max(0, Math.round((h.pct - shareCut) * 100) / 100);
+          if (!q.injectCash && shareCut > 0.001) {
+            const holderCo = R.get(g, h.coId);
+            if (holderCo && holderCo.fin) holderCo.fin.cash = (holderCo.fin.cash || 0) + Math.round(q.cost * (shareCut / Math.max(0.01, q.deltaPct)));
+          }
+        }
+        eq.holders = eq.holders.filter(function (h) { return h.pct > 0.01; });
+      }
+    }
     eq.govPct = q.nextPct;
     eq.invested = (eq.invested || 0) + q.cost;
     if (q.injectCash) {
@@ -1205,10 +1240,50 @@
     return { ok: true, mode: mode };
   };
 
+  // 私铁/全资子公司间交叉持股或控股子公司收购
+  P.crossInvest = function (g, buyerCoId, targetCoId, deltaPct) {
+    const R = CM.Companies;
+    if (!R) return { ok: false, why: '多公司模块未启用' };
+    const buyer = R.get(g, buyerCoId), target = R.get(g, targetCoId);
+    if (!buyer || !target || buyer.id === target.id) return { ok: false, why: '请选择两家不同的公司' };
+    if (buyer.kind !== 'private' && buyer.kind !== 'state_rail') return { ok: false, why: '出资方须为独立核算的轨道公司' };
+    if (target.kind !== 'private' && target.kind !== 'state_rail') return { ok: false, why: '标的公司不支持股权交易' };
+    if (buyer.fin && buyer.fin.distress) return { ok: false, why: buyer.name + ' 处于财务危机中，暂不可对外投资' };
+    const eq = R.ensureEquity(target);
+    eq.holders = eq.holders || [];
+    const curSumH = eq.holders.reduce(function (s, h) { return s + (h.pct || 0); }, 0);
+    const maxAvail = Math.max(0, 100 - (eq.govPct || 0) - curSumH);
+    const dPct = U.clamp(Math.round((Number(deltaPct) || 0) * 100) / 100, 0, maxAvail);
+    if (dPct <= 0.01) return { ok: false, why: '暂无可流通剩余股权（已被公营或其他股东满额持有）' };
+    const val = P.companyValue(g, target.id);
+    const cost = Math.max(500, Math.round(val.total * dPct / 100));
+    buyer.fin = buyer.fin || { cash: 0, built: 0, lossStreak: 0, distress: false, centralTotal: 0, centralMonth: 0, subTotal: 0, divRecv: 0, divRecvMonth: 0 };
+    if ((buyer.fin.cash || 0) < cost) return { ok: false, why: buyer.name + ' 自有现金不足：需 ' + U.fmtMoney(cost) + '（当前 ' + U.fmtMoney(buyer.fin.cash || 0) + '）' };
+    buyer.fin.cash -= cost;
+    const exist = eq.holders.find(function (h) { return h.coId === buyer.id; });
+    if (exist) exist.pct = Math.round((exist.pct + dPct) * 100) / 100;
+    else eq.holders.push({ coId: buyer.id, pct: dPct });
+    const nowPct = exist ? exist.pct : dPct;
+    if (nowPct >= 50 && R.agreementLv && R.agreementLv(g, buyer.id, target.id) > 1) {
+      R.setAgreement(g, buyer.id, target.id, 1);
+    }
+    const ym = typeof g.ym === 'function' ? g.ym() : 0;
+    P.note(g, buyer, ym, '出资 ' + U.fmtMoney(cost) + ' 参股【' + target.name + '】+' + dPct + '%（累计持股 ' + nowPct + '%）。');
+    P.note(g, target, ym, '获【' + buyer.name + '】受让入股 +' + dPct + '%（对方累计持股 ' + nowPct + '%）。');
+    if (g.logEvent) g.logEvent({
+      tag: '经营',
+      title: (nowPct >= 50 ? '企业控股：' : '交叉持股：') + buyer.name + ' → ' + target.name,
+      desc: buyer.name + ' 动用自有资金 ' + U.fmtMoney(cost) + ' 购入 ' + target.name + ' ' + dPct + '% 股权（现持股 ' + nowPct + '%）。',
+    });
+    if (typeof g.refreshOperations === 'function') g.refreshOperations();
+    return { ok: true, cost: cost, deltaPct: dPct, pct: nowPct };
+  };
+
   // 提取私企简称与「公司简称 + 数字」自动线路命名
   P.shortName = function (org) {
+    if (org && org.short) return String(org.short).trim();
     const nm = String((org && org.name) || '私铁').trim();
-    const s = nm.replace(/(轨道交通|城市轨道|铁道|快轨|有轨电车|轻轨|电车|公交|巴士|客运|交通)$/, '');
+    const s = nm.replace(/(集团有限公司|有限责任公司|股份有限公司|运营有限公司|有限公司|集团|公司|轨道交通|城市轨道|铁道|快轨|有轨电车|轻轨|电车|公交|巴士|客运|交通)$/, '');
     return s.length >= 2 ? s : nm;
   };
 
@@ -1219,16 +1294,16 @@
       if (!src) continue;
       for (const lid in src) {
         const L = src[lid];
-        if (L && L.name) used.add(L.name);
+        if (L && L.name) used.add(String(L.name).replace(/\s+/g, ''));
       }
     }
     const fmt = function (n) {
-      if (sys === 'bus') return base + ' ' + n + ' 路';
-      if (sys === 'tram') return base + '有轨 ' + n + ' 号线';
-      return base + ' ' + n + ' 号线';
+      if (sys === 'bus') return base + n + '路';
+      if (sys === 'tram') return base + '有轨' + n + '号线';
+      return base + n + '号线';
     };
     let seq = 1;
-    while (used.has(fmt(seq))) seq++;
+    while (used.has(fmt(seq).replace(/\s+/g, ''))) seq++;
     return fmt(seq);
   };
 
