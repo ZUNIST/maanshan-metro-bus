@@ -638,7 +638,9 @@
       }
       lineLayer(this, 'tunnel', -64, by.tun, { ww: 0.05, wp: 1.6, vis: 2, stWrite: ST.tunnel, once: true }); }
     // 未开放区域
-    const lk = this.layer('lock', -60, this.unit, this.mat('lock', { stAvoid: ST.water })); lk.mesh.scale.set(W, 1, H); lk.mesh.updateMatrix(); lk.mat.uniforms.uSize.value.set(W, H); lk.mesh.visible = false;
+    // 未开放片区的水面（外海等）与陆地一样受灰罩覆盖：不再用模板整体避开水域，而是靠掩膜数值——
+    // locked() 对已开放片区的水面为 0、对未开放片区的水面为 1，掩膜平滑后自然只盖住未开放水面。
+    const lk = this.layer('lock', -60, this.unit, this.mat('lock')); lk.mesh.scale.set(W, 1, H); lk.mesh.updateMatrix(); lk.mat.uniforms.uSize.value.set(W, H); lk.mesh.visible = false;
     this.buildMs = Math.round(performance.now() - t0);
   };
 

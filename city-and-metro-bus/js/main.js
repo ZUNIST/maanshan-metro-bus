@@ -214,13 +214,14 @@
   const LOAD_WAIT_LIMIT = 60000;
   CM.isLoading = function () { return loading !== null; };
   // 零延迟宏任务让出主线程：规避浏览器对嵌套 setTimeout(..., 0) 的 4ms 强制钳制，显著提速首次进图
-  let loadCh = null, loadCb = null;
+  let loadCh = null, loadQ = [];
   if (typeof MessageChannel !== 'undefined') {
     loadCh = new MessageChannel();
-    loadCh.port1.onmessage = function () { const fn = loadCb; loadCb = null; if (fn) fn(); };
+    // 先进先出队列：后台交通推算与切图载入可能同时分片让出，共用单个槽位时后调度者会一直覆盖前一个回调，把载入卡死
+    loadCh.port1.onmessage = function () { const fn = loadQ.shift(); if (fn) fn(); };
   }
   function scheduleLoadTick(job, fn) {
-    if (loadCh) { loadCb = fn; loadCh.port2.postMessage(0); }
+    if (loadCh) { loadQ.push(fn); loadCh.port2.postMessage(0); }
     else job.timer = setTimeout(fn, 0);
   }
   // ---- v4.28：进图后的后台求解 ----
@@ -321,7 +322,6 @@
     const job = loading;
     if (!job) return;
     loading = null;
-    loadCb = null;
     clearTimeout(job.timer);
     if (CM.CarPool && CM.CarPool.onReq === job.resume) CM.CarPool.onReq = null;
     if (job.gen) job.gen.return();
@@ -343,7 +343,6 @@
     ui.showLoading(message, quiet ? 'twin' : isNew ? (message.includes('推演') ? 'pre' : 'new') : 'load', quiet ? null : mapId);
     if (!CM.geoReady(mapId)) CM.loadProgress(0.02, '正在下载地图数据…');
     const end = function () {
-      loadCb = null;
       clearTimeout(job.timer);
       if (CM.CarPool && CM.CarPool.onReq === job.resume) CM.CarPool.onReq = null;
       if (job.releaseGeo) job.releaseGeo();

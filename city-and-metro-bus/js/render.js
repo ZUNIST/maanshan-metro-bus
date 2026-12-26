@@ -1564,7 +1564,7 @@
       const f = LK.info[city.lockRegion(c)]; return f.n && !f.b ? 1 : 0;
     };
     let anyLock = false;
-    for (let j = j0; j < j1 && !anyLock; j++) for (let i = i0; i < i1; i++) if (locked(i, j) && city.lu[j * W + i] !== LU.WATER) { anyLock = true; break; }
+    for (let j = j0; j < j1 && !anyLock; j++) for (let i = i0; i < i1; i++) if (locked(i, j)) { anyLock = true; break; }
     if (anyLock) {
       const mw = i1 - i0 + 2, mh = j1 - j0 + 2, mc = makeCanvas(mw, mh), mx = mc.getContext('2d'), img = mx.createImageData(mw, mh), d = img.data;
       for (let y = 0; y < mh; y++) for (let x = 0; x < mw; x++) {
@@ -1585,9 +1585,35 @@
       lx.beginPath();
       for (let k = Math.floor((X0 + Y0) / 0.6) * 0.6; k < X1 + Y1; k += 0.6) { lx.moveTo(k - Y0, Y0); lx.lineTo(k - Y1, Y1); }
       lx.stroke(); lx.restore();
-      // 现代水面与尚未填海的水面都不盖
-      lx.globalCompositeOperation = 'destination-out'; lx.fillStyle = '#000'; lx.fill(wpth, 'nonzero');
-      if (anyRc) lx.fill(rpth, 'nonzero');
+      // 已开放城区的现代水面按真实岸线擦掉（避免斜线压江面）；未开放片区里的水面（外海等）与陆地一样留在灰罩下
+      const openWater = (f) => {
+        const bb = f.bbox; if (!bb) return true;
+        const ix0 = Math.max(0, Math.floor(bb[0])), ix1 = Math.min(W - 1, Math.ceil(bb[2]));
+        const iy0 = Math.max(0, Math.floor(bb[1])), iy1 = Math.min(H - 1, Math.ceil(bb[3]));
+        if (ix1 < ix0 || iy1 < iy0) return true;
+        let found = false;
+        const test = (i, j) => {
+          const c = j * W + i;
+          if (city.landFrac[c] >= 0.5) return false;
+          if (!locked(i, j)) { found = true; return true; }
+          return false;
+        };
+        const cxm = Math.floor((bb[0] + bb[2]) / 2), cym = Math.floor((bb[1] + bb[3]) / 2);
+        if (cxm >= ix0 && cxm <= ix1 && cym >= iy0 && cym <= iy1) test(cxm, cym);
+        if (!found) {
+          const sx = Math.max(1, Math.round((ix1 - ix0) / 10)), sy = Math.max(1, Math.round((iy1 - iy0) / 10));
+          for (let j = iy0; j <= iy1 && !found; j += sy) for (let i = ix0; i <= ix1; i += sx) if (test(i, j)) break;
+        }
+        return found;
+      };
+      const upth = new Path2D();
+      for (const f of water) if (inBox(f.bbox, 0.5) && openWater(f)) upth.addPath(this.featurePath(f, true));
+      lx.globalCompositeOperation = 'destination-out'; lx.fillStyle = '#000'; lx.fill(upth, 'nonzero');
+      if (anyRc) {
+        const urpth = new Path2D();
+        for (const f of city.reclaimWater()) if (inBox(f.bbox, 0.5) && openWater(f)) urpth.addPath(this.featurePath(f, true));
+        lx.fill(urpth, 'nonzero');
+      }
       lx.globalCompositeOperation = 'destination-in'; lx.imageSmoothingEnabled = true; lx.imageSmoothingQuality = 'high';
       lx.drawImage(mc, 0, 0, mw, mh, i0 - 1, j0 - 1, mw, mh);
       ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.drawImage(layer, 0, 0); ctx.restore();
