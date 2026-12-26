@@ -91,17 +91,18 @@ ok('② 仿真拥挤延误用的 C.stCap 按制式预存（地铁/电车/公交�
   const R = Object.create(C.Renderer.prototype);
   R.game = { city: city };
   const busMask = R.metroMaskOf(net), busBits = maskBits(busMask);
-  assert.ok(busBits > 0, '公交站牌仍保留极小的占位标记（贴得很近才拆）');
+  // v5.71：公交是贴路面的虚拟线路，站牌也不征地——沿线房屋一律不拆，占位掩码为空
+  assert.equal(busBits, 0, '公交站牌与沿路段均不占用建筑子地块、不产生拆迁');
   // 同一几何改成地铁口径：地面轨道 27.5 m 半宽 + 150 m 站台，占地位数必须显著更多
   net.lines[lid].sys = 'metro';
   const metroBits = maskBits(R.metroMaskOf(net));
-  assert.ok(busBits * 4 < metroBits, '公交占地位数远小于地铁：' + busBits + ' vs ' + metroBits);
+  assert.ok(metroBits > 0 && busBits < metroBits, '公交占地位数远小于地铁：' + busBits + ' vs ' + metroBits);
   // 段中点所在的格：公交不应标记（沿既有道路，不征地），地铁会标记
   const a = net.stations[ids[3]], b = net.stations[ids[4]];
   const midCell = Math.floor((a.y + b.y) / 2) * city.W + Math.floor((a.x + b.x) / 2);
   assert.ok(!busMask.has(midCell), '公交沿线段中点不产生占地/拆迁标记');
 }
-ok('③ 公交沿线段不占地，站台只在紧贴站点处标记拆迁');
+ok('③ 公交沿线段与站牌均不占地、不拆沿线房屋');
 
 // ---- ④ 单文件版 LOGO 内联（加载动画掉色回归） ----
 {
@@ -114,8 +115,8 @@ ok('③ 公交沿线段不占地，站台只在紧贴站点处标记拆迁');
   const simSrc = await readFile(new URL('js/sim.js', root), 'utf8');
   assert.ok(/net\.C\.stCap/.test(simSrc), '仿真拥挤延误读 C.stCap');
   const rendSrc = await readFile(new URL('js/render.js', root), 'utf8');
-  assert.ok(/MT\.isBus\(segLine\).*continue/.test(rendSrc), '公交沿线段跳过占地标记');
-  assert.ok(/BUS_ST_HALF/.test(rendSrc), '公交站台用小半径');
+  assert.ok(/MT\.isBus\(net\.lines\[sg\.line\]\).*continue/.test(rendSrc), '公交沿线段跳过占地标记');
+  assert.ok(/MT\.isBusStation\(net, id, st\)\) continue/.test(rendSrc), '纯公交站牌跳过占地标记（v5.71 沿线不拆房）');
 }
 ok('④ 单文件 LOGO 内联、UI/仿真容量口径、公交占地规则均有回归保护');
 

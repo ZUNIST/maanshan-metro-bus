@@ -49,6 +49,9 @@ const Q = {
     way["natural"="wood"](%BB%);
   );out geom;` },
   roads: { tiled: true, q: `[out:json][timeout:600];way["highway"~"^(motorway|trunk|primary|secondary|tertiary|residential|unclassified|motorway_link|trunk_link|primary_link|secondary_link|tertiary_link)$"](%BB%);out geom;` },
+  landuse: { tiled: true, q: `[out:json][timeout:400];(
+    way["landuse"~"^(residential|industrial|commercial|retail|institutional|education|construction)$"](%BB%);
+  );out geom;` },
 };
 
 async function fetchWithRotate(body, tries = 12) {

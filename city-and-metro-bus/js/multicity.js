@@ -148,11 +148,60 @@
   };
 
   // ---------------- 归属 ----------------
+  // 合法辖区：显式 account 或未声明 account 的可建设片区归主城；邻市可穿过区/图外缘等 empty/passOnly 片区待就近归属
+  const regionCityIdx = function (rg, ids) {
+    if (!rg) return -1;
+    const a = rg.account;
+    if (a && ids.indexOf(a) >= 0) return ids.indexOf(a);
+    if (!rg.passOnly && !rg.foreign && !rg.empty && !rg.mapBackground) return 0;
+    return -1;
+  };
+  // 片区没有 account（邻市可穿过区、图外缘或界线碎片）时，按离哪个城市辖区最近归到最近城市，
+  // 而不是一律落到主城 ids[0]：否则同一城市内的线路跨过界线碎片时会被分账到另一座城市。
+  const ownerCache = new WeakMap();
+  const ownerGrid = function (city, c) {
+    if (!city || !city.W || !city.H || !city.region || !city.regions) return null;
+    const W = city.W, N = city.region.length;
+    const sig = c.ids.join(',') + '|' + W + 'x' + city.H + '|' + city.regions.length;
+    let rec = ownerCache.get(city);
+    if (rec && rec.sig === sig) return rec;
+    const map = new Int8Array(N); map.fill(-1);
+    const accIdx = new Int16Array(city.regions.length); accIdx.fill(-1);
+    const ids = c.ids;
+    for (let i = 0; i < city.regions.length; i++) {
+      const rg = city.regions[i];
+      const k = regionCityIdx(rg, ids);
+      if (k >= 0) accIdx[i] = k;
+    }
+    const q = new Int32Array(N); let head = 0, tail = 0;
+    for (let i = 0; i < N; i++) {
+      const k = accIdx[city.region[i]];
+      if (k >= 0) { map[i] = k; q[tail++] = i; }
+    }
+    while (head < tail) {
+      const cur = q[head++], k = map[cur], x = cur % W;
+      if (x > 0) { const v = cur - 1; if (map[v] < 0) { map[v] = k; q[tail++] = v; } }
+      if (x + 1 < W) { const v = cur + 1; if (map[v] < 0) { map[v] = k; q[tail++] = v; } }
+      if (cur >= W) { const v = cur - W; if (map[v] < 0) { map[v] = k; q[tail++] = v; } }
+      if (cur + W < N) { const v = cur + W; if (map[v] < 0) { map[v] = k; q[tail++] = v; } }
+    }
+    rec = { sig: sig, map: map };
+    ownerCache.set(city, rec);
+    return rec;
+  };
   M.cityAt = function (city, x, y) {
     const c = cfgOf(); if (!c) return L.cityAt(city, x, y);
     const rg = city && Number.isFinite(x) && Number.isFinite(y) && city.regionAt ? city.regionAt(x, y) : null;
-    const acc = rg && rg.account;
-    return acc && c.ids.indexOf(acc) >= 0 ? acc : c.ids[0];
+    const direct = regionCityIdx(rg, c.ids);
+    if (direct >= 0) return c.ids[direct];
+    if (city && city.cellAt && Number.isFinite(x) && Number.isFinite(y)) {
+      const cc = city.cellAt(x, y);
+      if (cc >= 0) {
+        const rec = ownerGrid(city, c);
+        if (rec) { const k = rec.map[cc]; if (k >= 0) return c.ids[k]; }
+      }
+    }
+    return c.ids[0];
   };
   M.cities = function () {
     const c = cfgOf(); if (!c) return L.cities();
@@ -343,46 +392,85 @@
     if (!g.econ.cityAccounts) return null;
     const ids = c.ids, out = {}, seen = new Map(), Mx = CM.Metro;
     for (const id of ids) out[id] = {};
+    const zeroVec = function () { const o = {}; for (const id of ids) o[id] = 0; return o; };
     const railW = function (id) {
       if (seen.has(id)) return seen.get(id);
       const s = net.segments[id], w = s ? weightsAt(g.city, Mx.segGeom(net, s, g.city).pts) : null;
       seen.set(id, w); return w;
     };
+    // 恢复按整条线路分账：线路在各城辖区内的长度占比决定该线路全部工程项（轨道、车站、改造）由各城承担的比例。
+    // 同一城市内的线路全部落在该城辖区，只会记到该城账户；跨市线路按各城辖区内线路长度比例分摊。
+    const lineCache = new Map();
+    const lineW = function (lid) {
+      if (lineCache.has(lid)) return lineCache.get(lid);
+      const w = zeroVec(); let tot = 0;
+      for (const s of Mx.lineSegs(net, lid)) {
+        const sw = railW(s.id); if (!sw) continue;
+        for (const id of ids) { const v = n(sw[id]); w[id] += v; tot += v; }
+      }
+      const res = tot > 0 ? w : null;
+      lineCache.set(lid, res);
+      return res;
+    };
+    const lineShare = function (lid) {
+      const w = lineW(lid);
+      return w ? shareVec(w) : null;
+    };
+    const mixShares = function (lids) {
+      const w = zeroVec(); let tot = 0;
+      for (const lid of lids) {
+        const lw = lineW(lid); if (!lw) continue;
+        let sum = 0; for (const id of ids) sum += lw[id];
+        if (!(sum > 0)) continue;
+        for (const id of ids) w[id] += lw[id];
+        tot += sum;
+      }
+      return tot > 0 ? shareVec(w) : null;
+    };
+    const lineOfItem = function (item) {
+      if (!item) return null;
+      if (item.line && net.lines[item.line]) return item.line;
+      const ref = item.ref;
+      if (typeof ref !== 'string') return null;
+      if (net.segments[ref]) return net.segments[ref].line || null;
+      if (net.lines[ref]) return ref;
+      const bar = ref.indexOf('|');
+      if (bar > 0) { const lid = ref.slice(bar + 1); if (net.lines[lid]) return lid; }
+      if (net.stations[ref]) {
+        const ls = Mx.stationLines ? Mx.stationLines(net, ref) : [];
+        if (ls.length === 1) return ls[0];
+        if (ls.length > 1) return ls;
+      }
+      return null;
+    };
     for (const item of ev.items) {
-      const endpoints = net.links && net.links[item.ref && item.ref.slice(2)];
-      const st = net.stations[item.ref], RW = railW(item.ref);
+      const endpoints = (net.links && typeof item.ref === 'string' && item.ref.startsWith('k:')) ? net.links[item.ref.slice(2)] : null;
+      const st = net.stations[item.ref];
       let shares = null;
-      if (RW) shares = shareVec(RW);
-      else if (st) { shares = {}; for (const id of ids) shares[id] = M.cityAt(g.city, st.x, st.y) === id ? 1 : 0; }
-      if (endpoints && item.ref.startsWith('k:')) {
+      const lo = lineOfItem(item);
+      if (Array.isArray(lo)) shares = mixShares(lo);
+      else if (lo) shares = lineShare(lo);
+      if (!shares && endpoints && item.ref.startsWith('k:')) {
         const a = M.cityAt(g.city, net.stations[endpoints.a].x, net.stations[endpoints.a].y);
         const b = M.cityAt(g.city, net.stations[endpoints.b].x, net.stations[endpoints.b].y);
-        shares = {}; for (const id of ids) shares[id] = 0;
-        shares[a] += 0.5; shares[b] += 0.5;
+        shares = zeroVec(); shares[a] += 0.5; shares[b] += 0.5;
+      }
+      if (!shares && st) {
+        shares = zeroVec();
+        shares[M.cityAt(g.city, st.x, st.y)] = 1;
       }
       if (item.trackShares && item.trackShares.length) {
-        const acc = {}, tot = {};
-        for (const id of ids) { acc[id] = 0; tot[id] = 0; }
-        let wsum = 0, dsum = 0;
+        const acc = zeroVec(); let wsum = 0;
         for (const pair of item.trackShares) {
           const sid = pair[0], d = pair[1], w = railW(sid);
           if (!w || !(d > 0)) continue;
           const sv = shareVec(w);
           for (const id of ids) acc[id] += sv[id] * d;
-          wsum += d; dsum += d;
+          wsum += d;
         }
-        if (wsum > 0) { shares = {}; for (const id of ids) shares[id] = acc[id] / wsum; }
-      } else if (item.line || net.lines[item.ref]) {
-        const w = {};
-        for (const id of ids) w[id] = 0;
-        for (const s of Mx.lineSegs(net, item.line || item.ref)) {
-          const sw = railW(s.id);
-          if (sw) for (const id of ids) w[id] += sw[id];
-        }
-        const tot = ids.reduce(function (s, id) { return s + w[id]; }, 0);
-        if (tot > 0) shares = shareVec(w);
+        if (wsum > 0) { shares = zeroVec(); for (const id of ids) shares[id] = acc[id] / wsum; }
       }
-      if (!shares) { shares = {}; const act = M.activeCity(g) || ids[0]; for (const id of ids) shares[id] = id === act ? 1 : 0; }
+      if (!shares) { shares = zeroVec(); const act = M.activeCity(g) || ids[0]; for (const id of ids) shares[id] = id === act ? 1 : 0; }
       for (const id of ids) {
         const part = item.amount * shares[id];
         if (!part) continue;
@@ -413,9 +501,9 @@
     const c = cfgOf(); if (!c) return L.draftSplitText(g, ev, net);
     const rows = M.draftSplit(g, ev, net);
     if (!rows || !rows.length) return '';
-    const tot = rows.reduce(function (s, r) { return s + r.cost; }, 0);
-    if (tot <= 0.5) return '';
-    return rows.map(function (r) { return r.name + ' ' + U.fmtMoney(r.cost); }).join(' · ');
+    const live = rows.filter(function (r) { return r.cost > 0.5; });
+    if (!live.length) return '';
+    return live.map(function (r) { return r.name + ' ' + U.fmtMoney(r.cost); }).join(' · ');
   };
   M.draftChip = function (g, ev, net) {
     const c = cfgOf(); if (!c) return L.draftChip(g, ev, net);

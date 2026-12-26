@@ -95,9 +95,45 @@
     });
     if (A.ledger.length > 600) A.ledger.shift();
   };
+  // 片区无 account（邻市可穿过区/图外缘/界线碎片）时按最近辖区归属，避免同一城市内的线路被分账到另一城。
+  const ownerCache = new WeakMap();
+  const ownerGrid = function (city) {
+    if (!city || !city.W || !city.H || !city.region || !city.regions) return null;
+    const [a, b] = G.ids, W = city.W, N = city.region.length;
+    const sig = a + ',' + b + '|' + W + 'x' + city.H + '|' + city.regions.length;
+    let rec = ownerCache.get(city);
+    if (rec && rec.sig === sig) return rec;
+    const map = new Int8Array(N); map.fill(-1);
+    const q = new Int32Array(N); let head = 0, tail = 0;
+    for (let i = 0; i < N; i++) {
+      const rg = city.regions[city.region[i]];
+      const acc = rg && rg.account;
+      const k = acc === b ? 1 : (acc === a || (rg && !rg.passOnly && !rg.foreign && !rg.empty && !rg.mapBackground) ? 0 : -1);
+      if (k >= 0) { map[i] = k; q[tail++] = i; }
+    }
+    while (head < tail) {
+      const cur = q[head++], k = map[cur], x = cur % W;
+      if (x > 0) { const v = cur - 1; if (map[v] < 0) { map[v] = k; q[tail++] = v; } }
+      if (x + 1 < W) { const v = cur + 1; if (map[v] < 0) { map[v] = k; q[tail++] = v; } }
+      if (cur >= W) { const v = cur - W; if (map[v] < 0) { map[v] = k; q[tail++] = v; } }
+      if (cur + W < N) { const v = cur + W; if (map[v] < 0) { map[v] = k; q[tail++] = v; } }
+    }
+    rec = { sig: sig, map: map };
+    ownerCache.set(city, rec);
+    return rec;
+  };
   G.cityAt = function (city, x, y) {
     const [a, b] = G.ids;
-    return city && Number.isFinite(x) && Number.isFinite(y) && city.regionAt(x, y)?.account === b ? b : a;
+    if (!city || !Number.isFinite(x) || !Number.isFinite(y)) return a;
+    const rg = city.regionAt ? city.regionAt(x, y) : null;
+    const acc = rg && rg.account;
+    if (acc === b) return b;
+    if (acc === a || (rg && !rg.passOnly && !rg.foreign && !rg.empty && !rg.mapBackground)) return a;
+    if (city.cellAt) {
+      const cc = city.cellAt(x, y);
+      if (cc >= 0) { const rec = ownerGrid(city); if (rec) { const k = rec.map[cc]; if (k >= 0) return k === 1 ? b : a; } }
+    }
+    return a;
   };
   // ---------------- 免刷新双城切换与市界绘制（v4.08） ----------------
   // 单图双账模式下，拖动镜头越过市界仅无缝切换当前主政城市的财政账户与顶栏资金显示，
@@ -613,28 +649,69 @@
     return w;
   };
   const shareOf = (w, id) => { const [a, b] = G.ids, tot = n(w[a]) + n(w[b]); return tot > 0 ? n(w[id]) / tot : 0.5; };
+  // 按整条线路在各城辖区内的长度比例分摊该线路全部工程项（轨道、车站、改造），同城线路只记该城账户。
   G.building = function (g, ev, net) {
     if (!g.econ.cityAccounts) return null;
-    const [a, b] = G.ids, out = { [a]: {}, [b]: {} }, seen = new Map(), M = CM.Metro;
+    const [a, b] = G.ids, out = { [a]: {}, [b]: {} }, seen = new Map(), lineCache = new Map(), M = CM.Metro;
     const rail = function (id) {
       if (seen.has(id)) return seen.get(id);
       const s = net.segments[id], w = s ? weightsAt(g.city, M.segGeom(net, s, g.city).pts) : null;
       seen.set(id, w); return w;
     };
+    const lineW = function (lid) {
+      if (lineCache.has(lid)) return lineCache.get(lid);
+      const w = { [a]: 0, [b]: 0 }; let tot = 0;
+      for (const s of M.lineSegs(net, lid)) {
+        const sw = rail(s.id); if (!sw) continue;
+        w[a] += n(sw[a]); w[b] += n(sw[b]); tot += n(sw[a]) + n(sw[b]);
+      }
+      const res = tot > 0 ? w : null;
+      lineCache.set(lid, res);
+      return res;
+    };
+    const lineB = function (lid) { const w = lineW(lid); return w ? shareOf(w, b) : null; };
+    const mixB = function (lids) {
+      const w = { [a]: 0, [b]: 0 }; let tot = 0;
+      for (const lid of lids) {
+        const lw = lineW(lid); if (!lw) continue;
+        const s = n(lw[a]) + n(lw[b]); if (!(s > 0)) continue;
+        w[a] += n(lw[a]); w[b] += n(lw[b]); tot += s;
+      }
+      return tot > 0 ? shareOf(w, b) : null;
+    };
+    const lineOfItem = function (item) {
+      if (!item) return null;
+      if (item.line && net.lines[item.line]) return item.line;
+      const ref = item.ref;
+      if (typeof ref !== 'string') return null;
+      if (net.segments[ref]) return net.segments[ref].line || null;
+      if (net.lines[ref]) return ref;
+      const bar = ref.indexOf('|');
+      if (bar > 0) { const lid = ref.slice(bar + 1); if (net.lines[lid]) return lid; }
+      if (net.stations[ref]) {
+        const ls = M.stationLines ? M.stationLines(net, ref) : [];
+        if (ls.length === 1) return ls[0];
+        if (ls.length > 1) return ls;
+      }
+      return null;
+    };
     for (const item of ev.items) {
-      const endpoints = net.links?.[item.ref?.slice(2)];
-      const st = net.stations[item.ref], R = rail(item.ref);
-      let bShare = R ? shareOf(R, b) : st ? +(owner(g, st) === b) : +(g.econ.cityAccounts.active === b);
-      if (endpoints && item.ref.startsWith('k:')) bShare = (+(owner(g, net.stations[endpoints.a]) === b) + +(owner(g, net.stations[endpoints.b]) === b)) / 2;
+      const endpoints = (net.links && typeof item.ref === 'string' && item.ref.startsWith('k:')) ? net.links[item.ref.slice(2)] : null;
+      const st = net.stations[item.ref];
+      let bShare = null;
+      const lo = lineOfItem(item);
+      if (Array.isArray(lo)) bShare = mixB(lo);
+      else if (lo) bShare = lineB(lo);
+      if (bShare == null && endpoints && item.ref.startsWith('k:')) {
+        bShare = (+(owner(g, net.stations[endpoints.a]) === b) + (+(owner(g, net.stations[endpoints.b]) === b))) / 2;
+      }
+      if (bShare == null && st) bShare = +(owner(g, st) === b);
       if (item.trackShares?.length) {
         let sum = 0, total = 0;
         for (const [id, d] of item.trackShares) { const w = rail(id); if (w && d > 0) { sum += shareOf(w, b) * d; total += d; } }
         if (total) bShare = sum / total;
-      } else if (item.line || net.lines[item.ref]) {
-        const w = { [a]: 0, [b]: 0 };
-        for (const s of M.lineSegs(net, item.line || item.ref)) { const sw = rail(s.id); if (sw) { w[a] += sw[a]; w[b] += sw[b]; } }
-        if (w[a] + w[b]) bShare = shareOf(w, b);
       }
+      if (bShare == null) bShare = +(g.econ.cityAccounts.active === b);
       const partB = item.amount * bShare;
       out[b][item.kind] = n(out[b][item.kind]) + partB;
       out[a][item.kind] = n(out[a][item.kind]) + item.amount - partB;
@@ -673,9 +750,9 @@
   G.draftSplitText = function (g, ev, net) {
     const rows = G.draftSplit(g, ev, net);
     if (!rows || !rows.length) return '';
-    const tot = rows.reduce(function (s, r) { return s + r.cost; }, 0);
-    if (tot <= 0.5) return '';
-    return rows.map(function (r) { return r.name + ' ' + U.fmtMoney(r.cost); }).join(' · ');
+    const live = rows.filter(function (r) { return r.cost > 0.5; });
+    if (!live.length) return '';
+    return live.map(function (r) { return r.name + ' ' + U.fmtMoney(r.cost); }).join(' · ');
   };
   G.draftChip = function (g, ev, net) {
     const rows = G.draftSplit(g, ev, net);

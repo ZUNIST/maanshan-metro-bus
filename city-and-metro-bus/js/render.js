@@ -4444,6 +4444,8 @@
     this.drawDemolitions(ctx, under);
     this.drawMetro(ctx, ui);
     if (CM.CityLink) CM.CityLink.draw(this, ctx, (1 - under) * (1 - this.layerFade));
+    // 双城/多城辖区边界（广佛、马和、宁马滁、芜铜、京阪神）：恢复 v5.56 合并上游时丢失的市界虚线绘制
+    if (CM.Guangfo && CM.Guangfo.draw) CM.Guangfo.draw(this, ctx, (1 - under) * (1 - this.layerFade));
     if (CM.Juris) CM.Juris.draw(this, ctx, (1 - under) * (1 - this.layerFade));   // 一图两城（v3.3）：两城的陆地边界
     this.drawPortals(ctx, (1 - under) * (1 - this.layerFade));
     if (agents) agents.drawTrains(ctx, this, ui);
@@ -6877,10 +6879,13 @@
       }
     };
     // 全网批量查询：共用区段索引；全地下的车站不占地面，不必查站台方向（v2.6：以前几千座车站每次改网要卡半秒）
+    // 公交是虚拟线路：只贴城市道路画线与路边站牌，没有实体轨道与站台占地，沿路段和纯公交站牌
+    // 不得占用建筑子地块、也不得触发拆迁预览（与 config.bus.noDemolition / metro3d 口径一致）。
     MT.withSegIndex([net], function () {
       for (const id in net.segments) {
         const sg = net.segments[id], r = MT_HALF[sg.type];
-        if (!r || (only && !only(id, 'seg'))) continue;
+        if (!r || (sg.line && net.lines[sg.line] && MT.isBus(net.lines[sg.line]))) continue;
+        if (only && !only(id, 'seg')) continue;
         const pts = MT.segGeom(net, sg, city).pts;
         for (let k = 1; k < pts.length; k++) {
           const a = pts[k - 1], b = pts[k], L = U.dist(a[0], a[1], b[0], b[1]), n = Math.max(1, Math.ceil(L / MT_STEP));
@@ -6890,6 +6895,7 @@
       for (const id in net.stations) {
         const st = net.stations[id];
         if ((st.type === 'underground' && !st.lv) || st.v) continue;   // 虚拟节点没有站台
+        if (MT.isBusStation(net, id, st)) continue;   // 纯公交站牌沿人行道路边设置，不拆房
         if (only && !only(id, 'st')) continue;
         // 换乘站每条线路的地面 / 高架站台都占地（v2.3，与车站模型的站台一致）
         for (const p of Renderer.platformsOf(net, st, MT.stationLines(net, id))) {

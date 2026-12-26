@@ -49,13 +49,21 @@
     //         深圳 2016 年首批纯电 2025–2027 退役），远短于地铁车 30 年 / 电车 25–35 年。
     // kmh  —— 最高速度（只作说明并用于速度档解锁）：现实城市公交设计时速 60–80，但受道路限速，
     //         游戏里与四档运营速度 15/20/25/30 对齐；纯电不比柴油慢，后期车型均可跑满 30 档。
-    M({ id: 'bus-early', bus: true, name: '早期公共汽车', short: '老公交', from: 1900, to: 1975, cap: 45, price: 20, ops: 1.32, life: 8, max: 1, kmh: 35, look: 'green', desc: '8–9 米汽油/柴油单机，定员约 45 人；油耗与故障率高、8 年即退役，最高 35 km/h' }),
-    M({ id: 'bus-standard', bus: true, name: '标准城市公交', short: '标准公交', from: 1960, to: 2005, cap: 70, price: 32, ops: 1.12, life: 10, max: 1, kmh: 40, look: 'classicLine', desc: '10 米级柴油单机大巴，定员约 70 人，购价约 40 万级；适合普通混行线路（35–40 km/h）' }),
-    M({ id: 'bus-ac', bus: true, name: '空调公交车', short: '空调车', from: 1995, to: 9999, cap: 85, price: 50, ops: 1.18, life: 10, max: 1, kmh: 50, look: 'white', desc: '12 米空调低入口大巴，定员约 85 人；能跑快线公交 45–50 km/h，混行路受拥堵限速' }),
-    M({ id: 'bus-electric', bus: true, name: '新能源快速公交', short: '新能源快巴', from: 2020, to: 9999, cap: 85, price: 78, ops: 0.78, life: 8, max: 1, kmh: 60, look: 'future', desc: '纯电驱动、可无人驾驶的快速公交车型：12 米级、定员约 85 人，BRT 走廊可跑 60 km/h；能耗与人力成本最低' }),
-    M({ id: 'bus-artic', bus: true, name: '铰接式公交车', short: '铰接公交', from: 1980, to: 9999, cap: 125, price: 88, ops: 1.10, life: 10, max: 1, kmh: 50, look: 'paint', desc: '18 米铰接车，定员约 125 人，购价约 180 万级；适合高客流快线公交（45–50 km/h）' }),
-    M({ id: 'bus-brt', bus: true, name: 'BRT 快速公交专用车', short: 'BRT 车', from: 2004, to: 9999, cap: 160, price: 110, ops: 1.02, life: 8, max: 1, kmh: 60, look: 'whiteNew', desc: '18 米 BRT 铰接车，定员约 160 人；全封闭专用道可跑 55–60 km/h，水平登乘、多门、信号优先' }),
-    M({ id: 'bus-intercity', bus: true, name: '城际快速客车', short: '城际大巴', from: 1975, to: 9999, cap: 55, price: 68, ops: 1.06, life: 10, max: 1, kmh: 80, look: 'whiteNew', desc: '12 米全座无站立高速/快速路客车（55 座）：走快速路、跨江桥与城际高速，最高 80 km/h' }),
+    // grades / noGrades：服务等级适配（v5.71）。铰接车车体长、最小转弯半径大、站立定员多，
+    // 现实里只跑城市主干/专用道/BRT，不能上 70–80 km/h 全座高速的城际公交（B4）；
+    // 25 米双铰接更需全封闭专用道与水平登乘站台，仅限 B3 BRT 走廊。
+    M({ id: 'bus-early', bus: true, name: '早期公共汽车', short: '老公交', from: 1900, to: 1975, cap: 45, price: 20, ops: 1.32, life: 8, max: 1, kmh: 35, noGrades: ['B4'], look: 'green', desc: '8–9 米汽油/柴油单机，定员约 45 人；油耗与故障率高、8 年即退役，最高 35 km/h' }),
+    M({ id: 'bus-standard', bus: true, name: '标准城市公交', short: '标准公交', from: 1960, to: 2005, cap: 70, price: 32, ops: 1.12, life: 10, max: 1, kmh: 40, noGrades: ['B4'], look: 'classicLine', desc: '10 米级柴油单机大巴，定员约 70 人，购价约 40 万级；适合普通混行线路（35–40 km/h）' }),
+    M({ id: 'bus-ac', bus: true, name: '空调公交车', short: '空调车', from: 1995, to: 9999, cap: 85, price: 50, ops: 1.18, life: 10, max: 1, kmh: 50, noGrades: ['B4'], look: 'white', desc: '12 米空调低入口大巴，定员约 85 人；能跑快线公交 45–50 km/h，混行路受拥堵限速' }),
+    M({ id: 'bus-electric', bus: true, name: '新能源快速公交', short: '新能源快巴', from: 2020, to: 9999, cap: 85, price: 78, ops: 0.78, life: 8, max: 1, kmh: 60, noGrades: ['B4'], look: 'future', desc: '纯电驱动、可无人驾驶的快速公交车型：12 米级、定员约 85 人，BRT 走廊可跑 60 km/h；能耗与人力成本最低' }),
+    M({ id: 'bus-artic-classic', bus: true, name: '大通道铰接客车', short: '大通道', from: 1975, to: 2005, cap: 115, price: 42, ops: 1.24, life: 10, max: 1, kmh: 45, grades: ['B1', 'B2'], look: 'classicLine', desc: '16–17 米高地板铰接「大通道」（上海 SK561G / 北京 BK670 一类），定员约 115 人；造价低但油耗高、转弯半径大，只适合普通混行与专用道（45 km/h），不能上 BRT 或高速城际线' }),
+    M({ id: 'bus-artic', bus: true, name: '铰接式公交车', short: '铰接公交', from: 1980, to: 9999, cap: 125, price: 88, ops: 1.10, life: 10, max: 1, kmh: 50, noGrades: ['B4'], look: 'paint', desc: '18 米铰接车，定员约 125 人，购价约 180 万级；适合高客流快线公交（45–50 km/h），站立位多，不用于全座高速城际公交' }),
+    M({ id: 'bus-artic-lf', bus: true, name: '18 米低地板铰接车', short: '低地板铰接', from: 1998, to: 9999, cap: 145, price: 96, ops: 1.08, life: 10, max: 1, kmh: 55, noGrades: ['B4'], look: 'white', desc: '18 米三/四门低地板铰接车（宇通 ZK6180 / 金龙 XMQ6180 一类），定员约 145 人，无障碍上下车快；适配 45–55 km/h 主干与专用道，严禁上高速城际线' }),
+    M({ id: 'bus-artic-electric', bus: true, name: '18 米纯电铰接车', short: '纯电铰接', from: 2015, to: 9999, cap: 140, price: 132, ops: 0.82, life: 9, max: 1, kmh: 60, noGrades: ['B4'], look: 'future', desc: '18 米纯电铰接（比亚迪 K9 / 宇通 E18 一类），电池占重定员约 140 人；能耗低、可跑 55–60 km/h 主干快线，不跑 70–80 km/h 城际高速' }),
+    M({ id: 'bus-brt', bus: true, name: 'BRT 快速公交专用车', short: 'BRT 车', from: 2004, to: 9999, cap: 160, price: 110, ops: 1.02, life: 8, max: 1, kmh: 60, grades: ['B2', 'B3'], look: 'whiteNew', desc: '18 米 BRT 铰接车，定员约 160 人；全封闭专用道可跑 55–60 km/h，水平登乘、多门、信号优先' }),
+    M({ id: 'bus-brt-electric', bus: true, name: '18 米纯电 BRT 铰接车', short: '纯电 BRT', from: 2018, to: 9999, cap: 165, price: 155, ops: 0.86, life: 9, max: 1, kmh: 60, grades: ['B2', 'B3'], look: 'future', desc: '高配 18 米纯电 BRT 铰接，定员约 165 人；水平登乘 + 信号优先 + 低能耗，适配 55–60 km/h 公交专用道与封闭走廊' }),
+    M({ id: 'bus-brt-double', bus: true, name: '25 米双铰接 BRT 巨龙车', short: '双铰接 BRT', from: 2008, to: 9999, cap: 195, price: 185, ops: 1.12, life: 9, max: 1, kmh: 60, grades: ['B3'], look: 'paint', desc: '24–25 米三节双铰接 BRT 车（大连/温州「巨龙」、波哥大 TransMilenio 一类），定员约 195 人；车长转弯半径大，只能在全封闭 BRT 走廊与水平登乘站台运营' }),
+    M({ id: 'bus-intercity', bus: true, name: '城际快速客车', short: '城际大巴', from: 1975, to: 9999, cap: 55, price: 68, ops: 1.06, life: 10, max: 1, kmh: 80, grades: ['B4'], look: 'whiteNew', desc: '12 米全座无站立高速/快速路客车（55 座）：走快速路、跨江桥与城际高速，最高 80 km/h；全座安全带设计，仅限城际公交快线，不挂铰接' }),
     // 悉尼：城铁双层列车与全自动地铁
     M({ id: 'sy-millennium', maps: ['sy'], name: '千禧双层列车', short: '千禧列车', from: 2002, to: 2011, cap: 280, price: 430, ops: 1.02, life: 35, max: 8, kmh: 100, look: 'steel', lookX: { band: '#e8b400' }, desc: '城铁在 2000 年代初订造的双层车，座位多，但上下车慢' }),
     M({ id: 'sy-waratah', maps: ['sy'], name: '沃拉塔双层列车', short: '沃拉塔', from: 2011, to: 9999, cap: 290, price: 460, ops: 0.95, life: 35, max: 8, kmh: 115, look: 'whiteNew', lookX: { band: '#f2a900' }, desc: '有空调的新一代双层车，城铁的主力车型' }),
@@ -209,6 +217,21 @@
     return m.bus ? 'bus' : (m.tram ? 'tram' : 'metro');
   };
   const matchSys = function (m, sys) { return F.sysOfModel(m) === (sys || 'metro'); };
+  // 车型与服务等级的适配（v5.71）：grades 为白名单、noGrades 为黑名单；
+  // 例如铰接车禁止上 B4 城际高速全座线，25 米双铰接仅限 B3 全封闭 BRT 走廊。
+  F.modelAllowsGrade = function (m, gradeId) {
+    if (!m || !gradeId) return true;
+    if (m.grades && m.grades.indexOf(gradeId) < 0) return false;
+    if (m.noGrades && m.noGrades.indexOf(gradeId) >= 0) return false;
+    return true;
+  };
+  F.gradeOfLine = function (L) {
+    const g = CM.Metro && CM.Metro.sysGrade ? CM.Metro.sysGrade(L) : null;
+    return g && g.id;
+  };
+  F.modelAllowsLine = function (m, L) {
+    return !L || F.modelAllowsGrade(m, F.gradeOfLine(L));
+  };
   // 本城当年可以买的车型（本城真实车型在前）
   F.available = function (mapId, y, sys) {
     return MODELS.filter(function (m) { return matchSys(m, sys) && y >= m.from && y <= m.to && (!m.maps || m.maps.indexOf(mapId) >= 0); }).sort(function (a, b) { return (a.maps ? 0 : 1) - (b.maps ? 0 : 1) || b.from - a.from; });
@@ -219,8 +242,9 @@
   };
   // 推荐车型（随线配车用）：本城当年最新的真实车型，没有则用通用车型里最新的
   // need：线路运行速度超过 80 km/h 时，车型的最高速度不能低于它（v2.5）
-  F.recommend = function (mapId, y, need, sys) {
-    const a = F.available(mapId, y, sys);
+  // gradeId：服务等级（B1–B4 / T1–T3 / M1–M3），按车型的 grades / noGrades 过滤（v5.71）
+  F.recommend = function (mapId, y, need, sys, gradeId) {
+    const a = F.available(mapId, y, sys).filter(function (m) { return F.modelAllowsGrade(m, gradeId); });
     if (sys === 'tram' || sys === 'bus') {
       const cand = a.filter(function (m) { return (!need || m.kmh >= need); });
       const pool = (cand.length ? cand : a).filter(function (m) { return m.id !== 'tram-tour'; });
@@ -252,7 +276,11 @@
   };
   // 列车能否在这条路线上运行：编组不超过站台，最高速度不低于线路运行速度（只对高于 80 km/h 的线路要求）
   // 地铁只有超过 80 km/h 的线路才挑车；轻轨类每一档都要挑车（车型最高速度低于线路速度就上不了线）
-  const tooSlow = function (t, rt) { const k = F.model(t.model).kmh; return (rt.tram || rt.bus || (rt.sys === 'bus')) ? k < rt.kmh : (rt.kmh > 80 && k < rt.kmh); };
+  const tooSlow = function (t, rt) {
+    const m = F.model(t.model), k = m.kmh;
+    if (rt.line && !F.modelAllowsLine(m, rt.line)) return true;   // 车型与线路服务等级不适配（v5.71）
+    return (rt.tram || rt.bus || (rt.sys === 'bus')) ? k < rt.kmh : (rt.kmh > 80 && k < rt.kmh);
+  };
   // 某年代的车型（旧存档与开局既有线路的车队）：当年可买的推荐车型；早于所有车型时取最早的通用车
   F.eraModel = function (mapId, y) {
     const a = F.available(mapId, y).find(function (m) { return !m.fastStock; }); if (a) return a;
@@ -487,7 +515,7 @@
       const floor = F.floorNeed(rt);
       if (old && rt.cars === old.cars && rt.kmh === old.kmh && floor === F.floorNeed(old) && rt.loop === old.loop
         && rt.stIds.length === old.stIds.length && rt.stIds.every(function (id, i) { return id === (merges?.[old.stIds[i]] || old.stIds[i]); })) return;
-      const mdl = F.recommend(g.mapId, y, rt.kmh, rt.sys || (rt.tram ? 'tram' : 'metro'));      for (let d = 0; d < (rt.loop ? 2 : 1); d++) {
+      const mdl = F.recommend(g.mapId, y, rt.kmh, rt.sys || (rt.tram ? 'tram' : 'metro'), F.gradeOfLine(rt.line));      for (let d = 0; d < (rt.loop ? 2 : 1); d++) {
         const svc = F.svcId(rt, d), schedules = manual.get(rt.lineId), periods = schedules && schedules[svc];
         if (periods && [0, 1, 2, 3].every(function (p) { return periods[p] === 0; })) continue;
         let short = floor - have[r][d]; if (short <= 0) continue;
@@ -518,6 +546,7 @@
   F.buy = function (g, lid, svc, modelId, cars, n, quiet) {
     const m = F.model(modelId), y = g.clock.y;
     if (y < m.from || y > m.to || (m.maps && m.maps.indexOf(g.mapId) < 0)) return { error: F.nameOf(m) + ' 现在买不到' };
+    if (lid && g.net.lines[lid] && !F.modelAllowsLine(m, g.net.lines[lid])) return { error: F.shortOf(m) + ' 不适合本线的' + ((CM.Metro.sysGrade(g.net.lines[lid]) || {}).name || '服务等级') + '（' + F.gradeOfLine(g.net.lines[lid]) + '）' };
     if (cars > m.max) return { error: F.shortOf(m) + ' 最长 ' + m.max + ' 节' };
     const cost = F.price(g, m, cars, y) * n;
     if (!g.econ.isFree() && !g.econ.canAffordBuild(cost)) return { error: '资金不足：需要 ' + U.fmtMoney(cost) };
@@ -535,12 +564,13 @@
     changed(g); return { ok: true, value: v, n: n };
   };
   F.move = function (g, ids, lid, svc) {
-    // v3.55：车型制式必须与目标线路一致（地铁车不上公交线，公交/电车同理）；车辆段（lid 空）不限
-    const want = lid && g.net.lines[lid] ? CM.Metro.sysOf(g.net.lines[lid]) : null;
+    // v3.55：车型制式必须与目标线路一致（地铁车不上公交线，公交/电车同理）；v5.71 再校验服务等级适配；车辆段（lid 空）不限
+    const L = lid && g.net.lines[lid], want = L ? CM.Metro.sysOf(L) : null;
     let n = 0;
     for (const t of g.fleet.trains) {
       if (ids.indexOf(t.id) < 0) continue;
       if (want && F.sysOfModel(F.model(t.model)) !== want) continue;
+      if (L && !F.modelAllowsLine(F.model(t.model), L)) continue;
       t.line = lid || null; t.svc = lid ? svc : null; n++;
     }
     if (n) changed(g); return n;
@@ -555,6 +585,7 @@
     }
     const fit = function (t, x) {
       if (x.sys && F.sysOfModel(F.model(t.model)) !== x.sys) return false;   // v3.55：不跨制式配车
+      if (!F.modelAllowsLine(F.model(t.model), g.net.lines[x.lid])) return false;   // v5.71：服务等级适配
       return t.cars <= x.maxCars && (x.rt.kmh <= 80 || F.model(t.model).kmh >= x.rt.kmh);
     };
     for (;;) {
@@ -655,7 +686,7 @@
     const rt = routes[0];
     const maxCars = rt ? rt.cars : (sys === 'bus' ? 1 : (sys === 'tram' ? 3 : (L.size === 'S' ? 4 : (L.size === 'L' ? 8 : 6))));
     const need = rt ? Math.max(sys === 'bus' ? 3 : 2, F.floorNeed(rt)) : Math.max(sys === 'bus' ? 3 : 2, Math.round(((o.km || 6) / (sys === 'bus' ? 1.5 : 3)) + 1));
-    const mdl = F.recommend(g.mapId, y, kmh, sys);
+    const mdl = F.recommend(g.mapId, y, kmh, sys, F.gradeOfLine(L));
     if (!mdl) return { ok: false, n: 0, cost: 0 };
     const cars = Math.min(maxCars, mdl.max);
     const unit = F.price(g, mdl, cars, y);
@@ -687,7 +718,7 @@
         const crowded = (s.short > 0 || maxLf >= 1.05) && !org.fin.distress;
         if (!belowFloor && !crowded) continue;
         const defKmh = sys === 'bus' ? 20 : (sys === 'tram' ? 40 : 80);
-        const mdl = F.recommend(g.mapId, y, (s.rt && s.rt.kmh) || (CM.Metro && CM.Metro.lineKmh ? CM.Metro.lineKmh(L) : 0) || L.kmh || defKmh, sys);
+        const mdl = F.recommend(g.mapId, y, (s.rt && s.rt.kmh) || (CM.Metro && CM.Metro.lineKmh ? CM.Metro.lineKmh(L) : 0) || L.kmh || defKmh, sys, F.gradeOfLine(L));
         if (!mdl) continue;
         const cars = Math.min(s.maxCars || 6, mdl.max);
         const unit = F.price(g, mdl, cars, y);
@@ -715,7 +746,7 @@
     const sys = CM.Metro && CM.Metro.sysOf ? CM.Metro.sysOf(L) : 'metro';
     const y = g.clock.y;
     const defKmh = sys === 'bus' ? 20 : (sys === 'tram' ? 40 : 80);
-    const mdl = F.recommend(g.mapId, y, (s && s.rt && s.rt.kmh) || (CM.Metro && CM.Metro.lineKmh ? CM.Metro.lineKmh(L) : 0) || L.kmh || defKmh, sys);
+    const mdl = F.recommend(g.mapId, y, (s && s.rt && s.rt.kmh) || (CM.Metro && CM.Metro.lineKmh ? CM.Metro.lineKmh(L) : 0) || L.kmh || defKmh, sys, F.gradeOfLine(L));
     if (!mdl) return { ok: false, why: '当前年代没有可用车型' };
     const cars = Math.min((s && s.maxCars) || 6, mdl.max);
     const cost = F.price(g, mdl, cars, y);
@@ -1442,12 +1473,15 @@
     const g = this.g(), self = this, y = g.clock.y;
     // 按线路制式筛选车型（v3.29）：此前 F.available 不传 sys，公交/电车线打开「购买列车」只会列出地铁车型，
     // 玩家根本买不到对应制式的车。车辆段（lid 为空）仍按地铁口径。
-    const sys = lid && g.net.lines[lid] ? CM.Metro.sysOf(g.net.lines[lid]) : 'metro';
+    const L = lid && g.net.lines[lid];
+    const sys = L ? CM.Metro.sysOf(L) : 'metro';
     const bus = sys === 'bus', light = sys === 'tram' || bus;
-    const lineKmh = lid ? CM.Metro.lineKmh(g.net.lines[lid]) : 80;
+    const lineKmh = lid ? CM.Metro.lineKmh(L) : 80;
     // 轻轨类每一档运营速度都要求当年买得到跑得动的车（与 F.tooSlow 一致）；地铁仅 >80 km/h 才挑车
-    const fast = function (m) { return light ? m.kmh >= lineKmh : (lineKmh <= 80 || m.kmh >= lineKmh); };
+    // v5.71：再按服务等级筛选（如 B4 城际高速线不列出铰接公交）
+    const fast = function (m) { return (light ? m.kmh >= lineKmh : (lineKmh <= 80 || m.kmh >= lineKmh)) && F.modelAllowsLine(m, L); };
     const list = F.available(g.mapId, y, sys).filter(fast), soon = F.upcoming(g.mapId, y, sys).filter(fast), col = lineColor(g, lid);
+    const grade = L && (CM.Metro.sysGrade(L) || {}).name;
     const unit = bus ? '辆' : '节', consist = bus ? '车辆' : '编组';
     let sel = list[0], cars = Math.min(maxCars, sel ? sel.max : 6), n = 1;
     const gap = function () { if (!lid) return F.allocPlan(g).unmet; const s = (F.lineInfo(g, lid) || []).find(function (x) { return x.id === svc; }); return s ? s.short : 0; };
@@ -1506,7 +1540,8 @@
       if (CM.I18n) CM.I18n.localize(box);
     };
     draw();
-    this.openScreen(h('div', { class: 'card wide' }, this.cardHead('train', 'b-blue', lid ? '购买列车 · ' + svcName : '购买列车 · 车辆段'), h('div', { class: 'note' }, lid ? '本线站台最长 ' + maxCars + ' ' + unit + '（受沿线最小车站限制）。买到的' + (bus ? '车辆' : '整列列车') + '直接配属这个交路；车型按城市与年代开放。' : '买入后停在车辆段，可以按客流智能分配到缺车的线路。编组超过站台长度的列车不能上线，先看线路允许的编组；车型按城市与年代开放。'), box), function () { self.closeScreen(); });
+    const gradeNote = grade ? '本线为「' + grade + '」，只列出适配车型（例如铰接公交不上高速城际快线、双铰接只跑全封闭 BRT）。' : '';
+    this.openScreen(h('div', { class: 'card wide' }, this.cardHead('train', 'b-blue', lid ? '购买列车 · ' + svcName : '购买列车 · 车辆段'), h('div', { class: 'note' }, (lid ? '本线站台最长 ' + maxCars + ' ' + unit + '（受沿线最小车站限制）。买到的' + (bus ? '车辆' : '整列列车') + '直接配属这个交路；车型按城市与年代开放。' : '买入后停在车辆段，可以按客流智能分配到缺车的线路。编组超过站台长度的列车不能上线，先看线路允许的编组；车型按城市与年代开放。') + gradeNote), box), function () { self.closeScreen(); });
   };
   // 调入列车：车辆段与其他线路的列车（按线路、车型与编组分组）
   UI.prototype.showTrainTransfer = function (lid, svc, svcName, maxCars) {
@@ -1526,13 +1561,15 @@
         const lineKmh = CM.Metro.lineKmh(g.net.lines[lid]);
         // v3.55：车型只能在同制式的线路上跑——地铁车不能开上公交/电车线，反之亦然
         const wantSys = CM.Metro.sysOf(g.net.lines[lid]);
+        const targetL = g.net.lines[lid];
         for (const x of groupTrains(g, s.list)) {
           const badSys = F.sysOfModel(x.m) !== wantSys;
-          const tooLong = x.cars > maxCars, slow = lineKmh > 80 && x.m.kmh < lineKmh, ok = !tooLong && !slow && !badSys;
+          const badGrade = !F.modelAllowsLine(x.m, targetL);
+          const tooLong = x.cars > maxCars, slow = lineKmh > 80 && x.m.kmh < lineKmh, ok = !tooLong && !slow && !badSys && !badGrade;
           const units = { metro: '节', tram: '节', bus: '辆' }[F.sysOfModel(x.m)];
           box.appendChild(h('div', { class: 'fo-unit' },
             h('span', { class: 'fo-pic', html: F.sideSVG(x.m, lineColor(g, lid), 84) }),
-            h('div', { class: 'grow' }, h('b', null, F.shortOf(x.m) + ' · ' + x.cars + ' ' + units + ' × ' + x.ids.length), ok ? null : h('small', { class: 'bad' }, badSys ? ('是' + (F.sysOfModel(x.m) === 'bus' ? '公交' : F.sysOfModel(x.m) === 'tram' ? '有轨电车' : '地铁') + '车型，不能用在' + ({ metro: '地铁', tram: '有轨电车', bus: '公交' }[wantSys]) + '线上') : tooLong ? '编组超过本线站台长度（最长 ' + maxCars + ' 节）' : '最高 ' + x.m.kmh + ' km/h，低于本线运行速度 ' + lineKmh + ' km/h')),
+            h('div', { class: 'grow' }, h('b', null, F.shortOf(x.m) + ' · ' + x.cars + ' ' + units + ' × ' + x.ids.length), ok ? null : h('small', { class: 'bad' }, badSys ? ('是' + (F.sysOfModel(x.m) === 'bus' ? '公交' : F.sysOfModel(x.m) === 'tram' ? '有轨电车' : '地铁') + '车型，不能用在' + ({ metro: '地铁', tram: '有轨电车', bus: '公交' }[wantSys]) + '线上') : badGrade ? '车型不适合本线的「' + ((CM.Metro.sysGrade(targetL) || {}).name || '') + '」服务等级' : tooLong ? '编组超过本线站台长度（最长 ' + maxCars + ' 节）' : '最高 ' + x.m.kmh + ' km/h，低于本线运行速度 ' + lineKmh + ' km/h')),
             h('button', { class: 'btn sm', disabled: ok ? null : true, onclick: function () { sfx('trainMove'); F.move(g, [x.ids[x.ids.length - 1]], lid, svc); draw(); self.markUnsaved(); } }, '调入 1 列'),
             x.ids.length > 1 ? h('button', { class: 'btn sm ghost', disabled: ok ? null : true, onclick: function () { sfx('trainMove'); F.move(g, x.ids.slice(), lid, svc); draw(); self.markUnsaved(); } }, '全部') : null));
         }
