@@ -114,13 +114,15 @@
       prop.years = 0;
       prop.afford = freeMode || (activeCash() >= 0 && E.canAffordBuild(prop.upfront));
     } else if (k === 'rnp') {
-      prop.upfront = 0;
+      const stCnt = (prop.route && prop.route.stations) ? prop.route.stations.length : 0;
+      const rawRnp = Math.max(0, Math.round(prop._rnpGrant != null ? prop._rnpGrant : (b.grantUpfront || b.equityUpfront || 0)));
+      const capRnp = (CM.Private && CM.Private.rnpCap) ? CM.Private.rnpCap(g, stCnt, b.capex || 0) : rawRnp;
+      prop.rnpGrant = Math.min(rawRnp, capRnp);
+      prop.upfront = Math.max(0, rawRnp - prop.rnpGrant);
       prop.equityShare = 0;
       prop.apM = 0;
       prop.years = 0;
-      prop.rnpGrant = Math.max(0, Math.round(prop._rnpGrant != null ? prop._rnpGrant : (b.grantUpfront || b.equityUpfront || 0)));
-      const stCnt = (prop.route && prop.route.stations) ? prop.route.stations.length : 0;
-      prop.afford = stCnt >= 1;
+      prop.afford = stCnt >= 1 && (prop.upfront <= 0 || freeMode || (activeCash() >= 0 && E.canAffordBuild(prop.upfront)));
     } else {
       prop.upfront = 0;
       prop.equityShare = 0;
@@ -311,11 +313,28 @@
     })();
     if (prop.kind === 'equity' || prop.kind === 'grant') {
       const upfront = Math.max(0, Math.round(prop.upfront || 0));
-      if (E && !E.isFree() && (activeCashNow < 0 || !E.canAffordBuild(upfront))) {
+      const pooledEq = prop.kind === 'equity' && E && !E.isFree() && E.equityPool && E.cityAccounts && CM.Guangfo;
+      if (E && !E.isFree() && (pooledEq ? !E.equityPool(upfront).ok : (activeCashNow < 0 || !E.canAffordBuild(upfront)))) {
         return { ok: false, why: '建设资金不足（禁止负财政出资）：需一次性出资 ' + U.fmtMoney(upfront) };
       }
       if (upfront > 0 && E && !E.isFree()) {
-        E.spendBuild({ construction: upfront }, (prop.kind === 'equity' ? '私企股权投资：' : '私企单次建设拨款：') + R.name(g, orgId), { y: g.clock.y, m: g.clock.m, d: g.clock.d }, true);
+        if (pooledEq && E.spendEquityPooled) {
+          const paid = E.spendEquityPooled('equityOut', upfront);
+          if (paid && paid.ok === false) return { ok: false, why: paid.why || '可用资金不足' };
+          E.log('equityOut', -upfront, 'gen', '私企股权投资：' + R.name(g, orgId), { y: g.clock.y, m: g.clock.m, d: g.clock.d });
+        } else {
+          E.spendBuild({ construction: upfront }, (prop.kind === 'equity' ? '私企股权投资：' : '私企单次建设拨款：') + R.name(g, orgId), { y: g.clock.y, m: g.clock.m, d: g.clock.d }, true);
+        }
+      }
+      // 股权模式统一折算入公司持股 eq.govPct（由 Private.settle 统一分红，不再在合同层二次分红）
+      if (prop.kind === 'equity' && upfront > 0 && orgObj && R.ensureEquity && CM.Private && CM.Private.companyValue) {
+        const eq = R.ensureEquity(orgObj);
+        const val = CM.Private.companyValue(g, orgObj.id).total || 50000;
+        const cur = eq.govPct || 0;
+        const postPct = (val * cur / 100 + upfront) / Math.max(1, val + upfront) * 100;
+        eq.govPct = U.clamp(Math.round(Math.min(100, postPct) * 100) / 100, 0, 100);
+        eq.invested = (eq.invested || 0) + upfront;
+        if (orgObj.kind === 'state_rail' && eq.govPct > 25) eq.l2Unlocked = true;
       }
       const cGrant = Math.max(0, Math.round(bid.centralGrant || 0));
       const orgShare = orgObj && orgObj.fin ? Math.min(Math.max(0, orgObj.fin.cash || 0) * 0.40, Math.max(0, (bid.netCapex || bid.capex || 0) - upfront)) : 0;
@@ -327,7 +346,7 @@
       const c = {
         id: 'p' + prop.id, title: R.name(g, orgId) + ' · ' + prop.route.km.toFixed(1) + ' km',
         orgId: orgId, apM: 0, ask: 0, years: 0, funded: prop.kind,
-        upfront: upfront, equityShare: prop.kind === 'equity' ? (prop.equityShare || 0.35) : 0,
+        upfront: upfront, equityShare: 0,
         centralGrant: cGrant, sys: prop.route.sys || 'metro',
         route: prop.route, km: prop.route.km, equity: bid.capex || 0, selfEquity: orgShare,
         start: ym, buildMonths: prop.buildMonths, state: 'build',
@@ -351,13 +370,22 @@
       return { ok: true, instant: instant, contract: c };
     }
 
-    // 2.5) 以地补铁 R+P（本市 0 财政出资，授予私企等额站域地价授信）
+    // 2.5) 以地补铁 R+P（授信按站域额度封顶，超出上限的差额仍需财政补足）
     if (prop.kind === 'rnp') {
       const stCnt = (prop.route && prop.route.stations) ? prop.route.stations.length : 0;
       if (stCnt < 1) return { ok: false, why: '「以地补铁」需至少包含 1 座车站用于站域土地授信' };
-      const rnpGrant = Math.max(0, Math.round(prop.rnpGrant != null ? prop.rnpGrant : (bid.grantUpfront || bid.equityUpfront || 0)));
+      const rawRnp = Math.max(0, Math.round(prop.rnpGrant != null ? prop.rnpGrant : (bid.grantUpfront || bid.equityUpfront || 0)));
+      const capRnp = (CM.Private && CM.Private.rnpCap) ? CM.Private.rnpCap(g, stCnt, bid.capex || 0) : rawRnp;
+      const rnpGrant = Math.min(rawRnp, capRnp);
+      const rnpGap = Math.max(0, Math.round(prop.upfront || (rawRnp - rnpGrant)));
+      if (rnpGap > 0 && E && !E.isFree()) {
+        if (activeCashNow < 0 || !E.canAffordBuild(rnpGap)) {
+          return { ok: false, why: '超出以地补铁授信上限，需财政补差 ' + U.fmtMoney(rnpGap) + '，当前资金不足' };
+        }
+        E.spendBuild({ construction: rnpGap }, '以地补铁超额财政补差：' + R.name(g, orgId), { y: g.clock.y, m: g.clock.m, d: g.clock.d }, true);
+      }
       const cGrant = Math.max(0, Math.round(bid.centralGrant || 0));
-      const orgShare = orgObj && orgObj.fin ? Math.min(Math.max(0, orgObj.fin.cash || 0) * 0.40, Math.max(0, (bid.netCapex || bid.capex || 0) - rnpGrant)) : 0;
+      const orgShare = orgObj && orgObj.fin ? Math.min(Math.max(0, orgObj.fin.cash || 0) * 0.40, Math.max(0, (bid.netCapex || bid.capex || 0) - rnpGrant - rnpGap)) : 0;
       if (orgObj && orgObj.fin) {
         orgObj.fin.cash = (orgObj.fin.cash || 0) - orgShare;
         orgObj.fin.centralTotal = (orgObj.fin.centralTotal || 0) + cGrant;
@@ -367,11 +395,11 @@
       const c = {
         id: 'p' + prop.id, title: R.name(g, orgId) + ' · ' + prop.route.km.toFixed(1) + ' km',
         orgId: orgId, apM: 0, ask: 0, years: 0, funded: 'rnp',
-        upfront: 0, equityShare: 0, rnpGrant: rnpGrant,
+        upfront: rnpGap, equityShare: 0, rnpGrant: rnpGrant,
         centralGrant: cGrant, sys: prop.route.sys || 'metro',
         route: prop.route, km: prop.route.km, equity: bid.capex || 0, selfEquity: orgShare,
         start: ym, buildMonths: prop.buildMonths, state: 'build',
-        lineId: null, paid: 0, dividendTotal: 0, haggle: prop.haggle,
+        lineId: null, paid: rnpGap, dividendTotal: 0, haggle: prop.haggle,
       };
       s.props.splice(i, 1);
       s.contracts.push(c);
@@ -446,16 +474,19 @@
         continue;
       }
       if (c.state === 'run') {
-        if (c.funded === 'self' || c.funded === 'grant') continue;
+        if (c.funded === 'self' || c.funded === 'grant' || c.funded === 'rnp') continue;
         if (c.funded === 'equity') {
+          // 股权分红统一由 Private.settle 按公司 eq.govPct 发放；仅当旧合同无公司持股时才保留兜底
+          const orgObjEq = R.get(g, c.orgId);
+          if (orgObjEq && orgObjEq.equity && orgObjEq.equity.govPct > 0) continue;
           const lr = c.lineId != null ? linePnl.get(c.lineId) : null;
           if (lr && lr.net > 0.5 && c.equityShare > 0) {
             const div = lr.net * c.equityShare;
             c.dividendTotal = (c.dividendTotal || 0) + div;
-            const orgObj = R.get(g, c.orgId);
-            if (orgObj && orgObj.fin) orgObj.fin._apPaid = (orgObj.fin._apPaid || 0) - div;
+            if (orgObjEq && orgObjEq.fin) orgObjEq.fin._apPaid = (orgObjEq.fin._apPaid || 0) - div;
             if (E && !E.isFree()) {
-              E.income('ppp', div);
+              const coW = (CM.Guangfo && CM.Guangfo.companyWeights) ? CM.Guangfo.companyWeights(g, c.orgId) : null;
+              E.income('ppp', div, coW);
               E.log('ppp', div, 'ppp', '股权投资分红：' + c.title, { y: g.clock.y, m: g.clock.m, d: 1 });
             }
           }
@@ -493,15 +524,16 @@
         if (orgObj && orgObj.fin) orgObj.fin._apPaid = (orgObj.fin._apPaid || 0) + netPay;
 
         if (E && !E.isFree()) {
+          const coW = (CM.Guangfo && CM.Guangfo.companyWeights) ? CM.Guangfo.companyWeights(g, c.orgId) : null;
           if (netPay > 0.01) {
-            E.spend('pppOut', netPay);
+            E.spend('pppOut', netPay, coW);
             const note = (claw > 0.5 || kpiDed > 0.5)
               ? '（抵扣分成 ' + U.fmtMoney(claw) + (kpiDed > 0.5 ? ' / 拥挤考核 ' + U.fmtMoney(kpiDed) : '') + '）' : '';
             E.log('pppOut', -netPay, 'ppp', '可用性付费：' + c.title + note, { y: g.clock.y, m: g.clock.m, d: 1 });
             c.paid = (c.paid || 0) + netPay;
           } else if (netPay < -0.01) {
             const ret = -netPay;
-            E.income('ppp', ret);
+            E.income('ppp', ret, coW);
             E.log('ppp', ret, 'ppp', 'PPP 超额盈利分成返还：' + c.title, { y: g.clock.y, m: g.clock.m, d: 1 });
           }
         }

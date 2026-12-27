@@ -33,7 +33,7 @@
     return CFG.economy.debtLimit * share;
   };
   const peerOf = function (id) { const [a, b] = G.ids; return id === b ? a : b; };
-  const empty = (y, m) => ({ y, m, grant: 0, fare: 0, ops: 0, build: 0, reward: 0, commerce: 0, todCost: 0, debt: 0 });
+  const empty = (y, m) => ({ y, m, grant: 0, fare: 0, ops: 0, build: 0, reward: 0, commerce: 0, todCost: 0, debt: 0, divIn: 0, equityOut: 0, railOut: 0, pppOut: 0 });
 
   G.seed = function (e, saved, source) {
     const c = cfgOf(); if (!c) return;
@@ -54,7 +54,7 @@
         if (key !== 'y' && key !== 'm') row[key] = n(cur[id][key]);
       } else {
         const share = id === b ? ratio : 1 - ratio;
-        for (const key of ['grant', 'fare', 'ops', 'reward', 'commerce', 'todCost']) row[key] = n(e.cur[key]) * share;
+        for (const key of ['grant', 'fare', 'ops', 'reward', 'commerce', 'todCost', 'divIn', 'equityOut', 'railOut', 'pppOut']) row[key] = n(e.cur[key]) * share;
         row.build = ['construction', 'demolition', 'relocation', 'upgrade'].reduce((s, k) => s + n(e.cur[k]), 0) * share;
         row.debt = ['interest', 'principal', 'penalty'].reduce((s, k) => s + n(e.cur[k]), 0) * share;
       }
@@ -191,7 +191,7 @@
   G.autoSwitch = function (ui, dt) {
     const g = ui && ui.g && ui.g(), R = ui && ui.R, cam = R && R.cam, tl = ui && ui.tools;
     if (!g || !G.on() || !g.econ || !g.econ.cityAccounts || !cam || g.jumping || g.tutorial) { watch.t = 0; return; }
-    if ((ui.screen && !ui.screen.classList.contains('hidden')) || cam.fly || (CM.Follow && CM.Follow.active()) || (tl && (tl.drag || tl.pinch))) {
+    if ((ui.screen && !ui.screen.classList.contains('hidden')) || ui.page === 'companies' || ui.page === 'finance' || cam.fly || (CM.Follow && CM.Follow.active()) || (tl && (tl.drag || tl.pinch))) {
       watch.t = 0; return;
     }
     const rg = g.city && g.city.regionAt(cam.cx, cam.cy);
@@ -636,9 +636,46 @@
     const bPart = typeof weights === 'string' ? (weights === b ? amount : 0)
       : total > 0 ? amount * n(weights[b]) / total : A.active === b ? amount : 0;
     for (const [id, part] of [[a, amount - bPart], [b, bPart]]) {
-      if (Object.hasOwn(A.cur[id], key)) A.cur[id][key] += part;
+      if (A.cur[id] && (Object.hasOwn(A.cur[id], key) || ['divIn', 'equityOut', 'railOut', 'pppOut'].indexOf(key) >= 0)) A.cur[id][key] = n(A.cur[id][key]) + part;
       if (!e.isFree()) A.cash[id] += income ? part : -part;
     }
+  };
+  // 按某家公司名下线路在两市辖区内的区段长度计算分账权重；单城模式返回 null，暂无线路时回退拨款权重
+  G.companyWeights = function (g, orgId) {
+    if (!cfgOf()) return null;
+    const [a, b] = G.ids, w = { [a]: 0, [b]: 0 }, M = CM.Metro, R = CM.Companies;
+    let tot = 0;
+    if (g && g.net && g.net.lines && M && M.lineSegs) {
+      for (const lid in g.net.lines) {
+        const L = g.net.lines[lid];
+        if (!L || L.rail) continue;
+        const ow = L.owner != null ? L.owner : (R ? R.lineCo(L) : 0);
+        if (ow !== orgId && (!R || R.lineCo(L) !== orgId)) continue;
+        for (const s of M.lineSegs(g.net, lid)) {
+          const gm = M.segGeom && M.segGeom(g.net, s, g.city);
+          if (!gm || !gm.pts) continue;
+          const sw = weightsAt(g.city, gm.pts);
+          w[a] += n(sw[a]); w[b] += n(sw[b]); tot += n(sw[a]) + n(sw[b]);
+        }
+      }
+    }
+    return tot > 0 ? w : G.grantWeights(g && g.clock ? g.clock.y : CFG.START.y);
+  };
+  // 跨城财政调剂（保留转出方至少 20% 流动性，总资金不变）
+  G.transfer = function (g, fromId, toId, amount) {
+    const E = g && g.econ, A = E && E.cityAccounts;
+    if (!A || E.isFree()) return { ok: false, why: '仅经营挑战多城模式支持跨城调剂' };
+    const ids = G.ids;
+    if (ids.indexOf(fromId) < 0 || ids.indexOf(toId) < 0 || fromId === toId) return { ok: false, why: '请选择两座不同的城市' };
+    G.align(E);
+    const maxAmt = Math.floor(Math.max(0, n(A.cash[fromId])) * 0.8);
+    amount = Math.round(Number(amount) || 0);
+    if (!(amount > 0)) return { ok: false, why: '调剂金额必须大于 0' };
+    if (amount > maxAmt) return { ok: false, why: G.names[fromId] + ' 最多可调剂 ' + U.fmtMoney(maxAmt) + '（须保留 20% 流动性）' };
+    A.cash[fromId] -= amount;
+    A.cash[toId] += amount;
+    E.log('transfer', 0, 'gen', '跨城财政调剂：' + G.names[fromId] + ' → ' + G.names[toId] + ' ' + U.fmtMoney(amount), { y: g.clock.y, m: g.clock.m, d: g.clock.d || 1 });
+    return { ok: true, amount: amount, fromId: fromId, toId: toId };
   };
   const weightsAt = function (city, pts) {
     const [a, b] = G.ids, w = { [a]: 0, [b]: 0 };

@@ -343,9 +343,23 @@
               h('span', { title: '51% 控股', style: { position: 'absolute', left: '51%', top: '-2px', width: '2px', height: '11px', background: '#0f172a' } }));
             eqBox.appendChild(bar);
             if (subs.length) {
-              eqBox.appendChild(h('div', { class: 'tiny', style: { margin: '3px 0 4px', color: '#0f7f5c' } },
-                '参控股子公司：' + subs.map(function (sb) { return sb.name + '（' + sb.pct + '%）'; }).join(' · ') +
-                (fin.divRecv > 0 ? (' · 累计收分红 ' + U.fmtMoney(fin.divRecv)) : '')));
+              const subRow = h('div', { class: 'row wrap', style: { margin: '3px 0 4px', gap: '5px', alignItems: 'center' } },
+                h('span', { class: 'tiny', style: { color: '#0f7f5c' } },
+                  '参控股子公司：' + subs.map(function (sb) { return sb.name + '（' + sb.pct + '%）'; }).join(' · ') +
+                  (fin.divRecv > 0 ? (' · 累计收分红 ' + U.fmtMoney(fin.divRecv)) : '')));
+              if (PV.crossDivest) subs.forEach(function (sb) {
+                const dp = Math.min(10, sb.pct);
+                subRow.appendChild(h('button', {
+                  class: 'btn xs ghost',
+                  style: { padding: '1px 5px', fontSize: '10.5px' },
+                  onclick: function () {
+                    const res = PV.crossDivest(g, c.id, sb.coId, dp);
+                    if (!res || !res.ok) return self.toast((res && res.why) || '减持失败', 'bad');
+                    changed('【' + c.name + '】减持 ' + sb.name + ' ' + res.deltaPct + '%，回款 ' + U.fmtMoney(res.proceeds));
+                  },
+                }, '减持' + (sb.short || sb.name) + ' ' + dp + '%'));
+              });
+              eqBox.appendChild(subRow);
             }
 
             if (pct < 100 && PV.investEquity) {
@@ -409,16 +423,59 @@
             }
 
             if (pct >= 100 && PV.absorbSubsidiary) {
+              const fullOps = h('div', { class: 'row', style: { gap: '4px', flexWrap: 'wrap' } });
+              if (PV.injectCapital) {
+                const injAmt = 20000;
+                fullOps.appendChild(h('button', {
+                  class: 'btn xs ghost',
+                  onclick: function () {
+                    const res = PV.injectCapital(g, c.id, injAmt);
+                    if (!res || !res.ok) return self.toast((res && res.why) || '注资失败', 'bad');
+                    changed('已向【' + c.name + '】定向注资 ' + U.fmtMoney(res.amount));
+                  },
+                }, '注资 ' + U.fmtMoney(injAmt)));
+              }
+              fullOps.appendChild(h('button', {
+                class: 'btn xs primary',
+                onclick: function () {
+                  const res = PV.absorbSubsidiary(g, c.id);
+                  if (!res || !res.ok) return self.toast((res && res.why) || '合并失败', 'bad');
+                  changed('已将【' + c.name + '】吸收合并入公营主网');
+                },
+              }, '吸收合并入公营主网'));
               eqBox.appendChild(h('div', { class: 'row between', style: { marginTop: '6px', gap: '6px', flexWrap: 'wrap' } },
                 h('span', { class: 'tiny', style: { color: '#0f7f5c' } }, '已 100% 控股 · 解除一切限制'),
-                h('button', {
-                  class: 'btn xs primary',
+                fullOps));
+            }
+            if (pct > 0 && (PV.divestEquity || PV.specialDividend)) {
+              const capRow = h('div', { class: 'row', style: { gap: '4px', marginTop: '5px', flexWrap: 'wrap', alignItems: 'center' } });
+              const runDivest = function (dp) {
+                const go = function () {
+                  const res = PV.divestEquity(g, c.id, dp);
+                  if (!res || !res.ok) return self.toast((res && res.why) || '减持失败', 'bad');
+                  changed('已减持 ' + res.deltaPct + '% 股权（余 ' + res.govPct + '%），回款 ' + U.fmtMoney(res.proceeds));
+                };
+                if ((pct >= 100 || (pct >= 51 && pct - dp < 51)) && self.confirm) {
+                  self.confirm('确认减持股权', '减持 ' + dp + '% 后公营对【' + c.name + '】持股将降至 ' + Math.round((pct - dp) * 100) / 100 + '%，将按 92 折估值回款。', '确认减持', go);
+                } else go();
+              };
+              if (PV.divestEquity) {
+                capRow.appendChild(h('button', { class: 'btn xs ghost', onclick: function () { runDivest(Math.min(10, pct)); } }, '减持 -' + Math.min(10, pct) + '%'));
+                if (pct >= 25) capRow.appendChild(h('button', { class: 'btn xs ghost', onclick: function () { runDivest(25); } }, '减持 -25%'));
+              }
+              const reserve = Math.max(10000, Math.round((fin.ops || 0) * 3));
+              if (pct >= 50 && PV.specialDividend && (cash - reserve) > 1000 && !(fin.loanOverdue > 0.5)) {
+                const estDiv = Math.round((cash - reserve) * 0.5 * pct / 100);
+                capRow.appendChild(h('button', {
+                  class: 'btn xs ghost',
                   onclick: function () {
-                    const res = PV.absorbSubsidiary(g, c.id);
-                    if (!res || !res.ok) return self.toast((res && res.why) || '合并失败', 'bad');
-                    changed('已将【' + c.name + '】吸收合并入公营主网');
+                    const res = PV.specialDividend(g, c.id, 0.5);
+                    if (!res || !res.ok) return self.toast((res && res.why) || '分红失败', 'bad');
+                    changed('已提取特别分红：公营分得 ' + U.fmtMoney(res.govDiv));
                   },
-                }, '吸收合并入公营主网')));
+                }, '提取特别分红 · 约 ' + U.fmtMoney(estDiv)));
+              }
+              if (capRow.children.length) eqBox.appendChild(capRow);
             }
             if (pct < 100 && freeFloat > 0.5 && PV.crossInvest) {
               const buyers = g.companies.filter(function (b) { return b && b.id !== c.id && (b.kind === 'private' || b.kind === 'state_rail'); });
@@ -467,7 +524,7 @@
                       const res = PV.borrow(g, c, 'rail', amt, { name: '银团建设贷' });
                       if (!res || !res.ok) return self.toast((res && res.why) || '融资失败', 'bad');
                       g.touch(); self.markUnsaved(); rerender();
-                      self.toast('【' + c.name + '】获批银团建设贷 ' + U.fmtMoney(res.amount) + '（10年期 3.8%）', 'good');
+                      self.toast('【' + c.name + '】获批银团建设贷 ' + U.fmtMoney(res.amount) + '（10年期 ' + ((res.rate || 0.038) * 100).toFixed(2) + '%）', 'good');
                     },
                   }, '借建设贷') : null,
                   debt > 100 && cash > 1000 ? h('button', {
@@ -491,7 +548,7 @@
             const line = g.net.lines[lid]; if (!line || line.rail || R.lineCo(line) !== c.id) continue;
             any = true;
             const lSys = CM.Metro && CM.Metro.sysOf ? CM.Metro.sysOf(line) : 'metro';
-            const sysTxt = lSys === 'bus' ? '公交' : (lSys === 'tram' ? '电车' : '地铁');
+            const sysTxt = lSys === 'bus' ? '公交' : (lSys === 'tram' ? '电车' : (lSys === 'hsr' ? '高铁' : '地铁'));
             const label = h('span', { class: 'tiny', title: line.name },
               h('i', { style: { display: 'inline-block', width: '7px', height: '7px', borderRadius: '50%', background: line.color || '#888', marginRight: '5px' } }),
               h('span', { class: 'pv-sys-tag' }, sysTxt),
@@ -718,7 +775,7 @@
     // ---------- 公营主网：城市财政债券 ----------
     const pubCard = h('div', { class: 'tk-card' });
     pubCard.appendChild(h('div', { class: 'row between', style: { gap: '6px', flexWrap: 'wrap' } },
-      h('b', null, CM.icon('bank', 15), ' 公营主网 · 城市财政债券'),
+      h('b', null, CM.icon('bank', 15), ' 公营主网 · 城市财政债券' + (E.cityAccounts && CM.Guangfo ? ('（' + (CM.Guangfo.names[E.cityAccounts.active] || E.cityAccounts.active) + '）') : '')),
       h('span', { class: 'tiny muted' }, '地方一般债 / 轨交专项债 / 政策性基建贷 / 城投债')));
     if (free) {
       pubCard.appendChild(h('div', { class: 'note', style: { marginTop: '6px' } }, '自由建造模式资金不限，不发行债券与政策性贷款。'));
@@ -728,7 +785,7 @@
         h('div', { class: 'row between', style: { gap: '6px', flexWrap: 'wrap' } },
           h('span', { class: 'small' }, '信用评级 ', h('b', { style: { color: cr.color, fontSize: '14px' } }, cr.grade), ' · 债务率 ' + ((cr.ratio || 0) * 100).toFixed(0) + '%'),
           h('span', { class: 'tiny muted' }, '可用额度 ' + U.fmtMoney(cr.room || 0) + ' / 上限 ' + U.fmtMoney(cr.limit || 0)))));
-      if (typeof self.bondBlock === 'function') pubCard.appendChild(self.bondBlock());
+      if (typeof self.bondBlock === 'function') pubCard.appendChild(self.bondBlock({ hideCredit: true }));
       if (typeof self.debtBlock === 'function') {
         const det = h('details', { open: tot.bonds > 0 || E.overdue > (CM.Economy.MONEY_EPS || 1e-7), style: { marginTop: '8px' } },
           h('summary', { class: 'small', style: { cursor: 'pointer', fontWeight: '600' } }, '债务明细、提前还款 / 展期与公营偿债预测'),
@@ -755,8 +812,18 @@
           h('div', { class: 'row', style: { gap: '6px', flexWrap: 'wrap' } },
             h('b', null, c.name),
             h('span', { class: 'pv-chip', style: { color: cr.color || '#2f6fb6' } }, '信用 ' + (cr.grade || '—')),
+            cr.overdue > 0.5 ? h('span', { class: 'pv-chip pv-c-bad' }, '逾期 ' + U.fmtMoney(cr.overdue) + '（' + (cr.overdueMonths || 0) + '月）') : null,
             cr.distress ? h('span', { class: 'pv-chip pv-c-bad' }, '财务危机') : null),
-          h('span', { class: 'tiny muted' }, '贷款 ' + U.fmtMoney(cr.used || 0) + ' / 授信 ' + U.fmtMoney(cr.limit || 0) + ' · 可用 ' + U.fmtMoney(cr.room || 0) + ' · 现金 ' + U.fmtMoney((c.fin && c.fin.cash) || 0))));
+          h('div', { class: 'row', style: { gap: '6px', flexWrap: 'wrap', alignItems: 'center' } },
+            h('span', { class: 'tiny muted' }, '贷款 ' + U.fmtMoney(cr.used || 0) + ' / 授信 ' + U.fmtMoney(cr.limit || 0) + ' · 可用 ' + U.fmtMoney(cr.room || 0) + ' · 现金 ' + U.fmtMoney((c.fin && c.fin.cash) || 0)),
+            cr.overdue > 0.5 ? h('button', {
+              class: 'btn xs primary',
+              onclick: function () {
+                const r = P.repayLoan(g, c, '__overdue__', cr.overdue);
+                if (!r || !r.ok) return self.toast((r && r.why) || '还款失败', 'bad');
+                act('【' + c.name + '】已偿还逾期 ' + U.fmtMoney(r.paid) + (r.overdueCleared ? '（已结清）' : ''));
+              },
+            }, '还清逾期') : null)));
         // 借款入口：每类工具一个金额输入与借款按钮
         const kindsRow = h('div', { style: { marginTop: '6px', display: 'grid', gap: '5px' } });
         const defRoom = Math.max(0, cr.room || 0);

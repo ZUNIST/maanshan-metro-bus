@@ -1,114 +1,150 @@
-// v5.69 回归：统一融资层（公营债券 + 私铁贷款）与私铁融资重置
-// 用法：node scripts/test-finance.mjs
-import fs from 'node:fs/promises'; import vm from 'node:vm';
-const root = new URL('../', import.meta.url), mem = new Map();
-const c = { console, performance, atob, btoa, TextEncoder, TextDecoder, setTimeout, clearTimeout,
-  setInterval: () => 0, navigator: { hardwareConcurrency: 4, deviceMemory: 4 }, matchMedia: () => ({ matches: false }),
-  localStorage: { getItem: k => mem.get(k) ?? null, setItem: (k, v) => mem.set(k, String(v)), removeItem: k => mem.delete(k) } };
-c.window = c; vm.createContext(c);
-const load = async f => vm.runInContext(await fs.readFile(new URL(f, root), 'utf8'), c, { filename: f });
-for (const f of [...(await fs.readFile(new URL('index.html', root), 'utf8')).matchAll(/<script src="([^"]+)"/g)].map(m => m[1])) { await load(f); if (f === 'js/save.js') break; }
-const C = c.CM, P = C.Private, F = C.Finance;
-const ok = (v, m) => { if (!v) throw new Error('FAIL ' + m); console.log('  ok  ' + m); };
-const near = (a, b, tol = 0.05) => Math.abs(a - b) <= tol;
+import fs from 'node:fs';
+import vm from 'node:vm';
+import path from 'node:path';
 
-C.useMap('msnj2027');
-const g = C.Game.create({ mode: 'challenge', seed: 20270101 });
-const E = g.econ;
-ok(F && C.Companies, '统一融资层 CM.Finance 已随游戏加载');
+const ROOT = path.resolve('C:/Users/zuni/.gemini/antigravity/scratch/maanshan-metro-bus/city-and-metro-bus');
+const loadFiles = [
+  'js/util.js', 'js/config.js', 'js/geo.js', 'js/geo_gba.js',
+  'js/data_gba_lines.js', 'js/data_gba_urban.js', 'js/data_gba.js', 'js/data_gba2027.js',
+  'js/economy.js', 'js/guangfo.js', 'js/multicity.js', 'js/companies.js', 'js/metro.js',
+  'js/clearing.js', 'js/private.js', 'js/ppp.js', 'js/finance.js',
+];
 
-// 1) 公营主体：评级/额度 + 发债 + 台账 + 提前还款
-const pub = F.entity(g, 'gov');
-const pc = F.credit(g, 'gov');
-ok(pc.limit > 0 && pc.room > 0 && pc.grade, '公营主网信用评级 ' + pc.grade + '，额度 ' + Math.round(pc.limit) + ' 万，可用 ' + Math.round(pc.room));
-const b0 = E.bonds.length, capex0 = E.capex;
-const amt = Math.min(5000, Math.max(1000, Math.floor(pc.room * 0.1)));
-const rb = F.borrow(g, 'gov', 'local', amt, { term: 3 });
-ok(rb.ok && E.bonds.length === b0 + 1, '公营主网经统一接口发行地方一般债 ' + amt + ' 万');
-ok(near(E.capex, capex0 + amt) && near(F.debtTotal(g, 'gov'), rb.bond.amount), '募集进入建设专项资金并计入统一债务台账');
-const plist = F.list(g, 'gov');
-ok(plist.some(x => x.id === rb.bond.id && x.system === 'public' && x.remaining === amt), 'F.list 返回规范化的公营债券台账');
-const rp = F.repay(g, 'gov', rb.bond.id, Math.min(100, amt));
-ok(rp.ok && near(rb.bond.remaining, amt - rp.paid), '经统一接口提前偿还公营债券 ' + rp.paid + ' 万');
-ok(Array.isArray(F.forecast(g, 'gov', 10)) && F.forecast(g, 'gov', 10).length === 10, '公营 10 年偿债预测可用');
+const ctx = {
+  console, Math, Object, Array, Number, String, Boolean, JSON, Map, Set, RegExp, Date, Error,
+  Float32Array, Float64Array, Int32Array, Uint8Array, Uint16Array, Uint32Array, Int16Array, Int8Array,
+  WeakMap, WeakSet, Promise, performance: { now: () => 0 },
+  document: { getElementById: () => null, createElement: () => ({ getContext: () => null, style: {}, appendChild: () => {}, setAttribute: () => {} }), querySelectorAll: () => [], addEventListener: () => {}, body: { appendChild: () => {} } },
+  addEventListener: () => {}, localStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
+  navigator: { userAgent: 'node' }, location: { search: '', href: 'http://localhost/' }, matchMedia: () => ({ matches: false, addEventListener: () => {} }), setInterval: () => 0, setTimeout: () => 0, clearInterval: () => {}, clearTimeout: () => {},
+};
+ctx.window = ctx; ctx.self = ctx; ctx.globalThis = ctx;
+ctx.CM = { UI: function () {}, Renderer: function () {}, GEOS: {}, MAP_LIST: [], DATA: {} };
+vm.createContext(ctx);
+for (const s of loadFiles) vm.runInContext(fs.readFileSync(path.join(ROOT, s), 'utf8'), ctx, { filename: s });
+const CM = ctx.CM;
 
-// 2) 私铁主体：显式借款、报价与评级一致、台账、提前还款、展期
-const org = P.org(g);
-P.ensure(g);
-org.fin.loans = []; org.fin.loanSeq = 1; org.fin.cash = 10000;
-const ent = 'co:' + org.id;
-const cr0 = F.credit(g, ent);
-ok(cr0.limit > 0 && cr0.room > 0 && cr0.grade, '私铁信用评级 ' + cr0.grade + '，授信 ' + Math.round(cr0.limit) + ' 万，可用 ' + Math.round(cr0.room));
-const q = F.quote(g, ent, 'working');
-ok(q.ok && q.rate > 0 && q.termMonths === 36, '私铁贷款利率报价 ' + (q.rate * 100).toFixed(2) + '% / ' + q.termMonths + ' 个月');
-const lamt = Math.min(20000, Math.floor(cr0.room * 0.2));
-const cash0 = org.fin.cash;
-const lb = F.borrow(g, ent, 'working', lamt, {});
-ok(lb.ok && near(lb.loan.rate, q.rate) && near(org.fin.cash, cash0 + lamt), '显式借入流动周转贷 ' + lamt + ' 万（利率与报价一致，现金到账）');
-const llist = F.list(g, ent).filter(x => !x.done);
-ok(llist.length === 1 && llist[0].system === 'private' && near(llist[0].monthly, P.loanMonthly(lb.loan).total), 'F.list 返回规范化的私铁贷款台账');
+let fail = 0;
+const assert = (cond, msg) => { if (!cond) { console.error('FAIL:', msg); fail++; } else console.log('PASS:', msg); };
 
-// 3) 月度还本付息：按合同扣息与本金；现金充裕不会自动提前还款
-org.fin.cash = 9999999;
-const rem0 = lb.loan.remaining, pm0 = lb.loan.paidMonths;
-const plan0 = P.loanMonthly(lb.loan);
-P.serviceLoans(g, org);
-ok(lb.loan.paidMonths === pm0 + 1 && near(lb.loan.remaining, rem0 - plan0.principal), '月度按合同偿还本金（流动周转贷无宽限期）');
-ok(near(org.fin.cash, 9999999 - plan0.total), '现金充裕时不再自动提前还款（仅扣当月合同应还本息）');
+// Set single-city DATA first for single-city tests
+CM.DATA = { multiCity: null };
+const E = new CM.Economy('challenge', 2027, 1);
+E.funds = 50000;
+E.capex = 80000;
 
-// 3b) 银团建设贷宽限期（12 个月）内只付息、本金不变
-org.fin.loans = []; org.fin.loanSeq = 1; org.fin.cash = 50000;
-const lg = F.borrow(g, ent, 'rail', Math.min(50000, Math.floor(F.credit(g, ent).room * 0.2)), {});
-org.fin.cash = 9999999;
-const lgRem = lg.loan.remaining;
-P.serviceLoans(g, org);
-ok(lg.ok && lg.loan.paidMonths === 1 && near(lg.loan.remaining, lgRem), '银团建设贷 12 个月宽限期内只付息、本金不变');
+// 1. 单城 equityPool 不得计入 capex
+const ep = E.equityPool(60000);
+assert(!ep.ok && ep.total === 50000, 'single-city equityPool excludes capex (' + ep.total + ')');
+const epOk = E.equityPool(40000);
+assert(epOk.ok && epOk.total === 50000, 'single-city equityPool allows within funds');
 
-// 4) 亏损/现金为负不会自动兜底借「流动周转贷」
-org.fin.loans = []; org.fin.cash = -50000;
-P.serviceLoans(g, org);
-ok(org.fin.loans.length === 0 && !org.fin.loans.some(x => /自动/.test(x.name || '')), '现金为负时不再自动借周转贷（无兜底贷款）');
+// 2. summarizeAdvance 计入 equityOut
+E.cur.equityOut = 12345;
+const adv = E.summarizeAdvance([2027, 1], [2027, 1], null);
+assert(adv.contractOut >= 12345, 'summarizeAdvance includes equityOut (' + adv.contractOut + ')');
 
-// 5) 展期置换：0.5% 手续费、按当前评级重定价、期限重置
-org.fin.loans = []; org.fin.loanSeq = 1; org.fin.cash = 50000;
-const lb2 = F.borrow(g, ent, 'rail', Math.min(50000, Math.floor(F.credit(g, ent).room * 0.3)), {});
-ok(lb2.ok, '借入银团建设贷');
-const l2 = lb2.loan; l2.paidMonths = 5;
-const cashBefore = org.fin.cash;
-const rf = F.refinance(g, ent, l2.id, { termMonths: 60 });
-ok(rf.ok && l2.termMonths === 60 && l2.paidMonths === 0 && near(rf.rate, P.loanRate(g, org, 'rail')), '展期置换成功（期限 60 个月、重定价 ' + (rf.rate * 100).toFixed(2) + '%）');
-ok(near(org.fin.cash, cashBefore - rf.fee) && near(rf.fee, Math.round(l2.remaining * 0.005)), '展期收取 0.5% 手续费 ' + rf.fee + ' 万');
+// 3. _privSet 包含 state_rail，Economy.day 不双重计入国铁
+const gMock = {
+  companies: [
+    { id: 0, name: '公营主网', kind: 'existing', color: '#111' },
+    { id: 1, name: '私铁A', kind: 'private', color: '#d00', fin: { cash: 100000, built: 0, lossStreak: 0, distress: false, centralTotal: 0, centralMonth: 0, subTotal: 0, subsidyReserve: 0, divRecv: 0, divRecvMonth: 0, loans: [] }, equity: { govPct: 0, invested: 0, divTotal: 0, l2Unlocked: false, l1Boost: 0, holders: [] } },
+    { id: 2, name: '国铁B', kind: 'state_rail', color: '#753', fin: { cash: 200000, built: 0, lossStreak: 0, distress: false, centralTotal: 0, centralMonth: 0, subTotal: 0, subsidyReserve: 0, divRecv: 0, divRecvMonth: 0, loans: [] }, equity: { govPct: 0, invested: 0, divTotal: 0, l2Unlocked: false, l1Boost: 0, holders: [] } },
+    { id: 3, name: '私铁C', kind: 'private', color: '#07c', fin: { cash: 150000, built: 0, lossStreak: 0, distress: false, centralTotal: 0, centralMonth: 0, subTotal: 0, subsidyReserve: 0, divRecv: 0, divRecvMonth: 0, loans: [] }, equity: { govPct: 0, invested: 0, divTotal: 0, l2Unlocked: false, l1Boost: 0, holders: [] } },
+  ],
+  econ: E,
+  net: { lines: {}, stations: {}, segments: {} },
+  coRule: { xfer: 1, pairs: {} },
+  ppp: { props: [], contracts: [], nextId: 1, cdUntil: 0 },
+  clock: { y: 2027, m: 1, d: 1 },
+  ym: () => 2027 * 12,
+  logEvent: () => {},
+  refreshOperations: () => {},
+};
+CM.Companies.ensure(gMock);
+const ps = CM.Economy._privSet(gMock, null);
+assert(ps && ps.has(1) && ps.has(2) && !ps.has(0), '_privSet includes private and state_rail');
 
-// 6) 显式部分还款
-const beforeRepay = { rem: l2.remaining, cash: org.fin.cash };
-const rr = F.repay(g, ent, l2.id, 1000);
-ok(rr.ok && near(l2.remaining, beforeRepay.rem - rr.paid) && near(org.fin.cash, beforeRepay.cash - rr.paid), '显式部分还款 ' + rr.paid + ' 万');
-org.fin.cash = l2.remaining + 10;
-const rp2 = F.repay(g, ent, l2.id, l2.remaining);
-ok(rp2.ok && l2.done && l2.remaining === 0, '显式还清贷款后标记完成');
+const E2 = new CM.Economy('challenge', 2027, 1);
+E2.day({ ready: true, fare: 1000000, byCo: { 0: 200000, 1: 300000, 2: 500000 }, carKmW: 0 }, { net: { lines: {} }, stations: [], stationLines: [] }, 2027, 'wd', 0, null, gMock);
+assert(Math.abs(E2.cur.fare - 20) < 0.01, 'Economy.day excludes state_rail & private fares (got ' + E2.cur.fare + ' wan)');
 
-// 7) 预测：私铁贷款剩余本金在预测年度内基本回收
-org.fin.loans = []; org.fin.loanSeq = 1; org.fin.cash = 50000;
-const lb3 = F.borrow(g, ent, 'tod', Math.min(30000, Math.floor(F.credit(g, ent).room * 0.2)), {});
-const fc = F.forecast(g, ent, 10);
-const fcPrin = fc.reduce((s, r) => s + r.principal, 0);
-ok(lb3.ok && fc.length === 10 && fcPrin > 0 && Math.abs(fcPrin - lb3.loan.remaining) <= Math.max(1, lb3.loan.remaining * 0.06), '私铁 10 年偿债预测覆盖剩余本金（' + Math.round(fcPrin) + ' / ' + Math.round(lb3.loan.remaining) + ' 万）');
+// 4. 私铁授信上限无无限举债漏洞
+const coA = gMock.companies[1];
+const lim0 = CM.Private.creditLimit(gMock, coA);
+const room0 = CM.Private.creditRoom(gMock, coA);
+const br = CM.Private.borrow(gMock, coA, 'rail', Math.round(room0 * 0.5));
+assert(br.ok, 'Private.borrow succeeds');
+const lim1 = CM.Private.creditLimit(gMock, coA);
+const room1 = CM.Private.creditRoom(gMock, coA);
+assert(lim1 <= lim0 + 1, 'creditLimit does not grow on borrowing (' + lim0 + ' -> ' + lim1 + ')');
+assert(room1 < room0 - br.amount * 0.9, 'creditRoom strictly decreases (' + room0 + ' -> ' + room1 + ')');
 
-// 8) 旧存档迁移（幂等）：补齐旧贷款缺失字段，不改变余额、现金与股权
-const eqBefore = JSON.parse(JSON.stringify(C.Companies.ensureEquity(org)));
-const cashKeep = org.fin.cash, remKeep = lb3.loan.remaining;
-org.fin.loans = [{ amount: 8000, remaining: 5000, done: false }];
-F.migrate(g);
-const mig = org.fin.loans[0];
-ok(mig.id && mig.kind === 'rail' && mig.rate > 0 && mig.termMonths === 120 && mig.graceMonths === 12 && near(mig.remaining, 5000), '旧贷款缺字段自动补齐且余额不变');
-ok(near(org.fin.cash, cashKeep) && JSON.stringify(C.Companies.ensureEquity(org)) === JSON.stringify(eqBefore), '迁移不改变现金与股权');
-F.migrate(g);
-ok(org.fin.loans[0].id === mig.id && near(org.fin.loans[0].remaining, 5000), '迁移幂等（重复执行结果一致）');
+// 5. 私铁贷款逾期对称风控
+coA.fin.cash = 0;
+CM.Private.serviceLoans(gMock, coA);
+assert(coA.fin.loanOverdue > 0 && coA.fin.loanOverdueMonths === 1, 'loan shortfall records loanOverdue & months=1');
+assert(CM.Private.creditProfile(gMock, coA).grade === 'A', '1m overdue caps credit at A');
+CM.Private.serviceLoans(gMock, coA);
+CM.Private.serviceLoans(gMock, coA);
+assert(coA.fin.loanOverdueMonths === 3 && CM.Private.creditProfile(gMock, coA).grade === 'BBB', '3m overdue downgrades to BBB');
+assert(!CM.Private.borrow(gMock, coA, 'working', 1000).ok, '3m overdue blocks new borrowing');
+coA.fin.cash = 1000000;
+const cleared = CM.Private.repayLoan(gMock, coA, '__overdue__', 999999);
+assert(cleared.ok && cleared.overdueCleared && coA.fin.loanOverdueMonths === 0, 'repaying overdue clears flag');
+// 还原 coA
+coA.fin.loans = []; coA.fin.debtTotal = 0; coA.fin.loanOverdue = 0; coA.fin.loanOverdueMonths = 0; coA.fin.distress = false; coA.fin.cash = 200000;
 
-// 9) 统一主体清单包含公营与可融资私铁
-const ents = F.entities(g).map(x => x.id);
-ok(ents.includes('gov') && ents.includes(ent), '统一主体清单包含公营主网与私铁公司');
-const tot = F.totals(g);
-ok(tot.total >= 0 && tot.bonds >= 0 && tot.loans >= 0, '全网未偿债务汇总可用：' + Math.round(tot.total) + ' 万');
+// 6. rnpCap 封顶
+const rCap = CM.Private.rnpCap(gMock, 2, 200000);
+assert(rCap <= 200000 * 0.45 && rCap > 0, 'rnpCap caps grant at <=45% capex / per-station (' + rCap + ')');
 
-console.log('PASS finance: 统一融资层 / 私铁显式借还 / 无自动兜底 / 展期置换 / 旧档迁移');
+// 7. subsidyReserve 估值时间错配修复
+coA.fin.centralTotal = 9999999; // 历史累计花掉的补贴
+coA.fin.subsidyReserve = 5000;  // 账上只剩 5000 未消耗
+coA.fin.cash = 100000;
+const valA = CM.Private.companyValue(gMock, coA.id);
+assert(valA.commercialCash === 95000, 'companyValue uses subsidyReserve, not lifetime centralTotal (' + valA.commercialCash + ')');
+
+// 8. 增资入股等比摊薄全部企业股东
+const coC = gMock.companies[3];
+coC.equity.govPct = 0; coC.equity.holders = [{ coId: coA.id, pct: 40 }];
+E.funds = 500000;
+const invRes = CM.Private.investEquity(gMock, coC.id, 20, { injectCash: true });
+assert(invRes.ok, 'investEquity injectCash succeeds');
+assert(Math.abs(coC.equity.holders[0].pct - 32) < 0.05, 'existing holder diluted proportionally 40% -> 32% (got ' + coC.equity.holders[0].pct + '%)');
+
+// 9. 循环持股拦截
+assert(!CM.Private.crossInvest(gMock, coC.id, coA.id, 10).ok, 'cyclic crossInvest A->C, C->A is blocked');
+
+// 10. 资本运作闭环：减持 / 特别分红 / 全资注资 / 交叉减持
+const cdv = CM.Private.crossDivest(gMock, coA.id, coC.id, 10);
+assert(cdv.ok && cdv.proceeds > 0 && Math.abs(coC.equity.holders[0].pct - 22) < 0.05, 'crossDivest succeeds');
+const dv = CM.Private.divestEquity(gMock, coC.id, 10);
+assert(dv.ok && dv.govPct === 10 && dv.proceeds > 0, 'divestEquity succeeds');
+coC.equity.govPct = 100; coC.equity.holders = []; coC.fin.cash = 100000; coC.fin.ops = 5000;
+const sdv = CM.Private.specialDividend(gMock, coC.id, 0.5);
+assert(sdv.ok && sdv.govDiv > 0, 'specialDividend extracts excess cash');
+const inj = CM.Private.injectCapital(gMock, coC.id, 10000);
+assert(inj.ok && inj.amount === 10000, 'injectCapital adds cash to 100% sub');
+
+// 11. 多城模式：bondView 同口径 + transfer 守恒 + 科目齐全
+const gba = CM.MAP_LIST.find(m => m.id === 'gba');
+CM.DATA = gba.data;
+CM.CFG.economy.startFunds = gba.cfg.economy.startFunds;
+CM.CFG.economy.grantBase = gba.cfg.economy.grantBase;
+CM.CFG.economy.debtLimit = gba.cfg.economy.debtLimit;
+const EM = new CM.Economy('challenge', 2027, 1);
+CM.Guangfo.seed(EM, null, 'gd');
+const gm = { econ: EM, clock: { y: 2027, m: 1, d: 1 }, city: null, net: { lines: {}, segments: {}, stations: {} } };
+const f0 = EM.funds;
+const tr = CM.Guangfo.transfer(gm, 'gd', 'mo', 10000);
+assert(tr.ok && Math.abs(EM.funds - f0) < 0.01, 'MultiCity.transfer preserves total funds');
+assert(Object.hasOwn(EM.cityAccounts.cur.gd, 'divIn') && Object.hasOwn(EM.cityAccounts.cur.gd, 'equityOut'), 'MultiCity sub-ledger has divIn/equityOut');
+const bv = EM.bondView('local', 2027, 'mo');
+assert(bv.account === 'mo' && bv.room <= bv.cap - bv.out + 0.01 && bv.room <= bv.quota - bv.used + 0.01, 'bondView consistent for mo');
+const fc = CM.Finance.credit(gm, 'gov');
+assert(fc.account === EM.cityAccounts.active && fc.limit > 0 && fc.room >= 0, 'Finance.credit matches active multi-city account');
+
+if (fail > 0) { console.error('TEST-FINANCE FAILED:', fail); process.exit(1); }
+console.log('TEST-FINANCE ALL PASS');

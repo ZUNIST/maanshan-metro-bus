@@ -1980,14 +1980,57 @@
       const mo = CM.Guangfo.moneyOf ? CM.Guangfo.moneyOf(id) : undefined;
       const fxTag = (mo && mo.div && mo.div !== 1) ? h('span', { style: { whiteSpace: 'nowrap', flexShrink: 0, width: 'auto', padding: '2px 7px', fontSize: '11px', fontWeight: 600, borderRadius: '999px', background: 'rgba(13, 148, 136, 0.14)', color: '#0f766e' } }, '1 ' + (mo.unit || mo.code) + ' = ' + mo.div + ' 人民币') : null;
       const fm = function (v) { return U.fmtMoney(v, undefined, mo); };
+      const kvRows = [['一般资金', E.isFree() ? '无限' : fm(A.cash[id])], ['建设专项资金', fm(A.capital[id])],
+        ['本月政府拨款', fm(row.grant)], ['本月票款', fm(row.fare)], ['本月运营费', fm(row.ops)],
+        ['本月建设支出', fm(row.build)], ['本地任务奖励', fm(row.reward)], ['本月债务支出', fm(row.debt)]];
+      if (row.divIn > 0.05) kvRows.push(['本月股权分红', fm(row.divIn)]);
+      if (row.equityOut > 0.05) kvRows.push(['本月股权/准入支出', fm(row.equityOut)]);
+      if (row.railOut > 0.05) kvRows.push(['本月国铁合作费', fm(row.railOut)]);
+      if (row.pppOut > 0.05) kvRows.push(['本月合同支出', fm(row.pppOut)]);
       body.appendChild(h('section', { class: 'fin-box' },
         h('div', { class: 'row wrap' }, h('h3', { class: 'grow' }, CM.Guangfo.names[id]), fxTag,
           h('button', { class: 'btn sm' + (active ? ' ghost' : ''), disabled: active ? true : null, 'data-tip': active ? '当前所在城市' : '切换融资账户并把镜头移到该城', onclick: function () {
             if (!CM.Guangfo.switchTo(g, self, id)) { A.active = id; g.touch(); self.markUnsaved(); self.rerenderPage(); }
           } }, active ? '当前所在' : '切换到该城')),
-        this.kv([['一般资金', E.isFree() ? '无限' : fm(A.cash[id])], ['建设专项资金', fm(A.capital[id])],
-          ['本月政府拨款', fm(row.grant)], ['本月票款', fm(row.fare)], ['本月运营费', fm(row.ops)],
-          ['本月建设支出', fm(row.build)], ['本地任务奖励', fm(row.reward)], ['本月债务支出', fm(row.debt)]])));
+        this.kv(kvRows)));
+    }
+    if (!E.isFree() && CM.Guangfo.transfer && CM.Guangfo.ids.length >= 2) {
+      const ids = CM.Guangfo.ids, names = CM.Guangfo.names;
+      let fromId = ids.slice().sort(function (x, y) { return (A.cash[y] || 0) - (A.cash[x] || 0); })[0];
+      let toId = ids.find(function (x) { return x !== fromId; }) || ids[0];
+      const fSel = h('select', { 'aria-label': '转出城市', style: { fontSize: '12px', padding: '3px 6px' } },
+        ...ids.map(function (cid) { return h('option', { value: cid, selected: cid === fromId ? 'selected' : null }, names[cid] + '（' + U.fmtMoney(Math.max(0, A.cash[cid] || 0)) + '）'); }));
+      const tSel = h('select', { 'aria-label': '转入城市', style: { fontSize: '12px', padding: '3px 6px' } },
+        ...ids.map(function (cid) { return h('option', { value: cid, selected: cid === toId ? 'selected' : null }, names[cid]); }));
+      const amtIn = h('input', { type: 'number', min: '1', step: '1000', 'aria-label': '调剂金额（万元）', style: { width: '110px', fontSize: '12px', padding: '3px 6px' } });
+      const hint = h('div', { class: 'tiny muted', style: { marginTop: '4px' } });
+      const updHint = function () {
+        const mx = Math.floor(Math.max(0, A.cash[fSel.value] || 0) * 0.8);
+        amtIn.placeholder = '上限 ' + mx;
+        if (!amtIn.value || Number(amtIn.value) > mx) amtIn.value = mx > 0 ? String(Math.floor(mx * 0.25)) : '';
+        hint.textContent = '最多可调剂 ' + U.fmtMoney(mx) + '（保留转出方至少 20% 流动性，全图总资金不变）';
+      };
+      fSel.onchange = function () { if (tSel.value === fSel.value) { const alt = ids.find(function (x) { return x !== fSel.value; }); if (alt) tSel.value = alt; } updHint(); };
+      updHint();
+      body.appendChild(h('section', { class: 'fin-box' },
+        h('div', { class: 'row between', style: { marginBottom: '6px' } },
+          h('h3', null, '跨城财政调剂'),
+          h('span', { class: 'tiny muted' }, '零手续费 · 总额守恒')),
+        h('div', { class: 'row wrap', style: { gap: '6px', alignItems: 'center' } },
+          fSel, h('span', { class: 'tiny muted' }, '→'), tSel),
+        h('div', { class: 'row wrap', style: { gap: '6px', alignItems: 'center', marginTop: '6px' } },
+          amtIn,
+          h('button', { class: 'btn xs ghost', onclick: function () { amtIn.value = String(Math.floor(Math.max(0, A.cash[fSel.value] || 0) * 0.25)); } }, '25%'),
+          h('button', { class: 'btn xs ghost', onclick: function () { amtIn.value = String(Math.floor(Math.max(0, A.cash[fSel.value] || 0) * 0.50)); } }, '50%'),
+          h('button', { class: 'btn xs primary', onclick: function () {
+            const r = CM.Guangfo.transfer(g, fSel.value, tSel.value, Number(amtIn.value) || 0);
+            if (!r || !r.ok) return self.toast((r && r.why) || '调剂失败', 'bad');
+            g.touch(); self.markUnsaved();
+            if (self.refreshHud) self.refreshHud(g);
+            self.toast('已调剂 ' + U.fmtMoney(r.amount) + '：' + names[r.fromId] + ' → ' + names[r.toId], 'good');
+            self.rerenderPage();
+          } }, '执行划拨')),
+        hint));
     }
     body.appendChild(h('div', { class: 'note' }, '拖动镜头越过市界会自动无缝切换当前主政城市财政（不刷新地图）；建设费用按所在城市分摊，跨市列车票款按乘客公里、运营费按行驶里程分账。按 ' + (CM.Keys.hint('city.switch') || 'Q') + ' 可快速飞镜切换。'));
   };
@@ -2358,18 +2401,34 @@
     return box;
   };
   // ---------- 财政：债券融资概况与发行入口（4 类工具 + 信用评级） ----------
-  UI.prototype.bondBlock = function () {
+  UI.prototype.bondBlock = function (opts) {
     const self = this, g = this.g(), E = g.econ, y = g.clock.y, D0 = CM.Economy.BOND_DEF;
     const order = CM.Economy.BOND_ORDER || ['local', 'special', 'policy', 'ct'];
     const cr = E.creditProfile ? E.creditProfile(y) : { grade: 'AA+', spread: 0, ratio: 0, color: '#2f6fb6', quotaMul: 1 };
     const box = h('div');
-    box.appendChild(h('div', { class: 'callout', style: { marginBottom: '8px', padding: '7px 10px' } },
-      h('div', { class: 'row between', style: { gap: '6px', flexWrap: 'wrap' } },
-        h('span', { class: 'small' }, '信用评级 ', h('b', { style: { color: cr.color, fontSize: '14px' } }, cr.grade), ' · 债务率 ' + (cr.ratio * 100).toFixed(0) + '%'),
-        h('span', { class: 'tiny muted' }, '利率调节 ' + (cr.spread >= 0 ? '+' : '−') + (Math.abs(cr.spread) * 100).toFixed(2) + '% · 额度系数 ' + cr.quotaMul.toFixed(2) + '×'))));
+    if (E.cityAccounts && CM.Guangfo && CM.Guangfo.ids.length >= 2) {
+      const A = E.cityAccounts, cSel = h('select', {
+        'aria-label': '切换发债城市',
+        style: { fontSize: '11.5px', padding: '2px 6px' },
+        onchange: function () {
+          if (!CM.Guangfo.setActive(g, self, cSel.value, { fly: false, silent: true })) { A.active = cSel.value; g.touch(); }
+          self.markUnsaved(); self.rerenderPage();
+        },
+      }, ...CM.Guangfo.ids.map(function (cid) { return h('option', { value: cid, selected: cid === A.active ? 'selected' : null }, CM.Guangfo.names[cid]); }));
+      box.appendChild(h('div', { class: 'row between', style: { marginBottom: '6px', gap: '6px', flexWrap: 'wrap', alignItems: 'center' } },
+        h('span', { class: 'tiny muted' }, '当前发债口径按主政城市切分（上限/年额/未偿/可融同口径）：'),
+        cSel));
+    }
+    if (!(opts && opts.hideCredit)) {
+      box.appendChild(h('div', { class: 'callout', style: { marginBottom: '8px', padding: '7px 10px' } },
+        h('div', { class: 'row between', style: { gap: '6px', flexWrap: 'wrap' } },
+          h('span', { class: 'small' }, '信用评级 ', h('b', { style: { color: cr.color, fontSize: '14px' } }, cr.grade), ' · 债务率 ' + (cr.ratio * 100).toFixed(0) + '%'),
+          h('span', { class: 'tiny muted' }, '利率调节 ' + (cr.spread >= 0 ? '+' : '−') + (Math.abs(cr.spread) * 100).toFixed(2) + '% · 额度系数 ' + cr.quotaMul.toFixed(2) + '×'))));
+    }
     for (const k of order) {
       const def = D0[k]; if (!def) continue;
-      const out = E.principalDebt(k), cap = E.bondCap(k, y), quota = E.bondQuota(k, y), used = E.issuedIn(k, y), room = E.bondRoom(k, y), block = E.bondBlock(k);
+      const v = E.bondView ? E.bondView(k, y) : { out: E.principalDebt(k), cap: E.bondCap(k, y), quota: E.bondQuota(k, y), used: E.issuedIn(k, y), room: E.bondRoom(k, y), block: E.bondBlock(k) };
+      const out = v.out, cap = v.cap, quota = v.quota, used = v.used, room = v.room, block = v.block;
       const t0 = def.terms[0], t1 = def.terms[def.terms.length - 1];
       box.appendChild(h('div', { class: 'bond-row' },
         h('div', { class: 'row between', style: { gap: '6px', flexWrap: 'wrap' } },
@@ -2807,7 +2866,7 @@
     const body = h('div', { class: 'page-enter' });
     el.appendChild(body);
     if (CM.CompaniesUI) CM.CompaniesUI.render(this, body);
-    const titles = { mine: '公司运营 · 我的本体公司', invest: '公司运营 · 投资与股权', finance: '公司运营 · 融资中心', deals: '公司运营 · 招商与协议' };
+    const titles = { mine: '公司运营 · 公营主体', invest: '公司运营 · 投资与股权', finance: '公司运营 · 融资中心', deals: '公司运营 · 招商与协议' };
     return { title: titles[self._coTab] || '公司运营', el: el };
   };
 

@@ -114,12 +114,12 @@
       return out;
     },
   };
-  // 公私分账辅助：取私营公司 id 集合与车站公营份额（单公司或无私铁时恒返回 null / 1，保持零开销）
+  // 公私分账辅助：取私营及独立国铁公司 id 集合与车站公营份额（单公司或无私铁时恒返回 null / 1，保持零开销）
   Economy._privSet = function (g, compiled) {
     const cos = (g && g.companies) || (compiled && compiled.net && compiled.net.companies);
     if (!Array.isArray(cos)) return null;
     let set = null;
-    for (const c of cos) if (c && c.kind === 'private') (set || (set = new Set())).add(c.id);
+    for (const c of cos) if (c && (c.kind === 'private' || c.kind === 'state_rail')) (set || (set = new Set())).add(c.id);
     return set;
   };
   Economy._stationPubShare = function (lnet, lineSet, privSet) {
@@ -322,7 +322,7 @@
       totals.build += sign * BUILD_KINDS.reduce(function (sum, k) { return sum + (r[k] || 0); }, 0);
       totals.debt += sign * ((r.interest || 0) + (r.principal || 0) + (r.penalty || 0));
       totals.bond += sign * (r.bond || 0);
-      totals.contractOut += sign * ((r.pppOut || 0) + (r.railOut || 0));
+      totals.contractOut += sign * ((r.pppOut || 0) + (r.railOut || 0) + (r.equityOut || 0));
       totals.capexUse += sign * (r.capexUse || 0);
     };
     const inPeriod = function (r) { const ym = U.ymIndex(r.y, r.m); return ym >= first && ym <= last; };
@@ -556,7 +556,7 @@
     if (this.isFree()) return { ok: true, free: true, total: Infinity, parts: {} };
     const A = this.cityAccounts;
     if (!A || !CM.Guangfo) {
-      const avail = Math.max(0, this.funds) + Math.max(0, this.capex || 0);
+      const avail = Math.max(0, this.funds);
       return { ok: avail + 1e-6 >= amount, single: true, total: avail };
     }
     CM.Guangfo.align(this);
@@ -646,11 +646,21 @@
   Economy.prototype.bondCfg = function () { return CFG.economy.bonds || null; };
   Economy.prototype.canBorrow = function () { return !this.isFree() && !!this.bondCfg(); };
   Economy.prototype.baseGrant = function (y) { return this.grantQuota(y, 1) * this.fiscalFactor(); };
-  // 公营信用评级（按总债务 ÷ 年基础拨款 & 逾期状况实时计算）
-  Economy.prototype.creditProfile = function (y) {
-    const annual = Math.max(1, this.baseGrant(y) * 12);
-    const ratio = this.debtTotal() / annual;
-    const odM = this.overdueMonths || 0;
+  // 公营信用评级（按总债务 ÷ 年基础拨款 & 逾期状况实时计算；多城模式下按当前/指定城市分账口径计算）
+  Economy.prototype.creditProfile = function (y, accountId) {
+    let annual = Math.max(1, this.baseGrant(y) * 12);
+    let debt = this.debtTotal();
+    let odM = this.overdueMonths || 0;
+    if (this.cityAccounts && CM.Guangfo && accountId !== 'all') {
+      const id = accountId || this.cityAccounts.active;
+      const w = CM.Guangfo.grantWeights(y), sum = CM.Guangfo.sum(w) || 1;
+      const frac = Math.max(0.01, (w[id] || 0) / sum);
+      const defId = CM.Guangfo.ids[0];
+      annual = Math.max(1, this.baseGrant(y) * 12 * frac);
+      debt = this.bonds.reduce((s, b) => s + ((b.account || defId) === id && !b.done ? this.bondRem(b) : 0), 0) + CM.Guangfo.overdue(this, id);
+      if (CM.Guangfo.overdue(this, id) <= MONEY_EPS) odM = 0;
+    }
+    const ratio = debt / annual;
     if (odM >= 3 || ratio >= 4.5) return { grade: 'BBB', spread: 0.015, quotaMul: 0.35, ratio: ratio, color: '#b42318' };
     if (odM >= 1 || ratio >= 3.2) return { grade: 'A', spread: 0.0085, quotaMul: 0.60, ratio: ratio, color: '#c46b1a' };
     if (ratio >= 2.0) return { grade: 'AA', spread: 0.0035, quotaMul: 0.85, ratio: ratio, color: '#b58900' };
@@ -713,16 +723,25 @@
     if ((kind === 'ct' || kind === 'policy') && this.overdue > MONEY_EPS) return '存在逾期债务，' + BOND_DEF[kind].name + '暂停发行（还清逾期后恢复）';
     return null;
   };
-  Economy.prototype.bondRoom = function (kind, y) {
+  Economy.prototype.bondView = function (kind, y, accountId) {
+    const block = this.bondBlock(kind);
     if (this.cityAccounts && CM.Guangfo) {
-      const id = this.cityAccounts.active, w = CM.Guangfo.grantWeights(y), sum = CM.Guangfo.sum(w) || 1, fraction = w[id] / sum;
+      const id = accountId || this.cityAccounts.active;
+      const w = CM.Guangfo.grantWeights(y), sum = CM.Guangfo.sum(w) || 1, fraction = (w[id] || 0) / sum;
       const defId = CM.Guangfo.ids[0];
       const bonds = this.bonds.filter(b => b.kind === kind && (b.account || defId) === id);
-      const issued = bonds.reduce((sum2, b) => sum2 + (b.issued[0] === y ? b.amount : 0), 0);
-      const outstanding = bonds.reduce((sum2, b) => sum2 + (b.done ? b.principalArrears || 0 : this.bondRem(b)), 0);
-      return Math.max(0, Math.min(this.bondQuota(kind, y) * fraction - issued, this.bondCap(kind, y) * fraction - outstanding));
+      const used = bonds.reduce((sum2, b) => sum2 + (b.issued[0] === y ? b.amount : 0), 0);
+      const out = bonds.reduce((sum2, b) => sum2 + (b.done ? b.principalArrears || 0 : this.bondRem(b)), 0);
+      const quota = this.bondQuota(kind, y) * fraction;
+      const cap = this.bondCap(kind, y) * fraction;
+      const room = Math.max(0, Math.min(quota - used, cap - out));
+      return { account: id, out: out, cap: cap, quota: quota, used: used, room: room, block: block };
     }
-    return Math.max(0, Math.min(this.bondQuota(kind, y) - this.issuedIn(kind, y), this.bondCap(kind, y) - this.principalDebt(kind)));
+    const out = this.principalDebt(kind), cap = this.bondCap(kind, y), quota = this.bondQuota(kind, y), used = this.issuedIn(kind, y);
+    return { account: null, out: out, cap: cap, quota: quota, used: used, room: Math.max(0, Math.min(quota - used, cap - out)), block: block };
+  };
+  Economy.prototype.bondRoom = function (kind, y) {
+    return this.bondView(kind, y).room;
   };
   Economy.prototype.issueBond = function (kind, term, amount, when) {
     const def = BOND_DEF[kind];

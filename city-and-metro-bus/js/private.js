@@ -355,13 +355,14 @@
     const E = g && g.econ;
     const localSub = 0;
 
-    // 国铁 L1 公交化加密月费（按持股比例享折扣，独立记入 railOut）
+    // 国铁 L1 公交化加密月费（按持股比例享折扣，独立记入 railOut，按公司线路所在城市分账）
+    const coW = (CM.Guangfo && CM.Guangfo.companyWeights) ? CM.Guangfo.companyWeights(g, c.id) : null;
     let railCoop = 0;
     if (isSR && eq.l1Boost > 0) {
       const fee = P.stateRailBoostFee(g, c.id, eq.l1Boost);
       if (fee > 0) {
         if (E && !E.isFree() && E.canAffordBuild(fee)) {
-          E.spend('railOut', fee);
+          E.spend('railOut', fee, coW);
           E.log('railOut', -fee, 'gen', '国铁公交化加密合作费：' + c.name, { y: g.clock.y, m: g.clock.m, d: 1 });
           railCoop = fee;
         } else if (!E || E.isFree()) {
@@ -424,6 +425,9 @@
       }
     }
     fin.centralMonth = centralPay;
+    // 维护滚动未消耗补贴池：收到补贴入池，随月度支出逐步消耗，避免估值用历史累计补贴把健康公司现金永远扣成 0
+    const prevRes = fin.subsidyReserve != null ? Math.max(0, fin.subsidyReserve) : 0;
+    fin.subsidyReserve = Math.min(Math.max(0, fin.cash || 0), Math.round(prevRes * 0.88 + centralPay));
     fin.railCoop = railCoop;
     fin.ym = typeof g.ym === 'function' ? g.ym() : null;
     fin.fare = fare; fin.fareMul = (p && p.fareMul) || 1; fin.commerce = commerce; fin.todCom = todCom; fin.devIncome = devInc; fin.sub = 0; fin.ops = ops; fin.ap = ap; fin.net = net;
@@ -434,8 +438,10 @@
       debtSvc = P.serviceLoans(g, c);
     }
 
-    // 股权分红：账面可分配净利润包含国家政策补贴并扣除贷款利息，按 govPct% 分配给公营主网，按 eq.holders 分配给各股东公司
-    const bookNet = net + centralPay - (debtSvc.interest || 0);
+    // 股权分红：账面可分配净利润包含国家政策补贴与下属子公司向上分红，扣除贷款利息；
+    // 按 govPct% 分配给公营主网（按线路所在城市分账），按 eq.holders 分配给各股东公司
+    const divInM = fin.divRecvMonth || 0;
+    const bookNet = net + centralPay + divInM - (debtSvc.interest || 0);
     let divPaid = 0, divHolderPaid = 0;
     if (bookNet > 0.01 && fin.cash > 0.01) {
       if (govPct > 0) {
@@ -444,7 +450,7 @@
           fin.cash -= divPaid;
           eq.divTotal = (eq.divTotal || 0) + divPaid;
           if (E && !E.isFree()) {
-            E.income('divIn', divPaid);
+            E.income('divIn', divPaid, coW);
             E.log('divIn', divPaid, 'gen', '股权分红：' + c.name + '（持股 ' + govPct + '%）', { y: g.clock.y, m: g.clock.m, d: 1 });
           }
         }
@@ -510,13 +516,13 @@
       const floor = -Math.max(20000, P.seed(g, 0) * 0.30);
       const wasDistress = !!fin.distress;
       const exhausted = room < 1000 || lev >= 0.95;
-      if ((fin.cash < floor && exhausted) || (fin.cash < 0 && exhausted && (fin.lossStreak || 0) >= 12)) {
+      if ((fin.cash < floor && exhausted) || (fin.cash < 0 && exhausted && (fin.lossStreak || 0) >= 12) || (fin.loanOverdueMonths || 0) >= 6) {
         fin.distress = true;
         if (!wasDistress && g.logEvent) g.logEvent({
           tag: '经营', title: '私营铁道陷入财务危机：' + c.name,
-          desc: c.name + ' 资金跌至 ' + U.fmtMoney(fin.cash) + ' 且授信耗尽，已暂停扩张。可在「公司运营」面板按 5.5 折估值折价注资增股纾困。',
+          desc: c.name + ' 资金跌至 ' + U.fmtMoney(fin.cash) + ((fin.loanOverdueMonths || 0) >= 6 ? (' 且贷款逾期已满 ' + fin.loanOverdueMonths + ' 个月') : ' 且授信耗尽') + '，已暂停扩张。可在「公司运营」面板按 5.5 折估值折价注资增股纾困。',
         });
-      } else if (fin.cash >= 0 && lev < 0.85) {
+      } else if (fin.cash >= 0 && lev < 0.85 && (fin.loanOverdue || 0) <= 0.5) {
         fin.distress = false;
       }
     }
@@ -546,7 +552,24 @@
       P.addPrivate(g, small ? 'trunk' : 'tram');
     }
     const list = P.orgs(g);
-    for (const c of P.allManaged(g)) P.settle(g, c);
+    const managed = P.allManaged(g);
+    // 每月初清零当月收到的子公司分红，避免变成历史累计值
+    for (const c of managed) if (c && c.fin) c.fin.divRecvMonth = 0;
+    // 拓扑排序：先结算被持股子公司，再结算母公司，保证分红当月即可向上传导
+    const order = [], visited = new Set(), visiting = new Set();
+    const byId = new Map(managed.map(function (c) { return [c.id, c]; }));
+    const visit = function (c) {
+      if (!c || visited.has(c.id) || visiting.has(c.id)) return;
+      visiting.add(c.id);
+      const R = CM.Companies;
+      const subs = (R && R.subsOf) ? R.subsOf(g, c.id) : [];
+      for (const sb of subs) if (byId.has(sb.coId)) visit(byId.get(sb.coId));
+      visiting.delete(c.id);
+      visited.add(c.id);
+      order.push(c);
+    };
+    for (const c of managed) visit(c);
+    for (const c of order) P.settle(g, c);
     if (CM.PPP && CM.PPP.expire) CM.PPP.expire(g, ym);
     if (!s.autoPropose) return;
     if (ym <= s.base) return;
@@ -724,7 +747,11 @@
       lineVal += P.buyoutValue(g, lid);
     }
     fin.distress = savedDistress;
-    const excludedSubsidy = Math.max(0, (fin.centralTotal || 0)) + Math.max(0, (fin.subTotal || 0));
+    // 仅扣除账面尚未消耗的补贴储备（不再用历史累计补贴把健康公司现金永远压成 0）
+    const excludedSubsidy = Math.min(
+      Math.max(0, fin.cash || 0),
+      Math.max(0, fin.subsidyReserve != null ? fin.subsidyReserve : Math.round((fin.centralMonth || 0) * 6))
+    );
     const commercialCash = Math.max(0, (fin.cash || 0) - excludedSubsidy);
     const commercialNet = Math.max(0, (fin.fare || 0) + (fin.commerce || 0) + (fin.ap || 0) - (fin.ops || 0));
     const commercialEarningVal = Math.round(commercialNet * 12 * 3.5);
@@ -785,24 +812,27 @@
       const ow = L.owner != null ? L.owner : (R ? R.lineCo(L) : 0);
       if (ow === c.id) lineVal += P.buyoutValue(g, lid);
     }
-    const base = Math.max(seed * 1.4, (lineVal + Math.max(0, (c.fin && c.fin.cash) || 0)) * 1.5);
+    const netCash = Math.max(0, ((c.fin && c.fin.cash) || 0) - P.debtTotal(c));
+    const base = Math.max(seed * 1.4, (lineVal + netCash) * 1.35);
     return Math.round(base);
   };
   P.creditRoom = function (g, c) {
     return Math.max(0, P.creditLimit(g, c) - P.debtTotal(c));
   };
-  // 私铁独立信用评级（v5.69 融资重置）：按 已用授信/授信上限 与经营危机状态实时计算，只影响新借款与展期定价
+  // 私铁独立信用评级（v5.69 融资重置）：按 已用授信/授信上限、贷款逾期与经营危机状态实时计算，只影响新借款与展期定价
   P.creditProfile = function (g, c) {
-    if (!c || c.kind !== 'private') return { grade: '—', spread: 0.02, color: '#64748b', ratio: 0, limit: 0, used: 0, room: 0, quotaMul: 0.5 };
+    if (!c || c.kind !== 'private') return { grade: '—', spread: 0.02, color: '#64748b', ratio: 0, limit: 0, used: 0, room: 0, quotaMul: 0.5, overdue: 0, overdueMonths: 0 };
     const limit = P.creditLimit(g, c), used = P.debtTotal(c);
     const ratio = limit > 0 ? used / limit : 0;
     const distress = !!(c.fin && c.fin.distress);
+    const od = (c.fin && c.fin.loanOverdue) || 0;
+    const odM = (c.fin && c.fin.loanOverdueMonths) || 0;
     let grade = 'AAA', spread = -0.003, color = '#0f7f5c', quotaMul = 1.15;
-    if (distress || ratio >= 0.95) { grade = 'BBB'; spread = 0.018; color = '#b42318'; quotaMul = 0.35; }
-    else if (ratio >= 0.8) { grade = 'A'; spread = 0.011; color = '#c0461a'; quotaMul = 0.6; }
+    if (distress || odM >= 3 || ratio >= 0.95) { grade = 'BBB'; spread = 0.018; color = '#b42318'; quotaMul = 0.35; }
+    else if (odM >= 1 || ratio >= 0.8) { grade = 'A'; spread = 0.011; color = '#c0461a'; quotaMul = 0.6; }
     else if (ratio >= 0.55) { grade = 'AA'; spread = 0.0045; color = '#b58900'; quotaMul = 0.85; }
     else if (ratio >= 0.3) { grade = 'AA+'; spread = 0.001; color = '#2f6fb6'; quotaMul = 1.0; }
-    return { grade: grade, spread: spread, color: color, ratio: ratio, limit: limit, used: used, room: Math.max(0, limit - used), quotaMul: quotaMul, distress: distress };
+    return { grade: grade, spread: spread, color: color, ratio: ratio, limit: limit, used: used, room: Math.max(0, limit - used), quotaMul: quotaMul, distress: distress, overdue: od, overdueMonths: odM };
   };
   P.loanRate = function (g, c, kind) {
     const def = P.LOAN_DEF[kind] || P.LOAN_DEF.rail;
@@ -845,6 +875,7 @@
   };
   P.borrow = function (g, c, kind, amount, opts) {
     if (!c || c.kind !== 'private') return { ok: false, why: '仅私营公司支持商业融资贷款' };
+    if (c.fin && (c.fin.loanOverdueMonths || 0) >= 3) return { ok: false, why: c.name + ' 贷款逾期已满 ' + c.fin.loanOverdueMonths + ' 个月，暂停新增商业贷款（还清逾期后恢复）' };
     const def = P.LOAN_DEF[kind] || P.LOAN_DEF.rail;
     amount = Math.round(amount);
     if (!(amount > 0)) return { ok: false, why: '贷款金额必须大于 0' };
@@ -877,6 +908,19 @@
   P.repayLoan = function (g, c, loanId, amount) {
     if (!c || !c.fin) return { ok: false, why: '无效公司' };
     const loans = P.ensureLoans(c);
+    // 优先偿还历史逾期
+    const od = Math.max(0, c.fin.loanOverdue || 0);
+    if (loanId === '__overdue__' || (!loanId && od > 0.5)) {
+      if (!(od > 0.5)) return { ok: false, why: '当前没有逾期贷款' };
+      const availOd = Math.max(0, c.fin.cash || 0);
+      const payOd = Math.round(Math.min(od, availOd, amount > 0 ? amount : od));
+      if (!(payOd > 0)) return { ok: false, why: '可用自有现金不足' };
+      c.fin.cash -= payOd;
+      c.fin.loanOverdue = Math.max(0, od - payOd);
+      if (c.fin.loanOverdue <= 0.5) { c.fin.loanOverdue = 0; c.fin.loanOverdueMonths = 0; }
+      c.fin.debtTotal = P.debtTotal(c);
+      return { ok: true, paid: payOd, overdueCleared: c.fin.loanOverdue <= 0.5 };
+    }
     let target = loanId ? loans.find(l => l && !l.done && l.id === loanId) : null;
     if (!target) {
       const live = loans.filter(l => l && !l.done && l.remaining > 0.5).sort((a, b) => (b.rate - a.rate) || (b.remaining - a.remaining));
@@ -892,23 +936,42 @@
     c.fin.debtTotal = P.debtTotal(c);
     return { ok: true, paid: pay, loan: target };
   };
-  // 月度还本付息（v5.69 私铁融资重置）：只按合同扣收利息与到期本金；
-  // 不再自动兜底借「流动周转贷」、也不再自动把结余拿去提前还款——借多少、何时还、是否展期全部由玩家在「融资中心」决定。
+  // 月度还本付息（v5.69 私铁融资重置 + 逾期对称风控）：
+  // 先用正现金偿还历史逾期，再扣收本月到期本息；不足部分转入 loanOverdue 并计收月 1% 罚息。
   P.serviceLoans = function (g, c) {
     const loans = P.ensureLoans(c);
     const fin = c.fin;
+    if (fin.loanOverdue == null) fin.loanOverdue = 0;
+    if (fin.loanOverdueMonths == null) fin.loanOverdueMonths = 0;
+    if (fin.loanOverdue > 0.5 && (fin.cash || 0) > 0) {
+      const payOd = Math.min(fin.cash, fin.loanOverdue);
+      fin.cash -= payOd;
+      fin.loanOverdue -= payOd;
+      if (fin.loanOverdue <= 0.5) { fin.loanOverdue = 0; fin.loanOverdueMonths = 0; }
+    }
     let totInt = 0, totPrin = 0;
     for (const l of loans) {
       if (!l || l.done || l.remaining <= 0.5) { if (l) { l.remaining = 0; l.done = true; } continue; }
       const plan = P.loanMonthly(l);
       const mi = plan.interest, mp = plan.principal;
+      const due = mi + mp;
       l.paidMonths = (l.paidMonths || 0) + 1;
-      fin.cash = (fin.cash || 0) - mi - mp;
+      const paid = Math.min(Math.max(0, fin.cash || 0), due);
+      const short = Math.max(0, due - paid);
+      if (paid > 0) fin.cash = (fin.cash || 0) - paid;
+      if (short > 0.5) fin.loanOverdue += short;
       l.remaining = Math.max(0, l.remaining - mp);
       l.interestPaid = (l.interestPaid || 0) + mi;
       l.principalPaid = (l.principalPaid || 0) + mp;
       if (l.remaining <= 0.5 || l.paidMonths >= l.termMonths) { l.remaining = 0; l.done = true; }
       totInt += mi; totPrin += mp;
+    }
+    if (fin.loanOverdue > 0.5) {
+      fin.loanOverdueMonths = (fin.loanOverdueMonths || 0) + 1;
+      fin.loanOverdue += fin.loanOverdue * 0.01;
+    } else {
+      fin.loanOverdue = 0;
+      fin.loanOverdueMonths = 0;
     }
     const active = loans.filter(l => l && !l.done);
     const done = loans.filter(l => l && l.done).slice(-12);
@@ -919,7 +982,7 @@
     fin.debtMonthPay = Math.round(totInt + totPrin);
     fin.debtTotal = Math.round(dt);
     fin.autoLoans = false;
-    return { interest: totInt, principal: totPrin, totalDebt: dt };
+    return { interest: totInt, principal: totPrin, totalDebt: dt, overdue: fin.loanOverdue };
   };
 
   // 国铁 L1 公交化加密月费（按持股比例享折扣，最高 5 折）
@@ -1037,21 +1100,30 @@
       E.log('equityOut', -q.cost, 'gen', (q.isDistress ? '折价注资纾困：' : (q.injectCash ? '增资入股：' : '受让股权：')) + c.name + ' (+' + q.deltaPct + '%)', { y: g.clock.y, m: g.clock.m, d: g.clock.d });
     }
     const eq = R.ensureEquity(c);
-    // 若公营增持后 govPct + sum(holders.pct) > 100，按比例压降/受让其他企业股东的持股，受让模式下对应款项直接打入对方现金
     if (Array.isArray(eq.holders) && eq.holders.length) {
-      const maxH = Math.max(0, 100 - q.nextPct);
-      const sumH = eq.holders.reduce(function (s, h) { return s + (h.pct || 0); }, 0);
-      if (sumH > maxH + 0.001) {
-        const cut = sumH - maxH;
+      if (q.injectCash) {
+        // 增资扩股：全体既有企业股东按 (100 - 投后公营占比) / (100 - 投前公营占比) 等比例摊薄
+        const dilute = (100 - q.nextPct) / Math.max(0.01, 100 - q.curPct);
         for (const h of eq.holders) {
-          const shareCut = cut * ((h.pct || 0) / sumH);
-          h.pct = Math.max(0, Math.round((h.pct - shareCut) * 100) / 100);
-          if (!q.injectCash && shareCut > 0.001) {
-            const holderCo = R.get(g, h.coId);
-            if (holderCo && holderCo.fin) holderCo.fin.cash = (holderCo.fin.cash || 0) + Math.round(q.cost * (shareCut / Math.max(0.01, q.deltaPct)));
-          }
+          h.pct = Math.max(0, Math.round(h.pct * dilute * 100) / 100);
         }
         eq.holders = eq.holders.filter(function (h) { return h.pct > 0.01; });
+      } else {
+        // 受让老股：仅在总持股超过 100% 时按比例受让对方老股并将对应款项打入对方现金
+        const maxH = Math.max(0, 100 - q.nextPct);
+        const sumH = eq.holders.reduce(function (s, h) { return s + (h.pct || 0); }, 0);
+        if (sumH > maxH + 0.001) {
+          const cut = sumH - maxH;
+          for (const h of eq.holders) {
+            const shareCut = cut * ((h.pct || 0) / sumH);
+            h.pct = Math.max(0, Math.round((h.pct - shareCut) * 100) / 100);
+            if (shareCut > 0.001) {
+              const holderCo = R.get(g, h.coId);
+              if (holderCo && holderCo.fin) holderCo.fin.cash = (holderCo.fin.cash || 0) + Math.round(q.cost * (shareCut / Math.max(0.01, q.deltaPct)));
+            }
+          }
+          eq.holders = eq.holders.filter(function (h) { return h.pct > 0.01; });
+        }
       }
     }
     eq.govPct = q.nextPct;
@@ -1240,6 +1312,26 @@
     return { ok: true, mode: mode };
   };
 
+  // 防止循环交叉持股：若 targetCoId 沿 holders 链直接或间接持有 buyerCoId，则 buyer 不可反向参股 target
+  P.wouldCycle = function (g, buyerCoId, targetCoId) {
+    if (buyerCoId === targetCoId) return true;
+    const R = CM.Companies;
+    const stack = [buyerCoId], seen = new Set();
+    while (stack.length) {
+      const cur = stack.pop();
+      if (seen.has(cur)) continue;
+      seen.add(cur);
+      const co = R && R.get(g, cur);
+      const hs = (co && co.equity && Array.isArray(co.equity.holders)) ? co.equity.holders : [];
+      for (const h of hs) {
+        if (!h || !(h.pct > 0)) continue;
+        if (h.coId === targetCoId) return true;
+        stack.push(h.coId);
+      }
+    }
+    return false;
+  };
+
   // 私铁/全资子公司间交叉持股或控股子公司收购
   P.crossInvest = function (g, buyerCoId, targetCoId, deltaPct) {
     const R = CM.Companies;
@@ -1249,6 +1341,7 @@
     if (buyer.kind !== 'private' && buyer.kind !== 'state_rail') return { ok: false, why: '出资方须为独立核算的轨道公司' };
     if (target.kind !== 'private' && target.kind !== 'state_rail') return { ok: false, why: '标的公司不支持股权交易' };
     if (buyer.fin && buyer.fin.distress) return { ok: false, why: buyer.name + ' 处于财务危机中，暂不可对外投资' };
+    if (P.wouldCycle(g, buyer.id, target.id)) return { ok: false, why: '禁止循环持股：【' + target.name + '】已直接或间接持有【' + buyer.name + '】股权' };
     const eq = R.ensureEquity(target);
     eq.holders = eq.holders || [];
     const curSumH = eq.holders.reduce(function (s, h) { return s + (h.pct || 0); }, 0);
@@ -1277,6 +1370,101 @@
     });
     if (typeof g.refreshOperations === 'function') g.refreshOperations();
     return { ok: true, cost: cost, deltaPct: dPct, pct: nowPct };
+  };
+
+  // ---------------- 资本运作闭环（减持 / 特别分红 / 全资子公司定向注资 / 交叉减持） ----------------
+  P.divestEquity = function (g, orgId, deltaPct) {
+    const R = CM.Companies, c = R && R.get(g, orgId);
+    if (!c || (c.kind !== 'private' && c.kind !== 'state_rail')) return { ok: false, why: '该公司不支持股权转让' };
+    const eq = R.ensureEquity(c);
+    const cur = eq.govPct || 0;
+    const dPct = U.clamp(Math.round((Number(deltaPct) || 0) * 100) / 100, 0, cur);
+    if (dPct <= 0.01) return { ok: false, why: '当前无可减持股权' };
+    const val = P.companyValue(g, orgId);
+    const proceeds = Math.max(500, Math.round(val.total * dPct / 100 * 0.92));
+    eq.govPct = U.clamp(Math.round((cur - dPct) * 100) / 100, 0, 100);
+    const E = g.econ;
+    if (E && !E.isFree()) {
+      const coW = (CM.Guangfo && CM.Guangfo.companyWeights) ? CM.Guangfo.companyWeights(g, orgId) : null;
+      E.income('divIn', proceeds, coW);
+      E.log('divIn', proceeds, 'gen', '减持股权回款（92折）：' + c.name + ' (−' + dPct + '%)', { y: g.clock.y, m: g.clock.m, d: g.clock.d || 1 });
+    }
+    P.note(g, c, typeof g.ym === 'function' ? g.ym() : 0, '公营主网减持 ' + dPct + '% 股权（余 ' + eq.govPct + '%），回款 ' + U.fmtMoney(proceeds) + '。');
+    if (typeof g.refreshOperations === 'function') g.refreshOperations();
+    return { ok: true, deltaPct: dPct, govPct: eq.govPct, proceeds: proceeds };
+  };
+
+  P.specialDividend = function (g, orgId, ratio) {
+    const R = CM.Companies, c = R && R.get(g, orgId);
+    if (!c || (c.kind !== 'private' && c.kind !== 'state_rail')) return { ok: false, why: '该公司不支持特别分红' };
+    const eq = R.ensureEquity(c);
+    if ((eq.govPct || 0) < 50) return { ok: false, why: '需控股 ≥ 50% 才能发起特别分红' };
+    const fin = c.fin || {};
+    if ((fin.loanOverdue || 0) > 0.5) return { ok: false, why: '存在逾期贷款，须先清偿逾期后方可分红' };
+    const reserve = Math.max(10000, Math.round((fin.ops || 0) * 3));
+    const excess = Math.max(0, (fin.cash || 0) - reserve);
+    const r = U.clamp(Number(ratio) || 0.5, 0.1, 0.9);
+    const totalDiv = Math.round(excess * r);
+    if (totalDiv < 500) return { ok: false, why: '超出安全准备金的可分配超额现金不足（安全垫 ' + U.fmtMoney(reserve) + '）' };
+    fin.cash -= totalDiv;
+    const govDiv = Math.round(totalDiv * ((eq.govPct || 0) / 100));
+    eq.divTotal = (eq.divTotal || 0) + govDiv;
+    const E = g.econ;
+    if (E && !E.isFree() && govDiv > 0) {
+      const coW = (CM.Guangfo && CM.Guangfo.companyWeights) ? CM.Guangfo.companyWeights(g, orgId) : null;
+      E.income('divIn', govDiv, coW);
+      E.log('divIn', govDiv, 'gen', '特别分红提取：' + c.name + '（公营 ' + eq.govPct + '%）', { y: g.clock.y, m: g.clock.m, d: g.clock.d || 1 });
+    }
+    if (Array.isArray(eq.holders)) for (const h of eq.holders) {
+      const parent = R.get(g, h.coId);
+      if (!parent || !parent.fin || !(h.pct > 0)) continue;
+      const part = Math.round(totalDiv * (h.pct / 100));
+      if (part <= 0) continue;
+      parent.fin.cash = (parent.fin.cash || 0) + part;
+      parent.fin.divRecv = (parent.fin.divRecv || 0) + part;
+    }
+    P.note(g, c, typeof g.ym === 'function' ? g.ym() : 0, '提取特别分红合计 ' + U.fmtMoney(totalDiv) + '（公营分得 ' + U.fmtMoney(govDiv) + '）。');
+    return { ok: true, total: totalDiv, govDiv: govDiv, reserve: reserve };
+  };
+
+  P.injectCapital = function (g, orgId, amount) {
+    const R = CM.Companies, c = R && R.get(g, orgId);
+    if (!c || (c.kind !== 'private' && c.kind !== 'state_rail')) return { ok: false, why: '仅支持向独立核算子公司注资' };
+    const eq = R.ensureEquity(c);
+    if ((eq.govPct || 0) < 100) return { ok: false, why: '仅支持向 100% 全资子公司直接定向注资（非全资请走增资入股）' };
+    amount = Math.round(Number(amount) || 0);
+    if (!(amount > 0)) return { ok: false, why: '注资金额必须大于 0' };
+    const E = g.econ;
+    if (E && !E.isFree()) {
+      const paid = E.spendEquityPooled ? E.spendEquityPooled('equityOut', amount) : (E.spend('equityOut', amount), { ok: true });
+      if (paid && paid.ok === false) return { ok: false, why: paid.why || '可用一般资金不足' };
+      E.log('equityOut', -amount, 'gen', '全资子公司定向注资：' + c.name, { y: g.clock.y, m: g.clock.m, d: g.clock.d || 1 });
+    }
+    c.fin = c.fin || { cash: 0, built: 0, lossStreak: 0, distress: false, centralTotal: 0, centralMonth: 0, subTotal: 0 };
+    c.fin.cash = (c.fin.cash || 0) + amount;
+    if (c.fin.cash >= 0) { c.fin.distress = false; c.fin.lossStreak = 0; }
+    P.note(g, c, typeof g.ym === 'function' ? g.ym() : 0, '获公营主网定向注资 ' + U.fmtMoney(amount) + '。');
+    return { ok: true, amount: amount, cash: c.fin.cash };
+  };
+
+  P.crossDivest = function (g, sellerCoId, targetCoId, deltaPct) {
+    const R = CM.Companies;
+    const seller = R && R.get(g, sellerCoId), target = R && R.get(g, targetCoId);
+    if (!seller || !target || seller.id === target.id) return { ok: false, why: '请选择两家不同的公司' };
+    const eq = R.ensureEquity(target);
+    const h = (eq.holders || []).find(function (x) { return x.coId === seller.id; });
+    if (!h || !(h.pct > 0)) return { ok: false, why: '未持有该公司股权' };
+    const dPct = U.clamp(Math.round((Number(deltaPct) || 0) * 100) / 100, 0, h.pct);
+    if (dPct <= 0.01) return { ok: false, why: '减持比例无效' };
+    const val = P.companyValue(g, target.id);
+    const proceeds = Math.max(500, Math.round(val.total * dPct / 100 * 0.92));
+    h.pct = Math.max(0, Math.round((h.pct - dPct) * 100) / 100);
+    eq.holders = eq.holders.filter(function (x) { return x.pct > 0.01; });
+    seller.fin = seller.fin || { cash: 0 };
+    seller.fin.cash = (seller.fin.cash || 0) + proceeds;
+    P.note(g, seller, typeof g.ym === 'function' ? g.ym() : 0, '减持【' + target.name + '】' + dPct + '% 股权，回款 ' + U.fmtMoney(proceeds) + '。');
+    if (typeof g.refreshOperations === 'function') g.refreshOperations();
+    return { ok: true, deltaPct: dPct, proceeds: proceeds, pct: h.pct };
   };
 
   // 提取私企简称与「公司简称 + 数字」自动线路命名
@@ -1469,6 +1657,12 @@
     return { ok: true };
   };
 
+  // 以地补铁 R+P 授信上限：按沿线站域可开发额度封顶（每站上限 1.8 亿 × 物价指数，且不超过造价 45%）
+  P.rnpCap = function (g, stCount, capex) {
+    const ci = (g && g.econ && g.econ.costIndex) ? g.econ.costIndex(g.clock ? g.clock.y : 2027) : 1;
+    return Math.min(Math.round((capex || 0) * 0.45), Math.round(Math.max(0, stCount || 0) * 18000 * ci));
+  };
+
   // 董事会回报审查：估算造价折扣、中央配套、客流回报率与本市补差
   P.evaluateDraft = function (g, ev, targetNet, orgOpt) {
     let org = orgOpt || P.planOrg(g);
@@ -1632,9 +1826,8 @@
       } else if (coPayMode === 'ppp') {
         govApM = Math.max(1, Math.round(gap * 0.0085));
       } else if (coPayMode === 'rnp') {
-        govUpfront = 0;
-        govApM = 0;
-        rnpGrant = gap;
+        rnpGrant = Math.min(gap, P.rnpCap(g, stCount, capex));
+        govUpfront = Math.max(0, gap - rnpGrant);
       } else {
         govUpfront = gap;
         equityShare = U.clamp(netCapex > 0 ? (gap / netCapex) * 0.6 : 0.35, 0.20, 0.45);
@@ -1854,7 +2047,7 @@
         km: pv.km,
         equity: pv.capex,
         upfront: pv.govUpfront || 0,
-        equityShare: pv.equityShare || 0,
+        equityShare: 0, // 股权分红统一由 Private.settle 按公司 eq.govPct 发放，避免合同层二次分红
         centralGrant: pv.centralGrant || 0,
         start: ym,
         buildMonths: 0,

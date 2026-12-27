@@ -41,13 +41,28 @@
     if (!e || !E) return { grade: '—', spread: 0, color: '#64748b', ratio: 0, limit: 0, used: 0, room: 0, quotaMul: 1, system: 'none' };
     if (F.isPublic(e)) {
       const y = g.clock.y, cr = E.creditProfile(y);
-      let limit = 0, room = 0;
-      for (const k of (CM.Economy.BOND_ORDER || ['local', 'special', 'policy', 'ct'])) {
-        limit += Math.max(0, E.bondCap(k, y));
-        room += Math.max(0, E.bondRoom(k, y));
+      let limit = 0, room = 0, used = E.debtTotal();
+      let account = null;
+      if (E.cityAccounts && CM.Guangfo && E.bondView) {
+        account = E.cityAccounts.active;
+        used = 0;
+        for (const k of (CM.Economy.BOND_ORDER || ['local', 'special', 'policy', 'ct'])) {
+          const v = E.bondView(k, y, account);
+          limit += Math.max(0, v.cap);
+          room += Math.max(0, v.room);
+          used += Math.max(0, v.out);
+        }
+        used += CM.Guangfo.overdue(E, account);
+      } else {
+        for (const k of (CM.Economy.BOND_ORDER || ['local', 'special', 'policy', 'ct'])) {
+          limit += Math.max(0, E.bondCap(k, y));
+          room += Math.max(0, E.bondRoom(k, y));
+        }
       }
       return { grade: cr.grade, spread: cr.spread, color: cr.color, ratio: cr.ratio, quotaMul: cr.quotaMul,
-        limit: limit, used: E.debtTotal(), room: room, system: 'public', overdueMonths: E.overdueMonths || 0, block: E.canBorrow() ? null : '当前模式不可融资' };
+        limit: limit, used: used, room: room, system: 'public', account: account,
+        accountName: account && CM.Guangfo ? (CM.Guangfo.names[account] || account) : null,
+        overdueMonths: E.overdueMonths || 0, block: E.canBorrow() ? null : '当前模式不可融资' };
     }
     const c = e.company;
     if (!c || c.kind !== 'private') {
@@ -239,8 +254,20 @@
         if (c.fin.autoBorrow != null) delete c.fin.autoBorrow;
         if (c.fin.autoRepay != null) delete c.fin.autoRepay;
         c.fin.autoLoans = false;
+        if (c.fin.subsidyReserve == null) c.fin.subsidyReserve = Math.min(Math.max(0, c.fin.cash || 0), Math.round((c.fin.centralMonth || 0) * 6));
+        if (c.fin.loanOverdue == null) c.fin.loanOverdue = 0;
+        if (c.fin.loanOverdueMonths == null) c.fin.loanOverdueMonths = 0;
+        if (c.fin.divRecvMonth == null) c.fin.divRecvMonth = 0;
         c.fin.debtTotal = CM.Private.debtTotal(c);
         c.fin.loanVer = F.VERSION;
+      }
+    }
+    // 清理旧存档中已归入公司股权的 funded==='equity' 合同残留的二次分红比例
+    if (g.ppp && Array.isArray(g.ppp.contracts)) {
+      for (const ct of g.ppp.contracts) {
+        if (!ct || ct.funded !== 'equity' || !(ct.equityShare > 0)) continue;
+        const org = (g.companies || []).find(function (x) { return x && x.id === ct.orgId; });
+        if (org && org.equity && org.equity.govPct > 0) ct.equityShare = 0;
       }
     }
     if (g.econ) {

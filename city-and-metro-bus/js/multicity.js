@@ -53,8 +53,8 @@
     const share = tot > 0 ? n(c.funds[id]) / tot : 1 / c.ids.length;
     return CFG.economy.debtLimit * share;
   };
-  const empty = (y, m) => ({ y: y, m: m, grant: 0, fare: 0, ops: 0, build: 0, reward: 0, commerce: 0, todCost: 0, debt: 0 });
-  const KEYS = ['grant', 'fare', 'ops', 'reward', 'commerce', 'todCost'];
+  const empty = (y, m) => ({ y: y, m: m, grant: 0, fare: 0, ops: 0, build: 0, reward: 0, commerce: 0, todCost: 0, debt: 0, divIn: 0, equityOut: 0, railOut: 0, pppOut: 0 });
+  const KEYS = ['grant', 'fare', 'ops', 'reward', 'commerce', 'todCost', 'divIn', 'equityOut', 'railOut', 'pppOut'];
   const BUILD_KEYS = ['construction', 'demolition', 'relocation', 'upgrade'];
   const DEBT_KEYS = ['interest', 'principal', 'penalty'];
 
@@ -268,7 +268,7 @@
     if (!c) return L.autoSwitch(ui, dt);
     const g = ui && ui.g && ui.g(), R = ui && ui.R, cam = R && R.cam, tl = ui && ui.tools;
     if (!g || !g.econ || !g.econ.cityAccounts || !cam || g.jumping || g.tutorial) { watch.t = 0; return; }
-    if ((ui.screen && !ui.screen.classList.contains('hidden')) || cam.fly || (CM.Follow && CM.Follow.active()) || (tl && (tl.drag || tl.pinch))) { watch.t = 0; return; }
+    if ((ui.screen && !ui.screen.classList.contains('hidden')) || ui.page === 'companies' || ui.page === 'finance' || cam.fly || (CM.Follow && CM.Follow.active()) || (tl && (tl.drag || tl.pinch))) { watch.t = 0; return; }
     const rg = g.city && g.city.regionAt(cam.cx, cam.cy);
     if (!rg || rg.foreign || rg.mapBackground || rg.empty || rg.passOnly) { watch.t = 0; return; }
     const target = rg.account && c.ids.indexOf(rg.account) >= 0 ? rg.account : c.ids[0];
@@ -376,9 +376,47 @@
     for (const id of ids) {
       const part = parts[id] || 0;
       if (!part) continue;
-      if (Object.hasOwn(A.cur[id], key)) A.cur[id][key] += part;
+      if (A.cur[id] && (Object.hasOwn(A.cur[id], key) || ['divIn', 'equityOut', 'railOut', 'pppOut'].indexOf(key) >= 0)) A.cur[id][key] = n(A.cur[id][key]) + part;
       if (!e.isFree()) A.cash[id] += income ? part : -part;
     }
+  };
+  // 按某家公司名下线路在各城辖区内的区段长度计算分账权重；暂无线路时回退拨款权重
+  M.companyWeights = function (g, orgId) {
+    const c = cfgOf(); if (!c) return L.companyWeights(g, orgId);
+    const w = {}; for (const id of c.ids) w[id] = 0;
+    const Mx = CM.Metro, R = CM.Companies;
+    let tot = 0;
+    if (g && g.net && g.net.lines && Mx && Mx.lineSegs) {
+      for (const lid in g.net.lines) {
+        const ln = g.net.lines[lid];
+        if (!ln || ln.rail) continue;
+        const ow = ln.owner != null ? ln.owner : (R ? R.lineCo(ln) : 0);
+        if (ow !== orgId && (!R || R.lineCo(ln) !== orgId)) continue;
+        for (const s of Mx.lineSegs(g.net, lid)) {
+          const gm = Mx.segGeom && Mx.segGeom(g.net, s, g.city);
+          if (!gm || !gm.pts) continue;
+          const sw = weightsAt(g.city, gm.pts);
+          for (const id of c.ids) { const v = n(sw[id]); w[id] += v; tot += v; }
+        }
+      }
+    }
+    return tot > 0 ? w : M.grantWeights(g && g.clock ? g.clock.y : CFG.START.y);
+  };
+  // 跨城财政调剂（保留转出方至少 20% 流动性，总资金不变）
+  M.transfer = function (g, fromId, toId, amount) {
+    const c = cfgOf(); if (!c) return L.transfer(g, fromId, toId, amount);
+    const E = g && g.econ, A = E && E.cityAccounts;
+    if (!A || E.isFree()) return { ok: false, why: '仅经营挑战多城模式支持跨城调剂' };
+    if (c.ids.indexOf(fromId) < 0 || c.ids.indexOf(toId) < 0 || fromId === toId) return { ok: false, why: '请选择两座不同的城市' };
+    M.align(E);
+    const maxAmt = Math.floor(Math.max(0, n(A.cash[fromId])) * 0.8);
+    amount = Math.round(Number(amount) || 0);
+    if (!(amount > 0)) return { ok: false, why: '调剂金额必须大于 0' };
+    if (amount > maxAmt) return { ok: false, why: (c.names[fromId] || fromId) + ' 最多可调剂 ' + U.fmtMoney(maxAmt) + '（须保留 20% 流动性）' };
+    A.cash[fromId] -= amount;
+    A.cash[toId] += amount;
+    E.log('transfer', 0, 'gen', '跨城财政调剂：' + (c.names[fromId] || fromId) + ' → ' + (c.names[toId] || toId) + ' ' + U.fmtMoney(amount), { y: g.clock.y, m: g.clock.m, d: g.clock.d || 1 });
+    return { ok: true, amount: amount, fromId: fromId, toId: toId };
   };
 
   // ---------------- 建设费分摊 ----------------
@@ -613,7 +651,7 @@
   // 三城以上：所有调用点统一走本模块；两城图（广佛）自动转发给老实现
   const API = ['info', 'on', 'tabLabel', 'pair', 'sum', 'debtLimitOf', 'moneyOf', 'activeMoney', 'seed', 'align', 'openMonth', 'closeMonth',
     'cityAt', 'cities', 'activeCity', 'centerOf', 'setActive', 'switchTo', 'autoSwitch', 'boundary', 'draw', 'next',
-    'taskCity', 'grantWeights', 'grants', 'subsidy', 'repayArrears', 'overdue', 'booking', 'building', 'draftSplit',
+    'taskCity', 'grantWeights', 'grants', 'subsidy', 'repayArrears', 'overdue', 'booking', 'companyWeights', 'transfer', 'building', 'draftSplit',
     'draftSplitText', 'draftChip', 'draftSection', 'trafficWeights'];
   const OUT = {};
   for (const k of API) {
