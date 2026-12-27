@@ -436,20 +436,22 @@ const GBA_DISTRICTS = new Set([
   // 肇庆 5 区县
   '端州区', '鼎湖区', '高要区', '四会市', '广宁县',
 ]);
-const MACAU_PARTS = new Set(['氹仔', '路环', '花地玛堂区', '花王堂区', '大堂区', '望德堂区', '风顺堂区', '路氹填海区', '嘉模堂区', '圣方济各堂区']);
+const MACAU_PARISHES = new Set([
+  '花地玛堂区', '花王堂区', '大堂区', '望德堂区', '风顺堂区',
+  '嘉模堂区', '路氹填海区', '圣方济各堂区',
+]);
 const adminSeen = new Map();
-const macauRings = [];
-const pushAdminRings = (rel, targetName) => {
+const pushAdminRings = (rel, targetName, minArea = 0.02, eps = 0.12) => {
   const outer = rel.members.filter(m => m.type === 'way' && (m.role === 'outer' || !m.role)).map(m => m.geometry);
   const inner = rel.members.filter(m => m.type === 'way' && m.role === 'inner').map(m => m.geometry);
   const row = adminSeen.get(targetName) || [6, nid(targetName)];
   for (const ring of stitch(outer)) {
-    const f = clipPoly(geoOf(ring)); if (f.length < 8 || polyArea(f) < 0.02) continue;
-    const s = enc(dp(f, 0.12, true)); if (s.length > 6) row.push('o' + s);
+    const f = clipPoly(geoOf(ring)); if (f.length < 8 || polyArea(f) < minArea) continue;
+    const s = enc(dp(f, eps, true)); if (s.length > 6) row.push('o' + s);
   }
   for (const ring of stitch(inner)) {
-    const f = clipPoly(geoOf(ring)); if (f.length < 8 || polyArea(f) < 0.02) continue;
-    const s = enc(dp(f, 0.12, true)); if (s.length > 6) row.push('i' + s);
+    const f = clipPoly(geoOf(ring)); if (f.length < 8 || polyArea(f) < minArea) continue;
+    const s = enc(dp(f, eps, true)); if (s.length > 6) row.push('i' + s);
   }
   if (!adminSeen.has(targetName) && row.length > 2) { adminSeen.set(targetName, row); adminOut.push(row); }
 };
@@ -458,38 +460,59 @@ for (const e of adminRaw) {
   const nm = pickZh(e.tags);
   if (!nm) continue;
   const lv = Number(e.tags.admin_level || 6);
-  if (GBA_DISTRICTS.has(nm) && lv === 6) {
+  if (MACAU_PARISHES.has(nm) && lv === 6) {
+    pushAdminRings(e, nm, 0.005, 0.08);
+  } else if (GBA_DISTRICTS.has(nm) && lv === 6) {
     pushAdminRings(e, nm);
   } else if (GBA_WHOLE_CITIES.has(nm) && lv <= 5) {
     pushAdminRings(e, nm);
-  } else if (MACAU_PARTS.has(nm)) {
-    const outer = e.members.filter(m => m.type === 'way' && (m.role === 'outer' || !m.role)).map(m => m.geometry);
-    for (const ring of stitch(outer)) {
-      const f = clipPoly(geoOf(ring)); if (f.length < 8 || polyArea(f) < 0.005) continue;
-      macauRings.push(f);
-    }
   }
 }
-// 补齐澳门半岛真实海岸轮廓，与氹仔/路环/各堂区合并为完整「澳门」level=6 行政界
-const macauPeninsulaLL = [
-  [22.2165, 113.5390], [22.2160, 113.5500], [22.2120, 113.5585],
-  [22.2015, 113.5625], [22.1920, 113.5590], [22.1815, 113.5520],
-  [22.1785, 113.5415], [22.1815, 113.5310], [22.1925, 113.5285],
-  [22.2060, 113.5320], [22.2165, 113.5390],
-];
-const macauRow = [6, nid('澳门')];
-{
-  const fPen = [];
-  for (const [lat, lon] of macauPeninsulaLL) { const p = proj(lat, lon); fPen.push(p[0], p[1]); }
-  const clippedPen = clipPoly(fPen);
-  if (clippedPen.length >= 8) macauRow.push('o' + enc(clippedPen));
-}
-for (const f of macauRings) {
-  const s = enc(dp(f, 0.08, true));
-  if (s.length > 6) macauRow.push('o' + s);
-}
-adminOut.push(macauRow);
+// 优先把澳门 8 个堂区与香港排在前面，避免珠海香洲等广域海界多边形抢占边界格
+adminOut.sort((a, b) => {
+  const rank = (r) => {
+    const nm = names[r[1]];
+    if (MACAU_PARISHES.has(nm)) return 0;
+    if (nm === '香港') return 1;
+    return 2;
+  };
+  return rank(a) - rank(b);
+});
 console.log(`admin units: ${adminOut.length} ->`, adminOut.map(r => names[r[1]]).join(', '));
+
+// 3b. 山林与自然保护区（strictly clipped to [0, W] × [0, H]）
+const buildPolyLayer = (raw, minArea, eps) => {
+  const out = [];
+  for (const e of raw) {
+    if (e.type === 'way' && e.geometry && e.geometry.length >= 4 && closed(e.geometry)) {
+      const fRaw = geoOf(e.geometry);
+      if (!inBox(fRaw)) continue;
+      const f = clipPoly(fRaw);
+      if (f.length < 8 || polyArea(f) < minArea) continue;
+      const s = enc(dp(f, eps, true));
+      if (s.length > 6) out.push([nid(pickZh(e.tags)), 'o' + s]);
+    } else if (e.type === 'relation' && e.members) {
+      const outer = e.members.filter(m => m.type === 'way' && (m.role === 'outer' || !m.role)).map(m => m.geometry);
+      const inner = e.members.filter(m => m.type === 'way' && m.role === 'inner').map(m => m.geometry);
+      const row = [nid(pickZh(e.tags))];
+      for (const ring of stitch(outer)) {
+        const fRaw = geoOf(ring); if (!inBox(fRaw)) continue;
+        const f = clipPoly(fRaw); if (f.length < 8 || polyArea(f) < minArea) continue;
+        const s = enc(dp(f, eps, true)); if (s.length > 6) row.push('o' + s);
+      }
+      for (const ring of stitch(inner)) {
+        const fRaw = geoOf(ring); if (!inBox(fRaw)) continue;
+        const f = clipPoly(fRaw); if (f.length < 8 || polyArea(f) < minArea * 0.6) continue;
+        const s = enc(dp(f, eps, true)); if (s.length > 6) row.push('i' + s);
+      }
+      if (row.length > 1) out.push(row);
+    }
+  }
+  return out;
+};
+const reservesOut = buildPolyLayer(await loadOpt('reserves'), 0.20, 0.12);
+const woodsOut = buildPolyLayer(await loadOpt('woods'), 0.35, 0.14);
+console.log(`reserves: ${reservesOut.length}, woods: ${woodsOut.length}`);
 
 // 4. 地名（城市、区县、重点城镇、机场）
 const placesRaw = await loadOpt('places');
@@ -554,8 +577,12 @@ ${roadsOut.map(r => '      ' + JSON.stringify(r)).join(',\n')}
     streets: "",
     rail: [],
     parks: [],
-    reserves: [],
-    woods: [],
+    reserves: [
+${reservesOut.map(r => '      ' + JSON.stringify(r)).join(',\n')}
+    ],
+    woods: [
+${woodsOut.map(r => '      ' + JSON.stringify(r)).join(',\n')}
+    ],
     admin: [
 ${adminOut.map(r => '      ' + JSON.stringify(r)).join(',\n')}
     ],
@@ -588,11 +615,13 @@ for (const r of water) {
   else for (let k = 1; k < r.length; k++) checkStr(r[k].slice(1));
 }
 for (const r of roadsOut) checkStr(r[3]);
+for (const r of reservesOut) for (let k = 1; k < r.length; k++) checkStr(r[k].slice(1));
+for (const r of woodsOut) for (let k = 1; k < r.length; k++) checkStr(r[k].slice(1));
 for (const r of adminOut) for (let k = 2; k < r.length; k++) checkStr(r[k].slice(1));
 
 console.log(JSON.stringify({
   out: OUT, MB: (body.length / 1048576).toFixed(2),
   names: names.length, water: water.length, seaOuters: seaOuters.length, seaIslands: seaIslands.length,
-  roads: roadsOut.length, admin: adminOut.length, places: placesOut.length, outOfBounds,
+  roads: roadsOut.length, reserves: reservesOut.length, woods: woodsOut.length, admin: adminOut.length, places: placesOut.length, outOfBounds,
 }));
 if (outOfBounds > 0) process.exit(1);

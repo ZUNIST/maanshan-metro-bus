@@ -55,6 +55,19 @@ const Q = {
     way["public_transport"="station"]["name"](%BB%);
   );out center;` },
   landuse: { tiled: true, q: `[out:json][timeout:180];way["landuse"~"^(residential|industrial|commercial|retail|institutional|education|construction)$"](%BB%);out bb center;` },
+  reserves: { tiled: false, q: `[out:json][timeout:300];(
+    rel["boundary"="protected_area"](%BB%);
+    way["boundary"="protected_area"](%BB%);
+    rel["leisure"="nature_reserve"](%BB%);
+    way["leisure"="nature_reserve"](%BB%);
+    rel["boundary"="national_park"](%BB%);
+  );out geom;` },
+  woods: { tiled: true, q: `[out:json][timeout:240];(
+    way["natural"="wood"](%BB%);
+    way["landuse"="forest"](%BB%);
+    rel["natural"="wood"]["type"="multipolygon"](%BB%);
+    rel["landuse"="forest"]["type"="multipolygon"](%BB%);
+  );out geom;` },
 };
 
 function fetchCurl(url, body) {

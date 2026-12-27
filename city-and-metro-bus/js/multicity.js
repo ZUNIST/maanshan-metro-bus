@@ -163,7 +163,7 @@
     if (!rg) return -1;
     const a = rg.account;
     if (a && ids.indexOf(a) >= 0) return ids.indexOf(a);
-    if (!rg.passOnly && !rg.foreign && !rg.empty && !rg.mapBackground) return 0;
+    if (!rg.passOnly && !rg.foreign && !rg.empty && !rg.mapBackground && !rg.scenic) return 0;
     return -1;
   };
   // 片区没有 account（邻市可穿过区、图外缘或界线碎片）时，按离哪个城市辖区最近归到最近城市，
@@ -213,6 +213,38 @@
     }
     return c.ids[0];
   };
+  // 按城市聚合常住人口与就业岗位（按 city.version 缓存，保证各城之和严格等于全图合计）
+  const popCache = new WeakMap();
+  M.popByCity = function (g) {
+    const c = cfgOf(); if (!c) return L && L.popByCity ? L.popByCity(g) : { by: {}, jobs: {}, total: 0, totalJobs: 0 };
+    const city = g && g.city, ids = c.ids;
+    if (!city || !city.pop) {
+      const z = {}; for (const id of ids) z[id] = 0;
+      return { by: z, jobs: Object.assign({}, z), total: 0, totalJobs: 0 };
+    }
+    const sig = ids.join(',') + '|' + city.W + 'x' + city.H + '|' + (city.regions ? city.regions.length : 0);
+    let rec = popCache.get(city);
+    if (rec && rec.ver === city.version && rec.sig === sig) return rec;
+    const og = ownerGrid(city, c);
+    const by = {}, jobs = {};
+    for (const id of ids) { by[id] = 0; jobs[id] = 0; }
+    let total = 0, totalJobs = 0;
+    for (let i = 0; i < city.N; i++) {
+      const idx = og && og.map[i] >= 0 ? og.map[i] : 0;
+      const id = ids[idx] || ids[0];
+      const p = city.pop[i] || 0, j = city.jobs ? (city.jobs[i] || 0) : 0;
+      by[id] += p; jobs[id] += j; total += p; totalJobs += j;
+    }
+    rec = { ver: city.version, sig, by, jobs, total, totalJobs };
+    popCache.set(city, rec);
+    return rec;
+  };
+  M.cityPop = function (g, id) {
+    const c = cfgOf(); if (!c) return L && L.cityPop ? L.cityPop(g, id) : 0;
+    const pb = M.popByCity(g);
+    const cid = id || M.activeCity(g) || c.ids[0];
+    return pb.by[cid] || 0;
+  };
   M.cities = function () {
     const c = cfgOf(); if (!c) return L.cities();
     return c.ids.map(function (id) { return { id: id, name: c.names[id] || id }; });
@@ -226,14 +258,37 @@
   M.centerOf = function (g, id) {
     const c = cfgOf(); if (!c) return L.centerOf(g, id);
     const city = g && g.city; if (!city || !city.regions) return null;
-    const W = city.W, HH = city.H; let sx = 0, sy = 0, cnt = 0;
+    const W = city.W, HH = city.H, LF = city.landFrac;
+    let sx = 0, sy = 0, cnt = 0, lsx = 0, lsy = 0, lcnt = 0;
     for (let k = 0; k < W * HH; k++) {
       const rk = city.region[k]; if (rk < 0) continue;
-      const rg = city.regions[rk]; if (!rg || rg.foreign || rg.mapBackground || rg.empty) continue;
+      const rg = city.regions[rk]; if (!rg || rg.foreign || rg.mapBackground || rg.empty || rg.scenic) continue;
       if ((rg.account || c.ids[0]) !== id) continue;
-      sx += (k % W) + 0.5; sy += ((k / W) | 0) + 0.5; cnt++;
+      const px = (k % W) + 0.5, py = ((k / W) | 0) + 0.5;
+      sx += px; sy += py; cnt++;
+      if (!LF || LF[k] >= 0.5) { lsx += px; lsy += py; lcnt++; }
     }
-    return cnt ? { x: sx / cnt, y: sy / cnt, n: cnt } : null;
+    if (!cnt) return null;
+    const useLand = lcnt > 0;
+    const cx = useLand ? lsx / lcnt : sx / cnt, cy = useLand ? lsy / lcnt : sy / cnt;
+    const ci = Math.floor(cx), cj = Math.floor(cy);
+    if (ci >= 0 && cj >= 0 && ci < W && cj < HH) {
+      const cc = cj * W + ci, rg = city.regions[city.region[cc]];
+      const isOk = rg && !rg.foreign && !rg.mapBackground && !rg.empty && !rg.scenic && (rg.account || c.ids[0]) === id && (!useLand || !LF || LF[cc] >= 0.5);
+      if (isOk) return { x: cx, y: cy, n: useLand ? lcnt : cnt };
+    }
+    // 跨海/群岛城市（如澳门半岛与氹仔）质心可能落在水域，吸附到最近的有效陆地格中心
+    let bestD = Infinity, bx = cx, by = cy;
+    for (let k = 0; k < W * HH; k++) {
+      const rk = city.region[k]; if (rk < 0) continue;
+      const rg = city.regions[rk]; if (!rg || rg.foreign || rg.mapBackground || rg.empty || rg.scenic) continue;
+      if ((rg.account || c.ids[0]) !== id) continue;
+      if (useLand && LF && LF[k] < 0.5) continue;
+      const px = (k % W) + 0.5, py = ((k / W) | 0) + 0.5;
+      const d2 = (px - cx) * (px - cx) + (py - cy) * (py - cy);
+      if (d2 < bestD) { bestD = d2; bx = px; by = py; }
+    }
+    return { x: bx, y: by, n: useLand ? lcnt : cnt };
   };
   M.setActive = function (g, ui, id, opt) {
     const c = cfgOf(); if (!c) return L.setActive(g, ui, id, opt);
@@ -270,7 +325,7 @@
     if (!g || !g.econ || !g.econ.cityAccounts || !cam || g.jumping || g.tutorial) { watch.t = 0; return; }
     if ((ui.screen && !ui.screen.classList.contains('hidden')) || ui.page === 'companies' || ui.page === 'finance' || cam.fly || (CM.Follow && CM.Follow.active()) || (tl && (tl.drag || tl.pinch))) { watch.t = 0; return; }
     const rg = g.city && g.city.regionAt(cam.cx, cam.cy);
-    if (!rg || rg.foreign || rg.mapBackground || rg.empty || rg.passOnly) { watch.t = 0; return; }
+    if (!rg || rg.foreign || rg.mapBackground || rg.empty || rg.passOnly || rg.scenic) { watch.t = 0; return; }
     const target = rg.account && c.ids.indexOf(rg.account) >= 0 ? rg.account : c.ids[0];
     if (target === M.activeCity(g)) { watch.city = target; watch.t = 0; return; }
     if (watch.city !== target) { watch.city = target; watch.t = 0; }
@@ -650,7 +705,7 @@
 
   // 三城以上：所有调用点统一走本模块；两城图（广佛）自动转发给老实现
   const API = ['info', 'on', 'tabLabel', 'pair', 'sum', 'debtLimitOf', 'moneyOf', 'activeMoney', 'seed', 'align', 'openMonth', 'closeMonth',
-    'cityAt', 'cities', 'activeCity', 'centerOf', 'setActive', 'switchTo', 'autoSwitch', 'boundary', 'draw', 'next',
+    'cityAt', 'cities', 'activeCity', 'centerOf', 'setActive', 'switchTo', 'autoSwitch', 'boundary', 'draw', 'next', 'popByCity', 'cityPop',
     'taskCity', 'grantWeights', 'grants', 'subsidy', 'repayArrears', 'overdue', 'booking', 'companyWeights', 'transfer', 'building', 'draftSplit',
     'draftSplitText', 'draftChip', 'draftSection', 'trafficWeights'];
   const OUT = {};

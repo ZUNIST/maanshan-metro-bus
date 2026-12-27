@@ -108,7 +108,7 @@
     for (let i = 0; i < N; i++) {
       const rg = city.regions[city.region[i]];
       const acc = rg && rg.account;
-      const k = acc === b ? 1 : (acc === a || (rg && !rg.passOnly && !rg.foreign && !rg.empty && !rg.mapBackground) ? 0 : -1);
+      const k = acc === b ? 1 : (acc === a || (rg && !rg.passOnly && !rg.foreign && !rg.empty && !rg.mapBackground && !rg.scenic) ? 0 : -1);
       if (k >= 0) { map[i] = k; q[tail++] = i; }
     }
     while (head < tail) {
@@ -128,12 +128,38 @@
     const rg = city.regionAt ? city.regionAt(x, y) : null;
     const acc = rg && rg.account;
     if (acc === b) return b;
-    if (acc === a || (rg && !rg.passOnly && !rg.foreign && !rg.empty && !rg.mapBackground)) return a;
+    if (acc === a || (rg && !rg.passOnly && !rg.foreign && !rg.empty && !rg.mapBackground && !rg.scenic)) return a;
     if (city.cellAt) {
       const cc = city.cellAt(x, y);
       if (cc >= 0) { const rec = ownerGrid(city); if (rec) { const k = rec.map[cc]; if (k >= 0) return k === 1 ? b : a; } }
     }
     return a;
+  };
+  // 按城市聚合常住人口与就业岗位（按 city.version 缓存，保证各城之和严格等于全图合计）
+  const popCache = new WeakMap();
+  G.popByCity = function (g) {
+    const city = g && g.city;
+    if (!city || !city.pop) return { by: G.pair(0, 0), jobs: G.pair(0, 0), total: 0, totalJobs: 0 };
+    const [a, b] = G.ids;
+    const sig = a + ',' + b + '|' + city.W + 'x' + city.H + '|' + (city.regions ? city.regions.length : 0);
+    let rec = popCache.get(city);
+    if (rec && rec.ver === city.version && rec.sig === sig) return rec;
+    const og = ownerGrid(city);
+    const by = { [a]: 0, [b]: 0 }, jobs = { [a]: 0, [b]: 0 };
+    let total = 0, totalJobs = 0;
+    for (let c = 0; c < city.N; c++) {
+      const k = og && og.map[c] === 1 ? b : a;
+      const p = city.pop[c] || 0, j = city.jobs ? (city.jobs[c] || 0) : 0;
+      by[k] += p; jobs[k] += j; total += p; totalJobs += j;
+    }
+    rec = { ver: city.version, sig, by, jobs, total, totalJobs };
+    popCache.set(city, rec);
+    return rec;
+  };
+  G.cityPop = function (g, id) {
+    const pb = G.popByCity(g);
+    const cid = id || G.activeCity(g) || G.ids[0];
+    return pb.by[cid] || 0;
   };
   // ---------------- 免刷新双城切换与市界绘制（v4.08） ----------------
   // 单图双账模式下，拖动镜头越过市界仅无缝切换当前主政城市的财政账户与顶栏资金显示，
@@ -195,7 +221,7 @@
       watch.t = 0; return;
     }
     const rg = g.city && g.city.regionAt(cam.cx, cam.cy);
-    if (!rg || rg.foreign || rg.mapBackground || rg.empty || rg.passOnly) { watch.t = 0; return; }
+    if (!rg || rg.foreign || rg.mapBackground || rg.empty || rg.passOnly || rg.scenic) { watch.t = 0; return; }
     const target = rg.account === G.ids[1] ? G.ids[1] : G.ids[0];
     if (target === G.activeCity(g)) { watch.city = target; watch.t = 0; return; }
     if (watch.city !== target) { watch.city = target; watch.t = 0; }
@@ -223,7 +249,13 @@
     const accOf = function (rg) { return (rg && rg.account) || defAcc; };
     const side = function (i, j) {
       if (i < 0 || j < 0 || i >= W || j >= H) return 0;
-      const rg = city.regions[city.region[j * W + i]];
+      const idx = j * W + i;
+      let rg = city.regions[city.region[idx]];
+      if (rg && rg.scenic && !rg.account) {
+        const hk = city.scenicHost && city.scenicHost[idx];
+        if (hk != null && hk !== 255) rg = city.regions[hk];
+        else return 0;
+      }
       if (!rg || rg.foreign || rg.mapBackground || rg.empty) return 0;
       const v = accOf(rg);
       if (v === b) return 2;

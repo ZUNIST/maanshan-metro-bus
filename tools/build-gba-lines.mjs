@@ -599,7 +599,39 @@ for (const rel of (raw.elements || [])) {
   }
 }
 
-// ---------------- 5b. 显式修复城际与国铁已知乱序/噪声站/折返跳线 ----------------
+// ---------------- 5b. 显式修复城际与国铁已知乱序/噪声站/折返跳线 + 拆分贯通共线 ----------------
+// 深圳地铁 2 号线（赤湾—莲塘）与 8 号线（莲塘—溪涌）在 OSM 中以 2/8 贯通呈现，按「莲塘」拆分消除 27 站重复重叠
+{
+  const l8 = bestByKey.get('sz:8');
+  if (l8 && l8.stops.length > 25) {
+    const idx = l8.stops.findIndex(s => s.name === '莲塘');
+    if (idx > 0 && idx < l8.stops.length - 1) {
+      const partEast = l8.stops.slice(0, idx + 1);   // 溪涌 → ... → 莲塘
+      const partWest = l8.stops.slice(idx);          // 莲塘 → ... → 赤湾
+      const l2 = bestByKey.get('sz:2');
+      // 保留完整西段（赤湾→莲塘）给 2 号线，东段（莲塘→溪涌）给 8 号线
+      if (partWest.length >= 20) {
+        bestByKey.set('sz:2', {
+          meta: l2 ? l2.meta : { co: 'sz_metro', sys: 'metro', grade: 'M1', speed: 80, railway: false, key: 'sz:2', name: '深圳地铁2号线', color: '#DB6D1C', y2010: true, y: 2010 },
+          stops: partWest.slice().reverse(),
+          rel: l8.rel,
+        });
+        bestByKey.set('sz:8', {
+          meta: l8.meta,
+          stops: partEast.slice().reverse(),
+          rel: l8.rel,
+        });
+      }
+    }
+  }
+  // 广州地铁 11 号线为环线，去除末尾重复起点站（避免重站统计）
+  for (const [k, v] of bestByKey.entries()) {
+    if (v.stops.length >= 3 && v.stops[0].name === v.stops[v.stops.length - 1].name) {
+      v.stops = v.stops.slice(0, -1);
+    }
+  }
+}
+
 const CANON_ORDER = {
   'gdic:广肇城际': ['肇庆', '端州', '鼎湖山', '鼎湖东', '四会', '大旺', '云东海', '三水北', '狮山北', '狮山', '佛山西', '张槎', '顺德北', '北滘西', '陈村', '番禺'],
   'cr:广深线': ['广州', '广州东', '石牌', '下元', '广州新塘', '仙村', '东莞', '茶山', '常平', '樟木头', '平湖', '深圳东', '笋岗', '深圳'],

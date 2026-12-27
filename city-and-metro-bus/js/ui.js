@@ -625,7 +625,7 @@
     this._opsYm = null; this._opsDaily = null;
     const self = this;
     this.toggleLayerPanel(false);
-    this._tot = null; this._totCity = null; this._popShown = null; this._funds = null; this._moneyCity = null; this._congT = 0;
+    this._tot = null; this._totCity = null; this._popShown = null; this._popCity = null; this._funds = null; this._moneyCity = null; this._congT = 0;
     for (const pill of [this.pills.pop, this.pills.money]) pill.v._tw = null;
     this.clearCelebrations();
     this.selection = null; this.stack = []; this.closePanel(true);
@@ -819,8 +819,27 @@
       c.money.el.setAttribute('data-tip', '一般资金：' + U.fmtMoney(f) + (g.econ.capex > 0.5 ? ' · 建设专项：' + U.fmtMoney(g.econ.capex) : '') + ' · 点击查看详情');
     }
     const tot = this._tot && this._totCity === g.city && this._totVer === g.city.version ? this._tot : (this._tot = g.city.totals(), this._totCity = g.city, this._totVer = g.city.version, this._tot);
-    this.tweenNum(c.pop.v, this._popShown == null ? tot.pop : this._popShown, tot.pop, U.fmtPeople);
-    this._popShown = tot.pop;
+    if (CM.Guangfo && CM.Guangfo.on() && g.econ && g.econ.cityAccounts && CM.Guangfo.popByCity) {
+      const cid = CM.Guangfo.activeCity(g), cnm = (CM.Guangfo.names && CM.Guangfo.names[cid]) || cid;
+      const pb = CM.Guangfo.popByCity(g), curPop = pb.by[cid] || 0;
+      setT(c.pop.k, cnm + '人口');
+      const popSwitched = this._popCity != null && this._popCity !== cid;
+      if (popSwitched) {
+        c.pop.v._tw = null;
+        setT(c.pop.v, U.fmtPeople(curPop));
+      } else {
+        this.tweenNum(c.pop.v, this._popShown == null ? curPop : this._popShown, curPop, U.fmtPeople);
+      }
+      this._popShown = curPop; this._popCity = cid;
+      c.pop.el.setAttribute('data-tip', CM.Guangfo.ids.map(function (id) {
+        return ((CM.Guangfo.names && CM.Guangfo.names[id]) || id) + '：' + U.fmtPeople(pb.by[id] || 0);
+      }).join(' · ') + ' · 全图合计：' + U.fmtPeople(pb.total) + ' · 点击查看详情');
+    } else {
+      setT(c.pop.k, '人口'); this._popCity = null;
+      this.tweenNum(c.pop.v, this._popShown == null ? tot.pop : this._popShown, tot.pop, U.fmtPeople);
+      this._popShown = tot.pop;
+      c.pop.el.setAttribute('data-tip', '常住人口：' + U.fmtPeople(tot.pop) + ' · 点击查看详情');
+    }
     const hist = g.history, prev = hist.length > 1 ? hist[hist.length - 2] : null;
     const trend = function (cur, old, betterUp, pct) {
       if (old == null || !isFinite(old)) return '';

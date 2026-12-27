@@ -4758,7 +4758,7 @@
         }
         ctx.lineCap = 'round';
       }
-      if (r >= 6.5) xferGlyph(ctx, p.x, p.y, r * 0.36, TH.stInter);
+      if (r >= 5.5) xferGlyph(ctx, p.x, p.y, r * 0.36, TH.stInter);
     }
   };
   // 车站符号图集：半径按档取整（贴图时再缩放到实际大小），同样颜色组合的车站共用一张
@@ -4984,8 +4984,9 @@
     // 车站
     const R0 = U.clamp(z * 0.11, 3.2, 9), portalA = (1 - under) * (1 - (this.layerFade || 0)), tmp = this._stTmp || (this._stTmp = { x: 0, y: 0 });
     // 站台平面（v3.9 玩家建议）：放大到能看清时画出各站台的走向与长度，建站后就看得到建设成果；接线前为灰色，接线后为线路颜色。
-    // 地面、高架站在三维视图放大到站台模型后淡出，由模型接替；地下站的模型在地面只有出入口，站台轮廓一直画（pfU）
-    const pfU = U.clamp((z - 10) / 4, 0, 1) * (1 - under), pfA = pfU * (CM.Settings.get('stationModels') !== false ? 1 - U.clamp((z - 18) / 6, 0, 1) * this.tEase : 1);
+    // 大尺度城际图（CELL_M >= 500）在中远景下收起写实站台矩形方框，改用清爽的圆点/换乘圈
+    const showBars = this.usePlatBars();
+    const pfU = showBars ? U.clamp((z - 10) / 4, 0, 1) * (1 - under) : 0, pfA = pfU * (CM.Settings.get('stationModels') !== false ? 1 - U.clamp((z - 18) / 6, 0, 1) * this.tEase : 1);
     for (let i = 0; i < C.stations.length; i++) {
       const s = C.stations[i];
       if (s.x < v.x0 - 1 || s.x > v.x1 + 1 || s.y < v.y0 - 1 || s.y > v.y1 + 1) continue;
@@ -4998,7 +4999,7 @@
       alpha *= lyrDim;
       // 已接通的接驳口车站：在地图边缘画成线路颜色的双向箭头（drawPortals），这里不画站点圆
       if (s.portal && serviced && portalA > 0.5 && CM.Fac && CM.Fac.isPortalStation(s)) continue;
-      if (!s.portal && (lines.size > 1 || (s.po && lines.size))) continue;
+      if (showBars && !s.portal && (lines.size > 1 || (s.po && lines.size))) continue;
       if (pfU > 0.01 && !s.portal) this.drawPlatFoot(ctx, C, i, s, alpha * pfU, alpha * pfA, under);
       ctx.globalAlpha = alpha;
       const p = this.P(s.x, s.y, h, tmp);
@@ -5019,11 +5020,13 @@
     }
     ctx.globalAlpha = 1;
   };
+  // 统一使用简洁圆形站点与换乘标，不再绘制写实矩形站台条 / 四轨横断面模型
+  Renderer.prototype.usePlatBars = function () { return false; };
   // 平面视图的线网缓存图：比屏幕大一圈。平移在边距内直接贴图（对齐到物理像素），缩放时先缩放旧图，停下或约 120 ms 后重画
   Renderer.prototype.blitMetroLayer = function (ctx, C, ix, rs, lw, hlLine, lyrDim) {
     const w = this.w, h = this.h, dpr = this.dpr, mx = Math.round(w * 0.18), my = Math.round(h * 0.18), z = this.z, ox = this.ox, oy = this.oy, cam = this.cam, now = performance.now();
     const coKey = this.layer === 'co' ? (this.layerOpt.coColor || 'co') + ':' + this.coFilterSig() : '';
-    const key = ix.seq + '|' + rs.sig + '|' + (hlLine || '') + '|' + (this.modeFilter || '') + '|' + (this.modeOtherSt === false ? 0 : 1) + '|' + coKey + '|' + (this.layer === 'econ' ? (this.layerOpt.econLines ? 1 : 0) : (this.layer === 'bgt' ? (this.layerOpt.bgtLines ? 1 : 0) : 1)) + '|' + Math.round(lyrDim * 40) + '|' + this.detail.tier + '|' + this.stationLodTier(C) + '|' + this.game.netVersion + '|' + (this.game.city.terrainVer || 0) + '|' + w + '|' + h + '|' + (rs.mnet ? rs.xLinks.length : -1) + '|' + (rs.outXfer ? rs.outXfer.size : 0);
+    const key = ix.seq + '|' + rs.sig + '|' + (hlLine || '') + '|' + (this.modeFilter || '') + '|' + (this.modeOtherSt === false ? 0 : 1) + '|' + coKey + '|' + (this.layer === 'econ' ? (this.layerOpt.econLines ? 1 : 0) : (this.layer === 'bgt' ? (this.layerOpt.bgtLines ? 1 : 0) : 1)) + '|' + Math.round(lyrDim * 40) + '|' + this.detail.tier + '|' + this.stationLodTier(C) + '|' + (this.usePlatBars() ? 1 : 0) + '|' + this.game.netVersion + '|' + (this.game.city.terrainVer || 0) + '|' + w + '|' + h + '|' + (rs.mnet ? rs.xLinks.length : -1) + '|' + (rs.outXfer ? rs.outXfer.size : 0);
     let L = this._mLayer, redo = !L || L.key !== key;
     if (!redo) {
       const k = z / L.z;
@@ -5073,6 +5076,7 @@
       ctx.strokeStyle = TH.stFill; ctx.lineWidth -= 3; ctx.stroke();
     }
     ctx.setLineDash([]);
+    if (!this.usePlatBars()) { ctx.restore(); return; }
     if (!ix.hubs) {
       ix.hubs = [];
       for (let i = 0; i < C.stations.length; i++) {
@@ -5285,7 +5289,7 @@
       const stPx = this.stPx;
       for (let i = 0; i < C.stations.length; i++) {
         const s = C.stations[i], p = stPx[i]; if (!p) continue;
-        if (C.stationLines[i].size > 1 || (s.po && C.stationLines[i].size)) continue;
+        if (this.usePlatBars() && (C.stationLines[i].size > 1 || (s.po && C.stationLines[i].size))) continue;
         if (draft && !g.net.stations[s.id]) {
           ctx.strokeStyle = 'rgba(30,136,229,0.9)'; ctx.lineWidth = 1.5; ctx.setLineDash([3, 3]); ctx.lineDashOffset = -this.time * 10;
           ctx.beginPath(); ctx.arc(p.x, p.y, p.r + 4, 0, Math.PI * 2); ctx.stroke(); ctx.setLineDash([]); ctx.lineDashOffset = 0;

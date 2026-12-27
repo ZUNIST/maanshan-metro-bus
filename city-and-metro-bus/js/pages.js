@@ -1688,7 +1688,14 @@
     const el = h('div');
     const hist = g.history;
     const defs = {
-      pop: { title: '人口', val: function () { return U.fmtPeople(g.city.totals().pop); }, series: function (r) { return r.pop; }, def: '地图范围内的常住人口。', scope: '统计范围：全图（约 ' + U.fmtNum(CFG.W * CFG.CELL_M / 1000, 0) + ' km × ' + U.fmtNum(CFG.H * CFG.CELL_M / 1000, 0) + ' km）；更新：每月城市发展结算；' + (CM.DATA.fictional ? '虚构城市，人口按模拟规则发展。' : CFG.growth.histEnd + ' 年前为参考统计的估算，之后为模拟。'), factors: ['历史人口增长参考曲线', '区域开放（时间与人口共同决定）', '地铁覆盖率提高可吸引更多人口（最多约 +6%）', '城市经济景气：繁荣时人口增长加快、新区可提前开放，衰退时放缓（真实城市）', '各街区的可达性、地铁车站邻近度与规划用地'] },
+      pop: { title: '人口', val: function () {
+        if (CM.Guangfo && CM.Guangfo.on() && g.econ && g.econ.cityAccounts && CM.Guangfo.popByCity) {
+          const cid = CM.Guangfo.activeCity(g), cnm = (CM.Guangfo.names && CM.Guangfo.names[cid]) || cid;
+          const pb = CM.Guangfo.popByCity(g);
+          return cnm + ' ' + U.fmtPeople(pb.by[cid] || 0);
+        }
+        return U.fmtPeople(g.city.totals().pop);
+      }, series: function (r) { return r.pop; }, def: '地图范围内的常住人口。', scope: '统计范围：全图（约 ' + U.fmtNum(CFG.W * CFG.CELL_M / 1000, 0) + ' km × ' + U.fmtNum(CFG.H * CFG.CELL_M / 1000, 0) + ' km）；更新：每月城市发展结算；' + (CM.DATA.fictional ? '虚构城市，人口按模拟规则发展。' : CFG.growth.histEnd + ' 年前为参考统计的估算，之后为模拟。'), factors: ['历史人口增长参考曲线', '区域开放（时间与人口共同决定）', '地铁覆盖率提高可吸引更多人口（最多约 +6%）', '城市经济景气：繁荣时人口增长加快、新区可提前开放，衰退时放缓（真实城市）', '各街区的可达性、地铁车站邻近度与规划用地'] },
       share: { title: '地铁分担率', val: function () { return U.fmtPct(d.metroShare || 0); }, series: function (r) { return r.share; }, pct: true, def: '采用地铁的完整出行次数 ÷ 全部完整出行次数。换乘不重复计为新出行。', scope: '周平均日；非地铁出行含汽车与电车、渡轮等背景交通。', factors: ['起终点步行接驳时间（沿道路计算）', '候车时间（由发车间隔决定）与换乘次数', '车厢拥挤与车站拥挤', '票价与居民时间价值', '汽车出行时间（道路拥堵）与停车费用'] },
       cong: { title: '道路拥堵指数', val: function () { return (d.cong || 1).toFixed(2) + '（全日） / ' + (d.congAM || 1).toFixed(2) + '（早高峰）'; }, series: function (r) { return r.cong; }, def: '行驶时间 ÷ 自由流时间（按车公里加权）：1.15 起缓行，1.35 起拥堵，1.60 起严重拥堵。', scope: '全图主要道路；顶栏为当前时刻，全日为周平均日。', factors: ['人口与出行需求增长', '汽车拥有水平（随年代上升）', '地铁对汽车出行的吸引（不按固定比例下降）', '道路与桥梁的系统建设'] },
       commute: { title: '平均通勤时间', val: function () { return U.fmtNum((g.model.dailyWk || d).commute || 0, 1) + ' 分钟'; }, series: function (r) { return r.commute; }, def: '家—工作出行的门到门平均时间。', scope: '包含步行接驳、候车、乘车、换乘、停车取车；统计口径：工作日（通勤以工作日为准）。', factors: ['道路拥堵', '地铁线路的直达性与换乘便利', '居住与就业分布（城市扩张会拉长通勤）'] },
@@ -1706,6 +1713,25 @@
         h('span', { class: 'ml-ico' }, CM.icon(LY.icon, 16)), h('span', { class: 'grow' }, h('b', null, '地图图层：' + LY.name), h('small', null, LY.desc)), h('span', { class: 'switch' + (on ? ' on' : '') }, h('i')));
       row.style.setProperty('--lc', LY.color);
       el.appendChild(row);
+    }
+    if (key === 'pop' && CM.Guangfo && CM.Guangfo.on() && g.econ && g.econ.cityAccounts && CM.Guangfo.popByCity) {
+      const popBox = h('div');
+      const drawPopSplit = function () {
+        const pb = CM.Guangfo.popByCity(g), act = CM.Guangfo.activeCity(g), tot = pb.total || 0;
+        const rows = CM.Guangfo.ids.map(function (id) {
+          const p = pb.by[id] || 0, nm = (CM.Guangfo.names && CM.Guangfo.names[id]) || id;
+          return [nm + (id === act ? '（当前）' : ''), U.fmtPeople(p) + (tot > 0 ? '（' + U.fmtPct(p / tot, 1) + '）' : '')];
+        });
+        rows.push(['全图合计', U.fmtPeople(tot)]);
+        popBox.replaceChildren(self.kv(rows));
+      };
+      drawPopSplit();
+      popBox._sig = g.city.version + '|' + CM.Guangfo.activeCity(g);
+      this.live.push(function () {
+        const sig = g.city.version + '|' + CM.Guangfo.activeCity(g);
+        if (sig !== popBox._sig) { popBox._sig = sig; drawPopSplit(); }
+      });
+      el.appendChild(this.sec('m-pop-city', ((CM.Guangfo.ids && CM.Guangfo.ids.length > 2) ? '多城' : '双城') + '人口分布', '', function () { return popBox; }, true));
     }
     if (key === 'share' && d.ready) {
       const dw = g.model.dailyWk || d, de = g.model.dailyWe || d;
@@ -1975,14 +2001,17 @@
     const self = this, g = this.g(), E = g.econ, A = E.cityAccounts;
     if (!A || !CM.Guangfo) return;
     CM.Guangfo.align(E);
+    const pb = CM.Guangfo.popByCity ? CM.Guangfo.popByCity(g) : null;
     for (const id of CM.Guangfo.ids) {
       const row = A.cur[id], active = A.active === id;
       const mo = CM.Guangfo.moneyOf ? CM.Guangfo.moneyOf(id) : undefined;
       const fxTag = (mo && mo.div && mo.div !== 1) ? h('span', { style: { whiteSpace: 'nowrap', flexShrink: 0, width: 'auto', padding: '2px 7px', fontSize: '11px', fontWeight: 600, borderRadius: '999px', background: 'rgba(13, 148, 136, 0.14)', color: '#0f766e' } }, '1 ' + (mo.unit || mo.code) + ' = ' + mo.div + ' 人民币') : null;
       const fm = function (v) { return U.fmtMoney(v, undefined, mo); };
-      const kvRows = [['一般资金', E.isFree() ? '无限' : fm(A.cash[id])], ['建设专项资金', fm(A.capital[id])],
+      const kvRows = [];
+      if (pb) kvRows.push(['常住人口', U.fmtPeople(pb.by[id] || 0)]);
+      kvRows.push(['一般资金', E.isFree() ? '无限' : fm(A.cash[id])], ['建设专项资金', fm(A.capital[id])],
         ['本月政府拨款', fm(row.grant)], ['本月票款', fm(row.fare)], ['本月运营费', fm(row.ops)],
-        ['本月建设支出', fm(row.build)], ['本地任务奖励', fm(row.reward)], ['本月债务支出', fm(row.debt)]];
+        ['本月建设支出', fm(row.build)], ['本地任务奖励', fm(row.reward)], ['本月债务支出', fm(row.debt)]);
       if (row.divIn > 0.05) kvRows.push(['本月股权分红', fm(row.divIn)]);
       if (row.equityOut > 0.05) kvRows.push(['本月股权/准入支出', fm(row.equityOut)]);
       if (row.railOut > 0.05) kvRows.push(['本月国铁合作费', fm(row.railOut)]);

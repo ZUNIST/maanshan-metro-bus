@@ -85,13 +85,15 @@
     lineColorsNice: ['#0d9488', '#dc2626', '#1d4ed8', '#16a34a', '#e07a00', '#7c3aed', '#0284c7', '#be123c', '#0f766e', '#b45309'],
     airport: null,
     regions: [
+      // 真实山脉与郊野山地（按 OSM woods + reserves 覆盖率自动划为 LU.HILL，禁止建成区占山，允许地下线穿山隧道）
+      { id: 'gba_hills', name: '湾区山脉与郊野山地', scenic: true, open: null, woodMin: 0.48, relief: 680 },
       // 2010 开局核心开放区
       { id: 'gba_gz', account: 'gd', admin: ['越秀区', '海珠区', '荔湾区', '天河区', '白云区', '黄埔区', '番禺区', '花都区', '南沙区'], district: ['越秀区', '海珠区', '荔湾区', '天河区', '白云区', '黄埔区', '番禺区', '花都区', '南沙区'], name: '广州主城9区', open: 2010, island: true, plan: 'cbd', urban: true, note: '广州中心城区、白云机场、广州南站、花都与南沙。' },
       { id: 'gba_fs', account: 'gd', admin: ['禅城区', '南海区', '顺德区', '三水区'], district: ['禅城区', '南海区', '顺德区', '三水区'], name: '佛山主城4区', open: 2010, urban: true, note: '禅城、南海、顺德制造与三水广佛西翼。' },
       { id: 'gba_dg', account: 'gd', admin: ['东莞市'], district: ['东莞市'], name: '东莞市', open: 2010, urban: true, note: '莞城、南城、虎门与松山湖科技城。' },
       { id: 'gba_sz', account: 'sz', admin: ['福田区', '罗湖区', '南山区', '盐田区', '宝安区', '龙华区', '龙岗区'], district: ['福田区', '罗湖区', '南山区', '盐田区', '宝安区', '龙华区', '龙岗区'], name: '深圳主城7区', open: 2010, island: true, plan: 'cbd', urban: true, note: '福田、罗湖、南山、宝安机场、龙华、龙岗与盐田。' },
       { id: 'gba_hk', account: 'hk', admin: ['香港'], district: ['香港'], name: '香港特别行政区', open: 2010, island: true, plan: 'cbd', urban: true, note: '港岛、九龙、新界与香港国际机场。' },
-      { id: 'gba_mo', account: 'mo', admin: ['澳门'], district: ['澳门'], name: '澳门特别行政区', open: 2010, urban: true, note: '澳门半岛、氹仔、路环与澳门国际机场。' },
+      { id: 'gba_mo', account: 'mo', admin: ['花地玛堂区', '花王堂区', '大堂区', '望德堂区', '风顺堂区', '嘉模堂区', '路氹填海区', '圣方济各堂区'], district: ['花地玛堂区', '花王堂区', '大堂区', '望德堂区', '风顺堂区', '嘉模堂区', '路氹填海区', '圣方济各堂区'], name: '澳门特别行政区', open: 2010, island: true, plan: 'cbd', urban: true, note: '澳门半岛、氹仔、路氹、路环与澳门国际机场。' },
       { id: 'gba_zh', account: 'gd', admin: ['香洲区'], district: ['香洲区'], name: '珠海香洲区', open: 2010, urban: true, note: '香洲主城、拱北口岸与横琴片区。' },
       { id: 'gba_zs', account: 'gd', admin: ['中山市'], district: ['中山市'], name: '中山市', open: 2010, urban: true, note: '石岐、东区、小榄与深中通道西岸门户。' },
       { id: 'gba_zq', account: 'gd', admin: ['端州区', '鼎湖区', '高要区'], district: ['端州区', '鼎湖区', '高要区'], name: '肇庆主城3区', open: 2010, urban: true, note: '端州、鼎湖与高要城区。' },
