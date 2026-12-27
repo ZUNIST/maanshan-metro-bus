@@ -5,9 +5,11 @@
 //   3. 自动剔除乱序跳线与异常超长直线，完整保留广州/深圳/香港/澳门/佛山/东莞/广东城际/广铁干线
 import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { buildGbaPlanned, applyGbaOverrides, rerouteGbaRails, OVERRIDES_2035, RAIL_GEOM_2035 } from './gba-planned.mjs';
 
 const CACHE = path.resolve(process.env.CM_CACHE || 'C:/Users/zuni/.gemini/antigravity/scratch/maanshan-metro-bus/tools/osm-cache-gba');
-const OUT = path.resolve(process.env.CM_OUT || 'C:/Users/zuni/.gemini/antigravity/scratch/maanshan-metro-bus/city-and-metro-bus/js/data_gba_lines.js');
+const OUT = path.resolve(process.env.CM_OUT || path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'city-and-metro-bus', 'js', 'data_gba_lines.js'));
 const BBOX = { s: 22.00, w: 112.42, n: 23.56, e: 114.52 };
 const W = 432, H = 348;
 const KX = W / (BBOX.e - BBOX.w), KY = H / (BBOX.n - BBOX.s);
@@ -409,9 +411,9 @@ function nearestNode(G, x, y, maxD = 1.6) {
 }
 
 // 简易二叉堆 Dijkstra
-function shortestBends(G, x0, y0, x1, y1, maxRatio = 2.8) {
+function shortestBends(G, x0, y0, x1, y1, maxRatio = 2.8, snap = 1.6) {
   if (!G.pts.length) return [];
-  const a = nearestNode(G, x0, y0), b = nearestNode(G, x1, y1);
+  const a = nearestNode(G, x0, y0, snap), b = nearestNode(G, x1, y1, snap);
   if (a < 0 || b < 0 || a === b) return [];
   const direct = Math.hypot(x1 - x0, y1 - y0);
   if (direct < 0.8) return [];
@@ -484,6 +486,17 @@ function classify(rel) {
   const headName = rawName.split(/[：:]/)[0].trim();
   const nm = normLineName(headName || t.ref || '');
   if (!nm || nm.length < 2) return null;
+  // 中运量（有轨电车 / 云巴，统一按有轨电车制式 tram）——须在下面的排除规则之前识别
+  if (/海珠有轨(电车)?1号线|海珠有轨电车/.test(rawName)) return { co: 'gz_metro', sys: 'tram', grade: 'T1', speed: 60, railway: false, key: 'gz:hz1', name: '海珠有轨电车1号线', color: '#16a34a', y2010: false, y: 2014 };
+  if (/黄埔有轨电车1号线/.test(rawName)) return { co: 'gz_metro', sys: 'tram', grade: 'T1', speed: 60, railway: false, key: 'gz:hp1', name: '黄埔有轨电车1号线', color: '#f59e0b', y2010: false, y: 2020 };
+  if (/黄埔有轨电车2号线/.test(rawName)) return { co: 'gz_metro', sys: 'tram', grade: 'T1', speed: 60, railway: false, key: 'gz:hp2', name: '黄埔有轨电车2号线', color: '#ec4899', y2010: false, y: 2025 };
+  if (/南海有轨电车1号线/.test(rawName)) return { co: 'fs_metro', sys: 'tram', grade: 'T1', speed: 60, railway: false, key: 'fs:nh1', name: '南海有轨电车1号线', color: '#10b981', y2010: false, y: 2021 };
+  if (/深圳有轨电车/.test(rawName)) {
+    if (/下围/.test(rawName)) return { co: 'sz_metro', sys: 'tram', grade: 'T1', speed: 60, railway: false, key: 'sz:lh2', name: '深圳有轨电车（清湖—下围）', color: '#e11d48', y2010: false, y: 2017 };
+    return { co: 'sz_metro', sys: 'tram', grade: 'T1', speed: 60, railway: false, key: 'sz:lh1', name: '深圳有轨电车（清湖—新澜）', color: '#e11d48', y2010: false, y: 2017 };
+  }
+  if (/高明区现代有轨电车|高明有轨/.test(rawName)) return { co: 'fs_metro', sys: 'tram', grade: 'T1', speed: 50, railway: false, key: 'fs:gm1', name: '高明有轨电车示范线', color: '#0ea5e9', y2010: false, y: 2019 };
+  if (/坪山云巴1号线/.test(rawName)) return { co: 'sz_metro', sys: 'tram', grade: 'T1', speed: 60, railway: false, key: 'sz:pb1', name: '坪山云巴1号线', color: '#6366f1', y2010: false, y: 2022 };
   if (/^[GTCDKZ]\d+/.test(nm) || /快车|货运|货车|联络线|调试|测试|观光|缆车|索道|有轨电车|云巴|施工|在建|规划|旅客捷运|迪士尼乐园|Midfield|Concourse|EastHall|WestHall|广深城际|广肇-广惠|东环-/.test(full)) return null;
   if (/^[GTCDKZ]\d+/.test(rawName)) return null;
 
@@ -492,7 +505,13 @@ function classify(rel) {
     const clean = moMatch[1];
     return { co: 'mo_lrt', sys: 'metro', grade: 'M1', speed: 80, railway: false, key: 'mo:' + clean, name: '澳门轻轨' + clean, color: t.colour || '#6d28d9', y2010: false, y: 2019 };
   }
-  if (/深圳地铁|深圳轨道|Shenzhen Metro/.test(full) || /^地铁(4|13)号线/.test(nm)) {
+  const isGzOp = /广州地铁|Guangzhou Metro|广州有轨/.test(full);
+  const isSzOp = /深圳地铁|深圳轨道|Shenzhen Metro|港铁轨道交通|港铁中铁/.test(full);
+  // 深圳地铁 6 号线支线（光明城—深理工）：单独成线，不能并入 6 号线主线
+  if (/6号线支线/.test(rawName + full) && /深圳/.test(full)) {
+    return { co: 'sz_metro', sys: 'metro', grade: 'M1', speed: 80, railway: false, key: 'sz:6b', name: '深圳地铁6号线支线', color: '#8bc53f', y2010: false, y: 2022 };
+  }
+  if ((isSzOp || (!isGzOp && /^地铁(4|13)号线/.test(nm))) && !isGzOp) {
     const m = nm.match(/([0-9]+)号线/);
     if (!m) return null;
     const num = +m[1];
@@ -512,9 +531,10 @@ function classify(rel) {
     if (!m) return null;
     return { co: 'dg_metro', sys: 'metro', grade: 'M2', speed: 120, railway: false, key: 'dg:' + m[1], name: '东莞地铁' + m[1] + '号线', color: t.colour || '#dc2626', y2010: false, y: 2016 };
   }
-  if (/广州地铁|Guangzhou Metro|广佛线|APM线/.test(full) || /^地铁(18|22)号线/.test(nm)) {
+  if (isGzOp || /^地铁(18|22)号线/.test(nm)) {
     if (/广佛线/.test(nm)) return { co: 'gz_metro', sys: 'metro', grade: 'M1', speed: 80, railway: false, key: 'gz:gf', name: '广佛线', color: t.colour || '#c4d600', y2010: true, y: 2010 };
-    if (/APM/.test(nm)) return { co: 'gz_metro', sys: 'metro', grade: 'M1', speed: 60, railway: false, key: 'gz:apm', name: '广州APM线', color: t.colour || '#00b5e2', y2010: true, y: 2010 };
+    // 广州 APM（珠江新城旅客自动输送系统）：架空设定按有轨电车制式（tram）运营，不再按地铁统计与换乘
+    if (/APM/.test(nm)) return { co: 'gz_metro', sys: 'tram', grade: 'T1', speed: 60, railway: false, key: 'gz:apm', name: '广州APM线', color: t.colour || '#00b5e2', y2010: true, y: 2010 };
     const m = nm.match(/([0-9]+)号线/);
     if (!m) return null;
     const num = +m[1];
@@ -556,7 +576,8 @@ function classify(rel) {
 // ---------------- 5. 构建各线路真实站点 + 真实轨道弯点 ----------------
 const raw = JSON.parse(await readFile(path.join(CACHE, 'railRoutes.json'), 'utf8'));
 const bestByKey = new Map();
-
+const gz12Parts = [];
+const relById = new Map();
 for (const rel of (raw.elements || [])) {
   if (rel.type !== 'relation' || !rel.members) continue;
   const meta = classify(rel);
@@ -582,10 +603,12 @@ for (const rel of (raw.elements || [])) {
   // 若出现地铁超长异常跳线（> 36 格 = 18 km），只取最长连续合理段，防止乱拉直线
   let cleanStops = stops;
   if (meta.sys === 'metro') {
+    // 18/22 号线为 160 km/h 市域快线，番禺广场—横沥等跨段站距可达 25–30 km，放宽跳跃上限
+    const jumpLim = (meta.key === 'gz:18' || meta.key === 'gz:22') ? 95 : 36;
     let bestSeg = [], curSeg = [stops[0]];
     for (let i = 1; i < stops.length; i++) {
       const d = Math.hypot(stops[i].x - stops[i - 1].x, stops[i].y - stops[i - 1].y);
-      if (d <= 36) curSeg.push(stops[i]);
+      if (d <= jumpLim) curSeg.push(stops[i]);
       else { if (curSeg.length > bestSeg.length) bestSeg = curSeg; curSeg = [stops[i]]; }
     }
     if (curSeg.length > bestSeg.length) bestSeg = curSeg;
@@ -593,9 +616,25 @@ for (const rel of (raw.elements || [])) {
   }
   if (cleanStops.length < 2) continue;
 
+  if (meta.key === 'gz:12') gz12Parts.push({ meta, stops: cleanStops, rel });
   const cur = bestByKey.get(meta.key);
   if (!cur || cleanStops.length > cur.stops.length) {
     bestByKey.set(meta.key, { meta, stops: cleanStops, rel });
+  }
+}
+// 广州地铁 12 号线在 OSM 中拆为西段（浔峰岗—广州体育馆）与东段（二沙岛—大学城南）两条关系：合并为完整线路
+{
+  const secs = gz12Parts.filter(p => p.stops.length >= 4);
+  if (secs.length >= 2) {
+    const orient = (p, startName) => p.stops[0].name === startName ? p.stops.slice() : (p.stops[p.stops.length - 1].name === startName ? p.stops.slice().reverse() : null);
+    const west = secs.map(p => ({ p, s: orient(p, '浔峰岗') })).filter(x => x.s).sort((a, b) => b.s.length - a.s.length)[0];
+    const east = secs.map(p => ({ p, s: orient(p, '大学城南') })).filter(x => x.s).sort((a, b) => b.s.length - a.s.length)[0];
+    if (west && east && west.p !== east.p) {
+      const stops = west.s.concat(east.s.slice().reverse ? east.s.slice().reverse() : east.s);
+      // east 经 orient(…, '大学城南') 后是从大学城南出发，反转后为 二沙岛→…→大学城南
+      const cur = bestByKey.get('gz:12');
+      bestByKey.set('gz:12', { meta: west.p.meta, stops, rel: west.p.rel });
+    }
   }
 }
 
@@ -796,11 +835,238 @@ const buildEntry = ({ meta, stops, rel }) => {
   };
 };
 
-const all2027 = Array.from(bestByKey.values()).map(buildEntry);
-const all2010 = all2027.filter(l => {
-  const entry = Array.from(bestByKey.values()).find(v => v.meta.name === l.name && v.meta.co === l.co);
+
+// ---------------- 5d. 广铁 / 广东城际 / 规划线路补全（运营线路 19 条 + 2035 规划线路） ----------------
+// 说明：OSM 关系对部分国铁干线只有 0–1 个 stop 节点，或站序残缺；这里以「2025 运营线路全图」与
+// 「2026–2030 规划线路全图」为准，显式补全站序与运营主体，能借到 OSM 轨道几何的仍用轨道几何寻路，否则以站间折线近似。
+const ST_ALIAS = {
+  '广州东站': '广州东', '广州火车站': '广州火车站', '白云站': '广州白云', '白云': '广州白云',
+  '坪山站': '深圳坪山', '深圳坪山站': '深圳坪山', '惠州南站': '惠州南', '广州新塘站': '广州新塘',
+  '新塘站': '新塘', '中山站': '中山', '江门站': '江门', '珠海鹤洲站': '珠海鹤洲', '肇庆东站': '肇庆东',
+  '佛山西站': '佛山西', '广州北站': '广州北', '广州南站': '广州南', '深圳北站': '深圳北',
+  '广州白云站': '广州白云', '白云机场站': '白云机场', '横琴站': '横琴', '拱北站': '拱北',
+};
+// 规划线路中 OSM 尚无站点节点的站名：按公开资料经纬度补入（WGS-84 近似；只影响示意走线）
+const ST_XY_FALLBACK = {
+  '前保': [22.505, 113.889], '大运北': [22.700, 114.223], '坪地': [22.766, 114.302], '白坭坑': [22.686, 114.155],
+  '石化大道': [22.720, 114.495], '大亚湾': [22.742, 114.514], '广州火车站': [23.1535, 113.2575],
+  '白云城市中心': [23.262, 113.268], '方石': [23.305, 113.272], '万江': [23.042, 113.733], '莞城': [23.045, 113.752],
+  '从化': [23.548, 113.587], '滨海湾': [22.756, 113.615], '横栏': [22.520, 113.190], '鹤山西': [22.735, 112.925],
+  '高明': [22.900, 112.892], '佛肇': [22.865, 112.580], '中山南': [22.460, 113.380],
+  '珠海鹤洲': [22.155, 113.425], '深圳机场东': [22.650, 113.8176], '井湾': [22.125, 113.490], '鹤洲南': [22.095, 113.450],
+  '佛肇': [22.865, 112.580], '博罗北': [23.280, 114.250], '白云机场': [23.390, 113.305], '南沙': [22.800, 113.525],
+  '中山': [22.5467, 113.4282], '开平南': [22.322, 112.671], '台山': [22.250, 112.795],
+};
+// 多义站名在规划/国铁线路中取用的固定坐标（避免与同名香港/远郊站混淆）
+const ST_XY_FORCE = {
+  '坪山': [22.7085, 114.3227], '五和': [22.6293, 114.0556], '聚龙': [22.699, 114.338], '新塘': [23.1347, 113.599],
+  '市民中心': [23.016, 113.752], '机场北': [22.6541, 113.7931], '凤岗': [22.735, 114.146], '龙城': [22.736, 114.246],
+  '湾仔': [22.1954, 113.5295], '港湾': [22.200, 113.530], '佛山': [23.0508, 113.0921], '广州': [23.1526, 113.2523], '湾仔': [22.1856, 113.5227], '横琴北': [22.1630, 113.5290],
+  '南沙': [22.760, 113.545], '滨海湾': [22.748, 113.665], '高明': [22.900, 112.892], '鹤山西': [22.733, 112.901], '横栏': [22.550, 113.200],
+  '井湾': [22.1124, 113.4806], '佛肇': [22.8694, 112.5692], '博览馆': [22.3220, 113.9422], '机场': [22.3159, 113.9366],
+  // 机场快线终点与东涌线共用「香港」站体（OSM 2557051040），避免落在上环一侧成为断头站
+  '香港': [22.2850161, 114.1583655],
+  // 深湛铁路向西出图（往阳江/茂名/湛江）的图幅边界接续点
+  '阳江方向': [22.2002, 112.4220],
+  // 广珠城际江门支线（江门—江门东—江海—古镇—小榄）五个真实车站
+  '江门东': [22.5638778, 113.0976874], '江海': [22.58565, 113.1584361],
+  '古镇': [22.6008861, 113.2007426], '小榄': [22.6505591, 113.2645825],
+};
+const manualStIndex = new Map();
+for (const e of stRaw) {
+  const t = e.tags || {};
+  const rawN = t['name:zh-Hans'] || t['name:zh'] || t.name; if (!rawN) continue;
+  const lat = e.lat != null ? e.lat : (e.center && e.center.lat), lon = e.lon != null ? e.lon : (e.center && e.center.lon);
+  if (lat == null || lon == null || !inBox(lat, lon)) continue;
+  const isEntrance = t.railway === 'subway_entrance';
+  if (isEntrance) continue;
+  const nm0 = toSimp(rawN).trim().replace(/站$/, '');
+  const isStation = t.railway === 'station' || t.railway === 'halt' || t.public_transport === 'station';
+  const [x, y] = P(lat, lon);
+  const rec = { x, y, lat, lon, name: nm0, pri: isStation ? 2 : 1 };
+  for (const key of [nm0, nm0.replace(/站$/, ''), ST_ALIAS[nm0] || nm0]) {
+    if (!manualStIndex.has(key)) manualStIndex.set(key, []);
+    manualStIndex.get(key).push(rec);
+  }
+}
+const manualXY = (rawName, near) => {
+  const name = ST_ALIAS[rawName] || rawName;
+  if (ST_XY_FORCE[name]) { const [x, y] = P(ST_XY_FORCE[name][0], ST_XY_FORCE[name][1]); return { x, y }; }
+  const arr = manualStIndex.get(name);
+  if (arr && arr.length) {
+    if (arr.length === 1 || !near) {
+      let best = arr[0];
+      for (const r of arr) if (r.pri > best.pri || (r.pri === best.pri && (r.name === name && best.name !== name))) best = r;
+      return { x: best.x, y: best.y };
+    }
+    let best = arr[0], bd = Infinity;
+    for (const r of arr) { const d = Math.hypot(r.x - near.x, r.y - near.y) - r.pri * 0.2; if (d < bd) { bd = d; best = r; } }
+    return { x: best.x, y: best.y };
+  }
+  if (ST_XY_FALLBACK[name]) { const [x, y] = P(ST_XY_FALLBACK[name][0], ST_XY_FALLBACK[name][1]); return { x, y }; }
+  return null;
+};
+const relsById = new Map();
+for (const rel of (raw.elements || [])) relsById.set(rel.id, rel);
+const relGraphCache = new Map();
+const graphOfRel = (id) => {
+  if (!relGraphCache.has(id)) { const r = relsById.get(id); relGraphCache.set(id, r ? buildTrackGraph(r) : null); }
+  return relGraphCache.get(id);
+};
+const manualBuild = (spec) => {
+  const stops = [];
+  for (const rawName of spec.stations) {
+    const nm = ST_ALIAS[rawName] || rawName;
+    const near = stops.length ? stops[stops.length - 1] : null;
+    const q = manualXY(rawName, near);
+    if (!q) { console.error('  [manual] 缺少站坐标:', spec.name, rawName); continue; }
+    if (stops.length && stops[stops.length - 1].name === nm && Math.hypot(q.x - stops[stops.length - 1].x, q.y - stops[stops.length - 1].y) < 0.8) continue;
+    stops.push({ name: nm, x: +q.x.toFixed(2), y: +q.y.toFixed(2) });
+  }
+  const meta = { co: spec.co, sys: spec.sys, grade: spec.grade || 'M1', speed: spec.speed || 80, railway: !!spec.railway,
+    key: spec.key || (spec.co + ':' + spec.name), name: spec.name, color: spec.color || '#7c5a38', y2010: !!spec.y2010, y: spec.year || 2027 };
+  const snap = spec.snap || 1.6;
+  const stArr = stops.map((s, idx) => {
+    let bends = [];
+    if (idx > 0) {
+      const p = stops[idx - 1];
+      const via = spec.via && spec.via[s.name];
+      if (via && via.length) {
+        // 分段经由（例如广湛：广州白云 —京广线— 广州 —广湛线— 佛山）
+        let cur = p, pts = [];
+        for (const hop of via) {
+          const hopName = ST_ALIAS[hop.to] || hop.to;
+          let target = stops.find(q => q.name === hopName);
+          if (!target) { const q = manualXY(hop.to, cur); if (q) target = { name: hopName, x: +q.x.toFixed(2), y: +q.y.toFixed(2) }; }
+          const G = graphOfRel(hop.rel);
+          if (G && target) {
+            const seg = shortestBends(G, cur.x, cur.y, target.x, target.y, 2.8, snap);
+            if (seg.length) pts = pts.concat(seg);
+            if (hop.to !== s.name) pts.push([target.x, target.y]);
+          }
+          if (target) cur = target;
+        }
+        bends = pts;
+      } else {
+        const relId = (spec.segRel && spec.segRel[s.name] && spec.segRel[s.name][0] != null) ? spec.segRel[s.name][0] : (spec.rel && spec.rel[0]);
+        const G = relId != null ? graphOfRel(relId) : null;
+        if (G) bends = shortestBends(G, p.x, p.y, s.x, s.y, 2.8, snap);
+      }
+      if (bends.length > 2 && spec.maxBends) bends = bends.slice(0, spec.maxBends);
+    }
+    const tp = (spec.types && spec.types[s.name]) || spec.type
+      || (spec.sys === 'hsr' || spec.grade === 'IC' ? 'elevated' : (spec.sys === 'tram' ? 'surface' : 'underground'));
+    return [s.name, s.x, s.y, spec.size || (spec.grade === 'HSR' ? 'L' : 'M'), meta.y, tp, bends];
+  });
+  const majType = stArr.filter(x => x[5] === 'elevated').length > stArr.length / 2 ? 'elevated'
+    : (stArr.filter(x => x[5] === 'surface').length >= stArr.length / 2 ? 'surface' : 'underground');
+  return { co: meta.co, sys: meta.sys, grade: meta.grade, speed: meta.speed, name: meta.name, color: meta.color, type: majType,
+    size: spec.size || (meta.grade === 'HSR' ? 'L' : 'M'), year: meta.y, railway: meta.railway || undefined, stations: stArr, _y2010: meta.y2010, _key: meta.key };
+};
+const MANUAL_LINES = [
+  // ===== 运营线路（2025 年底 19 条）：补全 / 校正 =====
+  { replace: '港铁机场快线', name: '港铁机场快线', co: 'hk_mtr', sys: 'metro', grade: 'M2', speed: 135, color: '#9f1239', year: 1998, y2010: true, rel: [5317238],
+    stations: ['博览馆', '机场', '青衣', '九龙', '香港'], types: { '博览馆': 'elevated', '机场': 'elevated', '青衣': 'elevated', '九龙': 'underground', '香港': 'underground' } },
+  { replace: '珠机城际', name: '珠机城际', co: 'cr_gz', sys: 'hsr', grade: 'IC', speed: 200, color: '#E8BC82', year: 2020, railway: true, y2010: false, rel: [11352868],
+    stations: ['珠海', '湾仔北', '湾仔', '十字门', '横琴北', '横琴', '珠海长隆', '井湾', '三灶东', '珠海机场'],
+    types: { '珠海': 'elevated', '湾仔北': 'underground', '湾仔': 'underground', '十字门': 'underground', '横琴北': 'underground', '横琴': 'underground', '珠海长隆': 'underground', '井湾': 'elevated', '三灶东': 'elevated', '珠海机场': 'underground' } },
+  { replace: '广湛高铁', name: '广湛高铁', co: 'cr_gz', sys: 'hsr', grade: 'HSR', speed: 350, color: '#38C4BB', year: 2025, railway: true, y2010: false, rel: [17137172], snap: 5,
+    stations: ['广州白云', '佛山', '佛肇'], via: { '佛山': [{ to: '广州', rel: 193064 }, { to: '佛山', rel: 17137172 }] },
+    types: { '广州白云': 'underground', '佛山': 'underground', '佛肇': 'elevated' } },
+  { replace: '广清城际', name: '广清城际', co: 'gd_ic', sys: 'hsr', grade: 'IC', speed: 200, color: '#384FF7', year: 2020, y2010: false, rel: [7348708],
+    stations: ['广州白云', '白云湖', '江高', '神山', '花都', '乐同', '狮岭', '银盏'], types: { '白云湖': 'elevated', '江高': 'elevated', '神山': 'elevated' } },
+  { name: '杭深铁路', co: 'cr_gz', sys: 'hsr', grade: 'IC', speed: 250, color: '#942490', year: 2013, railway: true, y2010: false, rel: [2052885],
+    stations: ['深圳北', '深圳坪山', '惠阳'] },
+  { name: '南广铁路', co: 'cr_gz', sys: 'hsr', grade: 'IC', speed: 250, color: '#E50DB5', year: 2014, railway: true, y2010: false, rel: [3999083],
+    stations: ['广州南', '佛山西', '三水南', '肇庆东'] },
+  { name: '贵广高铁', co: 'cr_gz', sys: 'hsr', grade: 'IC', speed: 250, color: '#988478', year: 2014, railway: true, y2010: false, rel: [3999066],
+    stations: ['广州南', '佛山西', '三水南', '肇庆东'] },
+  { name: '深湛铁路', co: 'cr_gz', sys: 'hsr', grade: 'IC', speed: 200, color: '#8D5F38', year: 2018, railway: true, y2010: false, rel: [8381929],
+    stations: ['江门', '双水镇', '台山', '开平南', '阳江方向'] },
+  { name: '广珠城际江门支线', co: 'cr_gz', sys: 'hsr', grade: 'IC', speed: 200, color: '#29AAE1', year: 2011, railway: true, y2010: false,
+    stations: ['江门', '江门东', '江海', '古镇', '小榄'] },
+  { name: '赣深高铁', co: 'cr_gz', sys: 'hsr', grade: 'HSR', speed: 350, color: '#66BA42', year: 2021, railway: true, y2010: false, rel: [11589056], segRel: { '光明城': [9405634] },
+    stations: ['深圳北', '光明城', '东莞南', '仲恺', '惠州北'] },
+  // ===== 规划 / 在建线路（2035 剧本落地；图幅内的广铁、深铁城际与广州地铁城际） =====
+  { name: '深惠城际', co: 'sz_ic', sys: 'metro', grade: 'M3', speed: 160, color: '#37CAF8', year: 2027, railway: false,
+    stations: ['前保', '怡海', '鲤鱼门', '西丽', '深圳北', '五和', '平湖', '凤岗', '大运北', '龙城', '坪地'] },
+  { name: '南中城际', co: 'gz_metro', sys: 'metro', grade: 'M3', speed: 160, color: '#0047BB', year: 2027, railway: false,
+    stations: ['万顷沙', '十二涌', '二十涌', '香山', '火炬', '张家边', '中山', '岐江新城', '石岐', '兴中'] },
+  { name: '南中城际（珠海段）', co: 'gz_metro', sys: 'metro', grade: 'M3', speed: 160, color: '#0047BB', year: 2028, railway: false,
+    stations: ['香山', '珠海北', '拱北'] },
+  { name: '深汕高铁', co: 'cr_gz', sys: 'hsr', grade: 'HSR', speed: 350, color: '#0070B9', year: 2027, railway: true, rel: [17090911],
+    stations: ['西丽', '坪山', '惠州南'], types: { '西丽': 'underground' } },
+  { name: '深南高铁', co: 'cr_gz', sys: 'hsr', grade: 'HSR', speed: 350, color: '#692D8B', year: 2027, railway: true, y2010: false,
+    stations: ['西丽', '深圳机场东', '滨海湾', '南沙', '中山北', '横栏', '江门', '鹤山西', '高明', '佛肇'],
+    types: { '西丽': 'underground', '深圳机场东': 'underground', '中山北': 'underground', '江门': 'underground' } },
+  { name: '珠肇高铁', co: 'cr_gz', sys: 'hsr', grade: 'HSR', speed: 350, color: '#F49022', year: 2027, railway: true, y2010: false,
+    stations: ['珠海鹤洲', '江门', '鹤山西', '高明', '佛肇', '肇庆东'], types: { '江门': 'underground', '珠海鹤洲': 'underground' } },
+  { name: '深大城际', co: 'sz_ic', sys: 'metro', grade: 'M3', speed: 160, color: '#D41355', year: 2028, railway: false,
+    stations: ['机场北', '机场东', '黄麻布', '石岩', '龙胜', '民治北', '五和', '白坭坑', '大运', '坪山', '聚龙', '石化大道', '响水河', '大亚湾'] },
+  { name: '芳白城际', co: 'gz_metro', sys: 'metro', grade: 'M3', speed: 160, color: '#CB4E28', year: 2028, railway: false,
+    stations: ['芳村', '彩虹桥', '广州火车站', '广州白云', '夏茅', '白云城市中心', '人和', '方石', '白云机场北'] },
+  { name: '广花城际', co: 'gz_metro', sys: 'metro', grade: 'M3', speed: 160, color: '#0046BB', year: 2028, railway: false,
+    stations: ['广州东', '京溪路', '白云东平', '夏茅', '白云城市中心', '方石', '凤凰南路', '花城街'] },
+  { name: '佛穗莞城际', co: 'gz_metro', sys: 'metro', grade: 'M3', speed: 160, color: '#EE9DBF', year: 2030, railway: false,
+    stations: ['芳村', '市二宫', '赤岗塔', '磨碟沙', '琶洲', '鱼珠', '黄埔', '新塘', '万江', '莞城', '市民中心', '寮步', '松山湖'] },
+  { name: '广河高铁', co: 'cr_gz', sys: 'hsr', grade: 'HSR', speed: 350, color: '#006536', year: 2030, railway: true, y2010: false,
+    stations: ['广州北', '白云机场', '从化'], types: { '白云机场': 'underground' } },
+  { name: '广深第二高铁', co: 'cr_gz', sys: 'hsr', grade: 'HSR', speed: 350, color: '#A1A110', year: 2030, railway: true, y2010: false,
+    stations: ['广州', '黄埔', '滨海湾', '深圳机场东', '西丽'], types: { '深圳机场东': 'underground', '西丽': 'underground' } },
+  { name: '广珠澳高铁', co: 'cr_gz', sys: 'hsr', grade: 'HSR', speed: 350, color: '#7C9AC2', year: 2030, railway: true, y2010: false,
+    stations: ['广州北', '白云机场', '黄埔', '南沙', '中山', '中山南', '珠海鹤洲', '横琴'],
+    types: { '白云机场': 'underground', '横琴': 'underground', '珠海鹤洲': 'underground' } },
+];
+// 仅用于 2035 的规划/在建线路名（不进入 2027 与 2010 既有线网）
+const PLANNED_NAMES = new Set(['深惠城际', '南中城际', '南中城际（珠海段）', '深汕高铁', '深南高铁', '珠肇高铁', '深大城际', '芳白城际', '广花城际', '佛穗莞城际', '广河高铁', '广深第二高铁', '广珠澳高铁']);
+const manualEntries = [];
+for (const spec of MANUAL_LINES) {
+  let built = manualBuild(spec);
+  if (built.stations.length < 2) { console.error('  [manual] 线路站点不足，跳过:', spec.name); continue; }
+  if (spec.replace) {
+    for (const [k, v] of Array.from(bestByKey.entries())) if (v.meta.name === spec.replace || (k === spec.replace)) bestByKey.delete(k);
+  }
+  manualEntries.push(built);
+}
+// 用人工补全的运营线替换同名旧线（已在 bestByKey 删除），规划线只用于 2035
+const manualOperating = manualEntries.filter(e => !PLANNED_NAMES.has(e.name));
+const manualPlanned = manualEntries.filter(e => PLANNED_NAMES.has(e.name));
+
+const base2027 = Array.from(bestByKey.values()).map(buildEntry);
+// 广铁 / 广东城际线路名称、配色校正（按 2025 运营线路全图）
+const RENAME = { '广深线': '广深城际', '广汕高铁': '甬广高铁', '广州东环城际': '广佛环线' };
+const COLOR = {
+  '广深城际': '#009046', '京广高铁': '#FF0000', '广珠城际': '#29AAE1', '广深港高铁': '#FBAE3A', '甬广高铁': '#F8DD24',
+  '广肇城际': '#312E91', '广惠城际': '#EB1C78', '穗深城际': '#02E0A0', '广佛环线': '#38B34A', '琶莲城际': '#38B34A',
+  '南广铁路': '#E50DB5', '贵广高铁': '#988478', '深湛铁路': '#8D5F38', '赣深高铁': '#66BA42', '杭深铁路': '#942490',
+};
+for (const l of base2027) { if (RENAME[l.name]) l.name = RENAME[l.name]; if (COLOR[l.name]) l.color = COLOR[l.name]; }
+// 2010 既有线：先由原 OSM 集合取（rename 后仍用 _y2010 标记），再加入人工补全中标注 y2010 的线
+let all2027 = base2027.concat(manualOperating.map(e => { const { _y2010, _key, ...rest } = e; return rest; }));
+const all2010 = base2027.filter(l => {
+  const entry = Array.from(bestByKey.values()).find(v => {
+    const nm = RENAME[v.meta.name] || v.meta.name;
+    return nm === l.name && v.meta.co === l.co;
+  });
   return entry && entry.meta.y2010;
 });
+// 2027 自身即并入的延伸（如 12 号线中段补齐；广花城际等仍只在 2035 触发）
+{
+  const ops27 = OVERRIDES_2035.filter(o => o.applyTo2027);
+  if (ops27.length) all2027 = applyGbaOverrides(all2027, ops27);
+}
+// 2035：先叠加 2027，再补齐 13 条规划城际/高铁（按 OSM 在建几何重算走线），再做 2035 延伸/改扩建，最后追加规划地铁与中运量
+let all2035 = all2027.concat(manualPlanned.map(e => { const { _y2010, _key, ...rest } = e; return rest; }));
+all2035 = rerouteGbaRails(all2035, RAIL_GEOM_2035);
+{
+  const ops35 = OVERRIDES_2035.filter(o => !o.applyTo2027);
+  if (ops35.length) all2035 = applyGbaOverrides(all2035, ops35);
+}
+let gbaPlannedInfo = { planned: [], missing: [] };
+try {
+  gbaPlannedInfo = buildGbaPlanned({});
+  all2035 = all2035.concat(gbaPlannedInfo.planned);
+} catch (e) { console.error('  [planned] 规划线生成失败:', e && e.stack || e); }
 
 // ---------------- 6. 质量审计 ----------------
 let fakeNames = 0;
@@ -820,6 +1086,7 @@ const outText = `'use strict';
 (function (CM) {
   CM.GBA_LINES_2027 = ${JSON.stringify(all2027)};
   CM.GBA_LINES_2010 = ${JSON.stringify(all2010)};
+  CM.GBA_LINES_2035 = ${JSON.stringify(all2035)};
 })(window.CM);
 `;
 await writeFile(OUT, outText);
@@ -828,6 +1095,10 @@ console.log(JSON.stringify({
   KB: (outText.length / 1024).toFixed(1),
   lines2027: all2027.length,
   stations2027: countSt(all2027),
+  lines2035: all2035.length,
+  stations2035: countSt(all2035),
+  plannedAdded: gbaPlannedInfo.planned.length,
+  plannedMissingCoords: (gbaPlannedInfo.missing || []).length,
   lines2010: all2010.length,
   stations2010: countSt(all2010),
   fakeNames,

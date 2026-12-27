@@ -260,7 +260,15 @@ const score27 = new Float32Array(N);
 for (let c = 0; c < N; c++) {
   if (blocked[c]) continue;
   const rdBonus = Math.min(1.8, rdLen[c] * 0.75 + rd1[c] * 0.95) * (lu2[c] > 0.05 || stDen[c] > 0.12 ? 1.15 : 0.10);
-  score27[c] = luDirect[c] * 1.65 + lu1[c] * 2.1 + lu2[c] * 1.15 + rdBonus + stDen[c] * 1.4;
+  let sc = luDirect[c] * 1.65 + lu1[c] * 2.1 + lu2[c] * 1.15 + rdBonus + stDen[c] * 1.4;
+  // 收紧香港北部（新界北、大埔北、元朗北）与远郊农村的建成区：降低乡村/低强度用地的得分，保留港岛、九龙、沙田、荃湾、屯门等真实密集区
+  const rgS = city.regions[city.region[c]];
+  if (rgS && rgS.id === 'gba_hk') {
+    const lat = P.lat0 - (Math.floor(c / W) + 0.5) / P.ky;
+    if (lat > 22.425) sc *= 0.52;
+    else if (lat > 22.39) sc *= 0.82;
+  }
+  score27[c] = sc;
 }
 
 const morphClose = (src) => {
@@ -290,7 +298,7 @@ const dropIsolated = (src) => {
   return dst;
 };
 
-// 严格校准：2027 落在 ~48,000–53,000 格（~12,000–13,250 km²），贴合大湾区真实连绵都市带
+// 严格校准：2027 约 36,000 格（~9,000 km²），2010 约 19,000 格（~4,750 km²），贴合大湾区真实连绵都市带
 const buildMask = (th, is2010, superset) => {
   let m = new Uint8Array(N);
   for (let c = 0; c < N; c++) {
@@ -300,6 +308,8 @@ const buildMask = (th, is2010, superset) => {
     if (sc >= th) m[c] = 1;
   }
   m = morphClose(m);
+  // 断开远郊农村空隙：闭运算后仍须有直接建成用地 / 主干路 / 轨道站点证据，避免大片农田被模糊场连成片
+  for (let c = 0; c < N; c++) if (m[c] && !(luDirect[c] > 0.02 || rdLen[c] > 0.25 || stDen[c] > 0.25)) m[c] = 0;
   if (superset) { for (let c = 0; c < N; c++) if (!superset[c]) m[c] = 0; }
   m = dropIsolated(m);
   return m;
@@ -319,8 +329,45 @@ const pickTh = (target, is2010, superset) => {
   return { mask: bestM, th: +bestTh.toFixed(3) };
 };
 
-const r27 = pickTh(50000, false, null);
-const r10 = pickTh(32500, true, r27.mask);
+const cityOfRegion = (rid) => {
+  if (/^gba_gz/.test(rid)) return 'gz';
+  if (/^gba_sz/.test(rid)) return 'sz';
+  if (/^gba_hk/.test(rid)) return 'hk';
+  if (/^gba_mo/.test(rid)) return 'mo';
+  if (/^gba_fs/.test(rid)) return 'fs';
+  if (/^gba_dg/.test(rid)) return 'dg';
+  if (/^gba_hz/.test(rid)) return 'hz';
+  if (/^gba_zh/.test(rid)) return 'zh';
+  if (/^gba_zs/.test(rid)) return 'zs';
+  if (/^gba_jm/.test(rid)) return 'jm';
+  if (/^gba_zq/.test(rid)) return 'zq';
+  if (/^gba_qy/.test(rid)) return 'qy';
+  if (/^gba_yf/.test(rid)) return 'yf';
+  return 'outer';
+};
+// 各市 2027 建成区上限（km²，按现实国土/建成区体量与图幅覆盖校准；压缩远郊与卫星镇外围的过度蔓延）
+const CITY_CAP27 = { gz: 1360, sz: 960, fs: 1000, dg: 920, hk: 285, mo: 22, zh: 340, zs: 440, hz: 450, jm: 395, zq: 290, qy: 40, yf: 20, outer: 5 };
+const applyCityCaps = (mask, caps) => {
+  const by = {};
+  for (let c = 0; c < N; c++) {
+    if (!mask[c]) continue;
+    const cty = cityOfRegion((city.regions[city.region[c]] || {}).id || '');
+    (by[cty] || (by[cty] = [])).push(c);
+  }
+  const out = new Uint8Array(mask);
+  for (const cty in by) {
+    const arr = by[cty], capKm = caps[cty] != null ? caps[cty] : 0;
+    const capN = Math.max(0, Math.round(capKm / CELL_KM2));
+    if (arr.length <= capN) continue;
+    arr.sort((a, b) => score27[b] - score27[a]);
+    for (let k = capN; k < arr.length; k++) out[arr[k]] = 0;
+  }
+  return out;
+};
+const r27raw = pickTh(36000, false, null);
+r27raw.mask = applyCityCaps(r27raw.mask, CITY_CAP27);
+const r27 = r27raw;
+const r10 = pickTh(19000, true, r27.mask);
 let c27 = 0, c10 = 0;
 for (let c = 0; c < N; c++) { if (r27.mask[c]) c27++; if (r10.mask[c]) c10++; }
 console.log(`2027 threshold=${r27.th}: ${c27} cells (~${Math.round(c27 * CELL_KM2)} km²)`);
@@ -341,9 +388,30 @@ for (const [k, v] of Object.entries(byCity)) {
   console.log(`  ${k}: ${Math.round(v.u10 * 0.25)} / ${Math.round(v.u27 * 0.25)} / ${Math.round(v.tot * 0.25)} km² (${Math.round(v.u27 / v.tot * 100)}%)`);
 }
 
-// ---------- 5. 扁平数组输出（确保选中格 100% 过 city.js 的 2600 阈值） ----------
-const out = [];
-function calcPJ(c, is27) {
+// ---------- 5. 人口/岗位按现实城市体量重新校准 + 扁平数组输出 ----------
+// 目标人口份额（2027，参考各市常住人口与图幅覆盖折算，单位任意，按比例归一）：广州、深圳为双核，香港/澳门按实际体量，
+// 佛山、东莞为制造与人口大市，其余城市按实际规模。
+const CITY_POP27 = { gz: 1930, sz: 1940, hk: 915, mo: 72, fs: 868, dg: 923, hz: 455, zh: 228, zs: 419, jm: 348, zq: 244, qy: 28, yf: 14, outer: 2 };
+const CITY_POP10 = { gz: 1500, sz: 1220, hk: 700, mo: 55, fs: 660, dg: 600, hz: 380, zh: 150, zs: 280, jm: 330, zq: 230, qy: 20, yf: 10, outer: 2 };
+// 岗位份额（2027，参照各市 GDP 体量，香港按人民币折算）
+const CITY_JOB27 = { gz: 2746, sz: 3558, hk: 3313, mo: 382, fs: 1250, dg: 1297, hz: 576, zh: 534, zs: 417, jm: 403, zq: 325, qy: 28, yf: 14, outer: 2 };
+const CITY_JOB10 = { gz: 2300, sz: 1700, hk: 1850, mo: 180, fs: 900, dg: 720, hz: 340, zh: 230, zs: 240, jm: 250, zq: 150, qy: 20, yf: 10, outer: 2 };
+
+// 规划用地（city.js 的 luSplit）：建成格的住/就比最终由片区规划随机分配，用片区规划配比的期望乘数近似人口/岗位权重
+const PLAN_DIST = {
+  oldmix: { RES: 0.5, MIX: 0.35, COM: 0.1, INST: 0.05 }, cbd: { COM: 0.7, MIX: 0.2, RES: 0.1 },
+  mix: { RES: 0.45, MIX: 0.25, COM: 0.1, INST: 0.12, IND: 0.08 }, res: { RES: 0.7, MIX: 0.15, COM: 0.05, INST: 0.05, IND: 0.05 },
+  resind: { RES: 0.45, IND: 0.35, MIX: 0.1, COM: 0.05, INST: 0.05 }, port: { IND: 0.45, RES: 0.35, MIX: 0.15, COM: 0.05 },
+  ind: { IND: 0.6, RES: 0.25, MIX: 0.1, COM: 0.05 }, campus: { INST: 0.6, RES: 0.25, MIX: 0.1, COM: 0.05 },
+  expo: { COM: 0.45, MIX: 0.25, RES: 0.3 }, newtown: { RES: 0.45, MIX: 0.3, COM: 0.2, INST: 0.05 },
+};
+const SPLIT = { RES: [1.25, 0.35], COM: [0.35, 1.6], IND: [0.25, 1.35], INST: [0.55, 0.9], MIX: [1, 1] };
+const regionPlanMul = city.regions.map((rg) => {
+  const dist = PLAN_DIST[rg.plan || 'res'] || PLAN_DIST.res; let mp = 0, mj = 0, tot = 0;
+  for (const k in dist) { const sp = SPLIT[k] || [1, 1]; mp += dist[k] * sp[0]; mj += dist[k] * sp[1]; tot += dist[k]; }
+  return tot > 0 ? [mp / tot, mj / tot] : [1, 1];
+});
+const rawPJ = (c) => {
   const i = c % W, j = (c / W) | 0;
   let wSum = 0, pAcc = 0, jAcc = 0;
   for (const cl of clusterXY) {
@@ -355,28 +423,77 @@ function calcPJ(c, is27) {
   }
   const baseP = wSum > 0.02 ? pAcc / wSum : 6800;
   const baseJ = wSum > 0.02 ? jAcc / wSum : 5400;
-  let p = baseP * CELL_KM2, jb = baseJ * CELL_KM2;
-  if (luInd[c] > luRes[c] && luInd[c] > 0.2) { p *= 0.45; jb *= 1.45; }
-  else if (luCom[c] > luRes[c] && luCom[c] > 0.2) { p *= 0.72; jb *= 1.32; }
-  else if (luRes[c] > 0.2) { p *= 1.18; jb *= 0.70; }
+  const pm = regionPlanMul[city.region[c]] || [1, 1];
+  // 统一放大原始密度基准（不影响份额，city.generate 会按 popCurve 归一），使保底阈值只兜底极稀疏格、不扭曲各市份额
+  const KS = 4;
+  return [baseP * CELL_KM2 * pm[0] * KS, baseJ * CELL_KM2 * pm[1] * KS];
+};
+const floorPJ = (c, p, jb, is27) => {
   const woodK = Math.max(0.42, 1 - 0.58 * (city.wood[c] || 0));
-  // 关键：保证乘以 city.js 随机噪声下限(0.65)和林地系数后仍稳高于 2600，消除麻点空洞！
-  const minSum = (is27 ? 5600 : 5300) / woodK;
+  const minSum = (is27 ? 4300 : 4200) / woodK;
   const cur = p + jb;
-  if (cur < minSum) {
-    const k = minSum / Math.max(1, cur);
-    p *= k; jb *= k;
+  if (cur < minSum) { const k = minSum / Math.max(1, cur); p *= k; jb *= k; }
+  return [p, jb];
+};
+// 迭代校准：先按原始密度比定初始缩放，再按「缩放 + 保底阈值」后的实际城市份额反复校正，确保各市人口/岗位份额贴近现实
+const calcScales = (mask, popTarget, jobTarget) => {
+  const sp = {}, sj = {};
+  for (let c = 0; c < N; c++) {
+    if (!mask[c]) continue;
+    const cty = cityOfRegion((city.regions[city.region[c]] || {}).id || '');
+    if (!cty) continue;
+    const [p, jb] = rawPJ(c); sp[cty] = (sp[cty] || 0) + p; sj[cty] = (sj[cty] || 0) + jb;
   }
+  const cities = Object.keys(sp);
+  let tgtP = 0, tgtJ = 0;
+  for (const cty of cities) { tgtP += popTarget[cty] || 0; tgtJ += jobTarget[cty] || 0; }
+  let kp = {}, kj = {};
+  { let totP = 0, totJ = 0; for (const cty of cities) { totP += sp[cty]; totJ += sj[cty]; }
+    for (const cty of cities) { kp[cty] = (sp[cty] > 0 && totP > 0) ? ((popTarget[cty] || 0) / tgtP) / (sp[cty] / totP) : 1; kj[cty] = (sj[cty] > 0 && totJ > 0) ? ((jobTarget[cty] || 0) / tgtJ) / (sj[cty] / totJ) : 1; } }
+  for (let it = 0; it < 28; it++) {
+    const fp = {}, fj = {}; let totP = 0, totJ = 0;
+    for (let c = 0; c < N; c++) {
+      if (!mask[c]) continue;
+      const cty = cityOfRegion((city.regions[city.region[c]] || {}).id || '');
+      if (!cty) continue;
+      const [rp, rj] = rawPJ(c);
+      const [p, jb] = floorPJ(c, rp * kp[cty], rj * kj[cty], true);
+      fp[cty] = (fp[cty] || 0) + p; fj[cty] = (fj[cty] || 0) + jb; totP += p; totJ += jb;
+    }
+    for (const cty of cities) {
+      const spNow = totP > 0 ? fp[cty] / totP : 0, sjNow = totJ > 0 ? fj[cty] / totJ : 0;
+      const tP = (popTarget[cty] || 0) / tgtP, tJ = (jobTarget[cty] || 0) / tgtJ;
+      if (spNow > 1e-6) kp[cty] *= Math.pow(tP / spNow, 0.5);
+      if (sjNow > 1e-6) kj[cty] *= Math.pow(tJ / sjNow, 0.5);
+    }
+  }
+  return { kp, kj };
+};
+const sc27 = calcScales(r27.mask, CITY_POP27, CITY_JOB27);
+const sc10 = calcScales(r10.mask, CITY_POP10, CITY_JOB10);
+
+const out = [];
+function calcPJ(c, is27) {
+  let [p, jb] = rawPJ(c);
+  const cty = cityOfRegion((city.regions[city.region[c]] || {}).id || '');
+  const sc = is27 ? sc27 : sc10;
+  if (cty && sc.kp[cty] != null) { p *= sc.kp[cty]; jb *= sc.kj[cty]; }
+  // 关键：保证乘以 city.js 随机噪声下限(0.65)和林地系数后仍稳高于 2600，消除麻点空洞！
+  [p, jb] = floorPJ(c, p, jb, is27);
   return [Math.max(1, Math.round(p / 100)), Math.max(1, Math.round(jb / 100))];
 }
 
+let cnt27 = 0, cnt10 = 0;
 for (let c = 0; c < N; c++) {
   if (!r27.mask[c]) continue;
   const i = c % W, j = (c / W) | 0;
   const d10 = r10.mask[c] ? calcPJ(c, false) : [1, 1];
   const d27 = calcPJ(c, true);
   out.push(i, j, d10[0], d10[1], d27[0], d27[1]);
+  cnt27++; if (r10.mask[c]) cnt10++;
 }
+console.log('city scale 2027 pop', Object.fromEntries(Object.entries(sc27.kp).map(([k, v]) => [k, +v.toFixed(2)])));
+console.log('city scale 2027 job', Object.fromEntries(Object.entries(sc27.kj).map(([k, v]) => [k, +v.toFixed(2)])));
 
 const body = `'use strict';
 // 粤港澳大湾区（gba / gba2027）全域 OSM 建成用地 + 主干路网驱动绵延建成区掩膜（由 tools/build-gba-urban.mjs 生成）。

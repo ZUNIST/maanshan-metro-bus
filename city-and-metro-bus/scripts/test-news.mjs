@@ -44,7 +44,7 @@ ok('每条都有标题 / 日期 / 至少 2 条说明');
 
 // 不能残留上游公告的关键词
 const text = JSON.stringify(NEWS);
-for (const banned of ['深圳', '深港', '伦敦与城市特色', '北京与更顺手的规划', '青湾教程']) {
+for (const banned of ['伦敦与城市特色', '北京与更顺手的规划', '青湾教程']) {
   assert.ok(text.indexOf(banned) < 0, '不应残留上游公告：' + banned);
 }
 ok('没有残留上游 2.x 公告内容');

@@ -4478,7 +4478,7 @@
     this.drawMetro(ctx, ui);
     if (CM.CityLink) CM.CityLink.draw(this, ctx, (1 - under) * (1 - this.layerFade));
     // 双城/多城辖区边界（广佛、马和、宁马滁、芜铜、京阪神）：恢复 v5.56 合并上游时丢失的市界虚线绘制
-    if (CM.Guangfo && CM.Guangfo.draw) CM.Guangfo.draw(this, ctx, (1 - under) * (1 - this.layerFade));
+    if (CM.Guangfo && CM.Guangfo.draw) CM.Guangfo.draw(this, ctx, 1 - under);   // 四地区/多城市界不随专题图层淡出，保持可辨
     if (CM.Juris) CM.Juris.draw(this, ctx, (1 - under) * (1 - this.layerFade));   // 一图两城（v3.3）：两城的陆地边界
     this.drawPortals(ctx, (1 - under) * (1 - this.layerFade));
     if (agents) agents.drawTrains(ctx, this, ui);

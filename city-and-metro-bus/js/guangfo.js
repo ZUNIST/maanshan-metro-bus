@@ -238,7 +238,7 @@
     if ((typeof CM !== 'undefined' && CM.mapId) === 'gf') return [];
     const pairMode = !!(aId && bId);
     const a = pairMode ? aId : G.ids[0], b = pairMode ? bId : G.ids[1];
-    const defAcc = pairMode ? ((CM.DATA && CM.DATA.multiCity && CM.DATA.multiCity.ids && CM.DATA.multiCity.ids[0]) || a) : a;
+    const defAcc = a;
     const key = a + ',' + b;
     const ck = (cacheKey ? cacheKey + '|' : 'dual|') + key;
     if (cacheKey) {
@@ -256,7 +256,9 @@
         if (hk != null && hk !== 255) rg = city.regions[hk];
         else return 0;
       }
-      if (!rg || rg.foreign || rg.mapBackground || rg.empty) return 0;
+      if (!rg || rg.foreign || rg.mapBackground || rg.empty || rg.boundaryNeutral) return 0;
+      // 水面（含珠江口与南海）不参与行政区归属，避免把海岸线误画成粤/港/澳陆界（仅大湾区全景启用）
+      if (CM.DATA && CM.DATA.boundarySkipWater && city.waterD && city.waterD[idx] < 0 && city.landFrac && city.landFrac[idx] < 0.5) return 0;
       const v = accOf(rg);
       if (v === b) return 2;
       if (pairMode && v !== a) return 0;
@@ -275,7 +277,7 @@
     if (admin) {
       const sideByName = new Map();
       for (const rg of city.regions) {
-        if (!rg || rg.foreign || rg.mapBackground || rg.empty) continue;
+        if (!rg || rg.foreign || rg.mapBackground || rg.empty || rg.boundaryNeutral) continue;
         const v = accOf(rg), s = v === b ? 2 : (pairMode && v !== a ? 0 : 1);
         if (!s) continue;
         for (const list of [rg.district, rg.admin]) {
@@ -421,9 +423,9 @@
         }
       }
     }
-    // 2. 若无足够矢量交界边，回退到网格轮廓并对折线做 Chaikin 平滑
-    if (out.length < 8) {
-      out.length = 0;
+    // 2. 网格轮廓并对折线做 Chaikin 平滑：既作兜底，也用于补齐矢量边被双侧校验漏掉的断口
+    const gridOut = [];
+    {
       const gridSegs = [];
       for (let j = 1; j < H; j++) {
         for (let i = 0; i < W; i++) {
@@ -494,8 +496,25 @@
         if (pts.length < 4) continue;
         const closed = pts.length > 3 && pts[0][0] === pts[pts.length - 1][0] && pts[0][1] === pts[pts.length - 1][1];
         const smooth = chaikin(closed ? pts.slice(0, -1) : pts, closed);
-        for (let k = 0; k < smooth.length - 1; k++) out.push([smooth[k][0], smooth[k][1], smooth[k + 1][0], smooth[k + 1][1]]);
-        if (closed && smooth.length > 2) out.push([smooth[smooth.length - 1][0], smooth[smooth.length - 1][1], smooth[0][0], smooth[0][1]]);
+        for (let k = 0; k < smooth.length - 1; k++) gridOut.push([smooth[k][0], smooth[k][1], smooth[k + 1][0], smooth[k + 1][1]]);
+        if (closed && smooth.length > 2) gridOut.push([smooth[smooth.length - 1][0], smooth[smooth.length - 1][1], smooth[0][0], smooth[0][1]]);
+      }
+    }
+    if (out.length < 8) {
+      out.length = 0;
+      for (const s of gridOut) out.push(s);
+    } else {
+      // 矢量边与网格轮廓距离超过 1.15 格说明该段被 strict sideNear 漏掉，用网格边补齐，避免虚线中断
+      const cov = 1.15, cov2 = cov * cov;
+      for (const gs of gridOut) {
+        const mx = (gs[0] + gs[2]) * 0.5, my = (gs[1] + gs[3]) * 0.5;
+        let hit = false;
+        for (const v of out) {
+          if (mx + cov < Math.min(v[0], v[2]) || mx - cov > Math.max(v[0], v[2]) ||
+              my + cov < Math.min(v[1], v[3]) || my - cov > Math.max(v[1], v[3])) continue;
+          if (ptSegD2(mx, my, v[0], v[1], v[2], v[3]) <= cov2) { hit = true; break; }
+        }
+        if (!hit) out.push(gs);
       }
     }
     // 将散落交界线段串联为连续折线，消除每段独立重置虚线导致的锯齿毛刺
@@ -520,7 +539,7 @@
         const pts = [[out[i][0], out[i][1]], [out[i][2], out[i][3]]];
         while (true) {
           const tail = pts[pts.length - 1];
-          const hit = findBest(tail[0], tail[1], 0.15 * 0.15) || findBest(tail[0], tail[1], 1.4 * 1.4);
+          const hit = findBest(tail[0], tail[1], 0.15 * 0.15) || findBest(tail[0], tail[1], 1.75 * 1.75);
           if (!hit) break;
           used[hit.i] = 1;
           const ns = out[hit.i];
@@ -528,7 +547,7 @@
         }
         while (true) {
           const head = pts[0];
-          const hit = findBest(head[0], head[1], 0.15 * 0.15) || findBest(head[0], head[1], 1.4 * 1.4);
+          const hit = findBest(head[0], head[1], 0.15 * 0.15) || findBest(head[0], head[1], 1.75 * 1.75);
           if (!hit) break;
           used[hit.i] = 1;
           const ns = out[hit.i];
@@ -537,6 +556,40 @@
         let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
         for (const pt of pts) { if (pt[0] < x0) x0 = pt[0]; if (pt[0] > x1) x1 = pt[0]; if (pt[1] < y0) y0 = pt[1]; if (pt[1] > y1) y1 = pt[1]; }
         polys.push({ pts: pts, bbox: [x0, y0, x1, y1] });
+      }
+    }
+    // 跨越深圳河、澳门内港等窄水道的短断口直接接上，保证行政区分割线连续
+    if (polys.length > 1) {
+      const BR2 = 5.6 * 5.6;
+      let merged = true;
+      while (merged) {
+        merged = false;
+        outer: for (let i = 0; i < polys.length; i++) {
+          const A = polys[i].pts;
+          if (Math.hypot(A[0][0] - A[A.length - 1][0], A[0][1] - A[A.length - 1][1]) < 0.3) continue;
+          for (let j = i + 1; j < polys.length; j++) {
+            const B = polys[j].pts;
+            let best = null, bd = BR2;
+            for (const ia of [0, 1]) for (const ib of [0, 1]) {
+              const pa = ia === 0 ? A[0] : A[A.length - 1], pb = ib === 0 ? B[0] : B[B.length - 1];
+              const d2 = (pa[0] - pb[0]) * (pa[0] - pb[0]) + (pa[1] - pb[1]) * (pa[1] - pb[1]);
+              if (d2 < bd) { bd = d2; best = { ia, ib }; }
+            }
+            if (!best) continue;
+            const bpts = best.ib === 0 ? B : B.slice().reverse();
+            const apts = best.ia === 0 ? A.slice().reverse().concat(bpts) : A.concat(bpts);
+            let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+            for (const pt of apts) { if (pt[0] < x0) x0 = pt[0]; if (pt[0] > x1) x1 = pt[0]; if (pt[1] < y0) y0 = pt[1]; if (pt[1] > y1) y1 = pt[1]; }
+            polys[i] = { pts: apts, bbox: [x0, y0, x1, y1] };
+            polys.splice(j, 1);
+            merged = true;
+            break outer;
+          }
+        }
+      }
+      // 已有连续主折线时，剔除零星 2~7 点的矢量碎段，避免斑点和重影
+      if (polys.some(p => p.pts.length >= 20)) {
+        for (let i = polys.length - 1; i >= 0; i--) if (polys[i].pts.length < 8) polys.splice(i, 1);
       }
     }
     if (cacheKey) {
@@ -573,15 +626,16 @@
       }
     }
     const night = R.th && R.th.night;
-    ctx.globalAlpha = alpha * 0.5;
-    ctx.strokeStyle = night ? 'rgba(12,18,28,0.65)' : 'rgba(255,255,255,0.65)';
-    ctx.lineWidth = 2.0;
+    // 四地区/双城市界：淡色衬底 + 紫色点划线，保证在底图与各专题图层上都清晰可辨
+    ctx.globalAlpha = alpha * 0.9;
+    ctx.strokeStyle = night ? 'rgba(8,12,20,0.85)' : 'rgba(255,255,255,0.92)';
+    ctx.lineWidth = 3.4;
     ctx.setLineDash([]);
     ctx.stroke();
-    ctx.globalAlpha = alpha * 0.82;
-    ctx.strokeStyle = night ? 'rgba(196,208,226,0.9)' : 'rgba(62,76,98,0.9)';
-    ctx.lineWidth = 1.15;
-    ctx.setLineDash([6, 3.5, 1.5, 3.5]);
+    ctx.globalAlpha = alpha * 0.95;
+    ctx.strokeStyle = night ? 'rgba(212,178,255,0.95)' : 'rgba(88,48,140,0.92)';
+    ctx.lineWidth = 1.6;
+    ctx.setLineDash([7, 3.5, 1.6, 3.5]);
     ctx.stroke();
     ctx.setLineDash([]);
     ctx.restore();

@@ -33,7 +33,9 @@
     const p = rule && rule.pairs;
     let lv = (p && p[R.pairKey(coA, coB)] != null) ? p[R.pairKey(coA, coB)] : ((rule && rule.xfer) || 0);
     lv = U.clamp(lv | 0, 0, R.AGREEMENT.length - 1);
-    return R.AGREEMENT[lv].min;
+    // 跨境海关/通关（GBA）：港澳 ↔ 内地在换乘协议时间之外另加口岸通关附加时间；同关区（如港铁深圳 ↔ 深铁 tier 0）不受影响
+    const extra = (CM.Customs && CM.Customs.extra) ? CM.Customs.extra(g, coA, coB) : 0;
+    return R.AGREEMENT[lv].min + extra;
   };
 
   R.isStateRail = function (g, id) { const c = R.get(g, id); return !!(c && c.kind === 'state_rail'); };

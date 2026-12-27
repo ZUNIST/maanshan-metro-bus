@@ -464,7 +464,7 @@
   };
   // ---------------- 3D 几何辅助与双岛同台换乘（v3.4） ----------------
   if (!M.sysId) M.sysId = function (line) { return M.systemId ? M.systemId(line) : (line && line.sys) || 'metro'; };
-  const SYS_LOOK = { lrt: { k: 0.62, kind: 'thin' }, tram: { k: 0.46, kind: 'thin' }, bus: { k: 0.42, kind: 'thin' }, mono: { k: 0.92, kind: 'hollow' }, monorail: { k: 0.92, kind: 'hollow' }, rapid: { k: 1.22, kind: 'edge' } };
+  const SYS_LOOK = { lrt: { k: 0.62, kind: 'thin' }, tram: { k: 0.46, kind: 'thin' }, bus: { k: 0.42, kind: 'thin' }, mono: { k: 0.92, kind: 'hollow' }, monorail: { k: 0.92, kind: 'hollow' }, rapid: { k: 1.22, kind: 'edge' }, metro: { k: 0.75, kind: 'thin' } };
   if (!M.sysLook) M.sysLook = function (L) {
     const S = CFG.systems, id = M.sysId(L); if (!S || !id || id === S.def) return null;
     return Object.assign({ id: id, name: (S[id] && (S[id].short || S[id].name)) || id }, SYS_LOOK[id] || SYS_LOOK.lrt);

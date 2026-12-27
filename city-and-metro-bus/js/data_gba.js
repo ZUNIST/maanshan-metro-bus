@@ -56,7 +56,24 @@
         mo: { wan: '万澳门元', yi: '亿澳门元', unit: '澳门元', code: 'MOP', div: 0.8 },
       },
     },
+    // 跨境海关/通关（迁移自上游口岸机制）：港澳与内地之间跨关境换乘须经口岸通关并附加通关时间；
+    // 港铁（深圳）与深圳地铁同属内地关境，tier 0 完全无障碍换乘。公司—关区对应见 js/customs.js。
+    customs: {
+      clearanceMin: 25,
+      zones: { hk: ['香港铁路有限公司'], mo: ['澳门轻轨股份有限公司'] },
+      gates: [
+        { id: 'gba_cp_luohu', name: '罗湖口岸', pair: ['hk', 'sz'], at: ll(22.5310, 114.1150), open: 1985 },
+        { id: 'gba_cp_futian', name: '福田口岸', pair: ['hk', 'sz'], at: ll(22.5165, 114.0670), open: 2007 },
+        { id: 'gba_cp_szbay', name: '深圳湾口岸', pair: ['hk', 'sz'], at: ll(22.5030, 113.9450), open: 2007 },
+        { id: 'gba_cp_hzmb', name: '港珠澳大桥珠海公路口岸', pair: ['hk', 'gd'], at: ll(22.2130, 113.5420), open: 2018 },
+        { id: 'gba_cp_gongbei', name: '拱北口岸', pair: ['mo', 'gd'], at: ll(22.2195, 113.5480), open: 1999 },
+        { id: 'gba_cp_hengqin', name: '横琴口岸', pair: ['mo', 'gd'], at: ll(22.1410, 113.5410), open: 2020 },
+        { id: 'gba_cp_qingmao', name: '青茂口岸', pair: ['mo', 'gd'], at: ll(22.2205, 113.5435), open: 2021 },
+      ],
+      note: '港澳与内地之间跨关境换乘须经口岸通关（附加通关时间）；港铁（深圳）与深圳地铁同属内地关境，完全无障碍换乘。',
+    },
     cityBoundary: [['gd', 'sz'], ['sz', 'hk'], ['gd', 'hk'], ['gd', 'mo']],
+    boundarySkipWater: true,
     initialNetwork: {
       year: 2010,
       note: '2010 年既有城际、国铁干线与广深港早期地铁网络',
@@ -77,7 +94,7 @@
         ['gz_metro', 'fs_metro', 0],
         ['gd_ic', 'gz_metro', 1], ['gd_ic', 'fs_metro', 1], ['gd_ic', 'dg_metro', 1], ['gd_ic', 'sz_metro', 1], ['gd_ic', 'mtr_sz', 1],
         ['cr_gz', 'gz_metro', 1], ['cr_gz', 'sz_metro', 1], ['cr_gz', 'gd_ic', 1], ['cr_gz', 'mtr_sz', 1],
-        ['sz_metro', 'mtr_sz', 1], ['mtr_sz', 'hk_mtr', 2],
+        ['sz_metro', 'mtr_sz', 0], ['mtr_sz', 'hk_mtr', 2],
         ['sz_metro', 'hk_mtr', 2], ['cr_gz', 'hk_mtr', 2], ['gd_ic', 'mo_lrt', 2], ['cr_gz', 'mo_lrt', 2],
       ],
       lines: CM.GBA_LINES_2010 || [],
@@ -112,7 +129,7 @@
       // 2029 远期环湾片区
       { id: 'gba_yf', account: 'gd', admin: ['云浮市'], district: ['云浮市'], name: '云浮市', open: 2029, urban: false, plan: 'res', note: '粤西新兴与广湛高铁联动片区。' },
     ],
-    defaultRegion: { id: 'gba_outer', account: 'gd', name: '环湾远郊片区', open: 2030, plan: 'res', urban: false },
+    defaultRegion: { id: 'gba_outer', account: 'gd', name: '环湾远郊片区', open: 2030, plan: 'res', urban: false, boundaryNeutral: true },
     districtLabels: [
       // 核心 11 城（排最前，远景缩放必显）
       ['广州', ll(23.1291, 113.2644)], ['深圳', ll(22.5431, 114.0579)], ['香港', ll(22.2800, 114.1588)], ['澳门', ll(22.1987, 113.5439)],
@@ -182,7 +199,7 @@
     START: { y: 2010, m: 1, d: 1, minute: 360 },
     systems: { list: ['metro', 'hsr', 'tram', 'bus'], def: 'hsr' },
     growth: Object.assign({}, CM.CFG.growth, {
-      popCurve: [[2010, 2.8e7], [2020, 3.6e7], [2027, 4.2e7], [2035, 4.6e7], [2050, 4.9e7], [2100, 5.1e7]],
+      popCurve: [[2010, 5.4e7], [2020, 7.4e7], [2027, 8.25e7], [2035, 9.0e7], [2050, 9.8e7], [2100, 1.05e8]],
       histEnd: 2027, jobsRatio: [[2010, 0.56], [2020, 0.59], [2027, 0.61], [2040, 0.62]],
       distDecayHW: [[2010, 18], [2020, 28], [2027, 36], [2050, 42]],
       distDecayHO: [[2010, 14], [2020, 22], [2027, 28], [2050, 34]],

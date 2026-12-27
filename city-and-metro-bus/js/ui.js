@@ -83,7 +83,7 @@
     const pill = function (key, label, icon, badgeCls, cls, layer) {
       const badge = h('span', { class: 'badge ' + badgeCls }, ic(icon));
       const v = h('span', { class: 'v' }, '—'), k = h('span', { class: 'k' }, label);
-      const b = h('button', { class: 'pill ' + (cls || ''), 'data-tip': label + ' · 点击查看详情', onclick: function () { self.openTop(key); } }, badge, h('span', { class: 'tx' }, k, v));
+      const b = h('button', { class: 'pill ' + (cls || ''), 'data-pill': key, 'data-tip': label + ' · 点击查看详情', onclick: function () { self.openTop(key); } }, badge, h('span', { class: 'tx' }, k, v));
       self.pills[key] = { el: b, v: v, k: k, badge: badge, layer: layer || null };
       return b;
     };

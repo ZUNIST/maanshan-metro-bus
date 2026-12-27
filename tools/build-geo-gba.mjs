@@ -7,9 +7,10 @@
 //   · admin：     [level, nameId, 'o' + enc(...), 'i' + enc(...)]
 import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 const CACHE = path.resolve(process.env.CM_CACHE || 'C:/Users/zuni/.gemini/antigravity/scratch/maanshan-metro-bus/tools/osm-cache-gba');
-const OUT = path.resolve(process.env.CM_OUT || 'C:/Users/zuni/.gemini/antigravity/scratch/maanshan-metro-bus/city-and-metro-bus/js/geo_gba.js');
+const OUT = path.resolve(process.env.CM_OUT || path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'city-and-metro-bus', 'js', 'geo_gba.js'));
 const ID = 'gba';
 const BBOX = { s: 22.00, w: 112.42, n: 23.56, e: 114.52 };
 const W = 432, H = 348;
@@ -404,7 +405,10 @@ for (const e of roadsRaw) {
   if (!cls) continue;
   const fRaw = geoOf(e.geometry);
   const zh = pickZh(e.tags);
-  const flags = (e.tags.bridge === 'yes' ? 1 : 0) | (e.tags.tunnel === 'yes' ? 2 : 0);
+  // 桥梁/隧道标记：OSM 中跨海引桥常标 bridge=viaduct / 斜拉桥等非 'no' 值；统一识别所有非空且非 'no' 的 bridge / tunnel（港珠澳大桥断点修复）
+  const isBridge = e.tags.bridge != null && String(e.tags.bridge).toLowerCase() !== 'no' && String(e.tags.bridge).toLowerCase() !== 'false';
+  const isTunnel = e.tags.tunnel != null && String(e.tags.tunnel).toLowerCase() !== 'no' && String(e.tags.tunnel).toLowerCase() !== 'false';
+  const flags = (isBridge ? 1 : 0) | (isTunnel ? 2 : 0);
   for (const f of clipPolyline(fRaw)) {
     if (!zh && cls === 2) {
       let L = 0; for (let i = 2; i < f.length; i += 2) L += Math.hypot(f[i] - f[i - 2], f[i + 1] - f[i - 1]);
