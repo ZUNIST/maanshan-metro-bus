@@ -243,7 +243,8 @@
   };
   // 列车中点的世界坐标（线路调整时判断是否需要淡出）
   Agents.prototype.trainCar = function (t, k, count, span, out) {
-    const rt=t.g.rt,fm=Agents.formOf(t),sec=count===1?1:fm.sec||1,step=count===1?span.Lt:fm.car/sec/CFG.CELL_M,j=k%sec,a={},b={};
+    const rt=t.g.rt,fm=Agents.formOf(t),sec=count===1?1:fm.sec||1,step=count===1?span.Lt:fm.car/sec/CFG.CELL_M,j=k%sec;
+    const a=this._tcA||(this._tcA={}),b=this._tcB||(this._tcB={});
     const g0=(j===0?GAP_M:SEC_GAP_M)/CFG.CELL_M*.5,g1=(j===sec-1?GAP_M:SEC_GAP_M)/CFG.CELL_M*.5;
     const d0=span.head-span.dir*(k*step+g0),d1=span.head-span.dir*((k+1)*step-g1);
     out.d0=wrapD(d0,span.total,span.loop);out.d1=wrapD(d1,span.total,span.loop);   // 两端的沿线里程（v3.9：岛式车站处列车向外分开）
@@ -432,7 +433,7 @@
   Agents.prototype.drawTrains = function (ctx, R, ui) {
     const net = this.netRef; if (!net) return;
     const z = R.z, under = U.smooth(R.cam.under), game = R.game;
-    const tmp = {}, sp = {}, q = {};
+    const tmp = this._dtTmp || (this._dtTmp = {}), sp = this._dtSp || (this._dtSp = {}), q = this._dtQ || (this._dtQ = {});
     const v = R.view, hl = ui && ui.highlightLine;
     const tier = R.detail ? R.detail.tier : 0;
     const showPax = z >= 30 && tier < 2 && (!game || game.speed <= 2);
@@ -440,8 +441,10 @@
     const UD = R.underDepth;
     const joints = this._joints || (this._joints = []), jp0 = this._jp0 || (this._jp0 = {});
     const batch = !R.p3 && z < 14 ? new Map() : null;
-    const trainList=R.follow?[R.follow,...this.trains.filter(t=>t!==R.follow)]:this.trains;
-    for (const t of trainList) {
+    const fol = R.follow, trains = this.trains, nTr = trains.length;
+    for (let ti = fol ? -1 : 0; ti < nTr; ti++) {
+      const t = ti < 0 ? fol : trains[ti];
+      if (ti >= 0 && t === fol) continue;
       if (!t.g || t.alpha <= 0.01) continue;
       const rt = t.g.rt;
       // 轨道制式 / 公司归属筛选：被筛掉的线路上的列车一并隐藏

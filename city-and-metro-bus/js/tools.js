@@ -958,6 +958,17 @@
     this._pvName = { key: key, name: name };
     return name;
   };
+  Tools.prototype.sysSfx = function (base, lid) {
+    const net = this.net && this.net();
+    const L = lid && net && net.lines && net.lines[lid] ? net.lines[lid] : null;
+    const sys = L ? (CM.Metro && CM.Metro.sysOf ? CM.Metro.sysOf(L) : L.sys) : (this.newLineSys || (this.buildSys) || 'metro');
+    if (sys === 'tram') return base + '_tram';
+    if (sys === 'lrv') return base + '_lrv';
+    if (sys === 'apm') return base + '_apm';
+    if (sys === 'bus') return base + '_bus';
+    if (sys === 'hsr' || sys === 'intercity') return base + '_hsr';
+    return base;
+  };
   Tools.prototype.drawNameTag = function (ctx, R, x, y, h, bad) {
     const name = this.previewName(x, y); if (!name) return;
     const q = R.P(x, y, h), w = tag(ctx, q.x, q.y + 22, name, bad ? 'rgba(214,48,49,0.92)' : 'rgba(31,42,58,0.88)');
@@ -1475,7 +1486,7 @@
     if (r.host) ui.toast('与 ' + r.host + ' 共线运营：沿用既有轨道，免建设费', 'info');
     if (r.levels) for (const t of r.levels) ui.toast(t, 'info');   // 各线路站台层可在车站详情中调整
     if (r.created) this.newLineColor = null;
-    sfx('lay');
+    sfx(this.sysSfx('lay', r.lid));
     {
       const net0 = this.net(), sg0 = M.findSeg(net0, r.lid, from, r.to), ln0 = net0.lines[r.lid];
       if (sg0 && ln0) this.R.addFx('trace', 0, 0, { pts: M.segGeom(net0, sg0, g.city).pts, color: AX.line(ln0), dur: 0.7, type: sg0.type });

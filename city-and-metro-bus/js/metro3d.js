@@ -320,7 +320,7 @@
       const p = cs.g.pts, h = cs.h, n = p.length, era = CM.Agents.eraOf((s.built && s.built[0]) || y), hex = AXL.line(L);
       const A = C.net.stations[s.a], B = C.net.stations[s.b];
       const fm = CM.Fleet && CM.Fleet.formForLine ? CM.Fleet.formForLine(g, s.line, L, LF) : null, tf =fm && (fm.id === 'lrv' || fm.id === 'tram' || fm.id === 'apm' || fm.id === 'mono') ? fm.id : 'metro', pan = !!(fm && fm.panto);
-      let k = s.id + '|' + s.type + '|' + hex + '|' + era + '|' + tf + (pan ? 'p' : '') + '|' + (cs.shift || 0) + '|' + n + '|' + cs.g.cum[n - 1].toFixed(4) + '|' + (A ? A.size + A.type + (A.v ? 'v' : '') + CM.Metro.platKey(A) + CM.Metro.platForm(A) : '') + '|' + (B ? B.size + B.type + (B.v ? 'v' : '') + CM.Metro.platKey(B) + CM.Metro.platForm(B) : '');   // 站台长度与形式（v3.9：岛式站处轨道分开）
+      let k = s.id + '|' + s.type + (s.tunnel ? '|t:' + s.tunnel.join(',') : '') + '|' + hex + '|' + era + '|' + tf + (pan ? 'p' : '') + '|' + (cs.shift || 0) + '|' + n + '|' + cs.g.cum[n - 1].toFixed(4) + '|' + (A ? A.size + A.type + (A.v ? 'v' : '') + CM.Metro.platKey(A) + CM.Metro.platForm(A) : '') + '|' + (B ? B.size + B.type + (B.v ? 'v' : '') + CM.Metro.platKey(B) + CM.Metro.platForm(B) : '');   // 站台长度与形式（v3.9：岛式站处轨道分开）
       k += '|' + (A.xp || '') + '|' + (B.xp || '') + '|' + (fm ? fm.tc : 2.4) + '|' + JSON.stringify(CM.RailView.ends(C, cs));
       for (let i = 0; i < n; i += Math.max(1, n >> 3)) k += '|' + p[i][0].toFixed(4) + ',' + p[i][1].toFixed(4) + ',' + h[i].toFixed(3);
       k += '|' + p[n - 1][0].toFixed(4) + ',' + p[n - 1][1].toFixed(4) + ',' + h[n - 1].toFixed(3);
@@ -471,11 +471,14 @@
     const spD = d => Math.max(spA * MT.platRamp(d, hlA), spB * MT.platRamp(Lsum - d, hlB));
     const sp = i => F[i].spread;
     const mB = new Buf(), dB = new Buf(), uB = new Buf(), sB = new Buf();
-    // 按相邻截面间的中点分段，两个方向共用同一洞口，避免敞口端与隧道间缺一整段轨面。
-    const runs = [];
+    // 按相邻截面间的中点分段，两个方向共用同一洞口；处于 seg.tunnel 或山体地形内部时标为 'M'（山体隧道，不建露天桥墩/桥面）
+    const runs = [], tun = seg.tunnel || null, hasTerr = !!R.terrainAt, cellM = CFG.CELL_M || 250;
     for (let i = 1; i < n; i++) {
       const h = (hs[i-1] + hs[i]) * 0.5, a = F[i-1], b = F[i];
-      const kind = h > FLAT ? 'R' : h >= -FLAT ? (city.waterDistAt((a.x+b.x)/2, (a.z+b.z)/2) < 0 ? 'W' : 'G') : h > TROUGH ? 'T' : 'B';
+      const dm = (cum[i - 1] + cum[i]) * 0.5 * cellM;
+      const inTun = tun && dm >= tun[0] && dm <= tun[1];
+      const inHill = hasTerr && R.terrainAt((a.x + b.x) * 0.5, (a.z + b.z) * 0.5) > Math.max(0.02, h + 0.015);
+      const kind = (inTun || (inHill && h >= -FLAT)) ? 'M' : (h > FLAT ? 'R' : h >= -FLAT ? (city.waterDistAt((a.x+b.x)/2, (a.z+b.z)/2) < 0 ? 'W' : 'G') : h > TROUGH ? 'T' : 'B');
       const last = runs[runs.length-1];
       if (last && last[0] === kind) last[2] = i;
       else runs.push([kind, i-1, i]);
@@ -626,25 +629,27 @@
         tracks(dB, i0, i1, function () { return 0.22 * MH; });
       }
     }
-    const tun = mixc(col, [255, 255, 255], 0.4);
+    const tunCol = mixc(col, [255, 255, 255], 0.4);
     for (let i = 0; i < runs.length; i++) {
       const [kind, first, last] = runs[i];
-      if (kind !== 'B' && kind !== 'T') continue;
+      if (kind !== 'B' && kind !== 'T' && kind !== 'M') continue;
       // 隧道内的轨面按相同里程生成，接入两端站台。外壳保留半透明以便观察列车。
       tracks(sB, first, last, j => hs[j] + 0.04 * MH);
       sweep(uB, F, first, last, j => {
-        const h = hs[j], w = (4.6 + sp(j)) * MW, roof = Math.min(h + 5.4 * MH, -0.001);
+        const h = hs[j], w = (4.6 + sp(j)) * MW, roof = kind === 'M' ? h + 5.4 * MH : Math.min(h + 5.4 * MH, -0.001);
         return [[-w, h - 1.2 * MH], [w, h - 1.2 * MH], [w, roof], [-w, roof]];
-      }, [[0, 1, shade(tun, 0.8)], [1, 2, tun], [2, 3, tun], [3, 0, tun]]);
-      if (kind !== 'B') continue;
+      }, [[0, 1, shade(tunCol, 0.8)], [1, 2, tunCol], [2, 3, tunCol], [3, 0, tunCol]]);
+      if (kind !== 'B' && kind !== 'M') continue;
       for (const dir of [-1, 1]) {
         const adj = runs[i + dir];
-        if (!adj || adj[0] !== 'T') continue;
+        const okAdj = kind === 'B' ? (adj && adj[0] === 'T') : (adj && (adj[0] === 'R' || adj[0] === 'G' || adj[0] === 'W'));
+        if (!okAdj) continue;
         const q = F[dir < 0 ? first : last], ca = q.tx, sa = q.tz, w = 4.7 + q.spread;
+        const yBase = kind === 'M' ? Math.max(0, q.h) / MH : 0;
         const piece = (along, side, len, width, bottom, top, color) => {
           mB.al = q.al;
           mB.box(q.x + (ca * along * dir - sa * side) * MW, q.z + (sa * along * dir + ca * side) * MW,
-            ca, sa, len * MW, width * MW, bottom * MH, top * MH, color);
+            ca, sa, len * MW, width * MW, (yBase + bottom) * MH, (yBase + top) * MH, color);
         };
         // 洞口内衬、侧墙、门楣、两侧示廓灯。槽底从洞口向外由暗到亮。
         piece(-2.5, 0, 2.55, w, 0, 4.85, P.mouth);

@@ -157,6 +157,46 @@
     }
     const tP = U.interp(CFG.growth.popCurve, startYear), tJ = tP * U.interp(CFG.growth.jobsRatio, startYear);
     for (let c = 0; c < N; c++) { this.pop[c] *= tP / sumP; this.jobs[c] *= tJ / sumJ; }
+    // 区县级人口/岗位比例锚定校准（供多城大图按现实普查校准各区县人口，避免农村底噪吞没主城人口）
+    if (D.districtPopTargets && typeof D.districtPopTargets === 'object') {
+      const dOf = D.districtOf || {};
+      const tgt = D.districtPopTargets;
+      const dKeys = Object.keys(tgt);
+      const dIdx = new Map();
+      dKeys.forEach((k, i) => dIdx.set(k, i));
+      const dPop = new Float64Array(dKeys.length), dJobs = new Float64Array(dKeys.length);
+      const regToD = new Int16Array(this.regions.length).fill(-1);
+      for (let rk = 0; rk < this.regions.length; rk++) {
+        const rg = this.regions[rk];
+        if (!rg || rg.empty) continue;
+        const nm = dOf[rg.id] || dOf[rg.name] || '';
+        if (nm && dIdx.has(nm)) regToD[rk] = dIdx.get(nm);
+      }
+      for (let c = 0; c < N; c++) {
+        const di = regToD[this.region[c]];
+        if (di < 0) continue;
+        dPop[di] += this.pop[c]; dJobs[di] += this.jobs[c];
+      }
+      const dTgtSumP = dKeys.reduce((s, k) => s + (Array.isArray(tgt[k]) ? tgt[k][0] : tgt[k]), 0) || 1;
+      const dTgtSumJ = dKeys.reduce((s, k) => s + (Array.isArray(tgt[k]) ? tgt[k][1] : tgt[k]), 0) || 1;
+      const mulP = new Float64Array(dKeys.length).fill(1), mulJ = new Float64Array(dKeys.length).fill(1);
+      for (let i = 0; i < dKeys.length; i++) {
+        const tv = tgt[dKeys[i]];
+        const tp = (Array.isArray(tv) ? tv[0] : tv) / dTgtSumP * tP;
+        const tj = (Array.isArray(tv) ? tv[1] : tv) / dTgtSumJ * tJ;
+        if (dPop[i] > 1) mulP[i] = U.clamp(tp / dPop[i], 0.3, 4.0);
+        if (dJobs[i] > 1) mulJ[i] = U.clamp(tj / dJobs[i], 0.3, 4.0);
+      }
+      let sP2 = 0, sJ2 = 0;
+      for (let c = 0; c < N; c++) {
+        const di = regToD[this.region[c]];
+        if (di >= 0) { this.pop[c] *= mulP[di]; this.jobs[c] *= mulJ[di]; }
+        sP2 += this.pop[c]; sJ2 += this.jobs[c];
+      }
+      if (sP2 > 1 && sJ2 > 1) {
+        for (let c = 0; c < N; c++) { this.pop[c] *= tP / sP2; this.jobs[c] *= tJ / sJ2; }
+      }
+    }
     for (let c = 0; c < N; c++) this.bh[c] = this.heightFor(c, startYear);
     yield;
     cp(0.60);

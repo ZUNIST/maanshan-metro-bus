@@ -435,27 +435,41 @@
       if (!e.isFree()) A.cash[id] += income ? part : -part;
     }
   };
-  // 按某家公司名下线路在各城辖区内的区段长度计算分账权重；暂无线路时回退拨款权重
+  // 按某家公司名下线路在各城辖区内的区段长度计算分账权重；暂无线路时回退拨款权重（按 net/ver/compiled 缓存）
+  const coWeightsCache = new WeakMap();
   M.companyWeights = function (g, orgId) {
     const c = cfgOf(); if (!c) return L.companyWeights(g, orgId);
-    const w = {}; for (const id of c.ids) w[id] = 0;
-    const Mx = CM.Metro, R = CM.Companies;
-    let tot = 0;
-    if (g && g.net && g.net.lines && Mx && Mx.lineSegs) {
-      for (const lid in g.net.lines) {
-        const ln = g.net.lines[lid];
-        if (!ln || ln.rail) continue;
-        const ow = ln.owner != null ? ln.owner : (R ? R.lineCo(ln) : 0);
-        if (ow !== orgId && (!R || R.lineCo(ln) !== orgId)) continue;
-        for (const s of Mx.lineSegs(g.net, lid)) {
-          const gm = Mx.segGeom && Mx.segGeom(g.net, s, g.city);
-          if (!gm || !gm.pts) continue;
-          const sw = weightsAt(g.city, gm.pts);
-          for (const id of c.ids) { const v = n(sw[id]); w[id] += v; tot += v; }
+    const Mx = CM.Metro, R = CM.Companies, idsKey = c.ids.join(',');
+    if (g && g.net && g.net.lines) {
+      const ver = g.netVersion || 0;
+      let rec = coWeightsCache.get(g.net);
+      if (!rec || rec.ver !== ver || rec.comp !== g.compiled || rec.ids !== idsKey) {
+        const byOrg = new Map();
+        const cSegs = g.compiled && g.compiled.segs;
+        const addPts = function (co, pts) {
+          let e = byOrg.get(co);
+          if (!e) { const w0 = {}; for (const id of c.ids) w0[id] = 0; e = { w: w0, tot: 0 }; byOrg.set(co, e); }
+          const sw = weightsAt(g.city, pts);
+          for (const id of c.ids) { const v = n(sw[id]); e.w[id] += v; e.tot += v; }
+        };
+        for (const sgId in g.net.segments) {
+          const s = g.net.segments[sgId]; if (!s) continue;
+          const ln = g.net.lines[s.line]; if (!ln || ln.rail) continue;
+          const ow = ln.owner != null ? ln.owner : (R ? R.lineCo(ln) : 0);
+          const lco = R ? R.lineCo(ln) : ow;
+          const cs = cSegs && cSegs.get(sgId);
+          const pts = cs && cs.g && cs.g.pts ? cs.g.pts : (Mx && Mx.segGeom ? (Mx.segGeom(g.net, s, g.city) || {}).pts : null);
+          if (!pts) continue;
+          addPts(ow, pts);
+          if (lco !== ow) addPts(lco, pts);
         }
+        rec = { ver: ver, comp: g.compiled, ids: idsKey, byOrg: byOrg };
+        coWeightsCache.set(g.net, rec);
       }
+      const hit = rec.byOrg.get(orgId);
+      if (hit && hit.tot > 0) return Object.assign({}, hit.w);
     }
-    return tot > 0 ? w : M.grantWeights(g && g.clock ? g.clock.y : CFG.START.y);
+    return M.grantWeights(g && g.clock ? g.clock.y : CFG.START.y);
   };
   // 跨城财政调剂（保留转出方至少 20% 流动性，总资金不变）
   M.transfer = function (g, fromId, toId, amount) {

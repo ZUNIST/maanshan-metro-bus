@@ -144,6 +144,8 @@
     ['cz_tc', '滁州·天长', '天长市', 'res'],
     ['cz_mg', '滁州·明光', '明光市', 'res'],
   ]) regions.push({ id: id, name: name, district: [dist], open: 2000, plan: plan, account: 'cz' });
+  // 宁马滁山脉与丘陵风景区（老山、琅琊山、牛首山、青龙山、汤山、褒禅山等，跨三城中立不绑单一财政 account）
+  regions.push({ id: 'msnj_hills', name: '宁马滁山脉与丘陵风景区', scenic: true, open: null, woodMin: 0.50, relief: 420 });
 
   // 2. 明城墙、机场跑道、模拟道路、轮渡
   const walls = (nj.walls || []).map(w => {
@@ -308,15 +310,80 @@
     .concat((ms.dynTasks || []).map(t => mapTask(t, msX, msY, 'ms')));
   const scenarios = (nj.scenarios || []).concat(ms.scenarios || []);
 
-  // 9. 人口曲线（南京按 11 区全域口径 613 万起步）、岗位比、双城拨款与财政
-  const njPop = [[2000, 6130000], [2005, 6890000], [2010, 8000000], [2015, 8240000], [2020, 9310000], [2025, 9550000], [2030, 9800000], [2040, 10000000]], msPop = msMap.cfg.growth.popCurve;
-  const popYears = [...new Set(njPop.concat(msPop).map(p => p[0]))].sort((a, b) => a - b);
-  const popCurve = popYears.map(y => [y, Math.round(U.interp(njPop, y) + U.interp(msPop, y))]);
+  // 9. 人口曲线（南京 11 区全域 + 句容 + 马鞍山全境 + 滁州图内 6 区县）、岗位比、三城拨款与财政
+  const njPop = [[2000, 6130000], [2005, 6890000], [2010, 8000000], [2015, 8240000], [2020, 9310000], [2025, 9580000], [2027, 9680000], [2030, 9820000], [2035, 9950000], [2040, 10050000]];
+  const msPop = [[2000, 2080000], [2005, 2110000], [2010, 2130000], [2015, 2150000], [2020, 2160000], [2025, 2200000], [2027, 2220000], [2030, 2240000], [2035, 2260000], [2040, 2280000]];
+  const czJrPop = [[2000, 1990000], [2005, 2050000], [2010, 2100000], [2015, 2200000], [2020, 2310000], [2025, 2320000], [2027, 2320000], [2030, 2340000], [2035, 2350000], [2040, 2360000]];
+  const popYears = [...new Set(njPop.concat(msPop, czJrPop).map(p => p[0]))].sort((a, b) => a - b);
+  const popCurve = popYears.map(y => [y, Math.round(U.interp(njPop, y) + U.interp(msPop, y) + U.interp(czJrPop, y))]);
   const njJobs = njMap.cfg.growth.jobsRatio, msJobs = msMap.cfg.growth.jobsRatio;
   const jobsRatio = popYears.map(y => {
-    const pN = U.interp(njPop, y), pM = U.interp(msPop, y);
+    const pN = U.interp(njPop, y), pM = U.interp(msPop, y) + U.interp(czJrPop, y);
     return [y, +((pN * U.interp(njJobs, y) + pM * U.interp(msJobs, y)) / (pN + pM)).toFixed(4)];
   });
+
+  // 2027 年各区县现实常住人口与就业岗位校准目标（万人，用于按区县校准消除农村底噪偏差）
+  const districtPopTargets = {
+    鼓楼: [94, 72], 玄武: [54, 46], 秦淮: [74, 58], 建邺: [55, 52], 雨花台: [64, 56],
+    栖霞: [104, 74], 江宁: [202, 134], 浦口: [132, 74], 六合: [92, 54], 溧水: [52, 30], 高淳: [44, 24],
+    句容: [64, 34],
+    琅琊: [28, 20], 南谯: [46, 30], 来安: [42, 22], 全椒: [39, 20], 天长: [7, 4], 明光: [6, 3],
+    花山: [45, 32], 雨山: [36, 26], 博望: [16, 10], 当涂: [45, 25], 含山: [34, 16], 和县: [34, 17], 郑蒲港: [8, 6],
+  };
+
+  // 人口流动引擎节点定义（约 36 个区县/重点卫星城，宁马滁试点）
+  const mkNode = (id, name, city, district, lat, lon, radiusKm, kind, basePop2027, baseJobs2027, isGcj) => {
+    const pt = isGcj ? llGcj(lat, lon) : llW(lat, lon);
+    return { id, name, city, district, x: pt[0], y: pt[1], radiusKm, kind, basePop2027, baseJobs2027 };
+  };
+  const popFlowNodes = [
+    // 南京主城核心
+    mkNode('nj_gl', '鼓楼', 'nj', '鼓楼', 32.066, 118.769, 4.5, 'core', 94, 72),
+    mkNode('nj_xw', '玄武', 'nj', '玄武', 32.049, 118.798, 4.0, 'core', 54, 46),
+    mkNode('nj_qh', '秦淮', 'nj', '秦淮', 32.020, 118.795, 4.0, 'core', 74, 58),
+    mkNode('nj_jy', '河西·建邺', 'nj', '建邺', 32.004, 118.726, 4.5, 'core', 55, 52),
+    mkNode('nj_yh', '雨花台', 'nj', '雨花台', 31.976, 118.770, 5.0, 'core', 64, 56),
+    // 栖霞与东部
+    mkNode('nj_qx', '迈皋桥·栖霞', 'nj', '栖霞', 32.128, 118.835, 5.5, 'subcenter', 62, 44),
+    mkNode('nj_xl', '仙林', 'nj', '栖霞', 32.104, 118.920, 4.5, 'satellite', 22, 18),
+    mkNode('nj_lt', '龙潭·八卦洲', 'nj', '栖霞', 32.181, 119.058, 5.5, 'satellite', 20, 12),
+    // 江宁
+    mkNode('nj_ds', '东山·百家湖', 'nj', '江宁', 31.930, 118.840, 8.0, 'subcenter', 140, 96),
+    mkNode('nj_lk', '禄口', 'nj', '江宁', 31.776, 118.862, 5.5, 'satellite', 18, 14),
+    mkNode('nj_ts', '汤山', 'nj', '江宁', 32.060, 119.053, 4.5, 'satellite', 12, 8),
+    mkNode('nj_bj', '江宁滨江', 'nj', '江宁', 31.856, 118.590, 5.0, 'satellite', 32, 16),
+    // 江北/浦口/六合
+    mkNode('nj_qb', '桥北·江北核心', 'nj', '浦口', 32.118, 118.700, 6.5, 'subcenter', 78, 44),
+    mkNode('nj_jp', '江浦', 'nj', '浦口', 32.056, 118.625, 4.8, 'subcenter', 28, 16),
+    mkNode('nj_ql', '桥林', 'nj', '浦口', 31.950, 118.534, 4.5, 'satellite', 9, 6),
+    mkNode('nj_pk_w', '星甸·汤泉', 'nj', '浦口', 32.085, 118.510, 6.0, 'county', 17, 8),
+    mkNode('nj_dc', '大厂·盘城', 'nj', '六合', 32.222, 118.738, 5.5, 'subcenter', 32, 22),
+    mkNode('nj_xz', '六合雄州', 'nj', '六合', 32.332, 118.828, 6.5, 'satellite', 32, 20),
+    mkNode('nj_lh_o', '六合北部', 'nj', '六合', 32.450, 118.820, 9.0, 'county', 28, 12),
+    // 南部郊区 & 句容
+    mkNode('nj_ls', '溧水永阳', 'nj', '溧水', 31.662, 119.039, 8.0, 'county', 52, 30),
+    mkNode('nj_gc', '高淳淳溪', 'nj', '高淳', 31.348, 118.894, 8.0, 'county', 44, 24),
+    mkNode('jr_core', '句容主城', 'nj', '句容', 31.948, 119.166, 7.5, 'county', 55, 29),
+    Object.assign(mkNode('jr_bh', '宝华', 'nj', '句容', 32.138, 119.055, 4.2, 'satellite', 9, 5), { crossDistrict: true }),
+    // 马鞍山
+    mkNode('ms_hs', '花山·慈湖', 'ms', '花山', 31.710, 118.510, 6.5, 'subcenter', 45, 32),
+    mkNode('ms_ys', '雨山·经开', 'ms', '雨山', 31.655, 118.485, 6.0, 'subcenter', 36, 26),
+    mkNode('ms_dt', '当涂姑孰', 'ms', '当涂', 31.560, 118.490, 7.0, 'county', 45, 25),
+    mkNode('ms_bw', '博望', 'ms', '博望', 31.560, 118.840, 6.5, 'satellite', 16, 10),
+    mkNode('ms_hx', '和县历阳', 'ms', '和县', 31.730, 118.350, 6.5, 'county', 28, 14),
+    mkNode('ms_wj', '乌江', 'ms', '和县', 31.860, 118.460, 4.2, 'satellite', 6, 3),
+    mkNode('ms_zpg', '郑蒲港', 'ms', '郑蒲港', 31.625, 118.420, 4.5, 'satellite', 8, 6),
+    mkNode('ms_hanshan', '含山环峰', 'ms', '含山', 31.730, 118.100, 7.0, 'county', 34, 16),
+    // 滁州
+    mkNode('cz_ly', '滁州琅琊', 'cz', '琅琊', 32.306, 118.312, 5.0, 'subcenter', 28, 20, true),
+    mkNode('cz_nq', '南谯·苏滁', 'cz', '南谯', 32.248, 118.355, 6.5, 'subcenter', 39, 26, true),
+    mkNode('cz_wy', '乌衣', 'cz', '南谯', 32.201, 118.426, 3.8, 'satellite', 7, 4, true),
+    mkNode('cz_la', '来安新安', 'cz', '来安', 32.454, 118.431, 6.5, 'county', 35, 17, true),
+    mkNode('cz_ch', '汊河', 'cz', '来安', 32.225, 118.589, 4.5, 'satellite', 7, 5, true),
+    mkNode('cz_qj', '全椒襄河', 'cz', '全椒', 32.073, 118.274, 7.0, 'county', 39, 20, true),
+    mkNode('cz_tc', '天长边角', 'cz', '天长', 32.604, 119.120, 7.0, 'county', 7, 4, true),
+    mkNode('cz_mg', '明光边角', 'cz', '明光', 32.540, 118.160, 7.0, 'county', 6, 3, true),
+  ];
 
   const njGrant = njMap.cfg.economy.grantBase;
   const msGrant = msMap.cfg.economy.grantBase;
@@ -356,7 +423,9 @@
     defaultRegion: { id: 'outer', name: '图外缘', open: null, empty: true, passOnly: true, lockNote: '超出宁马滁三城覆盖范围，暂不开放建设' },
     plans: CM.DATA.plans,
     centers,
-    rural: { pop: 160, jobs: 45 },
+    rural: { pop: 24, jobs: 7 },
+    districtPopTargets,
+    popFlowNodes,
     roadYears: Object.assign({}, ms.roadYears, nj.roadYears),
     railYears: Object.assign({}, ms.railYears, nj.railYears),
     bridgeYears: Object.assign({}, ms.bridgeYears, nj.bridgeYears),
@@ -516,7 +585,7 @@
       ['真实地理', 'hist', '由南京全域（geo_njall.js）、马鞍山全域（geo_ms.js）与皖苏边角 OSM 地理按 250 m/格拼接重投影生成（540 × 630 格，交通小区 15 格），完整覆盖南京 11 区（含六合、浦口、栖霞、江宁、溧水、高淳）与马鞍山全域。'],
       ['三城分账', 'sim', '南京、马鞍山与滁州账户共用连续线网与日期，各自独立获得拨款并按区段归属分摊建设、票款与运营收支；滁州 6 区县（琅琊、南谯、来安、全椒、天长、明光）纳入建设范围，路网取自滁州图。'],
       ['建成区', 'map', '南京、滁州、马鞍山城区按现实建成区尺度校准开局建成范围；南京河西片区补足河西 CBD、河西南、河西中部等中心。'],
-      ['估算与模拟', 'est', '人口曲线 829 万（2000 年）至 1360 万（2030 年+）；2021 年之后为模型推演。'],
+      ['估算与模拟', 'est', '人口曲线 1020 万（2000 年）至 1465 万（2040 年，含南京 11 区 + 句容 + 马鞍山全境 + 滁州图内 6 区县）；2021 年之后为模型推演。'],
     ],
     lineColorsNice: ['#009ace', '#c8102e', '#009a44', '#f0a500', '#764c9e', '#c9a063', '#4fb3a5', '#e3721c', '#2b6f8f', '#e66fa5'],
     places: (G.places || []).map(function (p) {
@@ -562,7 +631,7 @@
     title: '南京-马鞍山-滁州 · 2000',
     sub: '真实地理 · 2000 年起 · 三城分账 · 人民币',
     desc: '从 2000 年尚无地铁的南京、马鞍山与滁州开始：古都守在明城墙与紫金山下，钢城沿长江东岸铺开，亭城坐落在琅琊山下。河西新城、南京南站、马鞍山长江大桥、宁马城际与宁滁线将陆续出现，三城各自掌管财政，由你牵起跨越苏皖省界的轨交网。',
-    facts: [['范围', '135 km × 157.5 km'], ['起始', '2000 年'], ['人口', '约 829 万'], ['货币', '人民币（元）'], ['模式', '经营挑战 / 自由建造']],
+    facts: [['范围', '135 km × 157.5 km'], ['起始', '2000 年'], ['人口', '约 1020 万'], ['货币', '人民币（元）'], ['模式', '经营挑战 / 自由建造']],
     modes: ['challenge', 'free'],
     kind: 'real',
     mapVersion: 2,

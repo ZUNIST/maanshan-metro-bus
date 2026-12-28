@@ -442,6 +442,10 @@
     if (g.fleet) navs.fleet = nav('fleet', 'train', '列车管理');
     navs.finance = nav('finance', 'coin', '财务');   // 线路与车站收支、商业开发（v3.0 玩家建议）
     navs.fare = nav('fare', 'ticket', '票价管理');
+    if (CM.StationPolicy) {
+      navs.security = nav('security', 'shield', '安检管理');
+      navs.standards = nav('standards', 'building', '建设标准');
+    }
     if (CM.Takeover && CM.Takeover.list().length) navs.takeover = nav('takeover', 'train', '铁路接管');   // 既有铁路接管（v3.0）：只在写了 railTakeover 的地图上出现
     navs.gates = nav('gates', 'bridge', '口岸管理');
     navs.gates.hidden = !CM.CityLink.gates(g).some(function (q) { return q.open; });
@@ -452,6 +456,7 @@
       const al = A.active(g).length;
       count(navs.home, al, true); count(navs.lines, Object.keys(g.net.lines).length); count(navs.stations, Object.keys(g.net.stations).filter(function (sid) { return !g.net.stations[sid].v; }).length);
       if (navs.fleet) count(navs.fleet, g.fleet.trains.length);
+      if (navs.security && CM.StationPolicy && g.stationPolicy) count(navs.security, CM.StationPolicy.caption(g.stationPolicy, g.mapId), !!g.stationPolicy.scope);
       const gates = CM.CityLink.gates(g);
       navs.gates.hidden = !gates.some(function (q) { return q.open; });
       count(navs.gates, gates.filter(function (q) { return q.link; }).length);
@@ -912,6 +917,26 @@
       const devMap = st.f.stations === 'dev' && dev.length ? h('section', { class: 'mc-card' }, cardHead('已开发车站分布', '圆点越大，开发等级越高'), mapEl({ fit: boundsOf(Object.values(g.net.stations)), tods: dev, minW: 40 })) : null;
       const tools = toolbar('stations', [['all', '全部', rows.length], ['over', '过载', over.length], ['xfer', '换乘站', xfer.length], ['dev', '已开发', dev.length]], '搜索车站', fill);
       tools.insertBefore(lineSel, tools.querySelector('.grow'));
+      tools.insertBefore(h('button', { class: 'btn sm primary', 'data-tip': '自动筛选并立即开发所有预期月净收益为正、资金足够的未满级车站', onclick: function () {
+        const T0 = CM.TOD, lvList = T0.LEVELS.map(function (_, i) { return i; }).filter(Boolean);
+        let picked = null, bestLv = 0;
+        for (const lv of lvList.slice().reverse()) {
+          const q = self.batchTodQuote(list.map(function (r) { return r.sid; }), lv);
+          const good = q.items.filter(function (it) { return Number.isFinite(it.payback) && it.net > 0 && (g.econ.isFree() || it.cost <= g.econ.funds); });
+          if (good.length) {
+            let cost = 0; const items = [];
+            for (const it of good.sort(function (a, b) { return a.payback - b.payback; })) {
+              if (!g.econ.isFree() && cost + it.cost > g.econ.funds) continue;
+              cost += it.cost; items.push(it);
+            }
+            if (items.length) { picked = { level: lv, items: items, cost: cost, skip: q.skip, loss: 0 }; bestLv = lv; break; }
+          }
+        }
+        if (!picked) { self.toast('当前没有可立即开发且预期盈利的车站（或资金不足）', 'info'); return; }
+        const res = self.applyBatchTod(picked);
+        if (res && res.error) self.toast(res.error, 'bad');
+        else { self.toast('已一键开发 ' + res.n + ' 座盈利车站至 ' + T0.LEVELS[bestLv].name + (g.econ.isFree() ? '' : '（投入 ' + U.fmtMoney(picked.cost) + '）'), 'good'); draw(); }
+      } }, ic('bag', 14), '一键开发盈利车站'), tools.querySelector('.grow'));
       tools.insertBefore(h('button', { class: 'btn sm' + (st.batch ? ' primary' : ''), 'data-batch': 'toggle', 'aria-pressed': st.batch ? 'true' : 'false', 'data-tip': '勾选多座车站，一起调整规模、商业开发和装修', onclick: function () { sfx('tap'); st.batch = !st.batch; st.ask = 0; if (!st.batch) st.sel.clear(); draw(); } }, ic('check', 14), st.batch ? '退出批量' : '批量操作'), tools.querySelector('.grow'));
       setContent([tools, batch, devMap, host, pager]);
     };
@@ -1108,7 +1133,73 @@
         h('button', { class: 'btn sm primary', disabled: can.ok ? null : true, 'data-tip': can.ok ? null : can.reason, onclick: function () { const r = g.confirmDraft(); if (!r.ok) self.toast(r.reason || '不能确认', 'bad'); } }, ic('check', 13), '确认建设'));
       I18(draftBar);
     };
-    const VIEWS = { home: overview, lines: linesView, stations: stationsView, fleet: fleetView, finance: financeView, takeover: takeoverView, line: lineDetail, station: stationDetail, fare: fareView, gates: gatesView };
+    const policyPage = function (security) {
+      const P = CM.StationPolicy;
+      if (!P) return setContent([empty('shield', '车站政策模块未加载')]);
+      const s = g.stationPolicy || P.init(g);
+      const v = st.policyDraft || (st.policyDraft = Object.assign({}, s));
+      const paint = function () { policyPage(security); };
+      const money = function (n) { return U.fmtMoney(n, 2); };
+      const row = function (key, label, options, help) {
+        return h('div', { class: 'sp-row', style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px', padding: '10px 0', borderBottom: '1px solid var(--line)' } },
+          h('div', null, h('b', null, label), h('div', { class: 'tiny muted' }, help)),
+          h('div', { class: 'seg-ctl sm' }, options.map(function (name, i) {
+            return h('button', { class: +v[key] === i ? 'on' : '', 'aria-pressed': String(+v[key] === i), onclick: function () {
+              v[key] = typeof s[key] === 'boolean' ? !!i : i; paint();
+            } }, name);
+          })));
+      };
+      const apply = function (keys, msg) {
+        if (g.pending || g.jumping) return self.toast('请等待当前操作结束', 'info');
+        for (const k of keys) s[k] = v[k];
+        if (security) {
+          for (const ctx of Object.values(g.model.ctxs || {})) for (const p of (ctx.per || [])) p.securityQueue = null;
+          g.model.wake(2); g.invalidatePrediction('安检调整，重新计算建设预测');
+          g.logEvent({ tag: '经营', title: '调整安检', desc: P.caption(s, g.mapId) });
+        }
+        g.touch(); self.markUnsaved(); st.policyDraft = null; draw();
+        self.toast(msg || '设置已保存', 'good');
+      };
+      if (!security) {
+        setBar([['建设标准']]);
+        const keys = ['screen', 'gates', 'vertical', 'lift', 'alert', 'auto'];
+        const avail = P.available(g.clock.y);
+        const card = h('section', { class: 'mc-card mc-pad' },
+          row('screen', '站台屏蔽门', ['不设', '半高门', '全高门'], avail < 1 ? '1980 年后可设半高门，2000 年后可设全高门' : (avail < 2 ? '2000 年后可设全高门' : '全高屏蔽门提高安全与候车舒适度')),
+          row('gates', '闸机密度', ['精简', '标准', '充足'], '决定站厅进出站闸机通流上限'),
+          row('vertical', '楼梯与扶梯', ['纯楼梯', '常规扶梯', '双倍扶梯'], '影响站台垂直疏散能力与运维费'),
+          row('lift', '无障碍电梯', ['无', '配备'], '提高无障碍覆盖率与站内通达性'),
+          row('alert', '闸机扩容提醒', ['关闭', '开启'], '高峰客流超过闸机能力 85% 时提醒'),
+          row('auto', '自动付费扩容', ['关闭', '开启'], '按月为普通站自动增设闸机（双城/跨境地图仅提示）'),
+          h('div', { class: 'row', style: { gap: '8px', marginTop: '14px', flexWrap: 'wrap' } },
+            h('button', { class: 'btn primary', onclick: function () { apply(keys, '新站建设标准已保存'); } }, '保存新站标准'),
+            h('button', { class: 'btn', onclick: function () {
+              const r = P.applyAll(g, { screen: v.screen, gates: v.gates, vertical: v.vertical, lift: v.lift });
+              if (!r.ok) self.toast(r.why || '改造失败', 'bad');
+              else if (!r.count) self.toast('所有既有车站均已达到或高于该标准', 'info');
+              else { self.markUnsaved(); st.policyDraft = null; draw(); self.toast('已批量改造 ' + r.count + ' 座车站（花费 ' + U.fmtMoney(r.cost) + '）', 'good'); }
+            } }, '批量应用到全部既有车站')));
+        setContent([card]);
+        return;
+      }
+      setBar([['安检管理']]);
+      const q = P.security(v), pair = P.month(g, v), eq = pair[0], wages = pair[1], keys = ['scope', 'machines', 'staff', 'strict'];
+      const scopes = P.hasSubScope(g.mapId) ? ['关闭', '全网', P.subScopeLabel(g.mapId)] : ['关闭', '全网'];
+      const card = h('section', { class: 'mc-card mc-pad' },
+        h('div', { class: 'row', style: { gap: '8px', marginBottom: '8px', alignItems: 'center' } },
+          ic('shield', 20), h('b', null, '当前状态：' + P.caption(s, g.mapId)), h('span', { class: 'grow' }),
+          h('button', { class: 'btn sm ghost', disabled: s.scope ? null : true, onclick: function () { v.scope = 0; apply(['scope'], '全网安检已关闭'); } }, '关闭安检')),
+        row('scope', '执行范围', scopes, '仅对地铁/轻轨进站生效（自动跳过公交站与国铁站）'),
+        row('machines', '安检机配置', ['精简', '标准', '加强'], '预计设备月费 ' + money(eq)),
+        row('staff', '安检人员', ['精简', '标准', '充足'], '预计人员月费 ' + money(wages)),
+        row('strict', '严格程度', ['简单', '常规', '严格'], '检查越严格，进站越慢、排队越长'),
+        h('div', { class: 'note', style: { marginTop: '10px' } }, '本月已支出安检运维 ' + money(g.econ.cur.security || 0) + '，上月支出 ' + money((g.econ.ledger.length ? g.econ.ledger[g.econ.ledger.length - 1].security : 0) || 0) + '。'),
+        h('div', { class: 'row', style: { gap: '8px', marginTop: '12px' } },
+          h('button', { class: 'btn ghost', onclick: function () { Object.assign(v, P.defaults(g.mapId)); paint(); } }, '恢复默认'),
+          h('button', { class: 'btn primary', onclick: function () { apply(keys, '安检政策已更新'); } }, '应用安检政策')));
+      setContent([h('div', { class: 'mc-kpis' }, kpi('预计月费', money(eq + wages), '设备与人员'), kpi('进站能力', q ? '−' + (100 * q.loss).toFixed(1) + '%' : '无影响', '相对关闭安检'), kpi('每次进站', q ? '+' + q.sec + ' 秒' : '无延误', '不含高峰排队')), card]);
+    };
+    const VIEWS = { security: function () { policyPage(true); }, standards: function () { policyPage(false); }, home: overview, lines: linesView, stations: stationsView, fleet: fleetView, finance: financeView, takeover: takeoverView, line: lineDetail, station: stationDetail, fare: fareView, gates: gatesView };
     const draw = function () {
       if (CM.game !== g) { close(null, true); return; }
       const keepLive = self.live;   // 详情面板的定时刷新项不受影响；App 内容按月与操作刷新

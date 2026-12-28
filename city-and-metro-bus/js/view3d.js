@@ -321,9 +321,9 @@
     this.trackCommands.length = 0;
     return true;
   };
-  // rel（v3.9 制式线型）：相对本线彩带的宽度倍数——市域快轨的深色边 > 1（不加地面 / 地下纹样），单轨空心双线的淡色内芯 < 1；推近收窄到桥面时按同样比例
-  View3D.prototype.queueTrack = function (R, cs, col, alpha, width, rel) {
-    this.trackCommands.push({ cs: cs, col: col, alpha: alpha, width: width / R.lineWidthPx(), rel: rel || 1 });
+  // rel（v3.9 制式线型）：相对本线彩带的宽度倍数；style（v5.78 单 Pass 合并）：0 标准 · 1 高铁 hsr · 2 城际 ic · 3 单轨空心 hollow · 4 快轨深边 edge
+  View3D.prototype.queueTrack = function (R, cs, col, alpha, width, rel, style) {
+    this.trackCommands.push({ cs: cs, col: col, alpha: alpha, width: width / R.lineWidthPx(), rel: rel || 1, style: style || 0 });
   };
   View3D.prototype.clearTracks = function () {
     this.gTracks.clear();
@@ -340,27 +340,38 @@
     this.gTracks.scale.y = R.h3;
     if (!this.trackMaterials) {
       const vertexShader = [
-        'attribute vec3 other; attribute vec4 routeColor; attribute float side; attribute float routeWidth; attribute float routeType; attribute float along; attribute float routeShift; attribute float routeRel;',
-        'uniform vec2 resolution; uniform float lineWidth; uniform float casing;uniform float caseExtra;uniform float undergroundDepth;uniform float uStruct;uniform float uCapR;uniform float uDeckW;',
-        'varying vec4 vColor; varying float vType; varying float vAlong; varying float vSide; varying float vFlat;',
+        'attribute vec3 other; attribute vec4 routeColor; attribute float side; attribute float routeWidth; attribute float routeType; attribute float along; attribute float routeShift; attribute float routeRel; attribute float routeStyle; attribute float inMountain;',
+        'uniform vec2 resolution; uniform float lineWidth; uniform float casing;uniform float caseExtra;uniform float undergroundDepth;uniform float uStruct;uniform float uCapR;uniform float uDeckW;uniform float uTerr;',
+        'varying vec4 vColor; varying float vType; varying float vAlong; varying float vSide; varying float vFlat; varying float vStyle; varying float vMount;',
         'void main(){vec3 point=position,adjacent=other;point.y=(point.y<0.0?point.y*undergroundDepth:point.y)+0.005;adjacent.y=(adjacent.y<0.0?adjacent.y*undergroundDepth:adjacent.y)+0.005;vec4 p=projectionMatrix*modelViewMatrix*vec4(point,1.0);vec4 q=projectionMatrix*modelViewMatrix*vec4(adjacent,1.0);',
         // 在轨面平面内扩宽，再投影；直接挪 clip.xy 会使宽线边缘与地面深度相交，形成河面上的尖刺与缺口。
         'vec2 tangent=other.xz-position.xz;float len=length(tangent);vec2 n=len>0.00001?vec2(-tangent.y,tangent.x)/len:vec2(0.0,1.0);',
         'vec4 dn=projectionMatrix*modelViewMatrix*vec4(n.x,0.0,n.y,0.0);',
         'vec2 dp=(dn.xy*p.w-p.xy*dn.w)/max(p.w*p.w,0.000001)*resolution*0.5;',
+        // 单 Pass 制式扩边：高铁 hsr（1）和快轨 edge（4）外廓略宽，避免叠层几何与 Z-fighting
+        'float sMul=abs(routeStyle-1.0)<0.2?1.16:(abs(routeStyle-4.0)<0.2?1.32:1.0);',
         // 地铁实体模型（v3.2，metro3d.js）：推近时地面、高架线的彩带收窄到桥面 / 道床上（uStruct 0 → 1），共线错开改为按桥面宽度
-        'float radius=min(routeType>0.5?mix(0.15,uCapR,uStruct):0.15,(lineWidth*routeWidth+casing*caseExtra)*0.5/max(length(dp),0.0001))*routeRel;',
+        'float radius=min(routeType>0.5?mix(0.15,uCapR,uStruct):0.15,(lineWidth*routeWidth*sMul+casing*caseExtra)*0.5/max(length(dp),0.0001))*routeRel;',
         // 共线运营：同一条轨道上的各线路按屏幕线宽并排错开（与 2D 一致）
         'float shift=clamp(routeShift*(lineWidth*routeWidth+1.2)/max(length(dp),0.0001),-0.3,0.3);',
         'if(routeType>0.5)shift=mix(shift,routeShift*uDeckW,uStruct);',
         'p=projectionMatrix*modelViewMatrix*vec4(point+vec3(n.x,0.0,n.y)*(side*radius+shift),1.0);',
-        'gl_Position=p;vColor=routeColor;vType=routeType;vAlong=along;vSide=side;vFlat=routeRel>1.01?1.0:0.0;}'
+        'gl_Position=p;vColor=routeColor;vType=routeType;vAlong=along;vSide=side;vFlat=routeRel>1.01?1.0:0.0;vStyle=routeStyle;vMount=inMountain;}'
       ].join('\n');
       const fragmentShader = [
-        'uniform float uClose;uniform float undergroundDepth;uniform float casing;uniform float styleId;uniform vec3 caseColor;uniform vec3 raisedColor;uniform float uStruct;uniform float uRaisedA;varying vec4 vColor;varying float vType;varying float vAlong;varying float vSide;varying float vFlat;',
-        // 线路风格 styleId：0 标准；1 晴空（全线白边，线路色提亮；高架白色中线，地面白色短线）；2 水墨（外廓改为线路色晕染，线路偏墨，地面为长虚线）
+        'uniform float uClose;uniform float undergroundDepth;uniform float casing;uniform float styleId;uniform vec3 caseColor;uniform vec3 raisedColor;uniform float uStruct;uniform float uRaisedA;uniform float uTerr;varying vec4 vColor;varying float vType;varying float vAlong;varying float vSide;varying float vFlat;varying float vStyle;varying float vMount;',
+        // 线路风格 styleId：0 标准；1 晴空；2 水墨
+        // 制式风格 vStyle：0 标准；1 高铁 hsr；2 城际 ic；3 单轨空心 hollow；4 快轨深边 edge
+        // casing: 1=衬边(depthTest:true), 0=彩带(depthTest:true), 2=穿山隧道虚线透视(depthTest:false)
         'void main(){vec3 c=vColor.rgb;float a=vColor.a,on=step(0.5,fract(vAlong*18.0));',
-        'if(casing>0.5){if(styleId>1.5)a*=0.34*(1.0-abs(vSide)*0.75);else if(styleId>0.5)c=caseColor;else{if(vType<0.5)discard;c=vType>1.5?raisedColor:caseColor;}}',
+        'bool mountXray=vMount>0.5&&uTerr>0.05&&undergroundDepth<0.05;',
+        'if(casing>1.5){if(!mountXray)discard;float dash=step(0.42,fract(vAlong*11.0));if(dash<0.5)discard;if(abs(vSide)>0.82)c=vec3(1.0);a*=0.78*uTerr;gl_FragColor=vec4(c,a);return;}',
+        'if(mountXray)discard;',
+        'if(casing>0.5){if(vFlat>0.5)discard;if(styleId>1.5)a*=0.34*(1.0-abs(vSide)*0.75);else if(styleId>0.5)c=caseColor;else{if(vType<0.5)discard;c=vType>1.5?raisedColor:caseColor;}}',
+        'else if(vStyle>0.5&&vStyle<1.5){float as=abs(vSide);if(as>0.80)c*=0.55;else if(as<0.24)c=vec3(1.0);}',
+        'else if(vStyle>1.5&&vStyle<2.5){if(abs(vSide)<0.26&&on>0.5)c=mix(c,vec3(1.0),0.82);}',
+        'else if(vStyle>2.5&&vStyle<3.5){if(abs(vSide)<0.46)c=mix(c,vec3(1.0),0.70);}',
+        'else if(vStyle>3.5){if(abs(vSide)>0.72)c*=0.55;}',
         'else if(vFlat>0.5){}',   // 市域快轨的深色边（v3.9）：纯色，不加纹样
         'else if(styleId>1.5){c=mix(c,caseColor,0.28);if(vType>0.5&&vType<1.5)a*=on;}',
         'else if(styleId>0.5){vec3 w=vec3(1.0);c=mix(c,w,0.2);if(vType>1.5){if(abs(vSide)<0.26)c=w;}else if(vType>0.5&&abs(vSide)<0.4&&on>0.5)c=w;}',
@@ -370,14 +381,15 @@
         'a*=1.0-uClose*(vType>0.5?1.0:smoothstep(0.0,0.75,undergroundDepth));',
         'gl_FragColor=vec4(c,a);}'
       ].join('\n');
-      this.trackMaterials = [1, 0].map(casing => new T.ShaderMaterial({
-        uniforms: { resolution: { value: new T.Vector2() }, lineWidth: { value: 3 }, undergroundDepth:{value:0}, casing: { value: casing }, caseExtra: { value: 2.5 }, styleId: { value: 0 }, caseColor: { value: new T.Color() }, raisedColor: { value: new T.Color() }, uStruct: { value: 0 }, uCapR: { value: 3.2 / CFG.CELL_M }, uDeckW: { value: 11 / CFG.CELL_M }, uRaisedA: { value: 0.62 }, uClose: { value: 0 } },
-        vertexShader: vertexShader, fragmentShader: fragmentShader, transparent: true, depthTest: true, depthWrite: false, side: T.DoubleSide, forceSinglePass: true
+      this.trackMaterials = [1, 0, 2].map(casing => new T.ShaderMaterial({
+        uniforms: { resolution: { value: new T.Vector2() }, lineWidth: { value: 3 }, undergroundDepth:{value:0}, casing: { value: casing }, caseExtra: { value: 2.5 }, styleId: { value: 0 }, caseColor: { value: new T.Color() }, raisedColor: { value: new T.Color() }, uStruct: { value: 0 }, uCapR: { value: 3.2 / CFG.CELL_M }, uDeckW: { value: 11 / CFG.CELL_M }, uRaisedA: { value: 0.62 }, uClose: { value: 0 }, uTerr: { value: 1 } },
+        vertexShader: vertexShader, fragmentShader: fragmentShader, transparent: true, depthTest: casing < 1.5, depthWrite: false, side: T.DoubleSide, forceSinglePass: true
       }));
     }
     const LS = 'standard', struct = !!(this.metro && this.metro.on), sF = struct ? this.metro.factor(R) : 0;
     for (const mat of this.trackMaterials) {
       mat.uniforms.uStruct.value = sF;
+      mat.uniforms.uTerr.value = this.uTerr ? this.uTerr.value : 1;
       mat.uniforms.styleId.value = LS === 'sky' ? 1 : LS === 'ink' ? 2 : 0; mat.uniforms.caseExtra.value = LS === 'sky' ? 3 : LS === 'ink' ? 9 : 2.5;
       mat.uniforms.resolution.value.set(R.w, R.h); mat.uniforms.lineWidth.value = R.lineWidthPx();
       mat.uniforms.undergroundDepth.value=U.smooth(R.cam.under)*R.underDepth;
@@ -388,37 +400,69 @@
     const key = this.trackSig + (struct ? '|S' : '');   // 地铁实体模型开着时桥墩由 metro3d.js 画，这里不再加细柱
     if (this.trackC === this.trackCompiled && this.trackKey === key) return;
     this.clearTracks(); this.trackC = this.trackCompiled; this.trackKey = key;
-    const pos = [], other = [], colors = [], sides = [], widths = [], types = [], along = [], shifts = [], rels = [], indices = [], pp = [], pc = [];
+    const pos = [], other = [], colors = [], sides = [], widths = [], types = [], along = [], shifts = [], rels = [], styles = [], mounts = [], indices = [], pp = [], pc = [];
     const color = new T.Color(), pierColor = new T.Color(R.th.pier);
+    const hasTerr = !!(R.terrainAt);
+    const cellM = CFG.CELL_M || 250;
     const box = (x, z, h) => {
       const r = 0.007, y = h - 0.008, corners = [[x-r,0,z-r],[x+r,0,z-r],[x+r,0,z+r],[x-r,0,z+r],[x-r,y,z-r],[x+r,y,z-r],[x+r,y,z+r],[x-r,y,z+r]];
       for (const tri of [[0,1,5],[0,5,4],[1,2,6],[1,6,5],[2,3,7],[2,7,6],[3,0,4],[3,4,7],[4,5,6],[4,6,7]]) for (const i of tri) { pp.push(...corners[i]); pc.push(pierColor.r,pierColor.g,pierColor.b); }
     };
     for (const command of commands) {
-      const cs = command.cs, pts = cs.g.pts, type = cs.seg.type === 'underground' ? 0 : cs.seg.type === 'surface' ? 1 : 2;
-      color.set(command.col); let distance = 0, nextPier = 0.16;
-      const tangent = (i, sign) => {const p=pts[i],a=pts[Math.max(0,i-1)],b=pts[Math.min(pts.length-1,i+1)],al=Math.hypot(p[0]-a[0],p[1]-a[1])||1,bl=Math.hypot(b[0]-p[0],b[1]-p[1])||1;let x=(p[0]-a[0])/al+(b[0]-p[0])/bl,z=(p[1]-a[1])/al+(b[1]-p[1])/bl;const n=Math.hypot(x,z)||1;return [p[0]+x/n*sign,p[1]+z/n*sign];};
-      for (let i = 0; i + 1 < pts.length; i++) {
-        const a = pts[i], b = pts[i+1], length = Math.hypot(b[0]-a[0],b[1]-a[1]);
+      const cs = command.cs, pts = cs.g.pts, cum = cs.g.cum, tun = cs.seg.tunnel || null;
+      const type = cs.seg.type === 'underground' ? 0 : cs.seg.type === 'surface' ? 1 : 2;
+      const cw = command.width, cal = command.alpha, crel = command.rel || 1, csty = command.style || 0, csh = cs.shift || 0;
+      const nPts = pts.length, lastPt = nPts - 1;
+      color.set(command.col);
+      const cr = color.r, cg = color.g, cb = color.b;
+      let distance = 0, nextPier = 0.16;
+      for (let i = 0; i < lastPt; i++) {
+        const a = pts[i], b = pts[i + 1], ax = a[0], az = a[1], bx = b[0], bz = b[1];
+        const length = Math.hypot(bx - ax, bz - az);
         if (length < 1e-7) continue;
-        const ta=tangent(i,1),tb=tangent(i+1,-1);
-        const h0 = cs.h[i], h1 = cs.h[i+1], base = pos.length / 3;
+        // 判定该子段是否位于山体隧道内或被 3D 山体遮蔽
+        const dm = (cum ? (cum[i] + cum[i + 1]) * 0.5 : (distance + length * 0.5)) * cellM;
+        const h0 = cs.h[i], h1 = cs.h[i + 1], hMid = (h0 + h1) * 0.5;
+        const inTun = tun && dm >= tun[0] && dm <= tun[1];
+        const underHill = hasTerr && R.terrainAt((ax + bx) * 0.5, (az + bz) * 0.5) > Math.max(0.018, hMid + 0.012);
+        const mt = (inTun || underHill) ? 1.0 : 0.0;
+        // 标量展开两端切线，避免重建轨道时为每个区段顶点分配临时数组
+        const pa = pts[i > 0 ? i - 1 : 0], al0 = Math.hypot(ax - pa[0], az - pa[1]) || 1;
+        const bl0 = Math.hypot(bx - ax, bz - az) || 1;
+        let tx0 = (ax - pa[0]) / al0 + (bx - ax) / bl0, tz0 = (az - pa[1]) / al0 + (bz - az) / bl0;
+        const tn0 = Math.hypot(tx0, tz0) || 1;
+        const tax = ax + tx0 / tn0, taz = az + tz0 / tn0;
+
+        const pb = pts[i + 2 < nPts ? i + 2 : lastPt], al1 = bl0;
+        const bl1 = Math.hypot(pb[0] - bx, pb[1] - bz) || 1;
+        let tx1 = (bx - ax) / al1 + (pb[0] - bx) / bl1, tz1 = (bz - az) / al1 + (pb[1] - bz) / bl1;
+        const tn1 = Math.hypot(tx1, tz1) || 1;
+        const tbx = bx - tx1 / tn1, tbz = bz - tz1 / tn1;
+
+        const d1 = distance + length, base = pos.length / 3;
         // 末端顶点的法线由反向切线求得，共线错开量随之取反
-        for (const [p,q,h,qh,side,d,sh] of [[a,ta,h0,h1,-1,distance,1],[a,ta,h0,h1,1,distance,1],[b,tb,h1,h0,1,distance+length,-1],[b,tb,h1,h0,-1,distance+length,-1]]) {
-          pos.push(p[0],h,p[1]); other.push(q[0],qh,q[1]); sides.push(side); widths.push(command.width); types.push(type); along.push(d); shifts.push((cs.shift || 0) * sh); rels.push(command.rel || 1);
-          colors.push(color.r,color.g,color.b,command.alpha);
-        }
-        indices.push(base,base+1,base+2,base+1,base+3,base+2);
-        if (type === 2 && !struct) while (nextPier < distance + length) {
-          const u = (nextPier-distance)/length, h = h0+(h1-h0)*u;
-          if (h > 0.025) box(a[0]+(b[0]-a[0])*u,a[1]+(b[1]-a[1])*u,h);
+        pos.push(ax, h0, az, ax, h0, az, bx, h1, bz, bx, h1, bz);
+        other.push(tax, h1, taz, tax, h1, taz, tbx, h0, tbz, tbx, h0, tbz);
+        sides.push(-1, 1, 1, -1);
+        widths.push(cw, cw, cw, cw);
+        types.push(type, type, type, type);
+        along.push(distance, distance, d1, d1);
+        shifts.push(csh, csh, -csh, -csh);
+        rels.push(crel, crel, crel, crel);
+        styles.push(csty, csty, csty, csty);
+        mounts.push(mt, mt, mt, mt);
+        colors.push(cr, cg, cb, cal, cr, cg, cb, cal, cr, cg, cb, cal, cr, cg, cb, cal);
+        indices.push(base, base + 1, base + 2, base + 1, base + 3, base + 2);
+        if (type === 2 && !struct && mt < 0.5) while (nextPier < d1) {
+          const u = (nextPier - distance) / length, h = h0 + (h1 - h0) * u;
+          if (h > 0.025) box(ax + (bx - ax) * u, az + (bz - az) * u, h);
           nextPier += 0.32;
         }
-        distance += length;
+        distance = d1;
       }
     }
     const geo = this.trackGeometry = new T.BufferGeometry();
-    for (const [name,array,size] of [['position',pos,3],['other',other,3],['routeColor',colors,4],['side',sides,1],['routeWidth',widths,1],['routeType',types,1],['along',along,1],['routeShift',shifts,1],['routeRel',rels,1]]) geo.setAttribute(name,new T.Float32BufferAttribute(array,size));
+    for (const [name,array,size] of [['position',pos,3],['other',other,3],['routeColor',colors,4],['side',sides,1],['routeWidth',widths,1],['routeType',types,1],['along',along,1],['routeShift',shifts,1],['routeRel',rels,1],['routeStyle',styles,1],['inMountain',mounts,1]]) geo.setAttribute(name,new T.Float32BufferAttribute(array,size));
     geo.setIndex(indices); geo.computeBoundingSphere();
     this.trackMaterials.forEach((mat,i) => { const mesh = new T.Mesh(geo,mat); mesh.renderOrder = i+2; this.gTracks.add(mesh); });
     if (pp.length) {

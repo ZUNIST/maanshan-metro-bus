@@ -285,9 +285,12 @@
           h('small', null, '每月收入约 ' + U.fmtMoney(inc) + '，成本约 ' + U.fmtMoney(I.cost(l))),
           h('small', { class: net < 0 ? 'bad' : '' }, net < 0 ? '按目前客流每月亏损约 ' + U.fmtMoney(-net) : '每月净收益约 ' + U.fmtMoney(net) + (on ? '' : ' · 投入 ' + U.fmtMoney(cost) + (isFinite(pay) ? ' · 约 ' + U.fmtNum(pay, pay < 10 ? 1 : 0) + ' 年回本' : ' · 难以回本')))),
         on ? h('span', { class: 'tag good' }, l === lv ? '经营中' : '已含')
-          : h('span', { class: 'tiny muted' }, l === lv + 1
-            ? ('需周边建成度 ' + (l === 2 ? CM.UrbanGrowth.TOD_L2 : CM.UrbanGrowth.TOD_L3))
-            : '—')));
+          : h('button', { class: 'btn sm' + (l === lv + 1 && net > 0 ? ' primary' : ''), onclick: function () {
+            const q = self.batchTodQuote([id], l);
+            const r = self.applyBatchTod(q);
+            if (r && r.error) self.toast(r.error, 'bad');
+            else { self.toast('「' + s.name + '」已立即开发至' + L.name + (free ? '' : '（投入 ' + U.fmtMoney(q.cost) + '）'), net < 0 ? 'warn' : 'good'); if (after) after(); else self.rerenderPage(); }
+          } }, free ? '立即开发' : '开发 · ' + U.fmtMoney(cost))));
     });
     b.appendChild(list);
     // 地铁带动发展（v2.3）：开发等级同时提高车站对周边新增人口与岗位的吸引
@@ -362,22 +365,20 @@
     return q;
   };
   UI.prototype.applyBatchTod = function (q) {
-    // v5：车站商业等级改由周边开发单元自动决定，不再允许用建设资金逐站/批量购买。
-    // 保留入口只为给旧 UI 一个明确提示，避免玩家点了没反应。
-    return { error: '车站商业已改为随周边开发自动升级：请在「城市发展 → 开发单元」调整用途与容积率，并推进建设' };
     const g = this.g(), L = CM.TOD.LEVELS[q.level];
+    if (!q || !q.items || !q.items.length) return { error: '所选车站都已达到这一等级或还没有接入运营线路' };
     const current = this.batchTodQuote(q.items.map(function (it) { return it.id; }), q.level);
     if (!L || current.items.length !== q.items.length || Math.abs(current.cost - q.cost) > 0.001) return { error: '开发报价已变化，请重新选择开发等级后确认' };
-    if (!q.items.length) return { error: '所选车站都已达到这一等级或还没有接入运营线路' };
     if (!g.econ.isFree() && !g.econ.canAffordBuild(q.cost)) return { error: '资金不足：需要 ' + U.fmtMoney(q.cost) };
-    g.econ.spendBuild({ construction: q.cost }, '车站商业开发：' + q.items.length + ' 座车站 → ' + L.name, { y: g.clock.y, m: g.clock.m, d: g.clock.d }, true);
+    if (!g.econ.isFree() && q.cost > 0) g.econ.spendBuild({ construction: q.cost }, '车站商业开发：' + q.items.length + ' 座车站 → ' + L.name, { y: g.clock.y, m: g.clock.m, d: g.clock.d }, true);
     for (const it of q.items) patchDisplay(g, 'stations', it.id, { tod: q.level });
     this.R._smC = null;
+    if (this.R) { this.R._tod = null; this.R._todL = null; }
     this.refreshStationLayers();
-    g.logEvent({ tag: '经营', title: '批量车站商业开发：' + q.items.length + ' 座', desc: '投入约 ' + U.fmtMoney(q.cost) + '，开发等级「' + L.name + '」' });
+    g.logEvent({ tag: '经营', title: '车站商业开发：' + q.items.length + ' 座', desc: '投入约 ' + U.fmtMoney(q.cost) + '，开发等级「' + L.name + '」' });
     if (CM.Sound) CM.Sound.play('develop');
     this.markUnsaved(); this.scheduleAutosave();
-    return { n: q.items.length };
+    return { n: q.items.length, cost: q.cost };
   };
   // 批量装修：只改给出的项，其余保留各站原样；renov 同时按当前年代翻新。免费、不影响客流
   UI.prototype.applyBatchDecor = function (ids, patch, renov) {
@@ -585,6 +586,29 @@
       const isBusSt = M.isBusStation ? M.isBusStation(g.net, id, s) : false;
       if (!isBusSt) {
         el.appendChild(this.todBlock(id));
+    if (CM.Urban && CM.Urban.station) {
+      el.appendChild(this.sec('st-urban', '地铁带动（只读）', '', function () {
+        try {
+          const u = CM.Urban.station(g, id);
+          if (!u) return h('div', { class: 'note' }, '暂无带动统计，通车后随月结更新。');
+          const rows = [
+            ['站点类型', u.type ? CM.Urban.text(u.type) : '—'],
+            ['发展阶段', u.stage ? CM.Urban.text(u.stage) : '—'],
+            ['周边 800m 人口', u.pop != null ? U.fmtPeople(u.pop) : '—'],
+            ['周边 800m 岗位', u.jobs != null ? U.fmtPeople(u.jobs) : '—'],
+            u.dPop ? ['累计带动人口', '+' + U.fmtPeople(u.dPop)] : null,
+            u.dJobs ? ['累计带动岗位', '+' + U.fmtPeople(u.dJobs)] : null,
+          ].filter(Boolean);
+          return h('div', null, self.kv(rows), u.note ? h('div', { class: 'note', style: { marginTop: '6px' } }, CM.Urban.text(u.note)) : null);
+        } catch (e) { return h('div', { class: 'note' }, '统计暂不可用'); }
+      }, false, 'trend'));
+    }
+    if (CM.MobilityUI && CM.MobilityUI.station) {
+      el.appendChild(this.sec('st-mobility', '客流来源与去向', '只读分析', function () {
+        try { return CM.MobilityUI.station(self, id); }
+        catch (e) { return h('div', { class: 'note' }, '分析暂不可用'); }
+      }, false, 'route'));
+    }
         el.appendChild(this.decorBlock(id));
       }
     } else if (official && k !== undefined) {
@@ -1969,33 +1993,40 @@
     else requestAnimationFrame(apply);
   };
   const snd2 = function (n) { if (CM.Sound) CM.Sound.play(n); };
-  // 顶栏「资金」打开的右侧面板：收支、经济、财政（融资功能已迁入「公司运营 · 融资中心」）
+  // 顶栏「资金」打开的右侧面板：默认「财经中心」悬浮抽屉（可一键展开宽屏双栏指挥台），保留收支/经济/财政/多城账户
   UI.prototype.page_finance = function (id) {
     const g = this.g(), E = g.econ, self = this, free = E.isFree();
     const mv = CM.Macro && g.macro ? CM.Macro.view(g) : null;
-    const tabs = [['ov', '收支', 'chart']];
+    const hasCap = !!(CM.Capital && this.finCommandCenter && this.finDrawer);
+    const tabs = [];
+    if (hasCap) tabs.push(['cap', '财经中心', 'wallet']);
+    tabs.push(['ov', '收支', 'chart']);
     if (mv) tabs.push(['econ', '经济', 'trend']);
     tabs.push(['fisc', '财政', 'bank']);
     if (E.cityAccounts && CM.Guangfo) tabs.push(['gf', CM.Guangfo.tabLabel(), 'coin']);
     if (CM.Twin && CM.Twin.on(g)) tabs.push(['tw', '双城账户', 'coin']);
-    let tab = id || this.finTab || 'ov';
-    if (!tabs.some(function (t) { return t[0] === tab; })) tab = 'ov';
+    let tab = id || this.finTab || (hasCap ? 'cap' : 'ov');
+    if (!tabs.some(function (t) { return t[0] === tab; })) tab = hasCap ? 'cap' : 'ov';
     this.finTab = tab;
     const el = h('div', { class: 'fin-page' });
     el.appendChild(this.pageTabs(tabs, tab, function (t) {
       self.finTab = t;
+      if (t !== 'cap') self.finWide = false;
       const top = self.stack[self.stack.length - 1]; if (top && top.kind === 'finance') top.id = t;
       self.renderPage(false); self.rBody.scrollTop = 0;
     }));
     const body = h('div', { class: 'fin-body page-enter' });
     el.appendChild(body);
-    if (tab === 'gf' && E.cityAccounts && CM.Guangfo) this.finGuangfo(body);
-    if (tab === 'tw' && CM.Twin && CM.Twin.on(g)) this.finTwin(body);
+    if (tab === 'cap' && hasCap) {
+      if (this.finWide) this.finCommandCenter(body);
+      else this.finDrawer(body);
+    } else if (tab === 'gf' && E.cityAccounts && CM.Guangfo) this.finGuangfo(body);
+    else if (tab === 'tw' && CM.Twin && CM.Twin.on(g)) this.finTwin(body);
     else if (tab === 'econ') this.finEcon(body, mv);
     else if (tab === 'fisc') this.finFiscal(body, mv);
     else this.finOverview(body, mv);
     if (g.macroError) body.appendChild(this.callout('warn', 'warn', g.macroError));
-    return { title: '财政与经济', el: el };
+    return { title: this.finWide && tab === 'cap' ? '财经中心 · 双栏指挥台' : '财政与经济', el: el };
   };
   UI.prototype.finGuangfo = function (body) {
     const self = this, g = this.g(), E = g.econ, A = E.cityAccounts;
@@ -2153,6 +2184,7 @@
         free || !c.reward ? null : row('gift', '任务奖励', '+' + U.fmtMoney(c.reward), 'in'),
         free || !c.fleetSale ? null : row('train', '出售列车（残值）', '+' + U.fmtMoney(c.fleetSale), 'in'),
         row('train', '运营成本', '−' + U.fmtMoney(c.ops), 'out'),
+        c.security > 0.01 ? row('shield', '其中安检运维', '−' + U.fmtMoney(c.security), 'out') : null,
         c.todCost > 0.05 ? row('bag', '车站商业成本', '−' + U.fmtMoney(c.todCost), 'out') : null,
         free || !c.pppOut ? null : row('briefcase', '合同支出（保证金、分成、违约）', '−' + U.fmtMoney(c.pppOut), 'out'),
         free || !c.equityOut ? null : row('briefcase', '股权投资与 L2 准入', '−' + U.fmtMoney(c.equityOut), 'out'),
@@ -2418,7 +2450,7 @@
     group('财政收入', [['政府拨款', '+ ' + M(c.grant)], !free && c.opsSub > CM.Economy.MONEY_EPS ? ['其中运营补贴', M(c.opsSub)] : null, ['票款', '+ ' + M(c.fare)], ['车站商业（广告与租金）', '+ ' + M(c.commerce)], c.ppp || g.corp ? ['政府合同（补助、付费与退还保证金）', '+ ' + M(c.ppp)] : null, !free && c.divIn ? ['股权分红收入（含政策补贴）', '+ ' + M(c.divIn)] : null, ['任务奖励', '+ ' + M(c.reward)], c.fleetSale ? ['出售列车（残值）', '+ ' + M(c.fleetSale)] : null], 'in');
     if (!free) group('融资到账（不计入收入）', [['债券募集 → 建设专项资金', '+ ' + M(c.bond)]], 'fin');
     group('建设支出', [['建设与拆迁', '− ' + M(buildOf(c))], !free ? ['其中由专项资金支付', M(c.capexUse)] : null], 'out');
-    group('运营成本', [['列车运行与车站', '− ' + M(c.ops)], c.todCost ? ['车站商业运营与维护', '− ' + M(c.todCost)] : null], 'out');
+    group('运营成本', [['列车运行与车站', '− ' + M(c.ops)], c.security > 0.01 ? ['其中安检运维（设备与人工）', '− ' + M(c.security)] : null, c.todCost ? ['车站商业运营与维护', '− ' + M(c.todCost)] : null], 'out');
     if (!free && (c.pppOut || c.equityOut || c.railOut || g.corp)) group('合同与股权支出', [c.pppOut ? ['保证金、地价、超额分成与违约金', '− ' + M(c.pppOut)] : null, c.equityOut ? ['股权投资与 L2 准入', '− ' + M(c.equityOut)] : null, c.railOut ? ['国铁 L1 公交化补贴', '− ' + M(c.railOut)] : null], 'out');
     if (!free) group('偿债', [['利息', '− ' + M(c.interest)], ['本金偿还', '− ' + M(c.principal)], ['逾期费用', '− ' + M(c.penalty)]], 'debt');
     box.appendChild(h('div', { class: 'note', style: { marginTop: '6px' } }, '每日运营成本约 ' + U.fmtMoney(E.dailyOps(g.model.daily, g.compiled, g.clock.y)) + '（列车运行 + ' + g.compiled.stations.length + ' 座车站），票款与运营成本逐日结算；利息与本金在每月初拨款之后支付。'));

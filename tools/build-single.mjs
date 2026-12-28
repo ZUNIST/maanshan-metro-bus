@@ -70,10 +70,15 @@ for (const t of tags) {
 }
 result += html.slice(last);
 
-// ---- 2. 样式与图标 ----
-const css = inlineLogos(await readFile(path.join(root, 'css/style.css'), 'utf8'));
-result = result.replace(/[ \t]*<link rel="stylesheet" href="css\/style\.css">/,
-  '  <style>\n' + esc(css.replace(/<\/style/gi, '<\\/style')) + '\n  </style>');
+// ---- 2. 样式与图标（支持多份 CSS 全部内联） ----
+const cssTags = [...result.matchAll(/[ \t]*<link[^>]*rel="stylesheet"[^>]*href="([^"]+)"[^>]*>\r?\n?/g)];
+for (const ct of cssTags) {
+  const [whole, href] = ct;
+  if (/^https?:\/\//i.test(href)) continue;
+  const cssText = inlineLogos(await readFile(path.join(root, href), 'utf8'));
+  result = result.replace(whole,
+    '  <style data-href="' + escAttr(href) + '">\n' + esc(cssText.replace(/<\/style/gi, '<\\/style')) + '\n  </style>\n');
+}
 
 const icon = await readFile(path.join(root, 'img/favicon.png'));
 result = result.replace(/[ \t]*<link rel="icon"[^>]*>/,

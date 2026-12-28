@@ -106,7 +106,7 @@
     const btn = function (icon, label, onclick, opts) {
       opts = opts || {};
       return h('button', { class: 'start-btn' + (opts.primary ? ' primary' : ''), disabled: opts.disabled ? true : null, onclick: onclick },
-        ic(icon), h('span', { class: 'lb' }, label), opts.sub ? h('span', { class: 'sub' }, opts.sub) : null, ic('chev', 18, 'chev'));
+        icon === 'clock' && latest && CM.WorkspaceUI && CM.WorkspaceUI.preview ? CM.WorkspaceUI.preview(latest) : ic(icon), h('span', { class: 'lb' }, label), opts.sub ? h('span', { class: 'sub' }, opts.sub) : null, ic('chev', 18, 'chev'));
     };
     const title = CM.I18n && CM.I18n.get() === 'en' ? h('h1', { class: 'start-title' }, '城市与地铁') : h('h1', { class: 'start-title' }, '城市', h('span', { class: 'yu' }, '与'), '地铁');
     // v3.65：标题下标注本分支身份与版本（照社区修改版的惯例，如原作者 Starry 版那样）
@@ -254,10 +254,12 @@
       items[id] = it; list.appendChild(it);
     });
     list.appendChild(empty);
+    let wsBrowse = null;
     const drawList = function () {
       let shown = 0;
       for (const id of all) { const ok = scenarios(id).some(match); items[id].classList.toggle('hidden-el', !ok); if (ok) shown++; }
       empty.classList.toggle('hidden-el', shown > 0);
+      if (wsBrowse) wsBrowse.update(shown);
       count.textContent = shown === all.length ? '共 ' + all.length + ' 座' : shown + ' / ' + all.length + ' 座';
       // 当前选中的剧本被筛掉时，优先切到同城符合条件的剧本，否则选中第一座可见城市
       if (shown && !match(sel)) {
@@ -452,6 +454,9 @@
       const n = vis[k < 0 ? (dir > 0 ? 0 : vis.length - 1) : (k + dir + vis.length) % vis.length];
       pickCard(n);
     });
+    if (CM.WorkspaceUI && CM.WorkspaceUI.maps) {
+      try { wsBrowse = CM.WorkspaceUI.maps(rail, stage, filters, F, search); } catch (e) { console.warn('WorkspaceUI.maps 跳过', e); }
+    }
     drawStage(); drawList();
     this.openScreen(root, back, 'msel2', tr || 'fwd');
     requestAnimationFrame(function () { root.focus({ preventScroll: true }); const it = items[cardOf(sel)]; if (it) it.scrollIntoView({ block: 'nearest' }); });

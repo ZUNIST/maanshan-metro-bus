@@ -152,7 +152,23 @@
     this.layerBtn = h('button', { class: 'dockbtn layers', 'data-tip': '图层', 'data-side': 'right', 'aria-haspopup': 'dialog', 'aria-expanded': 'false', onclick: function () { self.toggleLayerPanel(); } }, ic('layers'), h('span', { class: 'lb' }, '图层'));
     this.dockBtns = {};
     this.layerPanel = h('div', { id: 'layerPanel', class: 'glass hidden', role: 'dialog', 'aria-label': '图层', inert: true });
-    window.addEventListener('pointerdown', function (e) { if (!self.layerPanel.classList.contains('hidden') && !self.layerPanel.contains(e.target) && !self.layerBtn.contains(e.target)) self.toggleLayerPanel(false); }, true);
+    window.addEventListener('pointerdown', function (e) {
+      if (!self.layerPanel.classList.contains('hidden') && !self.layerPanel.contains(e.target) && !self.layerBtn.contains(e.target)) {
+        self.toggleLayerPanel(false);
+        if (self.R && e.target === self.R.cv) { e.stopImmediatePropagation(); e.preventDefault(); }
+      }
+    }, true);
+    // 焦点留在界面按钮上时，阻止 Space/Enter 冒泡触发地图暂停或确认建设
+    window.addEventListener('keydown', function (e) {
+      if (e.altKey || e.ctrlKey || e.metaKey) return;
+      if (e.key !== 'Enter' && e.key !== ' ') return;
+      const t = e.target;
+      if (!t || t.tagName !== 'BUTTON' || !t.matches || !t.matches(':focus-visible')) return;
+      if (t.closest('#toolbar, #dock, #hudTop, #buildStack, #layerPanel, #legendCard')) {
+        if (e.repeat) e.preventDefault();
+        e.stopPropagation();
+      }
+    }, false);
     this.legendCard = h('aside', { id: 'legendCard', class: 'hud glass hidden' });
     // 轨道制式卡（v5.1）：与图例同款的独立浮层卡片，取代原来挤在图层面板里的小框。
     // 图层面板是「选哪一层」，这张卡是「只看哪种制式」，两件事分开，卡片常驻在地图左上。
@@ -747,7 +763,7 @@
       if (ev && ev.changed && hasOps) g.requestPrediction();
     }
   };
-  UI.prototype.drawOverlay = function (ctx, R) { this.tools.drawOverlay(ctx, R); if (this.tools.tagRect || this.tools.tagPrev) this.placeTip(this.tools.tagRect); if (CM.Corp) CM.Corp.drawOverlay(ctx, R, this); this.updateScale(R); if (this.updateCompass) this.updateCompass(R); };
+  UI.prototype.drawOverlay = function (ctx, R) { this.tools.drawOverlay(ctx, R); if (this.tools.tagRect || this.tools.tagPrev) this.placeTip(this.tools.tagRect); if (CM.Corp) CM.Corp.drawOverlay(ctx, R, this); if (CM.MobilityUI && CM.MobilityUI.draw) CM.MobilityUI.draw(this, ctx, R); this.updateScale(R); if (this.updateCompass) this.updateCompass(R); };
   // 比例尺：画面中心横向 100 px 对应的地面距离，长度取 1-2-5 序列里不超过约 120 px 的最大值；只在内容变化时写入
   const SCALE_M = [10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000, 50000, 100000];
   UI.prototype.updateScale = function (R) {
@@ -767,9 +783,11 @@
   };
 
 
-  // 只在内容变化时写入（v2.3）：每帧重写会替换指针下的子节点，悬停提示与样式随之闪烁
+  // 只在内容变化时写入（v2.3 / v5.78）：避免无变化属性写入触发浏览器样式失效
   const setH = function (el, html) { if (el._h !== html) { el._h = html; el.innerHTML = html; } };
   const setT = function (el, text) { if (el._t !== text) { el._t = text; el.textContent = text; } };
+  const setA = function (el, k, v) { const c = el._a || (el._a = {}); if (c[k] !== v) { c[k] = v; el.setAttribute(k, v); } };
+  const setC = function (el, cls) { if (el._c !== cls) { el._c = cls; el.className = cls; } };
   UI.prototype.updateTop = function () {
     const g = this.g(), c = this.pills, d = g.model.daily || {};
     const W = g.model.weights(g.clock.minute);
@@ -778,14 +796,14 @@
     const slowing = g.peakSlowNow();
     setT(c.date.k, UI.weekdayName(g.clock) + ' · ' + per.name + (slowing ? ' · 慢放中' : ''));
     if (slowing !== this._peakOn) { this._peakOn = slowing; this.tbtns.peak.classList.toggle('active', slowing); }
-    c.date.el.setAttribute('data-tip', g.stageName() + ' · 点击查看日期、时段与城市发展');
+    setA(c.date.el, 'data-tip', g.stageName() + ' · 点击查看日期、时段与城市发展');
     const rg = this.dayRing, frac = (g.clock.minute % 1440) / 1440;
-    rg.arc.setAttribute('stroke-dashoffset', String(rg.C * (1 - frac)));
+    setA(rg.arc, 'stroke-dashoffset', (rg.C * (1 - frac)).toFixed(2));
     const night = g.clock.minute < 360 || g.clock.minute >= 1140;
     if (night !== rg.night) { rg.night = night; rg.ico.innerHTML = night ? I.moon : I.sun; rg.el.classList.toggle('night', night); }
     if (g.econ.isFree()) {
       setT(c.money.k, '资金'); this._moneyCity = null; setH(c.money.v, '∞ <small>自由建造</small>');
-      c.money.el.setAttribute('data-tip', '自由建造模式（资金无限） · 点击查看详情');
+      setA(c.money.el, 'data-tip', '自由建造模式（资金无限） · 点击查看详情');
     }
     else if (CM.Guangfo && CM.Guangfo.on() && g.econ.cityAccounts) {
       CM.Guangfo.align(g.econ);
@@ -803,9 +821,9 @@
         this.tweenNum(c.money.v, this._funds == null ? f : this._funds, f, function (x) { return U.fmtMoney(x, undefined, curMo); });
       }
       this._funds = f; this._moneyCity = cid;
-      c.money.v.className = 'v' + (f < 0 ? ' bad' : '');
+      setC(c.money.v, 'v' + (f < 0 ? ' bad' : ''));
       const fxNote = (curMo && curMo.div && curMo.div !== 1) ? ('（汇率 1 ' + (curMo.unit || curMo.code || '') + ' = ' + curMo.div + ' 人民币，内核统一人民币记账）') : '';
-      c.money.el.setAttribute('data-tip', CM.Guangfo.ids.map(function (id) {
+      setA(c.money.el, 'data-tip', CM.Guangfo.ids.map(function (id) {
         const m = CM.Guangfo.moneyOf ? CM.Guangfo.moneyOf(id) : undefined;
         return ((CM.Guangfo.names && CM.Guangfo.names[id]) || id) + '：' + U.fmtMoney(g.econ.cityAccounts.cash[id], undefined, m);
       }).join(' · ') + ' · 合计(RMB)：' + U.fmtMoney(g.econ.funds) + fxNote + '（拖地图越界自动切换，不刷新地图）');
@@ -815,8 +833,8 @@
       if (this._funds != null && Math.abs(f - this._funds) >= 300) this.moneyFloat(f - this._funds);
       this.tweenNum(c.money.v, this._funds == null ? f : this._funds, f, function (x) { return U.fmtMoney(x); });
       this._funds = f;
-      c.money.v.className = 'v' + (f < 0 ? ' bad' : '');
-      c.money.el.setAttribute('data-tip', '一般资金：' + U.fmtMoney(f) + (g.econ.capex > 0.5 ? ' · 建设专项：' + U.fmtMoney(g.econ.capex) : '') + ' · 点击查看详情');
+      setC(c.money.v, 'v' + (f < 0 ? ' bad' : ''));
+      setA(c.money.el, 'data-tip', '一般资金：' + U.fmtMoney(f) + (g.econ.capex > 0.5 ? ' · 建设专项：' + U.fmtMoney(g.econ.capex) : '') + ' · 点击查看详情');
     }
     const tot = this._tot && this._totCity === g.city && this._totVer === g.city.version ? this._tot : (this._tot = g.city.totals(), this._totCity = g.city, this._totVer = g.city.version, this._tot);
     if (CM.Guangfo && CM.Guangfo.on() && g.econ && g.econ.cityAccounts && CM.Guangfo.popByCity) {
@@ -831,14 +849,14 @@
         this.tweenNum(c.pop.v, this._popShown == null ? curPop : this._popShown, curPop, U.fmtPeople);
       }
       this._popShown = curPop; this._popCity = cid;
-      c.pop.el.setAttribute('data-tip', CM.Guangfo.ids.map(function (id) {
+      setA(c.pop.el, 'data-tip', CM.Guangfo.ids.map(function (id) {
         return ((CM.Guangfo.names && CM.Guangfo.names[id]) || id) + '：' + U.fmtPeople(pb.by[id] || 0);
       }).join(' · ') + ' · 全图合计：' + U.fmtPeople(pb.total) + ' · 点击查看详情');
     } else {
       setT(c.pop.k, '人口'); this._popCity = null;
       this.tweenNum(c.pop.v, this._popShown == null ? tot.pop : this._popShown, tot.pop, U.fmtPeople);
       this._popShown = tot.pop;
-      c.pop.el.setAttribute('data-tip', '常住人口：' + U.fmtPeople(tot.pop) + ' · 点击查看详情');
+      setA(c.pop.el, 'data-tip', '常住人口：' + U.fmtPeople(tot.pop) + ' · 点击查看详情');
     }
     const hist = g.history, prev = hist.length > 1 ? hist[hist.length - 2] : null;
     const trend = function (cur, old, betterUp, pct) {
@@ -851,7 +869,7 @@
     if (!this._congT || performance.now() - this._congT > 900) { this._congT = performance.now(); this._cong = g.model.cityCongAt(W); }
     const cg = this._cong,congLevel=CM.Model.congestionLevel(cg);
     setH(c.cong.v, cg.toFixed(2) + ' <small>' + CM.Model.congestionNames[congLevel] + '</small>');
-    c.cong.badge.className = 'badge ' + ['b-green', 'b-gold', 'b-orange', 'b-red'][congLevel];
+    setC(c.cong.badge, 'badge ' + ['b-green', 'b-gold', 'b-orange', 'b-red'][congLevel]);
     // 城市经济：最近一年的实际增速（尚无完整年度时为本年预测）与经济环境；教程等未启用的地图不显示
     const hasEco = CM.Settings.get('detail') === 'pro' && !!(g.macro && CM.Macro);
     c.econ.el.classList.toggle('gone', !hasEco);
@@ -860,8 +878,8 @@
       const mv = CM.Macro.view(g), L = mv.last, gr = L && L.growth != null ? L.growth : mv.fc.growth;
       c.econ.v.innerHTML = U.esc(gr == null ? '—' : UI.pctS(gr)) + ' <small>' + U.esc(mv.env.label) + '</small>';
       c.econ.k.textContent = L && L.growth != null ? L.y + ' 年实际增长' : '本年预测增长';
-      c.econ.badge.className = 'badge ' + (mv.env.cls === 'good' ? 'b-green' : (mv.env.cls === 'bad' ? 'b-red' : (mv.env.cls === 'warn' ? 'b-orange' : 'b-violet')));
-      c.econ.el.setAttribute('data-tip', '城市经济：' + mv.env.label + ' · ' + (L ? L.y + ' 年 GDP ' + UI.fmtBig(L.nom) : '本年 GDP 预测 ' + UI.fmtBig(mv.fc.nom)) + ' · 点击查看');
+      setC(c.econ.badge, 'badge ' + (mv.env.cls === 'good' ? 'b-green' : (mv.env.cls === 'bad' ? 'b-red' : (mv.env.cls === 'warn' ? 'b-orange' : 'b-violet'))));
+      setA(c.econ.el, 'data-tip', '城市经济：' + mv.env.label + ' · ' + (L ? L.y + ' 年 GDP ' + UI.fmtBig(L.nom) : '本年 GDP 预测 ' + UI.fmtBig(mv.fc.nom)) + ' · 点击查看');
     }
     const sat = g.econ.sat;
     setH(c.sat.v, Math.round(sat) + ' ' + trend(sat, prev && prev.sat, true));
@@ -2399,8 +2417,26 @@
     const self = this;
     const badge = h('span', { class: 'badge lc-badge' }, ic(L.icon)); badge.style.background = L.color;
     this._revenueLegend = L.id === 'tod' ? this.R.stationRevenue() : null;
-    card.append(h('div', { class: 'lc-head' }, badge, h('div', { class: 'p-title' }, L.name), h('button', { class: 'iconbtn', 'data-tip': '关闭图层', onclick: function () { self.setLayer('none'); } }, ic('close'))),
-      h('div', { class: 'lc-body' }, this.legend(L.id)));
+    const legendEl = this.legend(L.id);
+    const barEl = legendEl && legendEl.querySelector && legendEl.querySelector('.bar');
+    const swatchGrad = barEl && barEl.style ? barEl.style.background : '';
+    const foldBtn = h('button', {
+      type: 'button',
+      class: 'ly-fold',
+      'aria-expanded': String(!this._lyFold),
+      'aria-label': (this._lyFold ? '展开图例' : '收起图例') + ' · ' + L.name,
+      onclick: function () {
+        self._lyFold = !self._lyFold;
+        card.classList.toggle('ly-closed', !!self._lyFold);
+        foldBtn.setAttribute('aria-expanded', String(!self._lyFold));
+        foldBtn.setAttribute('aria-label', (self._lyFold ? '展开图例' : '收起图例') + ' · ' + L.name);
+        self.placeFeed();
+        if (self.modeCardOpen()) { self._legendTop0 = null; self.layoutLeftCards(); }
+      }
+    }, badge, h('span', { class: 'ly-label' }, h('b', null, L.name), h('i', { style: { background: swatchGrad || L.color } })), ic('chev', 14));
+    card.classList.toggle('ly-closed', !!this._lyFold);
+    card.append(h('div', { class: 'lc-head' }, foldBtn, h('button', { class: 'iconbtn', 'data-tip': '关闭图层', onclick: function () { self.setLayer('none'); } }, ic('close'))),
+      h('div', { class: 'lc-body' }, legendEl));
     card.lastElementChild.scrollTop = scrollTop;
     card.classList.remove('hidden');
     this.placeFeed();
@@ -2791,35 +2827,50 @@
         opts('econK', [['gdp', '按 GDP'], ['pop', '按人口'], ['pc', '按人均']]);
         opts('econLines', [[0, '隐藏轨道'], [1, '显示轨道']]);   // v3.72：轨道线网可开关，默认隐藏，看分区更干净
         const ec = CM.EconLayer && CM.EconLayer.stats(self.g());
-        const pc = R.layerOpt.econK === 'pc';
+        const k = (R.layerOpt && R.layerOpt.econK) || 'gdp';
+        const valOf = function (d) {
+          if (k === 'pop') return d.pop;
+          if (k === 'pc') return d.pop > 0 ? d.gdp / d.pop : -1;
+          return d.gdp;
+        };
+        const txtOf = function (d) {
+          if (k === 'pop') return CM.EconLayer.popText(d.pop);
+          if (k === 'pc') return CM.EconLayer.perCapitaText(d.gdp, d.pop);
+          return CM.EconLayer.gdpText(d.gdp);
+        };
         if (ec) {
           const grads = CM.Renderer.ECON_COLORS || [[222, 118, 76]];
-          let items;
-          if (pc) {
-            // 按人均：全部区县从高到低排名（人均 GDP 是「效率」指标，看的就是名次）
-            items = ec.districts.slice().sort(function (a, b) {
-              const pa = a.pop > 0 ? a.gdp / a.pop : -1, pb = b.pop > 0 ? b.gdp / b.pop : -1;
-              return pb - pa;
-            }).map(function (d, i) { return { d: d, rank: i + 1, txt: CM.EconLayer.perCapitaText(d.gdp, d.pop) }; });
-          } else {
-            items = ec.districts.slice(0, 4).map(function (d) {
-              return { d: d, rank: 0, txt: R.layerOpt.econK === 'pop' ? CM.EconLayer.popText(d.pop) : CM.EconLayer.gdpText(d.gdp) };
-            });
-          }
+          // 三种指标（GDP / 人口 / 人均）统一列出全部区县并按当前指标从高到低排名
+          const items = ec.districts.slice().sort(function (a, b) {
+            return valOf(b) - valOf(a);
+          }).map(function (d, i) { return { d: d, rank: i + 1, txt: txtOf(d) }; });
+          const listWrap = ec.districts.length > 10
+            ? h('div', { style: { maxHeight: '260px', overflowY: 'auto', paddingRight: '4px' } })
+            : box;
           for (const it of items) {
             const d = it.d, ci = d.colorIdx != null ? d.colorIdx : 0, c = grads[ci % grads.length];
-            box.appendChild(h('div', { class: 'li' },
+            listWrap.appendChild(h('div', {
+              class: 'li',
+              style: { cursor: 'pointer' },
+              onclick: function () { R.flyTo(d.x, d.y, Math.max(R.cam.zoom, 12)); }
+            },
               h('span', { class: 'swatch', style: { background: 'rgb(' + c.join(',') + ')' } }),
-              pc ? h('span', { style: { minWidth: '16px', color: 'var(--muted)', fontVariantNumeric: 'tabular-nums' } }, it.rank + '.') : null,
+              h('span', { style: { minWidth: '20px', color: 'var(--muted)', fontVariantNumeric: 'tabular-nums' } }, it.rank + '.'),
               d.name + ' · ' + it.txt));
           }
-          box.appendChild(h('div', { class: 'tiny muted', style: { margin: '4px 0 2px' } },
-            pc ? ('全市 ' + CM.EconLayer.perCapitaText(ec.total.gdp, ec.total.pop) + ' · 共 ' + ec.districts.length + ' 个区县，按人均从高到低')
-              : ('全区 ' + (R.layerOpt.econK === 'pop' ? CM.EconLayer.popText(ec.total.pop) : CM.EconLayer.gdpText(ec.total.gdp)) + ' · 共 ' + ec.districts.length + ' 个区县')));
+          if (listWrap !== box) box.appendChild(listWrap);
+          const sumTxt = k === 'pc'
+            ? ('全市 ' + CM.EconLayer.perCapitaText(ec.total.gdp, ec.total.pop) + ' · 共 ' + ec.districts.length + ' 个区县，按人均从高到低')
+            : (k === 'pop'
+              ? ('全区 ' + CM.EconLayer.popText(ec.total.pop) + ' · 共 ' + ec.districts.length + ' 个区县，按人口从高到低')
+              : ('全区 ' + CM.EconLayer.gdpText(ec.total.gdp) + ' · 共 ' + ec.districts.length + ' 个区县，按 GDP 从高到低'));
+          box.appendChild(h('div', { class: 'tiny muted', style: { margin: '4px 0 2px' } }, sumTxt));
         }
-        note = pc
-          ? '按人均 GDP（区 GDP ÷ 区人口）着色：颜色越深人均越高，图上每个区县都标出人均与全市名次，图例按名次排列。人均是效率指标，适合比较各区县「用同样的人产出多少」；总量高但人多的地方，人均可能并不高。'
-          : '按区县连续着色并标出 GDP、常住人口与人均 GDP：区县 GDP = 全城 GDP × 该区岗位占全城岗位的比例（宏观模型口径，随经济与城市发展变化）；人口为城镇人口，人均 GDP = 区 GDP ÷ 区人口。地图放大后还会标出各片区明细。';
+        note = k === 'pc'
+          ? '按人均 GDP（区 GDP ÷ 区人口）着色：颜色越深人均越高，图上每个区县都会高亮人均并标出全市名次，图例按名次完整排列。点击列表可快速定位区县。'
+          : (k === 'pop'
+            ? '按常住人口着色：颜色越深人口越多，图上每个区县都会高亮人口并标出全市名次，图例按名次完整排列。点击列表可快速定位区县。'
+            : '按区县 GDP 着色：区县 GDP = 全城 GDP × 该区岗位占全城岗位的比例（宏观模型口径），图上每个区县都会高亮 GDP 并标出全市名次，图例按名次完整排列。点击列表可快速定位区县。');
         break;
       }
       case 'co': {
@@ -2903,7 +2954,53 @@
         li(CC[0], AX.enabled() ? '畅通 · 实线' : '畅通', 'line'); li(CC[1], AX.enabled() ? '缓行 · 长虚线' : '缓行', 'line'); li(CC[2], AX.enabled() ? '拥堵 · 点线' : '拥堵', 'line'); li(CC[3], AX.enabled() ? '严重拥堵 · 点划线' : '严重拥堵', 'line'); note = '颜色按实际行驶时间 ÷ 自由流时间：<1.15 畅通，1.15–1.35 缓行，1.35–1.60 拥堵，≥1.60 严重拥堵；显示较拥堵方向。可切换工作日早高峰，与任务和建设效果使用同一口径；「拥堵变化」显示地铁开通以来道路的缓解。'; break;
       }
       case 'flow': {
-        opts('flow', [['all', '全部'], ['car', CM.DATA.bg ? '非地铁' : '汽车'], ['metro', '地铁']]);
+        const gPF = self.g(), hasPF = CM.PopFlow && CM.PopFlow.active(gPF);
+        const fOpts = [['all', '全部'], ['car', CM.DATA.bg ? '非地铁' : '汽车'], ['metro', '地铁']];
+        if (hasPF) fOpts.push(['migration', '人口迁移']);
+        opts('flow', fOpts);
+        if (R.layerOpt.flow === 'migration' && hasPF) {
+          if (!gPF.popFlow || !gPF.popFlow.lastMonth) CM.PopFlow.monthly(gPF);
+          const lm = gPF.popFlow && gPF.popFlow.lastMonth;
+          li('#0f9d6e', '净流入板块（气泡大小 = 月净增幅）');
+          li('#d64545', '净流出板块（高地价/岗位虹吸）');
+          li('#2563eb', '轨交连通迁移走廊', 'line');
+          li('#d97706', '公路迁移走廊', 'line');
+          if (lm) {
+            const cn = lm.cityNet || {}, cp = lm.cityPop || {};
+            const fmtNet = v => (v >= 0 ? '+' : '') + U.fmtNum(v);
+            const sumRow = h('div', { style: { display: 'grid', gridTemplateColumns: 'repeat(3,1fr)', gap: '4px', margin: '6px 0', fontSize: '11px' } },
+              ['nj', 'ms', 'cz'].map(cid => h('div', { style: { padding: '4px 6px', borderRadius: '6px', background: 'rgba(127,127,127,0.08)' } },
+                h('div', { style: { opacity: 0.72 } }, { nj: '南京', ms: '马鞍山', cz: '滁州' }[cid]),
+                h('b', null, ((cp[cid] || 0) / 10000).toFixed(1) + '万'),
+                h('div', { style: { color: (cn[cid] || 0) >= 0 ? '#0f9d6e' : '#d64545', fontWeight: 600 } }, fmtNet(cn[cid] || 0) + '/月')
+              ))
+            );
+            box.appendChild(sumRow);
+            const topIn = lm.nodes.slice().sort((a, b) => b.net - a.net).slice(0, 5);
+            const topOut = lm.nodes.slice().sort((a, b) => a.net - b.net).slice(0, 5);
+            const makeChips = (list, color) => h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: '4px', marginTop: '3px' } },
+              list.map(nd => h('button', {
+                class: 'btn sm ghost', style: { padding: '1px 6px', fontSize: '11px', color: color },
+                onclick: function () { R.flyTo(nd.x, nd.y, Math.max(R.cam.zoom, 14)); }
+              }, nd.name + ' ' + fmtNet(nd.net)))
+            );
+            box.appendChild(h('div', { style: { fontSize: '11px', marginTop: '4px', opacity: 0.85 } }, '净流入 Top 5（点击定位）'));
+            box.appendChild(makeChips(topIn, '#0f9d6e'));
+            box.appendChild(h('div', { style: { fontSize: '11px', marginTop: '5px', opacity: 0.85 } }, '净流出 Top 5（点击定位）'));
+            box.appendChild(makeChips(topOut, '#d64545'));
+            if (lm.topFlows && lm.topFlows.length) {
+              box.appendChild(h('div', { style: { fontSize: '11px', marginTop: '5px', opacity: 0.85 } }, '主要迁移走廊 Top 5'));
+              for (const fl of lm.topFlows.slice(0, 5)) {
+                box.appendChild(h('div', { style: { fontSize: '11px', display: 'flex', justifyContent: 'space-between', opacity: 0.9, padding: '1px 0' } },
+                  h('span', null, fl.fromName + ' → ' + fl.toName + (fl.hasRail ? ' 🚇' : '')),
+                  h('b', null, U.fmtNum(fl.count) + '/月 · ' + fl.effMin + '分')
+                ));
+              }
+            }
+          }
+          note = '基于职住比、地价外溢与真实轨交通勤时间每月模拟人口迁移；总量严格守恒（本月迁移 ' + (lm ? U.fmtNum(lm.movedTotal) : 0) + ' 人）。开通跨城轨交可显著改变卫星城与跨城流动。';
+          break;
+        }
         if (R.layerOpt.flow === 'all') {
           li('#80869a', CM.DATA.bg ? '非地铁出行' : '汽车出行', 'line');
           li('#2166cc', '其中乘地铁（箭头中间的蓝色部分）', 'line');
@@ -3178,7 +3275,7 @@
     this.rBody.scrollTop = scroll;
     const wasClosed = this.right.classList.contains('closed');
     // 宽屏面板（约 780px）：公司运营，以及同风格三页签的「城市发展」（v5.59）
-    const isWide = top.kind === 'companies' || top.kind === 'development';
+    const isWide = top.kind === 'companies' || top.kind === 'development' || (top.kind === 'finance' && !!this.finWide);
     const wideChanged = this.right.classList.contains('panel-wide') !== isWide;
     this.right.classList.toggle('panel-wide', isWide);
     this.right.inert = false;
@@ -4348,6 +4445,9 @@
         h('button', { class: 'btn sm ghost', onclick: function () { self.confirm('恢复默认设置？', '所有设置恢复为默认值，存档不受影响。', '恢复默认', function () { S.reset(); self.showSettings(cur); self.toast('已恢复默认设置', 'info'); }, true, 'gear'); } }, '恢复默认'),
         h('button', { class: 'btn primary sm', onclick: back }, '完成')));
     show(cur, true);
+    if (CM.WorkspaceUI && CM.WorkspaceUI.settings) {
+      try { CM.WorkspaceUI.settings(card, nav, body, SET_TABS, pages, show); } catch (e) { console.warn('WorkspaceUI.settings 跳过', e); }
+    }
     this.openScreen(card, back);
   };
   // 文本文档（使用许可、第三方声明）：在游戏内显示，不打开外部程序。
@@ -4500,6 +4600,9 @@
         h('button', { class: 'btn', onclick: function () { fileIn.click(); } }, ic('import'), '导入存档文件'),
         CM.CloudSync ? h('button', { class: 'btn', onclick: function () { self.showCloudSyncModal(inGame, function () { self.showSaveManager(inGame, mapId, onBack); }); } }, ic('upload'), 'GitHub 云同步') : null,
         h('button', { class: 'btn primary', onclick: back }, inGame ? '关闭' : '返回')));
+    if (CM.WorkspaceUI && CM.WorkspaceUI.saves) {
+      try { CM.WorkspaceUI.saves(card, list); } catch (e) { console.warn('WorkspaceUI.saves 跳过', e); }
+    }
     this.openScreen(card, back);
   };
   UI.prototype.showCloudSyncModal = function (inGame, onBack) {

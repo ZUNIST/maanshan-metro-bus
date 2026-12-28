@@ -122,12 +122,12 @@
     this.color.lerp(this.cabinLight||(this.cabinLight=new T.Color(0xffe5b3)),amount);
     return this.color.getHex();
   }
-  trains(R,A,N){const q={},pos={},span={},C=CM.CFG.CELL_M,under=U.smooth(R.cam.under),tierOk=R.detail.tier<2;let budget=1800;
+  trains(R,A,N){const q=this._trQ||(this._trQ={}),pos=this._trPos||(this._trPos={}),span=this._trSpan||(this._trSpan={}),C=CM.CFG.CELL_M,under=U.smooth(R.cam.under),tierOk=R.detail.tier<2;let budget=1800;
     // 地铁实体模型（v3.2）：推近时列车从「看得清的放大尺寸」回到接近真实（约 1.6 倍 → 最近约 1.1 倍），两个方向分别跑在桥面的两条轨道上
     const sF=this.V.metro?this.V.metro.factor(R):0,zm=R.cam.zoom,cap=U.lerp(28,U.lerp(1.6,1,U.smooth(U.clamp((zm-150)/170,0,1))),sF);
-    const a={},b={};
-    const list=R.follow?[R.follow,...A.trains.filter(t=>t!==R.follow)]:A.trains;
-    for(const tr of list){if(!tr.g||tr.drawn!==R.frame||tr.alpha<.08||budget<=0)continue;const rt=tr.g.rt;
+    const a=this._trA||(this._trA={}),b=this._trB||(this._trB={});
+    const fol=R.follow,allT=A.trains,nT=allT.length;
+    for(let ti=fol?-1:0;ti<nT;ti++){const tr=ti<0?fol:allT[ti];if(ti>=0&&tr===fol)continue;if(!tr.g||tr.drawn!==R.frame||tr.alpha<.08||budget<=0)continue;const rt=tr.g.rt;
       if(R.lineVisible){const netL=(R.drawnC&&R.drawnC.net&&R.drawnC.net.lines)||(R.game&&R.game.net&&R.game.net.lines);const tl=(netL&&(netL[rt.lineId]||(rt.line&&netL[rt.line])))||(rt.line&&typeof rt.line==='object'?rt.line:null);if(tl&&!R.lineVisible(tl))continue;}
       A.trainPos(tr,pos);U.posAt(rt.pts,rt.cum,pos.d,q);A.trainSpan(tr,pos,span);
       const phase=tr.animation||A.phase(tr,{}),L=tr.g.legs[tr.leg],lf=L?A.trainLoad(tr):0,look=A.trainLook(tr,R,lf),color=look.color;

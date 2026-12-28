@@ -439,13 +439,15 @@
     }
 
     // 股权分红：账面可分配净利润包含国家政策补贴与下属子公司向上分红，扣除贷款利息；
-    // 按 govPct% 分配给公营主网（按线路所在城市分账），按 eq.holders 分配给各股东公司
+    // 按 govPct% 分配给公营主网（若控股 ≥51% 且设定了分红策略，按 growth 20% / balanced 45% / cashcow 75% 执行）
     const divInM = fin.divRecvMonth || 0;
     const bookNet = net + centralPay + divInM - (debtSvc.interest || 0);
+    const polDef = (CM.Capital && CM.Capital.DIV_POLICIES && eq.divPolicy) ? CM.Capital.DIV_POLICIES[eq.divPolicy] : null;
+    const divRatio = (govPct >= 51 && polDef) ? polDef.pct : 1.0;
     let divPaid = 0, divHolderPaid = 0;
     if (bookNet > 0.01 && fin.cash > 0.01) {
       if (govPct > 0) {
-        divPaid = Math.min(fin.cash, bookNet * (govPct / 100));
+        divPaid = Math.min(fin.cash, bookNet * divRatio * (govPct / 100));
         if (divPaid > 0.01) {
           fin.cash -= divPaid;
           eq.divTotal = (eq.divTotal || 0) + divPaid;
@@ -832,7 +834,11 @@
     else if (odM >= 1 || ratio >= 0.8) { grade = 'A'; spread = 0.011; color = '#c0461a'; quotaMul = 0.6; }
     else if (ratio >= 0.55) { grade = 'AA'; spread = 0.0045; color = '#b58900'; quotaMul = 0.85; }
     else if (ratio >= 0.3) { grade = 'AA+'; spread = 0.001; color = '#2f6fb6'; quotaMul = 1.0; }
-    return { grade: grade, spread: spread, color: color, ratio: ratio, limit: limit, used: used, room: Math.max(0, limit - used), quotaMul: quotaMul, distress: distress, overdue: od, overdueMonths: odM };
+    // 母公司增信担保：公营主网 DSCR >= 1.35 且绝对控股 (>=51%) 时，利率 -0.50%、额度 ×1.20
+    const parentGuarantee = !!(CM.Capital && CM.Capital.hasParentGuarantee && CM.Capital.hasParentGuarantee(g, c));
+    if (parentGuarantee) { spread -= 0.005; quotaMul *= 1.20; }
+    const effLimit = parentGuarantee ? Math.round(limit * 1.20) : limit;
+    return { grade: grade, spread: spread, color: color, ratio: ratio, limit: effLimit, used: used, room: Math.max(0, effLimit - used), quotaMul: quotaMul, distress: distress, overdue: od, overdueMonths: odM, parentGuarantee: parentGuarantee };
   };
   P.loanRate = function (g, c, kind) {
     const def = P.LOAN_DEF[kind] || P.LOAN_DEF.rail;

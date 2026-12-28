@@ -10,7 +10,7 @@
   //   运营成本 ops · 利息 interest · 本金偿还 principal · 逾期费用 penalty
   //   v2.5：车站商业（TOD）运营成本 todCost · 政府合同收入 ppp（建设补助、可用性付费、客流保底、退还保证金）· 合同支出 pppOut（保证金、地价、超额分成、违约金）
   function blankMonth(y, m, funds, capex) {
-    return { y: y, m: m, start: funds, grant: 0, fare: 0, construction: 0, demolition: 0, upgrade: 0, relocation: 0, ops: 0, reward: 0,
+    return { y: y, m: m, start: funds, grant: 0, fare: 0, construction: 0, demolition: 0, upgrade: 0, relocation: 0, ops: 0, security: 0, reward: 0,
       bond: 0, interest: 0, principal: 0, penalty: 0, capexUse: 0, capexStart: capex || 0, days: 0, wdDays: 0, weDays: 0, end: funds, commerce: 0, todCost: 0, ppp: 0, pppOut: 0, fleetSale: 0, divIn: 0, equityOut: 0, railOut: 0 };
   }
   const BUILD_KINDS = ['construction', 'demolition', 'upgrade', 'relocation'];
@@ -154,6 +154,7 @@
     const ops = this.dailyOps(daily, compiled, year, game);
     this.income('fare', fareWan, weights?.fare);
     this.spend('ops', ops, weights?.ops);
+    if (this.lastSecurityCost > 0) this.cur.security = (this.cur.security || 0) + this.lastSecurityCost;
     // 国铁运营权：接管的线路若有票款分成（railShare），按已归属玩家的国铁票款每日计提
     const railway = compiled?.net?.lines?.l900000;
     if (railway?.railOwned && railway.railShare) this.spend('pppOut', (daily?.ready ? daily.railFare || 0 : 0) * railway.railShare / 10000);
@@ -184,7 +185,8 @@
       const s = g && g.net && g.net.stations ? g.net.stations[st && st.id] : null;
       if (!st || !s || (C.serviced && !C.serviced[k])) { out[k] = 0; continue; }
       const base = (CM.Metro && CM.Metro.stationOpsBase) ? CM.Metro.stationOpsBase(net || st, st) : (CFG.ops.stationDaily[st.size] || 0);
-      out[k] = base * mul(s) * oi;
+      const jurOps = (C.stJ && CM.Juris && CM.Juris.opsK) ? CM.Juris.opsK(C.stJ[k], year == null ? (g && g.clock ? g.clock.y : CFG.START.y) : year) : 1;
+      out[k] = base * mul(s) * jurOps * oi;
     }
     return out;
   };
@@ -203,11 +205,20 @@
       return false;
     };
     const lnet = compiled.net;
+    const sp = CM.StationPolicy, secPol = sp && sp.security ? sp.security(this.stationPolicy) : null;
+    let secCost = 0;
     const stationCost = compiled.stations.reduce(function (cost, station, idx) {
       const base = (CM.Metro && CM.Metro.stationOpsBase) ? CM.Metro.stationOpsBase(lnet, station) : (owned(station) ? CFG.ops.stationDaily[station.size] : 0);
-      if (!base) return cost;
       const share = privSet && compiled.stationLines ? Economy._stationPubShare(lnet, compiled.stationLines[idx], privSet) : 1;
-      return cost + base * share;
+      let extra = 0;
+      if (sp && station && !station.v && !station.rail && station.equipment && sp.upkeep) extra += sp.upkeep(station) * share;
+      if (secPol && sp.applies && sp.applies(secPol, compiled, idx, game && game.city)) {
+        const jurK = compiled.stJ && CM.Juris && CM.Juris.opsK ? CM.Juris.opsK(compiled.stJ[idx], year) : 1;
+        const sc = (CFG.ops.stationDaily[station.size] || 0) * jurK * (secPol.equipment + secPol.labor) * share;
+        secCost += sc; extra += sc;
+      }
+      if (!base && !extra) return cost;
+      return cost + base * share + extra;
     }, 0);
     // 付费区换乘通道（v3.94）：通道本身的照明、通风、保洁按日计（万元/天），并入车站运营费（跳过私营专属通道）
     let linkCost = 0;
@@ -216,7 +227,9 @@
       if (privSet && CM.Metro.linkCo && privSet.has(CM.Metro.linkCo(lnet, l))) continue;
       linkCost += CM.Metro.linkOps(lnet, l);
     }
-    return (km * CFG.ops.carKmCost + stationCost + linkCost) * this.opsIndex(year);
+    const oi = this.opsIndex(year);
+    this.lastSecurityCost = secCost * oi;
+    return (km * CFG.ops.carKmCost + stationCost + linkCost) * oi;
   };
 
   // 拨款与满意度调整（mods）：until 为最后一个生效的月份（含当月），N 个月的效果记为 ym + N − 1
@@ -661,11 +674,12 @@
       if (CM.Guangfo.overdue(this, id) <= MONEY_EPS) odM = 0;
     }
     const ratio = debt / annual;
-    if (odM >= 3 || ratio >= 4.5) return { grade: 'BBB', spread: 0.015, quotaMul: 0.35, ratio: ratio, color: '#b42318' };
-    if (odM >= 1 || ratio >= 3.2) return { grade: 'A', spread: 0.0085, quotaMul: 0.60, ratio: ratio, color: '#c46b1a' };
-    if (ratio >= 2.0) return { grade: 'AA', spread: 0.0035, quotaMul: 0.85, ratio: ratio, color: '#b58900' };
-    if (ratio >= 1.0) return { grade: 'AA+', spread: 0, quotaMul: 1.00, ratio: ratio, color: '#2f6fb6' };
-    return { grade: 'AAA', spread: -0.003, quotaMul: 1.15, ratio: ratio, color: '#0f7f5c' };
+    const capAdj = (CM.Capital && CM.Capital.ratingBonus) ? CM.Capital.ratingBonus(this, accountId) : 0;
+    if (odM >= 3 || ratio >= 4.5) return { grade: 'BBB', spread: Math.max(-0.005, 0.015 + capAdj), quotaMul: 0.35, ratio: ratio, color: '#b42318' };
+    if (odM >= 1 || ratio >= 3.2) return { grade: 'A', spread: Math.max(-0.005, 0.0085 + capAdj), quotaMul: 0.60, ratio: ratio, color: '#c46b1a' };
+    if (ratio >= 2.0) return { grade: 'AA', spread: Math.max(-0.005, 0.0035 + capAdj), quotaMul: 0.85, ratio: ratio, color: '#b58900' };
+    if (ratio >= 1.0) return { grade: 'AA+', spread: Math.max(-0.005, 0 + capAdj), quotaMul: 1.00, ratio: ratio, color: '#2f6fb6' };
+    return { grade: 'AAA', spread: Math.max(-0.005, -0.003 + capAdj), quotaMul: 1.15, ratio: ratio, color: '#0f7f5c' };
   };
   Economy.prototype.bondQuote = function (kind, y, term) {
     const def = BOND_DEF[kind] || BOND_DEF.local;

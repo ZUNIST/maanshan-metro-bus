@@ -135,7 +135,7 @@ assert(L27.filter(l => l.grade === 'IC' && l.speed < 200).length === 0, 'all IC 
 const hsrModels = (CM.Fleet && CM.Fleet.MODELS || []).filter(m => m.sys === 'hsr');
 const icModels = hsrModels.filter(m => m.grades && m.grades.includes('IC'));
 const srModels = hsrModels.filter(m => m.grades && m.grades.includes('HSR'));
-assert(hsrModels.length === 10 && icModels.length === 4 && srModels.length === 6, '10 realistic HSR models (4 IC + 6 HSR, got ' + hsrModels.length + ')');
+assert(hsrModels.length >= 12 && icModels.length >= 5 && srModels.length >= 7, '>=12 HSR models incl. early compat (got ' + hsrModels.length + ')');
 assert(icModels.some(m => m.from <= 2010 && m.kmh >= 200) && icModels.some(m => m.from <= 2010 && m.kmh >= 250), '2010 start has IC 200 & 250 models');
 assert(srModels.some(m => m.from <= 2010 && m.kmh >= 300) && srModels.some(m => m.from <= 2010 && m.kmh >= 350), '2010 start has HSR 300 & 350 models');
 assert(L27.filter(l => l.sys === 'intercity').length === 0, 'no legacy intercity sys left in data_gba_lines');
@@ -200,7 +200,7 @@ assert(allTypes.includes('underground') && allTypes.includes('elevated') && allT
   const apm = L27.find(l => l.name === '广州APM线');
   assert(apm && apm.sys === 'tram', '广州APM线改为有轨电车制式（sys=tram）');
   const gdIC = L27.filter(l => l.co === 'gd_ic').map(l => l.name).sort();
-  assert(gdIC.join(',') === ['广佛环线', '广肇城际', '广惠城际', '广清城际', '穗深城际', '琶莲城际'].sort().join(','), '广东城际 5 线（含广佛环线/琶莲）+ 琶莲单列');
+  assert(gdIC.join(',') === ['广佛东环（新白广段）', '广佛环线', '广肇城际', '广惠城际', '广清城际', '穗深城际', '琶莲城际'].sort().join(','), '广东城际 5 线（含拆分后的广佛东环新白广段与琶莲）');
   const cr2027 = L27.filter(l => l.co === 'cr_gz').map(l => l.name);
   for (const nm of ['广深城际', '京广高铁', '广珠城际', '广深港高铁', '杭深铁路', '南广铁路', '贵广高铁', '广肇城际', '广惠城际', '深湛铁路', '穗深城际', '珠机城际', '广佛环线', '广清城际', '赣深高铁', '甬广高铁', '广湛高铁']) {
     if (nm === '广肇城际' || nm === '广惠城际' || nm === '穗深城际' || nm === '广佛环线' || nm === '广清城际') continue;
@@ -209,7 +209,7 @@ assert(allTypes.includes('underground') && allTypes.includes('elevated') && allT
   const g35 = CM.MAP_LIST.find(m => m.id === 'gba2035');
   assert(g35 && g35.data.initialNetwork.lines === CM.GBA_LINES_2035, 'gba2035 登记并载入 GBA_LINES_2035');
   const L35 = CM.GBA_LINES_2035;
-  assert(L35.length === 115, '2035 全网 115 条线（' + L35.length + '）');
+  assert(L35.length === 116, '2035 全网 116 条线（' + L35.length + '，含拆分新白广段）');
   const n35 = new Set(L35.map(l => l.name));
   for (const nm of ['深惠城际', '深大城际', '南中城际', '芳白城际', '广花城际', '佛穗莞城际', '深汕高铁', '深南高铁', '珠肇高铁', '广河高铁', '广深第二高铁', '广珠澳高铁']) assert(n35.has(nm), '2035 规划落地：' + nm);
   // 跨境换乘档位与海关
@@ -234,9 +234,8 @@ assert(allTypes.includes('underground') && allTypes.includes('elevated') && allT
 {
   const bendsOf = (l) => l.stations.slice(1).map(s => (s[6] || []).length);
   const sz = L27.find(l => l.name === '深湛铁路');
-  assert(sz && sz.stations.map(s => s[0]).join('→') === '江门→双水镇→台山→开平南→阳江方向', '深湛铁路站序：江门→双水镇→台山→开平南→阳江方向（西出图幅，非断头路）');
+  assert(sz && sz.stations.map(s => s[0]).join('→') === '江门→双水镇→台山→开平南', '深湛铁路站序：江门→双水镇→台山→开平南（移除假占位站）');
   assert(bendsOf(sz).every(n => n > 0), '深湛铁路各区段沿真实轨道走廊有折点');
-  assert(sz.stations[4][1] < 1.5, '深湛铁路西端延至图幅西缘');
   const jmBranch = L27.find(l => l.name === '广珠城际江门支线');
   assert(jmBranch && jmBranch.stations.map(s => s[0]).join('→') === '江门→江门东→江海→古镇→小榄', '广珠城际江门支线接入江门，深湛铁路两端均非孤岛断头');
   const gzIntercity = L27.find(l => l.name === '广珠城际');
@@ -260,20 +259,21 @@ assert(allTypes.includes('underground') && allTypes.includes('elevated') && allT
   const gs2 = L27.find(l => l.name === '赣深高铁');
   assert(gs2 && gs2.stations.map(s => s[0]).join('→') === '深圳北→光明城→东莞南→仲恺→惠州北', '赣深高铁站序：深圳北→光明城→东莞南→仲恺→惠州北');
   assert(bendsOf(gs2).every(n => n > 0), '赣深高铁各区段沿真实轨道走廊有折点');
-  // 视觉分层回退：地铁 thin 线型仅线宽微调，高铁/城际不套额外线型
+  // 精致视觉分档：高铁（细外框+白实芯）、城际（白虚线芯）、地铁（纯色薄线）
   const savedSys = CM.CFG.systems;
   CM.CFG.systems = Object.assign({}, savedSys, gba.cfg.systems, { list: gba.cfg.systems.list.slice(), def: gba.cfg.systems.def });
   const mlook = CM.Metro.sysLook({ sys: 'metro', grade: 'M1' });
   const iclook = CM.Metro.sysLook({ sys: 'hsr', grade: 'IC' });
   const hlook = CM.Metro.sysLook({ sys: 'hsr', grade: 'HSR' });
   CM.CFG.systems = savedSys;
-  assert(mlook && mlook.kind === 'thin' && Math.abs(mlook.k - 0.75) < 1e-6, '地铁制式线型回到 thin，仅线宽微调至 0.75');
-  assert(!iclook && !hlook, '高铁/城际不套额外制式线型（视觉分层已回退）');
+  assert(mlook && mlook.kind === 'thin' && Math.abs(mlook.k - 0.72) < 1e-6, '地铁制式线型为 thin，线宽 0.72');
+  assert(iclook && iclook.kind === 'ic' && Math.abs(iclook.k - 0.78) < 1e-6, '城际制式线型为 ic（白虚线中线），线宽 0.78');
+  assert(hlook && hlook.kind === 'hsr' && Math.abs(hlook.k - 0.84) < 1e-6, '高铁制式线型为 hsr（细外框+白实芯），线宽 0.84');
 }
 
 // ===== 2035 全规划（地铁/中运量/延伸）与边界 =====
 {
-  assert(L27.length === 81, '2027 既有全网 81 条（含运营中运量有轨电车与江门支线）');
+  assert(L27.length === 82, '2027 既有全网 82 条（含拆分新白广段）');
   const trams27 = L27.filter(l => l.sys === 'tram').map(l => l.name);
   for (const nm of ['海珠有轨电车1号线', '黄埔有轨电车1号线', '黄埔有轨电车2号线', '南海有轨电车1号线', '深圳有轨电车（清湖—新澜）', '坪山云巴1号线', '广州APM线']) assert(trams27.includes(nm), '2027 中运量：' + nm);
   const L35m = CM.GBA_LINES_2035;
@@ -290,9 +290,51 @@ assert(allTypes.includes('underground') && allTypes.includes('elevated') && allT
   const tcl = n35('港铁东涌线'); assert(tcl.length === 11 && tcl.includes('东涌西') && tcl.includes('东涌东') && tcl.includes('小蚝湾'), '东涌线延线站点');
   const tml = n35('港铁屯马线'); assert(tml.includes('洪水桥') && tml.length === 28, '屯马线增设洪水桥站');
   assert(n35('黄埔有轨电车2号线').length === 20, '黄埔有轨电车 2 号线延伸至南岗 20 站');
-  // 新线路不得有越界坐标
+  // 新线路不得有越界坐标、自相交、>115° 尖刺折点、同名换乘偏差 >750m 或深圳线路越界香港
   let oob = 0; for (const l of L35m) for (const s of l.stations) if (!(s[1] >= 0 && s[2] >= 0 && s[1] <= 432 && s[2] <= 348)) oob++;
   assert(oob === 0, '2035 全线网站点坐标均在图幅内');
+  const ss2035 = L35m.find(l => l.name === '深汕高铁');
+  assert(ss2035 && ss2035.stations.map(s => s[0]).join('→') === '西丽→罗湖北→深圳坪山→惠阳', '深汕高铁按南线走向：西丽→罗湖北→深圳坪山→惠阳');
+  const gs2_35 = L35m.find(l => l.name === '广深第二高铁');
+  assert(gs2_35 && gs2_35.stations.map(s => s[0]).join('→') === '广州白云→黄埔→东莞中心→深圳机场东→西丽', '广深第二高铁经东莞中心');
+  const sd_35 = L35m.find(l => l.name === '深大城际');
+  assert(sd_35 && sd_35.stations[sd_35.stations.length - 1][0] === '聚龙', '深大城际止于深圳聚龙');
+  const ang3 = (a, b, c) => {
+    const ux = b[0] - a[0], uy = b[1] - a[1], vx = c[0] - b[0], vy = c[1] - b[1];
+    const lu = Math.hypot(ux, uy), lv = Math.hypot(vx, vy);
+    return (lu < 1e-4 || lv < 1e-4) ? 0 : Math.acos(Math.max(-1, Math.min(1, (ux * vx + uy * vy) / (lu * lv)))) * 180 / Math.PI;
+  };
+  const segX = (a, b, c, d) => {
+    const ccw = (p1, p2, p3) => (p3[1] - p1[1]) * (p2[0] - p1[0]) > (p2[1] - p1[1]) * (p3[0] - p1[0]);
+    return (ccw(a, c, d) !== ccw(b, c, d)) && (ccw(a, b, c) !== ccw(a, b, d));
+  };
+  const map27 = new Map(L27.map(l => [l.name, l]));
+  let selfX35 = 0, sharp35 = 0;
+  for (const l of L35m) {
+    const o = map27.get(l.name);
+    if (o && o.stations.length === l.stations.length) continue;
+    const pts = [];
+    for (let i = 0; i < l.stations.length; i++) {
+      const s = l.stations[i];
+      if (i > 0) for (const b of (s[6] || [])) pts.push([b[0], b[1]]);
+      pts.push([s[1], s[2]]);
+    }
+    for (let i = 2; i < pts.length; i++) if (ang3(pts[i - 2], pts[i - 1], pts[i]) > 115) sharp35++;
+    for (let i = 0; i + 1 < pts.length; i++) for (let j = i + 2; j + 1 < pts.length; j++) if (segX(pts[i], pts[i + 1], pts[j], pts[j + 1])) selfX35++;
+  }
+  assert(selfX35 === 0, '2035 新增与延线 0 自相交');
+  assert(sharp35 === 0, '2035 新增与延线 0 尖刺折点 (>115°)');
+  const byNm = new Map();
+  for (const l of L35m) for (const s of l.stations) {
+    if (!byNm.has(s[0])) byNm.set(s[0], []);
+    byNm.get(s[0]).push({ x: s[1], y: s[2], isNew: !map27.has(l.name) });
+  }
+  let mis35 = 0;
+  for (const [, arr] of byNm) for (let i = 0; i < arr.length; i++) for (let j = i + 1; j < arr.length; j++) {
+    const d = Math.hypot(arr[i].x - arr[j].x, arr[i].y - arr[j].y);
+    if (d > 1.5 && d < 60 && (arr[i].isNew || arr[j].isNew)) mis35++;
+  }
+  assert(mis35 === 0, '2035 同名换乘站坐标偏差 <= 750m');
 }
 
 console.log('TEST-GBA DONE');

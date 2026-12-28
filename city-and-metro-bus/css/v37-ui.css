@@ -1,0 +1,129 @@
+/* v3.7 精选 UI 增强样式（仅针对工作台增强、图例折叠、滚动条与触控适配，不改动自定义时间栏/多城HUD/宽公司弹窗） */
+
+/* 隐藏原生滚动条但保留滚动能力 */
+* { scrollbar-width: none !important; }
+*::-webkit-scrollbar { display: none !important; width: 0 !important; height: 0 !important; }
+
+/* 界面文本不可误选，输入控件保留选择 */
+html, body { -webkit-user-select: none; user-select: none; }
+input, textarea, select, [contenteditable]:not([contenteditable="false"]) { -webkit-user-select: text; user-select: text; }
+
+/* KPI 与财务等宽数字 */
+.mc-kpi b, .stats-win .kpi .val, .stats-win .kpi .delta { font-variant-numeric: tabular-nums; }
+
+/* 工作台搜索框与设置搜索结果 */
+.ws-search {
+  display: flex; align-items: center; gap: 8px;
+  background: var(--surface-2); border: 1px solid var(--line-strong);
+  padding: 0 10px; min-width: 0; min-height: 36px;
+  color: var(--muted); border-radius: 11px;
+}
+.ws-search:focus-within { border-color: var(--accent); box-shadow: var(--ring); }
+.ws-search input[type=search] {
+  min-width: 0; width: 100%; border: 0; background: none; box-shadow: none;
+  outline: none; color: var(--text); padding: 0; line-height: 1.5; font-size: 13px;
+}
+.ws-search > .ico, .ws-count { flex: none; }
+.ws-count { font-size: 12px; font-variant-numeric: tabular-nums; }
+.card.settings.tabbed .card-head .ws-search { width: min(44%, 240px); }
+.card.settings.tabbed .set-group::before {
+  content: ""; display: inline-block; width: 4px; height: 1em; border-radius: 2px;
+  background: var(--accent); margin-right: 6px; vertical-align: -2px;
+}
+.card.settings.tabbed .set-row.ws-found:focus {
+  background: var(--accent-soft); outline: 2px solid var(--accent); outline-offset: -2px; border-radius: 10px;
+}
+.ws-results { min-height: 0; overflow: auto; overscroll-behavior: contain; }
+.ws-results[hidden], .ms2-filters[hidden], .ws-saves .game-group[hidden], .ws-compare[hidden] { display: none !important; }
+.ws-result {
+  background: transparent; color: var(--text); cursor: pointer; border: 0;
+  display: flex; width: 100%; align-items: center; text-align: left; gap: 12px;
+  padding: 12px 10px; border-bottom: 1px solid var(--line);
+}
+.ws-result small, .ws-result .ico { color: var(--accent); }
+.ws-result span { flex: 1; overflow-wrap: anywhere; font-weight: 600; }
+.ws-result:hover { background: var(--hover); }
+
+/* 选图筛选折叠按钮 */
+.ws-filter {
+  border: 1px solid transparent; cursor: pointer; display: inline-flex;
+  align-items: center; justify-content: center; gap: 5px; border-radius: 9px;
+  font-weight: 600; padding: 0 10px; height: 32px; flex: none;
+  color: var(--muted); background: var(--surface-2); font-size: 12px;
+}
+.ws-filter.active, .ws-filter[aria-expanded=true] { background: var(--accent-soft); color: var(--accent); }
+.ms2 .ms2-stage.ws-unavailable { opacity: .28; filter: grayscale(.7); pointer-events: none; }
+.ms2 .ms2-list.ws-no-match { height: auto; min-height: 100px; }
+.ms2 .ms2-item.on { box-shadow: inset 3px 0 0 var(--accent); }
+
+/* 存档列表与缩略图 */
+.ws-saves .ws-search { margin: 10px 0; }
+.ws-thumb {
+  display: inline-flex; align-items: center; justify-content: center;
+  flex: none; border-radius: 8px; background: var(--surface-3); overflow: hidden;
+  width: 44px; height: 36px;
+}
+.ws-thumb img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.slot .ws-slot { display: flex; align-items: center; gap: 10px; font-variant-numeric: tabular-nums; }
+.ws-slot .ws-thumb { width: 56px; height: 48px; }
+.ws-slot-meta { min-width: 0; line-height: 1.45; }
+.ws-slot-meta .t { white-space: normal; overflow-wrap: anywhere; }
+.ws-slot-meta small { font-size: 11.5px; }
+
+/* 车库车型并排对比 */
+.ws-model { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 6px 0; }
+.ws-model b { min-width: 0; overflow-wrap: anywhere; color: var(--accent); }
+.ws-model button { flex: none; }
+.ws-compare {
+  display: grid; gap: 7px; grid-template-columns: 1fr 1.2fr 1.35fr;
+  background: var(--surface-2); border: 1px solid var(--line);
+  padding: 10px; border-radius: 12px; align-items: center;
+  font-variant-numeric: tabular-nums; font-size: 12.5px; margin-bottom: 6px;
+}
+.ws-compare small { color: var(--muted); }
+.ws-compare > * { min-width: 0; overflow-wrap: anywhere; }
+.ws-compare select {
+  background: var(--surface-solid); color: var(--text); min-height: 32px;
+  border-radius: 7px; border: 1px solid var(--line-strong); font-size: 12.5px;
+}
+
+/* 图例卡折叠收起 */
+#legendCard .ly-fold {
+  flex: 1; display: flex; align-items: center; justify-content: flex-start;
+  gap: 8px; text-align: left; min-width: 0; min-height: 34px;
+  padding: 2px 4px; border: 0; border-radius: 10px; background: transparent;
+  color: var(--text); cursor: pointer; font: inherit;
+}
+#legendCard .ly-fold:hover { background: var(--hover); }
+#legendCard .ly-fold > .ico { flex: none; color: var(--muted); transition: transform .16s var(--ease); transform: rotate(180deg); }
+#legendCard .ly-label { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 3px; }
+#legendCard .ly-label b { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-weight: 650; }
+#legendCard .ly-label i { display: none; max-width: 118px; height: 4px; border-radius: 4px; }
+#legendCard.ly-closed .lc-body { display: none; }
+#legendCard.ly-closed .ly-fold > .ico { transform: none; }
+#legendCard.ly-closed .ly-label i { display: block; }
+#legendCard.ly-closed { width: auto; min-width: 190px; }
+
+/* 列车跟随卡片紧凑屏 / 横屏 / 触控优化（v3.7） */
+#followCard .fc-grid > div, #followCard .fc-head { min-width: 0; overflow-wrap: anywhere; }
+#followCard .fc-acts > button { flex: none; }
+@media (pointer: coarse) {
+  #followCard .fc-acts > button, #followCard .fc-restore { min-height: 38px; min-width: 38px; }
+}
+@media (max-width: 760px), (max-height: 520px) {
+  body.following:not(.cinema) #followCard { padding: 8px 10px; gap: 5px; }
+  #followCard .fc-grid { gap: 3px; }
+  #followCard .fc-grid > div { padding: 4px; font-size: 11px; }
+  #followCard .fc-grid b, #followCard .fc-status { font-size: 12px; }
+  #followCard .fc-acts { gap: 4px; }
+  #followCard .fc-acts > button { padding-inline: 6px; }
+  #followCard .fc-acts > .fc-ib { min-width: 34px; }
+}
+@media (max-height: 420px) and (orientation: landscape) {
+  body.following:not(.cinema) #followCard { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 3px 6px; }
+  #followCard .fc-pids { grid-column: 1 / -1; padding-top: 0; }
+  #followCard .fc-acts { grid-column: 2; grid-row: 2 / span 2; }
+  #followCard .fc-grid { grid-column: 1 / -1; }
+  #followCard .fc-grid > div { display: block; padding: 2px; text-align: center; }
+  #followCard .fc-grid b { margin-left: 4px; }
+}

@@ -28,16 +28,18 @@
 
   // ---------------- 着色器 ----------------
   const POLY_VS = [
+    'varying vec2 vMapPos;',
     '#ifdef VCOL', 'attribute vec4 vcol; varying vec4 vC; varying vec2 vPlot;', '#endif',
     '#include <fog_pars_vertex>',
-    'void main(){ vec4 mvPosition = modelViewMatrix * vec4(position, 1.0); gl_Position = projectionMatrix * mvPosition;',
+    'void main(){ vec4 wp = modelMatrix * vec4(position, 1.0); vMapPos = wp.xz; vec4 mvPosition = viewMatrix * wp; gl_Position = projectionMatrix * mvPosition;',
     '#ifdef VCOL', ' vC = vcol; vPlot=position.xz;', '#endif',
     '#include <fog_vertex>', '}'].join('\n');
   const POLY_FS = [
-    'uniform vec4 uColor; uniform float uAlpha;',
+    'uniform vec4 uColor; uniform float uAlpha; uniform vec2 uMapSize; varying vec2 vMapPos;',
     '#ifdef VCOL', 'varying vec4 vC;varying vec2 vPlot;uniform float uDetail;uniform sampler2D uGrain;', '#endif',
     '#include <fog_pars_fragment>',
-    'void main(){ vec4 c = uColor;',
+    'void main(){ if (vMapPos.x < 0.0 || vMapPos.x > uMapSize.x || vMapPos.y < 0.0 || vMapPos.y > uMapSize.y) discard;',
+    ' vec4 c = uColor;',
     '#ifdef VCOL', ' c *= vC;',
     '#ifdef PLOT',
     ' if(uDetail>0.) {',
@@ -57,9 +59,10 @@
     'void main(){ vec4 wp = modelMatrix * vec4(position, 1.0); vW = wp.xz; vec4 mvPosition = viewMatrix * wp; gl_Position = projectionMatrix * mvPosition;',
     '#include <fog_vertex>', '}'].join('\n');
   const WATER_FS = [
-    'uniform vec4 uColor; uniform float uAlpha; uniform float uTime; uniform float uRip; varying vec2 vW;',
+    'uniform vec4 uColor; uniform float uAlpha; uniform float uTime; uniform float uRip; uniform vec2 uMapSize; varying vec2 vW;',
     '#include <fog_pars_fragment>',
-    'void main(){ vec4 c = uColor;',
+    'void main(){ if (vW.x < 0.0 || vW.x > uMapSize.x || vW.y < 0.0 || vW.y > uMapSize.y) discard;',
+    ' vec4 c = uColor;',
     ' float px = length(fwidth(vW)), fade = 1.0 - smoothstep(0.025, 0.07, px);',
     ' if (fade > 0.0 && uRip > 0.0) {',
     '  float w1 = sin(dot(vW, vec2(17.0, 9.0)) + uTime * 0.9), w2 = sin(dot(vW, vec2(-7.0, 13.0)) - uTime * 0.7 + 1.7), w3 = sin(dot(vW, vec2(11.5, -9.5)) + uTime * 0.45 + 0.6);',
@@ -72,7 +75,7 @@
     'attribute vec2 corner; attribute vec4 iAB; attribute vec3 iX;',
     'uniform vec2 uRes; uniform float uLW; uniform float uTanH; uniform float uNear; uniform float uWW; uniform float uWP;',
     'uniform int uVis; uniform sampler2D uFlags; uniform int uFlagsW;',
-    'varying vec2 vSA; varying vec2 vSB; varying float vHW; varying float vS0; varying float vLen; varying vec2 vInvWpp;',
+    'varying vec2 vSA; varying vec2 vSB; varying float vHW; varying float vS0; varying float vLen; varying vec2 vInvWpp; varying vec2 vWorldA; varying vec2 vWorldB;',
     '#include <fog_pars_vertex>',
     'void main(){',
     ' if (uVis > 0) { int k = int(iX.y + 0.5); vec4 f = texelFetch(uFlags, ivec2(k % uFlagsW, k / uFlagsW), 0); if ((uVis == 1 ? f.a : f.r) < 0.5) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; } }',
@@ -91,18 +94,19 @@
     ' bool atB = corner.x > 0.0; vec4 c = atB ? cb : ca; vec2 sp = (atB ? sb : sa) + (t * corner.x + n * corner.y) * hw;',
     ' gl_Position = vec4((sp / uRes * 2.0 - 1.0) * c.w, c.z, c.w);',
     ' float fullLen = length(iAB.zw - iAB.xy);',
-    ' vSA = sa; vSB = sb; vHW = ww * 0.5; vS0 = iX.x + first * fullLen; vLen = (last - first) * fullLen; vInvWpp = vec2(1.0 / wa, 1.0 / wb);',
+    ' vSA = sa; vSB = sb; vHW = ww * 0.5; vS0 = iX.x + first * fullLen; vLen = (last - first) * fullLen; vInvWpp = vec2(1.0 / wa, 1.0 / wb); vWorldA = iAB.xy; vWorldB = iAB.zw;',
     ' vec4 mvPosition = atB ? vb : va;',
     '#include <fog_vertex>', '}'].join('\n');
   const LINE_FS = [
     'uniform vec4 uColor; uniform float uAlpha; uniform vec4 uDash; uniform vec2 uFade; uniform float uButt; uniform float uPPC; uniform float uWP; uniform float uLW;',
-    'uniform float uRoad; uniform float uDetail; uniform float uNight; uniform sampler2D uGrain;',
-    'varying vec2 vSA; varying vec2 vSB; varying float vHW; varying float vS0; varying float vLen; varying vec2 vInvWpp;',
+    'uniform float uRoad; uniform float uDetail; uniform float uNight; uniform vec2 uMapSize; uniform sampler2D uGrain;',
+    'varying vec2 vSA; varying vec2 vSB; varying float vHW; varying float vS0; varying float vLen; varying vec2 vInvWpp; varying vec2 vWorldA; varying vec2 vWorldB;',
     '#include <fog_pars_fragment>',
     'void main(){',
     ' vec2 p = gl_FragCoord.xy, ab = vSB - vSA; float L2 = dot(ab, ab), h = L2 > 1e-6 ? dot(p - vSA, ab) / L2 : 0.0;',
     ' if (uButt > 0.5 && (h < 0.0 || h > 1.0)) discard;',
     ' float hc = clamp(h, 0.0, 1.0), d = length(p - vSA - ab * hc);',
+    ' vec2 wp = mix(vWorldA, vWorldB, hc); if (wp.x < 0.0 || wp.x > uMapSize.x || wp.y < 0.0 || wp.y > uMapSize.y) discard;',
     ' float invWpp = mix(vInvWpp.x, vInvWpp.y, hc);',
     ' float hw = max(uWP * uLW * 0.5, vHW * invWpp);',
     ' float a = clamp(hw + 0.5 - d, 0.0, 1.0); if (hw < 0.5) a *= hw * 2.0;',
@@ -166,6 +170,7 @@
   const PAVE_FS = `
     uniform vec4 uColor, uMedian, uRail;
     uniform float uAlpha, uNight, uRoad, uPass, uDeck, uPPC, uDetail;
+    uniform vec2 uMapSize;
     uniform sampler2D uGrain;
     varying vec4 vSurf, vMet, vPorts;
     varying vec3 vGround;
@@ -174,6 +179,7 @@
       return (1.-smoothstep(max(0.,w-px*.48),w+px*.58,abs(d)))*min(1.,2.*w/px);
     }
     void main(){
+      if(vGround.x<0.||vGround.x>uMapSize.x||vGround.y<0.||vGround.y>uMapSize.y)discard;
       float dist=abs(vSurf.x), h=vSurf.y, along=vSurf.z, rim=vSurf.w;
       float px=max(.00001,fwidth(vSurf.x)), ppc=uPPC/vMet.z;
       float inside=h-dist;
@@ -279,9 +285,10 @@
     'void main(){ vUv = position.xz; vec4 mvPosition = modelViewMatrix * vec4(position, 1.0); gl_Position = projectionMatrix * mvPosition;', '#include <fog_vertex>', '}'].join('\n');
   // 林地、自然保护区与公园由原模板界定，在同一张小纹理上取不同尺度的林冠和草甸。
   const GREEN_FS = [
-    'uniform vec4 uColor; uniform float uAlpha; uniform sampler2D uGrain; uniform float uDetail; varying vec2 vW;',
+    'uniform vec4 uColor; uniform float uAlpha; uniform sampler2D uGrain; uniform float uDetail; uniform vec2 uMapSize; varying vec2 vW;',
     '#include <fog_pars_fragment>',
-    'void main(){ vec4 c = uColor;',
+    'void main(){ if (vW.x < 0.0 || vW.x > uMapSize.x || vW.y < 0.0 || vW.y > uMapSize.y) discard;',
+    ' vec4 c = uColor;',
     ' if (uDetail > 0.0) {',
     '   vec3 m = texture2D(uGrain, vW * 0.24).rgb;',
     '   float canopy = texture2D(uGrain, vec2(vW.y,-vW.x) * 0.48).g;',
@@ -475,7 +482,7 @@
     V.gGround.add(this.group);
     this.S = { uTime: { value: 0 }, uRip: { value: 0 }, uAlpha: { value: 1 }, uRes: { value: new T.Vector2(1, 1) }, uLW: { value: 1.3 }, uTanH: { value: 1 }, uNear: { value: 0.05 }, uPPC: { value: 1 } };
     this.S.uCast={value:new T.Vector2(1,.75)};
-    this.S.uGrain = { value: null }; this.S.uDetail = { value: 0 }; this.S.uNight = { value: 0 };
+    this.S.uGrain = { value: null }; this.S.uDetail = { value: 0 }; this.S.uNight = { value: 0 }; this.S.uMapSize = { value: new T.Vector2(1, 1) };
     this.layers = new Map(); this.city = null; this.sig = {}; this.groundVersion = 0;
     this.unit = new T.BufferGeometry();
     this.unit.setAttribute('position', new T.BufferAttribute(new Float32Array([0, 0, 0, 1, 0, 0, 1, 0, 1, 0, 0, 1]), 3));
@@ -503,7 +510,7 @@
     }
     else if (kind === 'base') { u = Object.assign(fogU, { uAlpha: S.uAlpha, uSize: { value: new T.Vector2(1, 1) }, uCells: { value: null }, uHill: { value: null }, uHillOn: { value: 0 } }); vs = BASE_VS; fs = BASE_FS; }
     else if (kind === 'lock') { u = Object.assign(fogU, { uAlpha: S.uAlpha, uSize: { value: new T.Vector2(1, 1) }, uLock: { value: null }, uFill: { value: new T.Vector4() }, uHatch: { value: new T.Vector4() } }); vs = BASE_VS; fs = LOCK_FS; }
-    u.uDetail = S.uDetail; u.uGrain = S.uGrain;
+    u.uDetail = S.uDetail; u.uGrain = S.uGrain; u.uMapSize = S.uMapSize;
     const m = new T.ShaderMaterial({ uniforms: u, vertexShader: vs, fragmentShader: fs, fog: true, transparent: false, depthTest: kind === 'base', depthWrite: kind === 'base', side: T.DoubleSide });
     if (kind === 'poly' && o.vcol) m.defines = o.stWrite===ST.site ? {VCOL:1,PLOT:1} : {VCOL:1};
     { m.blending = T.CustomBlending; m.blendSrc = T.SrcAlphaFactor; m.blendDst = T.OneMinusSrcAlphaFactor; m.blendSrcAlpha = T.OneFactor; m.blendDstAlpha = T.OneMinusSrcAlphaFactor; }
@@ -565,6 +572,7 @@
   GroundGL.prototype.buildStatic = function (R) {
     const T = this.T, g = R.game, city = g.city, Geo = CM.Geo, W = city.W, H = city.H, t0 = performance.now();
     this.clear(); this.city = city; this.W = W; this.H = H;
+    this.S.uMapSize.value.set(W, H);
     // 底图
     const base = this.layer('base', -100, this.unit, this.mat('base'));
     base.mesh.scale.set(W, 1, H); base.mesh.updateMatrix(); base.mat.uniforms.uSize.value.set(W, H);
@@ -918,9 +926,9 @@
       if (!e || e.stale) todo.push({ k: k, ci: ci, cj: cj, d: Math.abs((ci + 0.5) * FPC - cx) + Math.abs((cj + 0.5) * FPC - cy) });
     }
     todo.sort(function (a, b) { return a.d - b.d; });
-    const t0 = performance.now(); let n = 0;
+    const t0 = performance.now(), fpBudget = R.interacting ? 2 : 6; let n = 0;
     for (const q of todo) {
-      if (n && performance.now() - t0 > 6) break;
+      if (n && performance.now() - t0 > fpBudget) break;
       const old = this.fp.get(q.k), g = this.fpBuild(R, q.ci, q.cj); n++;
       if (old) this.fpDispose(old);
       this.fpGroup.add(g); this.fp.set(q.k, { g: g, used: frame, stale: false });

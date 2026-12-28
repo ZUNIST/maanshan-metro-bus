@@ -270,9 +270,9 @@
   //      → 南京（含全域）→ 芜湖 → 芜湖–铜陵 → 滁州；
   //   2) 其余（原版 / 社区移植）按「中国内地 → 港澳台 → 外国」分组，组内按拼音（外国按英文名）排序。
   const NEW_MAPS = ['tutorial', 'ms', 'ms27', 'ms30', 'hx', 'hx27', 'mshx', 'msnj', 'msnj2027', 'nj', 'njall', 'wu', 'wu27', 'wutl', 'cz', 'cz27', 'czc', 'czc27', 'jd', 'jd2000', 'sl', 'sl2000', 'gba', 'gba2027', 'gba2035'];
-  const CN_ORDER = ['bj', 'cd', 'cd2000', 'cq', 'gz', 'gf', 'hz', 'nb', 'qd', 'sh', 'sz', 'su', 'tj', 'tj2004', 'wh', 'xa'];
-  const HMT_ORDER = ['tp', 'hk'];
-  const FOREIGN_ORDER = ['be', 'ld', 'mi', 'ny', 'ny1900', 'pa', 'sg', 'sg1980', 'sy', 'tk'];
+  const CN_ORDER = ['bj', 'cd', 'cd2000', 'cq', 'gz', 'gf', 'hz', 'nb', 'qd', 'sh', 'sz', 'su2000', 'su', 'tj', 'tj2004', 'wh', 'xa'];
+  const HMT_ORDER = ['tp', 'hk', 'mz'];
+  const FOREIGN_ORDER = ['be', 'ld', 'mi', 'mow', 'ny', 'ny1900', 'pa', 'se', 'sg', 'sg1980', 'sy', 'tk'];
   const mapOrder = NEW_MAPS.concat(CN_ORDER, HMT_ORDER, FOREIGN_ORDER);
   for (const id of Object.keys(MAPS)) if (mapOrder.indexOf(id) < 0) mapOrder.push(id);
   const mapRank = new Map(mapOrder.map(function (id, i) { return [id, i]; }));
@@ -451,11 +451,16 @@
     CM.GEO = m.geo;
     // 未在本图声明的配置项（如 fareDist）回落到通用默认值，避免被写成 undefined
     for (const k of CFG_KEYS) CFG[k] = k === 'START' ? Object.assign({}, m.cfg.START) : (m.cfg[k] === undefined ? GZ_CFG[k] : m.cfg[k]);
-    // 制式表跟着地图换：本图声明了 cfg.systems 就叠加到全局默认之上（未列出的制式仍在，但界面只列 list）
+    // 制式表跟着地图换：本图声明了 cfg.systems 就叠加到全局默认之上；所有地图统一补齐高铁制式（hsr）
     const ms = m.cfg.systems;
     if (ms) {
       const t = Object.assign({}, SYS_BASE, ms);
       t.list = (ms.list || SYS_BASE.list).slice();
+      if (t.list.indexOf('hsr') < 0) {
+        const mi = t.list.indexOf('metro');
+        t.list.splice(mi >= 0 ? mi + 1 : 0, 0, 'hsr');
+      }
+      if (!t.hsr && SYS_BASE.hsr) t.hsr = SYS_BASE.hsr;
       t.def = ms.def || t.list[0];
       CFG.systems = t;
     } else CFG.systems = SYS_BASE;

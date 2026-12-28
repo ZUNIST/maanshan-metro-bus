@@ -1578,12 +1578,18 @@
     const L1 = U.interp(c.distDecayHW, y) * (ED ? ED.decayHW : 1), L2 = U.interp(c.distDecayHO, y) * (ED ? ED.decayHO : 1);
     const rate = this.tripRates(y);
     if (ED) for (let p = 0; p < 5; p++) rate[p] *= ED.rate[p];
-    // 走廊：片区对之间的去向倍数（对称），作用于通勤与购物；没有走廊时为 null，计算与旧版相同
+    // 走廊：片区对之间的去向倍数（对称），作用于通勤与购物；叠加人口流动引擎输出的跨区/跨城轨交增幅
     let corr = null, RN = 0;
-    if (ED && ED.corr.length) {
+    const pfCorr = (this.city && this.city._pfIdx && this._popFlowCorr) ? this._popFlowCorr : null;
+    if ((ED && ED.corr.length) || (pfCorr && pfCorr.length)) {
       const regs = this.city.regions, at = new Map(); regs.forEach(function (r, k) { at.set(r.id, k); });
       RN = regs.length; corr = new Float32Array(RN * RN).fill(1);
-      for (const cr of ED.corr) { if (!at.has(cr.a) || !at.has(cr.b)) continue; const a = at.get(cr.a), b = at.get(cr.b); corr[a * RN + b] = cr.f; corr[b * RN + a] = cr.f; }
+      if (ED && ED.corr.length) {
+        for (const cr of ED.corr) { if (!at.has(cr.a) || !at.has(cr.b)) continue; const a = at.get(cr.a), b = at.get(cr.b); corr[a * RN + b] = cr.f; corr[b * RN + a] = cr.f; }
+      }
+      if (pfCorr && pfCorr.length) {
+        for (const cr of pfCorr) { if (!at.has(cr.a) || !at.has(cr.b)) continue; const a = at.get(cr.a), b = at.get(cr.b); corr[a * RN + b] = Math.max(corr[a * RN + b], cr.f); corr[b * RN + a] = Math.max(corr[b * RN + a], cr.f); }
+      }
     }
     const Ls = [L1, L2 * T.decay.sc, L2 * T.decay.sh, L2 * T.decay.md, L2 * T.decay.lz];
     const kmPerCell = CFG.CELL_M / 1000 * 1.2;
@@ -1983,6 +1989,7 @@
       for (let qi = 0; qi < xferCand.length; qi++) transfers.push(xferCand[qi]);
       for (const v of touched) D_[v] = INF;
     }
+    if (C.stJ && CM.Juris && CM.Juris.portLinks) for (const t of CM.Juris.portLinks(C, C.stJ, this.year, C.serviced)) transfers.push(t);
     yield;
     // 背景交通接驳（v2.9）：车站旁有运营中的铁路站或码头时吸引力更高，感知步行时间缩短，更多人来这里坐地铁（见 BgNet.links）
     const bgLinks = CM.BgNet ? CM.BgNet.links(this.year, C, city) : null, wOf = function (w, s) { return bgLinks ? Math.max(0.2, w - bgLinks.bonus[s]) : w; };
@@ -2579,6 +2586,13 @@
           cost[e] = prm.waitW * w + prm.xpen + P.stDelay[net.eSt[e]];
           tAct[e] = w + P.stDelay[net.eSt[e]] * 0.5;
           if (net.eT0[e] > 0) { cost[e] += prm.walkW * net.eT0[e]; tAct[e] += net.eT0[e]; }   // 天地换乘的垂直通道
+          const rt0 = net.C && net.C.routes && net.C.routes[r];
+          if (rt0 && rt0.fareAdd > 0 && prm.vot > 0) cost[e] += (rt0.fareAdd / prm.vot) * 60;
+          const sp = CM.StationPolicy, secPol = sp && sp.security ? sp.security(this.city && this.city.stationPolicy) : null;
+          if (secPol && net.eFrom[e] < N && net.eLeg[e] >= 0 && sp.applies && sp.applies(secPol, net.C, net.eFrom[e], this.city)) {
+            const extra = secPol.sec / 60 + (P.securityQueue ? (P.securityQueue[net.eFrom[e]] || 0) : 0);
+            cost[e] += prm.waitW * extra; tAct[e] += extra;
+          }
         } else cost[e] = INF;
       } else if (ty === 1) {
         if (!(Model.boardFreq(P, net, r) > 0)) cost[e] = INF;
@@ -2966,18 +2980,27 @@
         else if (ty === 3) walkIn[net.eSt[e]] += P.load[e];
       }
       const mc = CFG.metro;
+      const sp = CM.StationPolicy, secPol = sp && sp.security ? sp.security(this.city && this.city.stationPolicy) : null;
+      if (secPol && (!P.securityQueue || P.securityQueue.length !== N)) P.securityQueue = new Float32Array(N);
+      if (!secPol) P.securityQueue = null;
       for (let s = 0; s < N; s++) {
 
         P.stIn[s] = (P.stIn[s] * (1 - lam) + stIn[s] * lam) * total;
         P.stOut[s] = (P.stOut[s] * (1 - lam) + stOut[s] * lam) * total;
         P.stBoard[s] = stBoard[s];
         P.stXfer[s] = Math.max(0, stBoard[s] - P.stIn[s] - walkIn[s]);
-        // v3.30：站台拥挤按该站实际制式的能力（compile 时算好 C.stCap），不再一律套地铁站台口径
-        const cap = (net.C.stCap && net.C.stCap[s]) || mc.stationCap[net.C.stations[s].size];
-        const ratio = (P.stIn[s] + P.stOut[s] + P.stXfer[s]) / cap;
+        // v3.30：站台拥挤按该站实际制式的能力（compile 时算好 C.stCap），不再一律套地铁站台口径；如有建设标准闸机配置则取其上限
+        const rawSt = net.C.net && net.C.net.stations && net.C.net.stations[net.C.stations[s].id];
+        const eqCap = rawSt && rawSt.equipment && sp && sp.stats ? sp.stats(rawSt).gateCap : Infinity;
+        const cap = Math.min((net.C.stCap && net.C.stCap[s]) || mc.stationCap[net.C.stations[s].size], eqCap);
+        const ratio = (P.stIn[s] + P.stOut[s] + P.stXfer[s]) / Math.max(1, cap);
         const dl = U.clamp((ratio - 0.8) * 10, 0, 12);
         P.stDelay[s] = P.stDelay[s] * 0.5 + dl * 0.5;
-
+        if (secPol && sp.applies && sp.applies(secPol, net.C, s, this.city)) {
+          const loadIn = P.stIn[s] / Math.max(1, cap);
+          const qPen = Math.max(0, U.clamp((loadIn / Math.max(0.2, 1 - secPol.loss) - 0.8) * 10, 0, 12) - U.clamp((loadIn - 0.8) * 10, 0, 12));
+          P.securityQueue[s] = P.securityQueue[s] * 0.5 + qPen * 0.5;
+        }
       }
       // 发车频率。所需频率取「线路最低服务水平」（按站数、站距）与「最大断面客流所需」中的较大者；
       // v2.5 车队：有车队计划的线路（fleetOf）只能用投入的列车——智能调度在已有列车范围内取所需频率，手动按玩家设定的本时段列车数；
@@ -2987,13 +3010,14 @@
       const shareNeed = net.sharedSec ? this.shareSections(net, P, plan, p) : null;   // 共用区间：合计客流按运力分摊，所需频率按合计断面（小交路补足中段）
       for (let r = 0; r < net.R; r++) {
         const rt = net.C.routes[r], re = net.rideEdge[r], fp = plan && plan[r], cap = fp ? fp.cap : rt.cap, floor = Model.serviceFloor(rt, p), nd = rt.loop ? 2 : 1;
+        const rFMax = rt.fMax || mc.fMax;
         for (let d = 0; d < nd; d++) {
           let mx = 0;
           for (let q = 0; q < re.length; q++) if ((nd === 1 || (q & 1) === d) && P.load[re[q]] > mx) mx = P.load[re[q]];
-          const need = shareNeed && shareNeed[r] != null ? U.clamp(Math.max(shareNeed[r], floor), 1, mc.fMax) : U.clamp(Math.max(mx / (cap * mc.targetLF), floor), 1, mc.fMax), k = 2 * r + d;
+          const need = shareNeed && shareNeed[r] != null ? U.clamp(Math.max(shareNeed[r], floor), 1, rFMax) : U.clamp(Math.max(mx / (cap * mc.targetLF), floor), 1, rFMax), k = 2 * r + d;
           P.needDir[k] = need;
           let f = P.freqDir[k] * 0.55 + need * 0.45;
-          if (fp) { const per = 3600 / Math.max(60, rt.cycleSec); f = fp.manual ? Math.min(mc.fMax, Math.min(fp.manual[d][p], fp.avail[d]) * per) : Math.min(f, mc.fMax, fp.avail[d] * per); }
+          if (fp) { const per = 3600 / Math.max(60, rt.cycleSec); f = fp.manual ? Math.min(rFMax, Math.min(fp.manual[d][p], fp.avail[d]) * per) : Math.min(f, rFMax, fp.avail[d] * per); }
           if (rt.railFreq != null) f = Model.railFrequency(rt, p);   // 国铁运营权：固定班次，不受配车影响
           P.freqDir[k] = f; if (nd === 1) { P.freqDir[k + 1] = f; P.needDir[k + 1] = need; }
         }
@@ -3320,11 +3344,34 @@
           if (rt.line.rail && !rt.line.railOwned) continue;   // 国铁未接管：列车不由玩家承担，不计车厢公里成本
           const svcH = p === 3 ? 5 : h, fd = P.freqDir && P.freqDir.length === 2 * net.R ? P.freqDir[2 * r] + P.freqDir[2 * r + 1] : 2 * P.freq[r];
           const ck = fd * (rt.lenM / 1000) * (fp ? fp.cars : rt.cars) * svcH;
-          const ckw = ck * (fp ? fp.opsF : 1);
+          const sigOps = (rt.line && CM.Metro && CM.Metro.signalGrade) ? CM.Metro.signalGrade(rt.line).opsK : 1;
+          const bizOps = (rt.line && CM.Metro && CM.Metro.bizOpsK) ? CM.Metro.bizOpsK(fp ? fp.cars : rt.cars, rt.bizCars) : 1;
+          const ckw = ck * (fp ? fp.opsF : 1) * sigOps * bizOps;
           D.carKm += ck; D.carKmW += ckw;
           if (privSet && rt.line && privSet.has(rt.line.coId != null ? rt.line.coId : 0)) {
             D.privCarKm += ck; D.privCarKmW += ckw;
           }
+        }
+      }
+    }
+    // 分线附加票价与商务座溢价收入（仅统计已运营交路，按公司分账记入 D.byCo）
+    if (net && net.C && net.C.routes && net.C.routes.some(rt => (rt.fareAdd > 0 || rt.bizCars > 0) && (!rt.line.rail || rt.line.railOwned))) {
+      const boards = this.stationDaily(perList, net).routeBoard;
+      const baseFare = this.fare ? Math.max(0.5, Model.fareAt(this.fare, 8)) : 3;
+      for (let r = 0; r < net.C.routes.length; r++) {
+        const rt = net.C.routes[r], b = boards[r] || 0;
+        if (b <= 0 || (rt.line.rail && !rt.line.railOwned)) continue;
+        let extra = 0;
+        if (rt.fareAdd > 0) extra += b * rt.fareAdd;
+        if (rt.bizCars > 0 && CM.Metro && CM.Metro.bizSeatShare) {
+          const cars = (plan && plan[r] ? plan[r].cars : rt.cars) || 4;
+          const seatShare = CM.Metro.bizSeatShare(cars, rt.bizCars);
+          const mult = rt.bizMult || 2;
+          if (seatShare > 0 && mult > 1) extra += b * seatShare * 0.65 * (baseFare + (rt.fareAdd || 0)) * (mult - 1);
+        }
+        if (extra > 0) {
+          D.fare += extra;
+          if (D.byCo) { const cid = rt.line.coId != null ? rt.line.coId : 0; D.byCo[cid] = (D.byCo[cid] || 0) + extra; }
         }
       }
     }
@@ -3372,19 +3419,21 @@
   // 按车站汇总日客流
   Model.prototype.stationDaily = function (per, net) {
     const N = net.N;
-    const sIn = new Float32Array(N), sOut = new Float32Array(N), sX = new Float32Array(N), peak = new Float32Array(N);
+    const sIn = new Float32Array(N), sOut = new Float32Array(N), sX = new Float32Array(N), peak = new Float32Array(N), gate = new Float32Array(N);
     const rBoard = new Float32Array(net.R);
     for (let p = 0; p < NP; p++) {
       const P = per[p], h = this.pHours[p] * (p === 3 ? 0.9 : 1);
       if (!P.stIn || P.stIn.length !== N) continue;
       for (let s = 0; s < N; s++) {
         sIn[s] += P.stIn[s] * h; sOut[s] += P.stOut[s] * h; sX[s] += P.stXfer[s] * h;
-        const f = P.stIn[s] + P.stOut[s] + P.stXfer[s];
+        const gFlow = P.stIn[s] + P.stOut[s];
+        if (gFlow > gate[s]) gate[s] = gFlow;
+        const f = gFlow + P.stXfer[s];
         if (f > peak[s]) peak[s] = f;
       }
       for (let r = 0; r < net.R; r++) { const be = net.boardEdge[r]; for (let q = 0; q < be.length; q++) rBoard[r] += P.load[be[q]] * h; }
     }
-    return { inn: sIn, out: sOut, xfer: sX, peak: peak, routeBoard: rBoard };
+    return { inn: sIn, out: sOut, xfer: sX, peak: peak, gate: gate, routeBoard: rBoard };
   };
   // 车站高峰能力利用率（兼容原作者 v3.7 口径）：日汇总带分项 ratio 时直接取用；
   // 本地日汇总没有分项能力字段，按高峰客流 ÷ 车站能力（与 v5.55 及「地铁服务缺口」图例同一口径）

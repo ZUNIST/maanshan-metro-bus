@@ -3,7 +3,7 @@
 (function (CM) {
   CM.CFG = {
     GAME_VERSION: '2.9.5',   // 上游引擎版本（合并到 2.9.5）
-    APP_VERSION: '5.76',     // 本分支（马鞍山公交版）的发布版本：只用于更新公告与「关于」页显示
+    APP_VERSION: '5.80',     // 本分支（马鞍山公交版）的发布版本：只用于更新公告与「关于」页显示
     TRAFFIC_MODEL: 6,      // 背景交通与共用区段采用新模型，旧可重建缓存作废
     RULES_REVISION: 26,    // 方案 B′：公司运营四栏目 / 统一融资层 / 私铁融资重置 / 股权公式重写
     SAVE_FORMAT: 'city-metro-save',
@@ -451,7 +451,7 @@
     // 资金设计（T1–T4 / B1–B3 路权档、造价、票价）仍留在 CFG.tram / CFG.bus 里，不在本表复制。
     // 有/无地面由 types 决定：电车三种方式都能建，公交只有 surface——与各自 allowLevels 一致。
     systems: {
-      list: ['metro', 'tram', 'bus'],
+      list: ['metro', 'hsr', 'tram', 'bus'],
       def: 'metro',
       metro: {
         name: '地铁', short: '地铁',

@@ -135,6 +135,9 @@
     fr: { name: '特许经营', from: 1900, note: '参照巴黎市建设隧道、由运营公司特许经营地铁的做法' },
     uk: { name: '公私合作（PFI）', from: 1992, note: '参照伦敦地铁的公私合作：朱比利线延伸、码头区轻轨与伊丽莎白线都有私人资金或开发商出资' },
     jp: { name: '公私合作', from: 1970, note: '参照日本地方政府与民间企业合资建设、运营轨道的做法' },
+    mo: { name: '政府出资与特许经营', from: 2005, note: '参照澳门以特区财政出资建设轻轨并委托运营的做法' },
+    ru: { name: '国家预算与市政公债', from: 1935, note: '参照莫斯科地铁由国家/市政财政主导投资、转轨后引入特许与市政债的做法' },
+    kr: { name: '公私合作（BTO）', from: 1994, note: '参照韩国首都圈电铁与新盆唐线等民间投资建设运营做法' },
   };
 
   const LIB = {
@@ -309,18 +312,22 @@
       needs: function (t, D) { return hasData((D.facilities || []).some(function (f) { return f.ext; }), '没有图外设施'); } },
     // 城市连接（v2.7）：两张相邻的地图各算各的，在边境设接驳口。接通后过境旅客可以乘地铁、可以收跨境附加费、可以切换到对岸（只切同一模式的存档），
     // 并在地图上半透明地看到对岸最新存档的线网。对岸的线网只读，不参与模拟。每个接驳口写 id、n、to、at、dir、y、pax，可选 title、desc、tag 生成事件
+    // 一图两城（mz 澳门—珠海）：两城共用资金账户与线网，各自保留造价、运营费与票价倍数
+    dualCity: { mod: 'hub', name: '一图两城',
+      effect: function () { return '同一张地图内的两座城市共用资金与线网，各自保留造价、运营费与票价水平'; },
+      needs: function (t, D) { return hasData(D.juris && D.juris.list && D.juris.list.length === 2, '缺 juris 双城配置'); } },
     cityLink: { mod: 'hub', name: '城市连接',
       effect: function () { return '接通边境的接驳口后，过境旅客可以乘地铁，可以单独设跨境附加费，能切换到对岸，也能看到对岸的线网'; },
-      needs: function (t) { return hasData(t.map && t.name && t.gates && t.gates.length, '城市连接缺对岸地图或接驳口'); },
+      needs: function (t) { return hasData(t.map && t.name && ((t.gates && t.gates.length) || t.free), '城市连接缺对岸地图或接驳口'); },
       build: function (t, c) {
         const D = c.D; D.facilities = D.facilities || []; const ids = [];
-        for (const q of t.gates) {
+        for (const q of t.gates || []) {
           D.facilities.push({ id: q.id, n: q.n, t: 'rail', gate: true, ext: [q.dir || 'S', 0], to: q.to, at: q.at, y0: q.y, pax: q.pax, note: q.note || '' });
           if (q.title) eventAt(D, { y: q.y[0], m: q.y[1], title: q.title, desc: q.desc || '', tag: q.tag });
           ids.push(q.id);
         }
-        D.cityLink = { map: t.map, name: t.name, gates: ids, ach: t.ach || null, region: t.region || null };   // region：图内对岸城市的片区，接通后点击可以进入对岸
-        t._from = ymYear(t.gates[0].y[0], t.gates[0].y[1]);
+        D.cityLink = { map: t.map, name: t.name, gates: ids, ach: t.ach || null, region: t.region || null, free: !!t.free };   // region：图内对岸城市的片区，接通后点击可以进入对岸
+        if (t.gates && t.gates.length) t._from = ymYear(t.gates[0].y[0], t.gates[0].y[1]);
       } },
     // 旅游客流（v3.0）：标了 tour 的景点，游客量按 D.tourism 的年份曲线起落（写明区间的历史事件与旅游业发展），由地铁接到景点就有游客的票款
     tourism: { mod: 'hub', name: '旅游客流',

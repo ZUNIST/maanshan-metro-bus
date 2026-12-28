@@ -54,7 +54,7 @@
       if (CM.Traits) CM.Traits.Arch.attach(g);   // 考古发现（v3.0）：新局没有发现，清掉同一地图上一局的展示加成
       g.clock = Object.assign({}, CFG.START);
       if (CM.applyMoneyEra) CM.applyMoneyEra(g.clock.y, g.clock.m);   // 货币时期（巴黎）：显示货币随日期
-      g.city = new CM.City();
+      g.city = new CM.City(); CM.StationPolicy?.init(g);
       const mayAdvance = !opts.tutorial && (opts.mode === 'free' || opts.twinPartner);
       const pre = mayAdvance && opts.startYear && Math.round(opts.startYear) > CFG.START.y;
       lp(0.06, '准备地图');
@@ -82,6 +82,7 @@
       g.model.setNetwork(g.compiled);
       lp(0.74, '建立交通模型');
       g.econ = new CM.Economy(g.mode, g.clock.y, g.clock.m);
+      g.econ.stationPolicy = g.stationPolicy;
       if (CM.Guangfo) CM.Guangfo.seed(g.econ);
       if (CM.Finance && CM.Finance.migrate) CM.Finance.migrate(g);
       g.model.fare = g.econ.fare; g.model.crossFee = g.econ.cross;
@@ -126,6 +127,7 @@
       if (CM.BgNet) CM.BgNet.noteBase(g);
       if (CM.Eras) CM.Eras.ensureBases(g);   // 城市发展对比基准：本局开始规划时（v2.2 阶段可视化）
       if (CM.Milestones) CM.Milestones.onStart(g);
+      CM.Urban?.init?.(g);
       if (twin && !opts.twinPartner && CM.Twin) yield* CM.Twin.attachGen(g, sync);
       complete=true;
       return g;
@@ -390,6 +392,7 @@
     try { if (sync) model.solveNow(4); else { yield* model.solveGen(2); model.wake(4); } } finally { model.onSolveProgress = null; }
     // 按所选年份重新开账：票价、拨款口径与任务从这一年开始；开局前的任务与统计不保留
     this.econ = new CM.Economy(this.mode, this.clock.y, this.clock.m);
+    this.econ.stationPolicy = this.stationPolicy;
     if (CM.Guangfo) CM.Guangfo.seed(this.econ);
     model.fare = this.econ.fare; model.fareTram = this.econ.fareTram; model.fareBus = this.econ.fareBus; model.crossFee = this.econ.cross;
     if (this.macro && CM.Macro) CM.Macro.sync(this);
@@ -447,6 +450,32 @@
     else if (o.type === 'offer') { this.logEvent({ tag: '任务', title: '可选挑战：' + t.title, desc: (t.theme ? t.theme + '。' : '') + t.desc }); this.emit('toast', { kind: 'info', text: '新的可选挑战：' + t.title, offer: t.id }); }
   };
 
+  // 非核心月结模块的后台容错记录：隔离异常，不阻塞日期推进，并保留排查日志
+  Game.prototype.recordSoftError = function (module, item, action, err) {
+    const msg = err ? String(err.message || err) : '未知异常';
+    const mapName = (CM.MAPS && CM.MAPS[this.mapId] && CM.MAPS[this.mapId].name) || this.mapId;
+    const entry = {
+      map: this.mapId, city: mapName, date: [this.clock.y, this.clock.m, this.clock.d],
+      module: module, item: item || '', error: msg,
+      stack: err && err.stack ? String(err.stack).split('\n').slice(0, 4).join(' | ') : '',
+      action: action || '已跳过，日期继续推进', at: Date.now(),
+    };
+    if (!Array.isArray(this.softErrors)) this.softErrors = [];
+    this.softErrors.push(entry);
+    if (this.softErrors.length > 100) this.softErrors.shift();
+    console.warn('[月结容错] ' + mapName + ' ' + this.clock.y + '年' + this.clock.m + '月 | 模块：' + module + (item ? ' | 项目：' + item : '') + ' | 异常：' + msg + ' | 处理：' + entry.action, err);
+    const toastKey = this.ym() + ':' + module;
+    if (this._softToastKey !== toastKey) {
+      this._softToastKey = toastKey;
+      this.emit('toast', { kind: 'warn', text: module + '出现异常（' + (item ? item + '，' : '') + entry.action + '），日期继续推进' });
+    }
+    return entry;
+  };
+  Game.prototype.safeStep = function (module, item, action, fn) {
+    try { return fn(); }
+    catch (err) { this.recordSoftError(module, item, action, err); return null; }
+  };
+
   // ---------------- 时钟 ----------------
   Game.prototype.setSpeed = function (s) {
     // v4.28：后台还在推算客流时不让时钟走起来（模型没有 OD，结算会算成空月）。
@@ -498,6 +527,7 @@
     if (!monthEnd) return lastDay;
 
     const { ledger, flow, ...accounts } = econ;
+    if (this.stationPolicy?.auto) lastDay.kits = Object.values(this.net.stations).filter(x => x.equipment).map(x => [x, x.equipment]);
     lastDay.accounts = { ...accounts, ...M.clone(accounts), revIdx: econ.revIdx, ledger: ledger.slice(), flow: flow.slice() };
     yield;
     lastDay.city = this.city.monthCheckpointGen
@@ -549,6 +579,8 @@
       for (const key of Object.keys(target)) if (!Object.hasOwn(state, key)) delete target[key];
       Object.assign(target, state);
     }
+    if (lastDay.kits) for (const [st, kit] of lastDay.kits) st.equipment = kit;
+    this.city.stationPolicy = this.econ.stationPolicy = this.stationPolicy;
     this.city.foresight = this.foresight;
     if (CM.Macro && this.macro) CM.Macro.sync(this);
     if (CM.applyMoneyEra) CM.applyMoneyEra(this.clock.y, this.clock.m);
@@ -919,15 +951,21 @@
     if(model.hasReviewWork()){yield* model.solveReviewsGen();this.tasks.monthly(this).forEach(o=>this.logTask(o));}
     yield;
     if (railRCs.length) CM.RailConcessions.monthly(this);   // 国铁运营权：按合同支付月费（各线分别计费）
-    if (CM.Corp && !this._twinCatchUp) CM.Corp.monthly(this);   // 政府合同（v2.5）：评标、履约考核与付费、招标；履约信誉影响本月拨款
-    if (CM.PPP && !this._twinCatchUp) CM.PPP.monthly(this);   // 政府与社会资本合作（v3.88）：可用性付费、施工进度、特许期满移交
-    if (CM.Private && !this._twinCatchUp) CM.Private.monthly(this);   // 私营铁路公司（v3.91）：自有资金记账、每 6 个月自主投资决策
-    if (CM.Fleet && this.fleet) CM.Fleet.monthly(this);   // 车队（v2.5）：高峰运力不足、列车超龄提示
-    if (CM.Development) CM.Development.settleProperty(this);   // Starry 社区版：站城物业按成交与入驻收租，记入本月账本
+    if (CM.Corp && !this._twinCatchUp) this.safeStep('政府合同', null, '月度考核', () => CM.Corp.monthly(this));   // 政府合同（v2.5）：评标、履约考核与付费、招标；履约信誉影响本月拨款
+    if (CM.PPP && !this._twinCatchUp) this.safeStep('PPP 合同', null, '月度结算', () => CM.PPP.monthly(this));   // 政府与社会资本合作（v3.88）：可用性付费、施工进度、特许期满移交
+    if (CM.Private && !this._twinCatchUp) this.safeStep('私铁公司', null, '月度结算', () => CM.Private.monthly(this));   // 私营铁路公司（v3.91）：自有资金记账、每 6 个月自主投资决策
+    if (CM.Fleet && this.fleet) this.safeStep('车队运营', null, '月度检查', () => CM.Fleet.monthly(this));   // 车队（v2.5）：高峰运力不足、列车超龄提示
+    if (CM.Development) this.safeStep('站城物业', null, '月度收租', () => CM.Development.settleProperty(this));   // Starry 社区版：站城物业按成交与入驻收租，记入本月账本
     yield;
     if (CM.UrbanGrowth && !this._twinCatchUp) {
       if (CM.UrbanGrowth.monthlyGen) yield* CM.UrbanGrowth.monthlyGen(this);
       else CM.UrbanGrowth.monthly(this);
+    }
+    if (CM.PopFlow && CM.PopFlow.active(this) && !this._twinCatchUp) {
+      this.safeStep('人口流动', null, '月度迁移', () => CM.PopFlow.monthly(this));
+    }
+    if (CM.Capital && !this._twinCatchUp) {
+      this.safeStep('财经资本', null, '月度结算', () => CM.Capital.monthly(this));
     }
     if (CM.Twin && !this._twinCatchUp) CM.Twin.monthly(this);   // 双城跨市客流与按里程票款分账
     this.econ.payGrant(y, m);
@@ -936,8 +974,10 @@
     yield;
     // 拥堵变化的年度基准：每年 1 月记一次（保留上一年的一份）；还没有时先记下当前月份
     if (m === 1 || !(this.congRef && this.congRef.year)) { const sn = this.congSnapshot(); if (sn) { const R = this.congRef || (this.congRef = {}); if (R.year && R.year.ym < sn.ym) R.yearPrev = R.year; R.year = sn; } }
-    if (CM.Eras) { const er = CM.Eras.month(this); if (er) this.logEra(er, true); }   // 历史发展阶段的开始、结束与总结（v2.2）
-    if (CM.Milestones) CM.Milestones.onMonth(this);
+    if (CM.StationPolicy) this.safeStep('车站管理', null, '闸机扩容', () => CM.StationPolicy.review(this));
+    if (CM.Urban && typeof CM.Urban.step === 'function') this.safeStep('地铁带动', null, '月度统计', () => CM.Urban.step(this));
+    if (CM.Eras) this.safeStep('发展阶段', null, '阶段记录', () => { const er = CM.Eras.month(this); if (er) this.logEra(er, true); });   // 历史发展阶段的开始、结束与总结（v2.2）
+    if (CM.Milestones) this.safeStep('里程碑', null, '月度判定', () => CM.Milestones.onMonth(this));
     if (this.drafts) {
       for (const k in this.drafts) {
         const dk = this.drafts[k];
@@ -1460,6 +1500,7 @@
     d.undo.push(snap); if (d.undo.length > 120) d.undo.shift();
     d.redo = [];
     d.ver++;
+    CM.StationPolicy?.fill(this, d.net);
     this.invalidatePrediction();
     this.emit('draft');
     return r || {};
@@ -2487,6 +2528,7 @@
       econ: this.econ.serialize(),
       tasks: this.tasks.serialize(),
       corp: this.corp || undefined,   // 地铁公司的政府合同：招标、履约中与已结束的合同、履约信誉（v2.5）
+      stationPolicy: this.stationPolicy ? Object.assign({}, this.stationPolicy) : undefined,
       fleet: this.fleet || undefined,   // 车队：列车（车型、编组、购置年月与价格、配属线路与交路）与各线运营模式（v2.5）
       opsNote: this.opsNote || undefined,   // 地铁芯的过载提醒：持续月数与静默期（v2.5）
       events: this.events.slice(-300),
@@ -2508,6 +2550,9 @@
       folks: this.folks ? { ...this.folks, netVersion: this.netVersion } : undefined,   // 市民人物志（v3.4）：人设、家与去处、通勤历史与动态
       development: this.development || undefined,   // 城市发展（Starry 社区版）：片区分期开发进度
       urbanGrowth: CM.UrbanGrowth ? CM.UrbanGrowth.serialize(this) : undefined,
+      popFlow: CM.PopFlow && CM.PopFlow.active(this) ? CM.PopFlow.snapshot(this) : undefined,
+      capital: CM.Capital ? CM.Capital.snapshot(this) : undefined,
+      urbanState: this.urbanState || undefined,
       propertyContracts: this.propertyContracts && this.propertyContracts.length ? this.propertyContracts : undefined,   // 站城物业合同
       congRef: this.congRef ? Game.packCong(this.congRef) : undefined,   // 拥堵变化的对比基准（v2.3）
       milestones: this.milestones || null,
@@ -2545,7 +2590,7 @@
         g.city = previousCity;
         if (!g.city.car || !g.city.walk) { g.city.updateStreets(); yield* g.city.buildGraphsGen(); }
       } else {
-        g.city = new CM.City();
+        g.city = new CM.City(); CM.StationPolicy?.init(g);
         yield* g.city.generateGen(g.seed, CFG.START.y, { deferGraphs: true, deferRoads: true });
         yield* g.city.restoreGen(s.city, g.clock.y);
       }
@@ -2567,6 +2612,8 @@
       // 先设置存档年份，再构建一次需求，避免构造器按开局年完整求一遍后立即丢弃。
       const repairedLedger = !s.econ || s.econ.cur == null || s.econ.cur.y == null || s.econ.cur.m == null;
       g.econ = CM.Economy.restore(s.econ, g.clock);
+      if (CM.StationPolicy) CM.StationPolicy.init(g, s.stationPolicy);
+      g.econ.stationPolicy = g.stationPolicy;
       if (CM.Guangfo) CM.Guangfo.seed(g.econ, s.econ && s.econ.cityAccounts, s.mapUpgrade?.guangfoSource);
       g.model = new CM.Model(g.city, {deferDemand:true});
       g.model.habitAge = Game.habitAge(g);
@@ -2612,6 +2659,9 @@
         if (g.development && g.development.propertyId && !g.propertyContracts.some(function (q) { return q.id === g.development.propertyId; })) delete g.development.propertyId;
       }
       if (CM.UrbanGrowth) CM.UrbanGrowth.restore(g, s.urbanGrowth);
+      if (CM.PopFlow && s.popFlow) CM.PopFlow.restore(g, s.popFlow);
+      if (CM.Capital && s.capital) CM.Capital.restore(g, s.capital);
+      if (CM.Urban && CM.Urban.init) { try { CM.Urban.init(g, s.urbanState); } catch (e) { console.warn('Urban.init 失败', e); } }
       g.buildSeq = Number.isSafeInteger(s.buildSeq) && s.buildSeq > 0 ? s.buildSeq : 0;
       g.corp = s.corp && Array.isArray(s.corp.contracts) ? (CM.Corp ? CM.Corp.restore(s.corp, g.ym()) : s.corp) : null;
       g.fleet = s.fleet && Array.isArray(s.fleet.trains) ? s.fleet : null;

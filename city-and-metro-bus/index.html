@@ -25,6 +25,8 @@
     })();
   </script>
   <link rel="stylesheet" href="css/style.css">
+  <link rel="stylesheet" href="css/v37-ui.css">
+  <link rel="stylesheet" href="css/mobility.css">
 </head>
 <body>
   <script>
@@ -124,6 +126,16 @@
   <!-- Starry 社区版新城市：苏州（2010）、宁波（2009） -->
   <script src="js/geo_su.js" type="application/city-metro-geo"></script>
   <script src="js/data_su.js"></script>
+  <!-- 原版 v3.6–3.7 / Starry 2.4 新城市：首尔 1970、苏州 2000、澳门—珠海、莫斯科 1935（mow 避开马鞍山 ms） -->
+  <script src="js/geo_se.js" type="application/city-metro-geo"></script>
+  <script src="js/data_se.js"></script>
+  <script src="js/geo_su2000.js" type="application/city-metro-geo"></script>
+  <script src="js/data_su2000.js"></script>
+  <script src="js/juris.js"></script>
+  <script src="js/geo_mz.js" type="application/city-metro-geo"></script>
+  <script src="js/data_mz.js"></script>
+  <script src="js/geo_mow.js" type="application/city-metro-geo"></script>
+  <script src="js/data_mow.js"></script>
   <script src="js/geo_nb.js" type="application/city-metro-geo"></script>
   <script src="js/data_nb.js"></script>
   <script src="js/geo_sh.js" type="application/city-metro-geo"></script>
@@ -215,6 +227,7 @@
   <script src="js/eras.js"></script>
   <script src="js/city.js"></script>
   <script src="js/metro.js"></script>
+  <script src="js/station-policy.js"></script>
   <script src="js/noise.js"></script>
   <script src="js/customs.js"></script>
   <script src="js/companies.js"></script>
@@ -227,6 +240,7 @@
   <script src="js/ppp.js"></script>
   <script src="js/private.js"></script>
   <script src="js/road-kernel.js"></script>
+  <script src="js/mobility.js"></script>
   <script src="js/sim.js"></script>
   <script src="js/bgnet.js"></script>
   <script src="js/guangfo.js"></script>
@@ -241,8 +255,11 @@
   <script src="js/berlin-rail.js"></script>
   <script src="js/development.js"></script>
   <script src="js/urban-growth.js"></script>
+  <script src="js/pop-flow.js"></script>
+  <script src="js/capital.js"></script>
   <script src="js/twin.js"></script>
   <script src="js/game.js"></script>
+  <script src="js/urban.js"></script>
   <script src="js/milestones.js"></script>
   <script src="js/sim-stamp.js"></script>
   <script src="js/traffic-cache.js"></script>
@@ -288,6 +305,8 @@
   <script src="js/screens.js"></script>
   <script src="js/sketch.js"></script>
   <script src="js/pages.js"></script>
+  <script src="js/capital-ui.js"></script>
+  <script src="js/mobility-ui.js"></script>
   <script src="js/corp.js"></script>
   <script src="js/fleet.js"></script>
   <script src="js/impact.js"></script>
@@ -313,6 +332,7 @@
   <!-- v3.54：主菜单封面换成马鞍山示意图，不再叠加广州实景的列车动画层 -->
   <!-- v3.57：主菜单恢复 2.5D 动态背景（南京新街口周边），轨迹由 tools/make-menubg-nj.mjs 生成 -->
   <script src="js/menubg-data.js"></script>
+  <script src="js/workspace-ui.js"></script>
   <script src="js/menubg.js"></script>  <script src="js/main.js"></script>
 </body>
 </html>

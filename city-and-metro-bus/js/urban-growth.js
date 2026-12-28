@@ -518,6 +518,7 @@
     });
     s.hubs = nextHubs;
     s.hubList = list;
+    s._majorHubs = list.filter(function (h) { return h && h.lv >= 2 && h.radius > 0; });
     s._stCache = stCache;
     s.hubVer = (s.hubVer || 0) + 1;
 
@@ -609,10 +610,11 @@
   // 查询坐标 (x, y) 命中的最高枢纽光环
   UG.hubBonusAt = function (g, x, y) {
     const s = g && g.urbanGrowth;
-    if (!s || !Array.isArray(s.hubList) || !s.hubList.length) return { lv: 1, landMul: 1, capMul: 1, name: '' };
+    const hubs = s && (s._majorHubs || s.hubList);
+    if (!Array.isArray(hubs) || !hubs.length) return { lv: 1, landMul: 1, capMul: 1, name: '' };
     let best = null;
-    for (let i = 0; i < s.hubList.length; i++) {
-      const h = s.hubList[i];
+    for (let i = 0; i < hubs.length; i++) {
+      const h = hubs[i];
       if (!h || h.lv < 2 || h.radius <= 0) continue;
       const dx = x - h.x, dy = y - h.y;
       if (dx * dx + dy * dy <= h.radius * h.radius) {
@@ -833,25 +835,37 @@
     if (!activeOrgMap.size) return null;
 
     let bestOrg = null, bestDist = Infinity, bestSt = null;
+    const isVirt = CM.Metro && CM.Metro.isVirt;
+    const lineOrg = new Map();
     for (const lid in g.net.lines) {
       const L = g.net.lines[lid];
       if (!L || L.rail) continue;
       const ow = L.owner != null ? L.owner : (CM.Companies ? CM.Companies.lineCo(L) : 0);
       const org = activeOrgMap.get(ow);
+      if (org) lineOrg.set(lid, org);
+    }
+    if (!lineOrg.size) return null;
+    const seenSt = new Set();
+    const maxR2 = maxR * maxR;
+    for (const sgId in g.net.segments) {
+      const sg = g.net.segments[sgId];
+      if (!sg) continue;
+      const org = lineOrg.get(sg.line);
       if (!org) continue;
-      // 查该线经过的站点
-      for (const sgId in g.net.segments) {
-        const sg = g.net.segments[sgId];
-        if (!sg || sg.line !== lid) continue;
-        for (const sid of [sg.a, sg.b]) {
-          const st = g.net.stations[sid];
-          if (!st || (CM.Metro && CM.Metro.isVirt && CM.Metro.isVirt(st))) continue;
-          const d = Math.hypot(st.x - cx, st.y - cy);
-          if (d <= maxR && (!bestOrg || org.fin.cash > bestOrg.fin.cash || (org.fin.cash === bestOrg.fin.cash && d < bestDist))) {
-            bestOrg = org;
-            bestDist = d;
-            bestSt = st;
-          }
+      for (let e = 0; e < 2; e++) {
+        const sid = e === 0 ? sg.a : sg.b;
+        const sk = org.id + ':' + sid;
+        if (seenSt.has(sk)) continue;
+        seenSt.add(sk);
+        const st = g.net.stations[sid];
+        if (!st || (isVirt && isVirt(st))) continue;
+        const dx = st.x - cx, dy = st.y - cy, d2 = dx * dx + dy * dy;
+        if (d2 > maxR2) continue;
+        const d = Math.sqrt(d2);
+        if (!bestOrg || org.fin.cash > bestOrg.fin.cash || (org.fin.cash === bestOrg.fin.cash && d < bestDist)) {
+          bestOrg = org;
+          bestDist = d;
+          bestSt = st;
         }
       }
     }
@@ -1780,6 +1794,10 @@
     const force = !!(opt && opt.force);
     const targetOrgId = opt && opt.orgId != null ? opt.orgId : null;
     const occ = collectOccupiedCells(s);
+    if (!city.landPriceVer || !(city.landPrice instanceof Float32Array)) UG.updateLandPrices(g);
+    const lpArr = city.landPrice;
+    const selfDevSt = new Set();
+    for (const p of s.projects) if (p.selfDev && p.stationId) selfDevSt.add(p.stationId);
 
     // 统计每家私铁旗下运营线路与沿线车站
     const orgLines = new Map();
@@ -1825,8 +1843,7 @@
         const st = g.net.stations[sid];
         if (!st || (CM.Metro && CM.Metro.isVirt && CM.Metro.isVirt(st))) continue;
         // 避免同一车站重复扎堆自建
-        const already = s.projects.some(function (p) { return p.selfDev && p.stationId === sid; });
-        if (already) continue;
+        if (selfDevSt.has(sid)) continue;
         const cx = Math.round(st.x), cy = Math.round(st.y);
         const cells = [];
         let sumPrice = 0, popSum = 0, jobSum = 0;
@@ -1842,7 +1859,7 @@
             if (zArr[c] !== 0 || occ.has(c)) continue;
             const pj = (city.pop[c] || 0) + (city.jobs[c] || 0);
             if (pj > 3600) continue;
-            const lp = UG.cellLandPrice(g, nx, ny).price || 300;
+            const lp = (lpArr && lpArr[c] > 0) ? Math.round(lpArr[c]) : 300;
             cells.push({ c: c, lp: lp, d2: dx * dx + dy * dy });
           }
         }
@@ -1874,8 +1891,8 @@
         zArr[c] = domMode;
         occ.add(c);
       }
+      selfDevSt.add(best.st.id);
       s.zoningVer = (s.zoningVer || 0) + 1;
-      UG.updateLandPrices(g);
 
       org.fin.cash -= best.devCost;
       org.fin.devSpent = (org.fin.devSpent || 0) + best.devCost;
@@ -1931,6 +1948,7 @@
         });
       }
     }
+    if (startedProjects.length > 0) UG.updateLandPrices(g);
     return { started: startedProjects.length, projects: startedProjects };
   };
 
@@ -2151,16 +2169,37 @@
     const rAdd = (UG.CITY_TIER_OF(city).unitRAdd || 0);
     const rm = UG.regionMask ? UG.regionMask(g) : null;
     city._ugAdjust = s.unitAdjust || null;
+    const stLines = buildStationLineMap(g);
+    const hasPriv = !!(CM.Private && CM.Private.isPrivate);
+    const getCo = CM.Companies && CM.Companies.get;
+    const lineCo = CM.Companies && CM.Companies.lineCo;
+    const privOwnerOf = function (sid) {
+      if (!hasPriv) return null;
+      const lids = stLines.get(sid);
+      if (!lids || !lids.length) return null;
+      let privId = null;
+      for (let i = 0; i < lids.length; i++) {
+        const L = g.net.lines[lids[i]];
+        if (!L || L.rail) continue;
+        const ow = L.owner != null ? L.owner : (lineCo ? lineCo(L) : 0);
+        if (!CM.Private.isPrivate(g, ow)) return null;
+        if (privId == null) privId = ow;
+      }
+      return privId != null && getCo ? getCo(g, privId) : null;
+    };
     const sts = [];
+    const lineCntMap = new Map();
     for (const id in g.net.stations) {
       const st = g.net.stations[id];
       if (!st || st.x == null || st.y == null) continue;
       if (CM.Metro && CM.Metro.isVirt && CM.Metro.isVirt(st)) continue;
       if (st.rail) continue;                       // 国铁车站暂不划单元（P3 再接接管逻辑）
+      const ls = stLines.get(id);
+      lineCntMap.set(id, ls ? Math.max(1, ls.length) : 1);
       sts.push(st);
     }
     sts.sort(function (a, b) {
-      const la = stationLineCount(g, a.id), lb = stationLineCount(g, b.id);
+      const la = lineCntMap.get(a.id) || 1, lb = lineCntMap.get(b.id) || 1;
       return (lb - la) || ((UNIT_SZ[b.size] || 1) - (UNIT_SZ[a.size] || 1)) || (a.y - b.y) || (a.x - b.x);
     });
     const owner = new Map();
@@ -2200,7 +2239,7 @@
         const use = mv && UNIT_CAP[mv.use] ? mv.use : unitUseOf(city, cells);
         const far0 = mv && mv.far ? Math.max(1, Math.min(4, mv.far)) : UG.UNIT_FAR0;
         const stt = s.unitState[id] || null;
-        const privOrg = stationPrivOwner(g, st.id);
+        const privOrg = privOwnerOf(st.id);
         units.push({
           id: id,
           kind: 'station', station: st.id, stationName: st.name,
@@ -2593,8 +2632,15 @@
     const raw = patch && patch.far != null ? +patch.far : u.far;
     const far = Math.round(Math.max(1, Math.min(cap, isFinite(raw) ? raw : 1)) * 10) / 10;
     s.unitMeta[unitId] = { use: use, far: far };
+    u.use = use; u.far = far;
     s.unitVer = (s.unitVer || 0) + 1;
-    s._unitCache = null; s._unitMulCache = null;
+    if (s._unitCache) {
+      const pv2 = UG.planV2(g, false);
+      s._unitCache.key = (g.netVersion || 0) + '|' + (g.city.geoVer || 0) + '|' + (s.zoningVer || 0) + '|' + (s.unitVer || 0) + '|' +
+        (s.standalone ? s.standalone.length : 0) + '|' + (g.city.N || 0) + '|' +
+        (pv2 ? ('rv' + (pv2.ver || 1) + ':' + pv2.regions.length) : '-') + '|' + (s.unitAdjust ? 1 : 0);
+    }
+    s._unitMulCache = null;
     return { ok: true, use: use, far: far, cap: cap };
   };
 
@@ -2648,8 +2694,15 @@
     };
     s.projects.push(proj);
     s.unitState[u.id] = { status: 'building', projectId: proj.id, built: 0 };
+    u.status = 'building'; u.project = proj.id; u.built = 0;
     s.unitVer = (s.unitVer || 0) + 1;
-    s._unitCache = null; s._unitMulCache = null;
+    if (s._unitCache) {
+      const pv2 = UG.planV2(g, false);
+      s._unitCache.key = (g.netVersion || 0) + '|' + (g.city.geoVer || 0) + '|' + (s.zoningVer || 0) + '|' + (s.unitVer || 0) + '|' +
+        (s.standalone ? s.standalone.length : 0) + '|' + (g.city.N || 0) + '|' +
+        (pv2 ? ('rv' + (pv2.ver || 1) + ':' + pv2.regions.length) : '-') + '|' + (s.unitAdjust ? 1 : 0);
+    }
+    s._unitMulCache = null;
     return proj;
   };
 
@@ -2960,47 +3013,67 @@
     const privMul = (CM.Clearing && CM.Clearing.PRIV_TOD_MUL) || 1.45;
     let upgraded = 0;
 
+    // 预建 O(S) 站线表、客流表与按公司分桶的候选站点，避免 O(Orgs × Stations × Segments)
+    const stLines = buildStationLineMap(g);
+    const flowMap = UG.stationFlowMap(g);
+    const lineCo = CM.Companies && CM.Companies.lineCo;
+    const orgSts = new Map(), orgSug = new Map();
+    for (const sid in g.net.stations) {
+      const st = g.net.stations[sid];
+      if (!st) continue;
+      if ((st.tod || 0) >= 3) { if (st.todSuggest) delete st.todSuggest; continue; }
+      if (st.rail || CM.Metro.isVirt(st)) continue;
+      const ls = stLines.get(sid);
+      if (!ls || !ls.length) continue;
+      let hasNonBus = false;
+      const seenCo = new Set();
+      for (let i = 0; i < ls.length; i++) {
+        const L = g.net.lines[ls[i]];
+        if (!L || L.rail || CM.Metro.isBus(L)) continue;
+        hasNonBus = true;
+        const ow = L.owner != null ? L.owner : (lineCo ? lineCo(L) : 0);
+        if (seenCo.has(ow)) continue;
+        seenCo.add(ow);
+        let arr = orgSts.get(ow);
+        if (!arr) { arr = []; orgSts.set(ow, arr); }
+        arr.push(sid);
+      }
+      if (!hasNonBus) continue;
+      if (st.todSuggest && st.todSuggest.orgId != null) {
+        let ss = orgSug.get(st.todSuggest.orgId);
+        if (!ss) { ss = new Set(); orgSug.set(st.todSuggest.orgId, ss); }
+        ss.add(sid);
+      }
+    }
+
     for (const org of orgs) {
       if (!org || !org.fin || org.fin.distress) continue;
       if (onlyOrgId != null && org.id !== onlyOrgId) continue;
       const last = s.privAutoLastYm['tod:' + org.id] == null ? -999 : s.privAutoLastYm['tod:' + org.id];
-      // 玩家持股后的「建议」：不等公司常规开发间隔，立即按公司自己的资金/回报标准评估该站（是否建仍由公司 AI 决定）
-      const suggested = new Set();
-      for (const sid in g.net.stations) {
-        const st0 = g.net.stations[sid];
-        if (!st0) continue;
-        if (st0.tod >= 3) { delete st0.todSuggest; continue; }
-        if (st0.todSuggest && st0.todSuggest.orgId === org.id) suggested.add(sid);
-      }
+      const suggested = orgSug.get(org.id);
+      const hasSug = !!(suggested && suggested.size);
       if (onlyOrgId != null) {
-        if (!suggested.size) continue;
-      } else if (!suggested.size && ym - last < gapMonths) continue;
+        if (!hasSug) continue;
+      } else if (!hasSug && ym - last < gapMonths) continue;
+      const candSids = (onlyOrgId != null || ym - last < gapMonths) ? Array.from(suggested) : (orgSts.get(org.id) || []);
       let best = null;
-      for (const sid in g.net.stations) {
+      for (let ci = 0; ci < candSids.length; ci++) {
+        const sid = candSids[ci];
         const st = g.net.stations[sid];
-        if (!st || st.rail || CM.Metro.isVirt(st) || CM.Metro.isBusStation(g.net, sid, st)) continue;
-        const ls = CM.Metro.stationLines(g.net, sid) || [];
-        if (!ls.length) continue;
-        if (onlyOrgId != null && !suggested.has(sid)) continue;
-        if (onlyOrgId == null && ym - last < gapMonths && !suggested.has(sid)) continue;
-        const mine = ls.some(function (lid) {
-          const L = g.net.lines[lid];
-          if (!L || L.rail || CM.Metro.isBus(L)) return false;
-          const ow = L.owner != null ? L.owner : (CM.Companies ? CM.Companies.lineCo(L) : 0);
-          return ow === org.id;
-        });
-        if (!mine) continue;
+        if (!st || st.rail) continue;
         const curLv = st.tod || 0;
         if (curLv >= 3) continue;
+        const ls = stLines.get(sid);
+        if (!ls || !ls.length) continue;
         const nextLv = curLv === 0 ? 1 : curLv + 1;
         const hub = ls.length >= 2;
-        const flow = stationDailyFlow(g, sid);
+        const flow = flowMap.get(sid) || 0;
         const netOf = function (lv) {
           return CM.TOD.stationDaily(lv, flow, hub, y, g) * 30.4 * privMul - CM.TOD.stationCost(lv, y, st.size, hub) * 30.4;
         };
         const gainM = netOf(nextLv) - (curLv ? netOf(curLv) : 0);
         if (!(gainM > 0)) continue;
-        const cost = UG.privStationTodCost(g, sid, nextLv);
+        const cost = Math.round(Math.max(0, CM.TOD.cost(nextLv, y, st.size, hub) - CM.TOD.cost(curLv, y, st.size, hub)) * 0.85);
         if (!(cost > 0)) continue;
         const paybackYears = cost / (gainM * 12);
         if (paybackYears > (hub ? 16 : 12)) continue;

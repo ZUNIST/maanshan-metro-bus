@@ -46,9 +46,9 @@
     coRule: { xfer: 2 },
     lines: [
       ...baseRail,
-      // 2A 线：吉灵—河东（现实 2021 年开通，12 站全高架）
+      // 2A 线：吉灵—河东（现实 2021 年开通，12 站全高架，河内官方绿色）
       {
-        co: 'sl_metro', name: '2A 线（吉灵—河东）', color: '#e6a700', type: 'elevated', year: OPEN_A, model: 'gen-a',
+        co: 'sl_metro', name: '2A 线（吉灵—河东）', color: '#00A651', type: 'elevated', year: OPEN_A, model: 'gen-a',
         stations: [
           st('吉灵', 21.0284, 105.8273, 'L', OPEN_A, 'elevated'),
           st('罗城', 21.0228, 105.8200, 'M', OPEN_A, 'elevated'),
@@ -108,7 +108,7 @@
           st('二环路', 21.0170, 105.8040, 'M', OPEN_L5, 'underground'),
           st('黄道翠', 21.0105, 105.8015, 'M', OPEN_L5, 'underground'),
           st('三环路', 21.0030, 105.7970, 'M', OPEN_L5, 'underground'),
-          st('黎德寿', 21.0040, 105.7860, 'M', OPEN_L5, 'surface'),
+          st('国家会议中心', 21.0040, 105.7860, 'M', OPEN_L5, 'surface'),
           st('米池', 21.0000, 105.7740, 'M', OPEN_L5, 'surface'),
           st('西某', 20.9930, 105.7620, 'M', OPEN_L5, 'elevated'),
           st('安庆一', 20.9920, 105.7460, 'S', OPEN_L5, 'surface'),

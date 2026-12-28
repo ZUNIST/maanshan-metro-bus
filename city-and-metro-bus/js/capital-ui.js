@@ -1,0 +1,596 @@
+'use strict';
+// 财经中心 UI（方案 3 悬浮抽屉 + 方案 1 宽屏双栏指挥台 混合版）
+// 默认以 380px 右侧毛玻璃抽屉打开（不遮挡地图），点击「展开指挥台 ↗」切入宽屏双栏工作台；
+// 融合 B（集团委贷/可转债/控股分红/DSCR）+ C（PopFlow 人口税基/评级/跨城 SPV）+ A（轨交 REITs 证券化）。
+(function (CM) {
+  const U = CM.U, h = U.h;
+  const UI = CM.UI;
+  if (!UI) return;
+  const proto = UI.prototype || UI;
+
+  function fmtM(v) {
+    if (!Number.isFinite(v)) return '—';
+    return U.fmtMoney(v);
+  }
+  function fmtPct(v) {
+    return (v * 100).toFixed(2) + '%';
+  }
+  function dscrCls(d) {
+    if (d >= 1.35) return 'good';
+    if (d >= 1.0) return 'warn';
+    return 'bad';
+  }
+  function dscrTxt(d) {
+    if (!Number.isFinite(d) || d >= 9.0) return '≥3.0×';
+    return d.toFixed(2) + '×';
+  }
+
+  function buildEntities(g) {
+    const E = g.econ, Cap = CM.Capital;
+    const list = [];
+    const multi = !!(E.cityAccounts && CM.Guangfo && CM.Guangfo.ids && CM.Guangfo.ids.length >= 2);
+    if (multi) {
+      for (const cid of CM.Guangfo.ids) {
+        const cr = E.creditProfile(g.clock.y, cid);
+        const w = CM.Guangfo.grantWeights ? CM.Guangfo.grantWeights(g.clock.y) : null;
+        const sumW = w ? (CM.Guangfo.sum(w) || 1) : 1;
+        const defId = CM.Guangfo.ids[0];
+        const debt = (E.bonds || []).reduce((s, b) => s + ((b.account || defId) === cid && !b.done ? E.bondRem(b) : 0), 0);
+        list.push({
+          id: 'city:' + cid,
+          cityId: cid,
+          kind: 'city',
+          name: (CM.Guangfo.names[cid] || cid) + '财政',
+          tag: cid === defId ? '主城账户' : '跨城账户',
+          color: cid === defId ? '#2b6cb0' : (cid === 'ms' ? '#2a9d8f' : '#d97706'),
+          grade: cr.grade,
+          spread: cr.spread,
+          cash: E.isFree() ? 1e9 : (E.cityAccounts.cash[cid] || 0),
+          capex: E.cityAccounts.capital[cid] || 0,
+          debt: debt,
+          dscr: Cap.dscr(g, 'city:' + cid),
+          cur: E.cityAccounts.cur[cid] || {},
+          active: E.cityAccounts.active === cid,
+        });
+      }
+    } else {
+      const cr = E.creditProfile(g.clock.y);
+      list.push({
+        id: 'gov',
+        cityId: 'main',
+        kind: 'city',
+        name: ((CM.DATA && CM.DATA.city) || '本城') + '公营财政',
+        tag: '公营主网',
+        color: '#2b6cb0',
+        grade: cr.grade,
+        spread: cr.spread,
+        cash: E.isFree() ? 1e9 : (E.funds || 0),
+        capex: E.capex || 0,
+        debt: E.debtTotal ? E.debtTotal() : 0,
+        dscr: Cap.dscr(g, 'gov'),
+        cur: E.cur || {},
+        active: true,
+      });
+    }
+    for (const co of (g.companies || [])) {
+      if (!co || (co.kind !== 'private' && co.kind !== 'state_rail')) continue;
+      const cr = (co.kind === 'private' && CM.Private && CM.Private.creditProfile) ? CM.Private.creditProfile(g, co) : { grade: 'AAA', spread: 0, used: 0, limit: 0 };
+      const eq = co.equity || { govPct: 0 };
+      list.push({
+        id: 'co:' + co.id,
+        coId: co.id,
+        co: co,
+        kind: co.kind,
+        name: co.name,
+        tag: co.kind === 'state_rail' ? '国铁实体' : ('私铁 · 持股 ' + (eq.govPct || 0) + '%'),
+        color: co.color || '#d4537e',
+        grade: cr.grade || '—',
+        spread: cr.spread || 0,
+        cash: (co.fin && co.fin.cash) || 0,
+        capex: 0,
+        debt: cr.used || 0,
+        dscr: Cap.dscr(g, 'co:' + co.id),
+        cur: co.fin || {},
+        active: false,
+      });
+    }
+    return list;
+  }
+
+  function forecastSvg(rows) {
+    if (!rows || !rows.length) return h('div', { class: 'tiny muted' }, '暂无在途债务排期');
+    const maxV = Math.max(1000, ...rows.map(r => (r.interest || 0) + (r.principal || 0))) * 1.15;
+    const bw = 24, gap = 14, H = 118, W = rows.length * (bw + gap) + 16;
+    const NS = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(NS, 'svg');
+    svg.setAttribute('viewBox', '0 0 ' + W + ' ' + H);
+    svg.setAttribute('class', 'cap-svg');
+    const baseLine = document.createElementNS(NS, 'line');
+    baseLine.setAttribute('x1', 6); baseLine.setAttribute('y1', H - 22);
+    baseLine.setAttribute('x2', W - 6); baseLine.setAttribute('y2', H - 22);
+    baseLine.setAttribute('stroke', 'currentColor'); baseLine.setAttribute('stroke-opacity', '0.15');
+    svg.appendChild(baseLine);
+    rows.forEach((r, i) => {
+      const x = 10 + i * (bw + gap);
+      const hp = Math.round(((r.principal || 0) / maxV) * (H - 34));
+      const hi = Math.round(((r.interest || 0) / maxV) * (H - 34));
+      const yp = H - 22 - hp, yi = yp - hi;
+      const tot = (r.principal || 0) + (r.interest || 0);
+      const warn = tot > maxV * 0.72;
+      const rp = document.createElementNS(NS, 'rect');
+      rp.setAttribute('x', x); rp.setAttribute('y', yp); rp.setAttribute('width', bw); rp.setAttribute('height', Math.max(0, hp)); rp.setAttribute('rx', 3);
+      rp.setAttribute('fill', warn ? '#c98200' : '#2f6fa8'); rp.setAttribute('fill-opacity', '0.88');
+      svg.appendChild(rp);
+      const ri = document.createElementNS(NS, 'rect');
+      ri.setAttribute('x', x); ri.setAttribute('y', yi); ri.setAttribute('width', bw); ri.setAttribute('height', Math.max(0, hi)); ri.setAttribute('rx', 3);
+      ri.setAttribute('fill', '#e07a5f'); ri.setAttribute('fill-opacity', '0.88');
+      svg.appendChild(ri);
+      const t = document.createElementNS(NS, 'text');
+      t.setAttribute('x', x + bw / 2); t.setAttribute('y', H - 7); t.setAttribute('text-anchor', 'middle');
+      t.setAttribute('font-size', '10'); t.setAttribute('fill', 'currentColor'); t.setAttribute('fill-opacity', '0.68');
+      t.textContent = String(r.y).slice(2);
+      svg.appendChild(t);
+    });
+    return h('div', { class: 'cap-svg-wrap' }, svg);
+  }
+
+  function equityTreeSvg(g) {
+    const subs = (g.companies || []).filter(c => c && (c.kind === 'private' || c.kind === 'state_rail'));
+    if (!subs.length) return h('div', { class: 'tiny muted' }, '当前地图暂无私铁或国铁实体公司');
+    const n = Math.min(subs.length, 6), W = Math.max(520, n * 130), H = 178;
+    const NS = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(NS, 'svg');
+    svg.setAttribute('viewBox', '0 0 ' + W + ' ' + H);
+    svg.setAttribute('class', 'cap-svg');
+    const cx = W / 2;
+
+    const add = (tag, attrs, text) => {
+      const el = document.createElementNS(NS, tag);
+      for (const k in attrs) el.setAttribute(k, attrs[k]);
+      if (text != null) el.textContent = text;
+      svg.appendChild(el);
+      return el;
+    };
+
+    const step = W / n;
+    subs.slice(0, n).forEach((co, i) => {
+      const nx = step * i + step / 2;
+      const eq = co.equity || { govPct: 0 };
+      const pct = eq.govPct || 0;
+      const col = co.color || '#2f6fa8';
+      add('path', {
+        d: 'M ' + cx + ' 44 C ' + cx + ' 78, ' + nx + ' 68, ' + nx + ' 104',
+        fill: 'none', stroke: col, 'stroke-width': pct >= 51 ? '2.5' : '1.8',
+        'stroke-dasharray': pct >= 25 ? '' : '4 3', 'stroke-opacity': '0.9'
+      });
+      add('rect', { x: nx - 28, y: 66, width: 56, height: 18, rx: 9, fill: 'var(--surface-solid)', stroke: col, 'stroke-width': '1.2' });
+      add('text', { x: nx, y: 78, 'text-anchor': 'middle', 'font-size': '10', 'font-weight': '600', fill: 'var(--text)' },
+        pct + '%' + (pct >= 100 ? ' 全资' : (pct >= 51 ? ' 控' : (pct >= 25 ? ' 免L2' : ''))));
+      add('rect', { x: nx - 56, y: 104, width: 112, height: 50, rx: 9, fill: 'var(--surface-2)', stroke: col, 'stroke-width': '1.4' });
+      const shortNm = co.name.replace(/（.*?）|\(.*?\)|有限责任公司|股份有限公司|有限公司|集团公司|集团/g, '').trim();
+      const dispNm = shortNm.length > 8 ? shortNm.slice(0, 8) : (shortNm || co.name.slice(0, 7));
+      add('text', { x: nx, y: 124, 'text-anchor': 'middle', 'font-size': '11', 'font-weight': '700', fill: 'var(--text)' }, dispNm);
+      const divTxt = co.fin && co.fin.divPaid ? ('分红 ' + fmtM(co.fin.divPaid)) : (co.kind === 'state_rail' ? '国铁实体' : '待派息');
+      add('text', { x: nx, y: 142, 'text-anchor': 'middle', 'font-size': '10', fill: 'var(--muted)' }, divTxt);
+    });
+
+    add('rect', { x: cx - 104, y: 8, width: 208, height: 36, rx: 10, fill: 'var(--accent-soft)', stroke: 'var(--accent)', 'stroke-width': '1.5' });
+    add('text', { x: cx, y: 24, 'text-anchor': 'middle', 'font-size': '12', 'font-weight': '700', fill: 'var(--text)' }, '公营控股主体');
+    add('text', { x: cx, y: 38, 'text-anchor': 'middle', 'font-size': '10', fill: 'var(--muted)' }, (CM.DATA && CM.DATA.city) || '集团总部');
+
+    return h('div', { class: 'cap-svg-wrap' }, svg);
+  }
+
+  // ---- 形态 3：精简悬浮抽屉（默认打开，不挡 65% 地图） ----
+  proto.finDrawer = function (body) {
+    const self = this, g = this.g(), E = g.econ, Cap = CM.Capital;
+    if (!Cap) return;
+    Cap.ensure(g);
+    const ents = buildEntities(g);
+    const curId = self._capEnt || ents[0].id;
+    const ent = ents.find(x => x.id === curId) || ents[0];
+    self._capEnt = ent.id;
+    const sum = Cap.summary(g);
+    const multi = !!(E.cityAccounts && CM.Guangfo && CM.Guangfo.ids.length >= 2);
+    const reitsEl = Cap.reitsEligible(g, ent.kind === 'city' ? ent.cityId : undefined);
+    const cm = (g.capital.cityMetrics && g.capital.cityMetrics[ent.cityId || 'main']) || null;
+
+    // 顶栏：主体下拉 + 一键展开双栏指挥台
+    const sel = h('select', { class: 'cap-select', onchange: function (e) { self._capEnt = e.target.value; self.rerenderPage(); } },
+      ...ents.map(e => h('option', { value: e.id, selected: e.id === ent.id ? 'selected' : null }, e.name)));
+    body.appendChild(h('div', { class: 'cap-drawer-top' },
+      sel,
+      h('button', { class: 'btn sm primary', onclick: function () { self.finWide = true; self.rerenderPage(); } }, '展开指挥台 ↗')));
+
+    // 2x2 核心 KPI
+    body.appendChild(h('div', { class: 'cap-kpi-grid cap-kpi-2' },
+      h('div', { class: 'cap-kpi' },
+        h('small', null, '可用 / 专项资金'),
+        h('b', { class: 'num' }, (E.isFree() && ent.kind === 'city' ? '无限' : fmtM(ent.cash)) + (ent.capex > 0 ? ' + ' + fmtM(ent.capex) : ''))),
+      h('div', { class: 'cap-kpi' },
+        h('small', null, '信用评级 / DSCR'),
+        h('b', { class: 'num' }, ent.grade + ' · ', h('span', { class: dscrCls(ent.dscr) }, dscrTxt(ent.dscr)))),
+      h('div', { class: 'cap-kpi' },
+        h('small', null, '在途负债 / REITs'),
+        h('b', { class: 'num' }, fmtM(ent.debt) + ' / ' + fmtM(sum.reitsRaised))),
+      h('div', { class: 'cap-kpi' },
+        h('small', null, '人口月净流'),
+        h('b', { class: 'num ' + (cm && cm.popNetMonth > 0 ? 'good' : (cm && cm.popNetMonth < 0 ? 'bad' : '')) }, cm ? ((cm.popNetMonth >= 0 ? '+' : '-') + (Math.abs(cm.popNetMonth) >= 10000 ? (Math.abs(cm.popNetMonth) / 10000).toFixed(2) + '万' : Math.round(Math.abs(cm.popNetMonth))) + '人/月') : '待结算'))));
+
+    // 快捷财经操作条
+    body.appendChild(h('div', { class: 'cap-quick-bar' },
+      h('button', { class: 'btn xs primary', onclick: function () { self.finWide = true; self._capTab = 'debt'; self.rerenderPage(); } }, '+ 发债/资本'),
+      h('button', { class: 'btn xs ghost', onclick: function () {
+        if (reitsEl.maxRaise < 1000) { self.finWide = true; self._capTab = 'debt'; self.rerenderPage(); return; }
+        const r = Cap.issueReits(g, { account: ent.kind === 'city' ? ent.cityId : undefined, amount: Math.min(reitsEl.maxRaise, Math.max(10000, Math.round(reitsEl.maxRaise * 0.5))) });
+        if (!r.ok) return self.toast(r.why, 'bad');
+        g.touch(); self.markUnsaved(); if (self.refreshHud) self.refreshHud(g);
+        self.toast('已发行 REITs 盘活 ' + fmtM(r.reit.raised) + '（入专项户，不计负债率）', 'good');
+        self.rerenderPage();
+      } }, '打包 REITs'),
+      multi ? h('button', { class: 'btn xs ghost', onclick: function () { self.finWide = true; self._capTab = 'debt'; self.rerenderPage(); } }, '跨城委贷') : null,
+      h('button', { class: 'btn xs ghost', onclick: function () { self.finWide = true; self._capTab = 'equity'; self.rerenderPage(); } }, '股权/可转债')));
+
+    // 股权持股速览
+    const cos = (g.companies || []).filter(c => c && (c.kind === 'private' || c.kind === 'state_rail'));
+    if (cos.length) {
+      const box = h('section', { class: 'fin-box' },
+        h('div', { class: 'row between', style: { marginBottom: '6px' } },
+          h('h3', null, '股权持股速览'),
+          h('button', { class: 'btn xs ghost', onclick: function () { self.finWide = true; self._capTab = 'equity'; self.rerenderPage(); } }, '拓扑与运作 →')));
+      for (const co of cos.slice(0, 4)) {
+        const eq = co.equity || { govPct: 0 };
+        const pct = eq.govPct || 0;
+        const pol = (eq.divPolicy && Cap.DIV_POLICIES[eq.divPolicy]) ? Cap.DIV_POLICIES[eq.divPolicy].label : (pct >= 51 ? '可设分红策略' : (pct >= 25 ? '已免 L2 准入费' : '可增持参股'));
+        box.appendChild(h('div', { class: 'cap-mini-row' },
+          h('div', { class: 'grow' },
+            h('div', { style: { fontWeight: 600, fontSize: '12px' } }, co.name),
+            h('div', { class: 'tiny muted' }, pol)),
+          h('div', { style: { textAlign: 'right' } },
+            h('b', { class: 'num' }, pct + '%'),
+            h('div', { class: 'tiny good num' }, co.fin && co.fin.divPaid ? '+' + fmtM(co.fin.divPaid) : '—'))));
+      }
+      body.appendChild(box);
+    }
+  };
+
+  // ---- 形态 1：宽屏双栏「财经指挥台」 ----
+  proto.finCommandCenter = function (body) {
+    const self = this, g = this.g(), E = g.econ, Cap = CM.Capital;
+    if (!Cap) return;
+    Cap.ensure(g);
+    const ents = buildEntities(g);
+    const curId = self._capEnt || ents[0].id;
+    const ent = ents.find(x => x.id === curId) || ents[0];
+    self._capEnt = ent.id;
+    const tab = self._capTab || 'overview';
+    self._capTab = tab;
+    const sum = Cap.summary(g);
+    const multi = !!(E.cityAccounts && CM.Guangfo && CM.Guangfo.ids.length >= 2);
+
+    const totCash = ents.filter(e => e.kind === 'city').reduce((s, e) => s + (E.isFree() ? 0 : Math.max(0, e.cash)), 0);
+    const totDebt = ents.reduce((s, e) => s + (e.debt || 0), 0);
+    const totDiv = (g.companies || []).reduce((s, c) => s + ((c && c.fin && c.fin.divPaid) || 0), 0);
+
+    const wrap = h('div', { class: 'cap-cc' });
+
+    // 左栏：主体导航 + 合并集团视角
+    const side = h('aside', { class: 'cap-side' },
+      h('div', { class: 'cap-side-title' }, '资金与融资主体（' + ents.length + '）'),
+      h('div', { class: 'cap-ent-list' },
+        ...ents.map(e => h('button', {
+          class: 'cap-ent-btn' + (e.id === ent.id ? ' on' : ''),
+          onclick: function () { self._capEnt = e.id; self.rerenderPage(); }
+        },
+          h('div', { class: 'row between' },
+            h('span', { class: 'cap-ent-name' }, h('i', { class: 'dot', style: { background: e.color, width: '8px', height: '8px' } }), e.name),
+            h('b', { class: 'num tiny' }, e.grade)),
+          h('div', { class: 'row between tiny muted', style: { marginTop: '3px' } },
+            h('span', null, e.tag),
+            h('span', { class: 'num' }, E.isFree() && e.kind === 'city' ? '无限' : fmtM(e.cash)))))),
+      h('div', { class: 'cap-group-box' },
+        h('div', { class: 'cap-group-title' }, '合并集团视角'),
+        h('div', { class: 'row between tiny' }, h('span', { class: 'muted' }, '公营总现金'), h('b', { class: 'num' }, E.isFree() ? '无限' : fmtM(totCash))),
+        h('div', { class: 'row between tiny' }, h('span', { class: 'muted' }, '合并总负债'), h('b', { class: 'num' }, fmtM(totDebt))),
+        h('div', { class: 'row between tiny' }, h('span', { class: 'muted' }, 'REITs 规模'), h('b', { class: 'num' }, fmtM(sum.reitsRaised))),
+        h('div', { class: 'row between tiny' }, h('span', { class: 'muted' }, '月股息回流'), h('b', { class: 'num good' }, '+' + fmtM(totDiv)))));
+
+    // 右栏：主工作台
+    const main = h('div', { class: 'cap-main' });
+    main.appendChild(h('div', { class: 'cap-main-head' },
+      h('div', { class: 'row', style: { gap: '8px', flexWrap: 'wrap' } },
+        h('i', { class: 'dot', style: { background: ent.color } }),
+        h('strong', { style: { fontSize: '15px' } }, ent.name),
+        h('span', { class: 'tag' }, ent.tag)),
+      h('button', { class: 'btn sm ghost', onclick: function () { self.finWide = false; self.rerenderPage(); } }, '收起为抽屉 ↙')));
+
+    const subTabs = [
+      ['overview', '总览与现金流'],
+      ['debt', '借贷与资本工具'],
+      ['equity', '股权与控股树'],
+      ['flow', multi ? '都市圈人口协同' : '人口与税基传导'],
+    ];
+    main.appendChild(h('div', { class: 'cap-subtabs' },
+      ...subTabs.map(([id, label]) => h('button', {
+        class: 'cap-subtab' + (tab === id ? ' on' : ''),
+        onclick: function () { self._capTab = id; self.rerenderPage(); }
+      }, label))));
+
+    const pane = h('div', { class: 'cap-pane' });
+    if (tab === 'overview') renderOverviewPane(self, g, ent, pane, sum);
+    else if (tab === 'debt') renderDebtPane(self, g, ent, pane, multi);
+    else if (tab === 'equity') renderEquityPane(self, g, pane);
+    else renderFlowPane(self, g, pane, multi);
+    main.appendChild(pane);
+
+    wrap.append(side, main);
+    body.appendChild(wrap);
+  };
+
+  function renderOverviewPane(self, g, ent, pane, sum) {
+    const E = g.econ, Cap = CM.Capital;
+    const cm = (g.capital.cityMetrics && g.capital.cityMetrics[ent.cityId || 'main']) || null;
+    pane.appendChild(h('div', { class: 'cap-kpi-grid' },
+      h('div', { class: 'cap-kpi' },
+        h('small', null, '可用一般资金'),
+        h('b', { class: 'num' }, E.isFree() && ent.kind === 'city' ? '无限' : fmtM(ent.cash)),
+        h('span', { class: 'tiny muted' }, ent.capex > 0 ? ('专项资金 ' + fmtM(ent.capex)) : '运营主体')),
+      h('div', { class: 'cap-kpi' },
+        h('small', null, '信用评级 / DSCR'),
+        h('b', { class: 'num' }, ent.grade + ' · ', h('span', { class: dscrCls(ent.dscr) }, dscrTxt(ent.dscr))),
+        h('span', { class: 'tiny muted' }, ent.dscr >= 1.35 ? '可为控股私铁增信' : '安全线 ≥ 1.20×')),
+      h('div', { class: 'cap-kpi' },
+        h('small', null, '在途债务合计'),
+        h('b', { class: 'num' }, fmtM(ent.debt)),
+        h('span', { class: 'tiny muted' }, '利差 ' + (ent.spread >= 0 ? '+' : '') + fmtPct(ent.spread))),
+      h('div', { class: 'cap-kpi cap-kpi-accent' },
+        h('small', null, 'REITs / 委贷 / 可转债'),
+        h('b', { class: 'num' }, fmtM(sum.reitsRaised)),
+        h('span', { class: 'tiny muted' }, '委贷 ' + sum.interLoanCount + ' · 可转债 ' + sum.convBondCount))));
+
+    const row = ent.cur || {};
+    const fc = CM.Finance && CM.Finance.forecast ? CM.Finance.forecast(g, ent.kind === 'city' ? 'gov' : ent.id, 8) : [];
+    pane.appendChild(h('div', { class: 'cap-two-col' },
+      h('div', { class: 'fin-box' },
+        h('h3', null, '当月现金流明细'),
+        self.kv([
+          ['政府拨款 / 补贴', fmtM(ent.kind === 'city' ? (row.grant || 0) : (row.centralMonth || 0))],
+          ['票务收入', fmtM(row.fare || 0)],
+          ['商业 / 站城物业', fmtM(row.commerce || 0)],
+          ['股权分红收入', fmtM(ent.kind === 'city' ? (row.divIn || 0) : (row.divRecvMonth || 0))],
+          ['运营与维护支出', fmtM(row.ops || 0)],
+          ['债务本息支出', fmtM(row.debt || row.interest || 0)],
+          cm && cm.monthlyTaxGrant > 0 ? ['人口流入税基红利', '+' + fmtM(cm.monthlyTaxGrant)] : null,
+        ].filter(Boolean))),
+      h('div', { class: 'fin-box' },
+        h('div', { class: 'row between', style: { marginBottom: '6px' } },
+          h('h3', null, '未来 8 年偿债峰值预测'),
+          h('span', { class: 'tiny muted' }, '蓝=还本 橙=付息')),
+        forecastSvg(fc),
+        h('div', { class: 'row between', style: { marginTop: '6px' } },
+          h('span', { class: 'tiny muted' }, '高债务年份建议展期或用 REITs 盘活'),
+          h('button', { class: 'btn xs primary', onclick: function () { self._capTab = 'debt'; self.rerenderPage(); } }, '前往借贷与工具')))));
+  }
+
+  function renderDebtPane(self, g, ent, pane, multi) {
+    const E = g.econ, Cap = CM.Capital, s = Cap.ensure(g);
+    const cid = ent.kind === 'city' ? ent.cityId : (multi ? E.cityAccounts.active : 'main');
+    const reitsEl = Cap.reitsEligible(g, cid);
+
+    // 1. 轨交 REITs 证券化卡片（方案 A）
+    const rAmtIn = h('input', { type: 'number', min: '1000', step: '5000', value: String(Math.max(1000, Math.round(reitsEl.maxRaise * 0.5))), style: { width: '110px' } });
+    pane.appendChild(h('section', { class: 'fin-box cap-card-accent' },
+      h('div', { class: 'row between' },
+        h('h3', null, '★ 轨交 REITs 资产证券化（不计入负债率）'),
+        h('span', { class: 'tag info' }, '年化派息 4.2%')),
+      h('div', { class: 'tiny muted', style: { margin: '4px 0 8px' } },
+        '当前账户共有 ' + reitsEl.assetCount + ' 座可打包车站/TOD，剩余估值 ' + fmtM(reitsEl.availableVal) + '，最高可回笼 ' + fmtM(reitsEl.maxRaise) + '（入建设专项户）。'),
+      h('div', { class: 'row wrap', style: { gap: '8px', alignItems: 'center' } },
+        rAmtIn,
+        h('button', { class: 'btn sm primary', onclick: function () {
+          const r = Cap.issueReits(g, { account: cid, amount: Number(rAmtIn.value) || 0 });
+          if (!r.ok) return self.toast(r.why, 'bad');
+          g.touch(); self.markUnsaved(); if (self.refreshHud) self.refreshHud(g);
+          self.toast('已发行 REITs：' + r.reit.id + '（募集 ' + fmtM(r.reit.raised) + '）', 'good');
+          self.rerenderPage();
+        } }, '打包发行 REITs'),
+        h('button', { class: 'btn sm ghost', onclick: function () { self._coTab = 'finance'; self.openPage('companies', 'finance', { root: true }); } }, '常规公营发债 / 私铁贷款 →'))));
+
+    // 已发行 REITs 清单
+    const activeReits = s.reits.filter(r => r.active);
+    if (activeReits.length) {
+      const box = h('section', { class: 'fin-box' }, h('h3', null, '在途 REITs 产品（' + activeReits.length + '）'));
+      for (const r of activeReits) {
+        box.appendChild(h('div', { class: 'cap-mini-row' },
+          h('div', { class: 'grow' }, h('b', null, r.name + ' (' + r.id + ')'), h('div', { class: 'tiny muted' }, '募集 ' + fmtM(r.raised) + ' · 月派息 ' + fmtM(r.monthlyDiv))),
+          h('button', { class: 'btn xs ghost', onclick: function () {
+            const res = Cap.redeemReits(g, r.id);
+            if (!res.ok) return self.toast(res.why, 'bad');
+            g.touch(); self.markUnsaved(); if (self.refreshHud) self.refreshHud(g);
+            self.toast('已赎回 ' + r.id + '，停止月度派息', 'good'); self.rerenderPage();
+          } }, '按 102% 赎回')));
+      }
+      pane.appendChild(box);
+    }
+
+    // 2. 跨城内部委贷 & 跨城联合体 SPV（方案 B + C，仅多城图）
+    if (multi && !E.isFree()) {
+      const ids = CM.Guangfo.ids, names = CM.Guangfo.names;
+      const fSel = h('select', null, ...ids.map(x => h('option', { value: x }, names[x])));
+      const tSel = h('select', null, ...ids.map((x, i) => h('option', { value: x, selected: i === 1 ? 'selected' : null }, names[x])));
+      const ilAmt = h('input', { type: 'number', min: '1000', step: '5000', value: '30000', style: { width: '110px' } });
+      const ilTerm = h('select', null, h('option', { value: '36' }, '36 月 (2.45%)'), h('option', { value: '60' }, '60 月 (2.65%)'));
+      pane.appendChild(h('section', { class: 'fin-box' },
+        h('div', { class: 'row between' }, h('h3', null, '★ 跨城内部委贷（集团资金池）'), h('span', { class: 'tag good' }, '总额守恒 · 低息拆借')),
+        h('div', { class: 'row wrap', style: { gap: '6px', marginTop: '6px', alignItems: 'center' } },
+          fSel, h('span', { class: 'muted' }, '→'), tSel, ilAmt, ilTerm,
+          h('button', { class: 'btn sm primary', onclick: function () {
+            const r = Cap.issueInterLoan(g, fSel.value, tSel.value, Number(ilAmt.value) || 0, Number(ilTerm.value) || 36);
+            if (!r.ok) return self.toast(r.why, 'bad');
+            g.touch(); self.markUnsaved(); if (self.refreshHud) self.refreshHud(g);
+            self.toast('已发放委贷 ' + r.loan.id + '：' + fmtM(r.loan.principal), 'good'); self.rerenderPage();
+          } }, '发放委贷'))));
+
+      const spvAmt = h('input', { type: 'number', min: '5000', step: '5000', value: '30000', style: { width: '110px' } });
+      pane.appendChild(h('section', { class: 'fin-box' },
+        h('div', { class: 'row between' }, h('h3', null, '★ 跨城联合体 SPV 设立（方案 C）'), h('span', { class: 'tag sim' }, '享 25% 都市圈贴息')),
+        h('div', { class: 'tiny muted', style: { margin: '4px 0 6px' } }, '各参与城市按股比出资资本金，并同步配套 2 倍贴息专项债（净年息 2.55%）入专项户。'),
+        h('div', { class: 'row wrap', style: { gap: '8px', alignItems: 'center' } },
+          h('span', { class: 'tiny muted' }, '总资本金（万）：'), spvAmt,
+          h('button', { class: 'btn sm primary', onclick: function () {
+            const r = Cap.createSpv(g, { capital: Number(spvAmt.value) || 30000 });
+            if (!r.ok) return self.toast(r.why, 'bad');
+            g.touch(); self.markUnsaved(); if (self.refreshHud) self.refreshHud(g);
+            self.toast('已设立 ' + r.spv.name + '（获贴息债 ' + fmtM(r.spv.debt) + '）', 'good'); self.rerenderPage();
+          } }, '设立三城/双城 SPV'))));
+
+      const activeIL = s.interLoans.filter(l => !l.done);
+      if (activeIL.length) {
+        const box = h('section', { class: 'fin-box' }, h('h3', null, '在途内部委贷（' + activeIL.length + '）'));
+        for (const l of activeIL) {
+          box.appendChild(h('div', { class: 'cap-mini-row' },
+            h('div', { class: 'grow' }, h('b', null, (names[l.from] || l.from) + ' → ' + (names[l.to] || l.to) + ' (' + l.id + ')'),
+              h('div', { class: 'tiny muted' }, '余额 ' + fmtM(l.remaining) + ' · 年息 ' + fmtPct(l.rate) + ' · ' + l.paidMonths + '/' + l.termMonths + ' 月')),
+            h('button', { class: 'btn xs ghost', onclick: function () {
+              const r = Cap.repayInterLoan(g, l.id);
+              if (!r.ok) return self.toast(r.why, 'bad');
+              g.touch(); self.markUnsaved(); self.toast('已提前结清委贷 ' + l.id, 'good'); self.rerenderPage();
+            } }, '提前结清')));
+        }
+        pane.appendChild(box);
+      }
+    }
+  }
+
+  function renderEquityPane(self, g, pane) {
+    const Cap = CM.Capital, s = Cap.ensure(g);
+    const cos = (g.companies || []).filter(c => c && (c.kind === 'private' || c.kind === 'state_rail'));
+
+    pane.appendChild(h('section', { class: 'fin-box' },
+      h('div', { class: 'row between', style: { marginBottom: '6px' } },
+        h('h3', null, '股权控股拓扑树'),
+        h('span', { class: 'tiny muted' }, '补贴不计估值 · ≥25% 免 L2 · ≥51% 可投分红策略')),
+      equityTreeSvg(g)));
+
+    if (!cos.length) return;
+    const selId = self._capCo || cos[0].id;
+    const co = cos.find(c => c.id === selId) || cos[0];
+    self._capCo = co.id;
+    const eq = co.equity || { govPct: 0 };
+    const pct = eq.govPct || 0;
+    const canCB = co.kind === 'private';
+
+    const listEl = h('div', { style: { display: 'flex', flexDirection: 'column', gap: '6px' } },
+      ...cos.map(c => {
+        const ceq = c.equity || { govPct: 0 };
+        const cp = ceq.govPct || 0;
+        const guarantee = Cap.hasParentGuarantee(g, c);
+        return h('button', {
+          class: 'cap-co-btn' + (c.id === co.id ? ' on' : ''),
+          onclick: function () { self._capCo = c.id; self.rerenderPage(); }
+        },
+          h('div', { class: 'row between' },
+            h('span', { style: { fontWeight: 600 } }, h('i', { class: 'dot', style: { background: c.color || '#d4537e', width: '8px', height: '8px', marginRight: '6px' } }), c.name),
+            h('b', { class: 'num' }, cp + '%')),
+          h('div', { class: 'row between tiny muted', style: { marginTop: '3px' } },
+            h('span', null, (c.kind === 'state_rail' ? '国铁实体' : '私铁公司') + (guarantee ? ' · 母体增信✓' : '')),
+            h('span', { class: 'good num' }, c.fin && c.fin.divPaid ? ('分红 ' + fmtM(c.fin.divPaid)) : '待分红')));
+      }));
+
+    const cbAmt = h('input', { type: 'number', min: '5000', step: '5000', value: '20000', style: { width: '100px' } });
+    const opsBox = h('div', { class: 'fin-box', style: { margin: 0 } },
+      h('h3', null, '公司治理与运作 · ' + co.name),
+      h('div', { class: 'tiny muted', style: { margin: '4px 0 8px' } }, '当前公营持股 ' + pct + '% · 账面现金 ' + fmtM((co.fin && co.fin.cash) || 0)),
+      // 分红策略三档按钮（≥51% 绝对控股解锁）
+      h('div', { class: 'tiny', style: { fontWeight: 600, marginBottom: '4px' } }, '分红策略投票权（需控股 ≥51%）'),
+      h('div', { class: 'row wrap', style: { gap: '6px', marginBottom: '10px' } },
+        ...Object.values(Cap.DIV_POLICIES).map(p => h('button', {
+          class: 'btn xs ' + (eq.divPolicy === p.id ? 'primary' : 'ghost'),
+          disabled: pct < 51 ? true : null,
+          'data-tip': p.desc,
+          onclick: function () {
+            const r = Cap.setDivPolicy(g, co.id, p.id);
+            if (!r.ok) return self.toast(r.why, 'bad');
+            self.toast(co.name + ' 分红策略已设为：' + p.label + '（' + Math.round(p.pct * 100) + '%）', 'good');
+            self.rerenderPage();
+          }
+        }, p.label + ' ' + Math.round(p.pct * 100) + '%'))),
+      // 定向可转债（仅私铁）
+      canCB ? h('div', null,
+        h('div', { class: 'tiny', style: { fontWeight: 600, marginBottom: '4px' } }, '定向可转债（2.20% · 连亏 4 月自动 8 折转股）'),
+        h('div', { class: 'row wrap', style: { gap: '6px', alignItems: 'center' } },
+          cbAmt,
+          h('button', { class: 'btn sm primary', onclick: function () {
+            const r = Cap.issueConvBond(g, co.id, Number(cbAmt.value) || 20000, 36);
+            if (!r.ok) return self.toast(r.why, 'bad');
+            g.touch(); self.markUnsaved(); if (self.refreshHud) self.refreshHud(g);
+            self.toast('已向 ' + co.name + ' 发放定向可转债 ' + fmtM(r.bond.principal), 'good');
+            self.rerenderPage();
+          } }, '投放可转债'))) : h('div', { class: 'tiny muted' }, '国铁实体暂不支持可转债；持股 ≥25% 自动免 L2 准入费。'),
+      h('div', { style: { marginTop: '10px' } },
+        h('button', { class: 'btn sm ghost', onclick: function () { self._coTab = 'invest'; self.openPage('companies', 'invest', { root: true }); } }, '前往「公司运营」增资/受让老股 →')));
+
+    pane.appendChild(h('div', { class: 'cap-two-col' }, listEl, opsBox));
+
+    // 在途可转债列表
+    const activeCB = s.convBonds.filter(b => b.status === 'active');
+    if (activeCB.length) {
+      const box = h('section', { class: 'fin-box' }, h('h3', null, '在途定向可转债（' + activeCB.length + '）'));
+      for (const cb of activeCB) {
+        box.appendChild(h('div', { class: 'cap-mini-row' },
+          h('div', { class: 'grow' }, h('b', null, cb.coName + ' (' + cb.id + ')'),
+            h('div', { class: 'tiny muted' }, '本金 ' + fmtM(cb.remaining) + ' · ' + cb.paidMonths + '/' + cb.termMonths + ' 月')),
+          h('button', { class: 'btn xs primary', onclick: function () {
+            const r = Cap.convertBond(g, cb.id);
+            if (!r.ok) return self.toast(r.why, 'bad');
+            g.touch(); self.markUnsaved();
+            self.toast(cb.id + ' 已 8 折转股 +' + r.deltaPct + '%（当前持股 ' + r.govPct + '%）', 'good');
+            self.rerenderPage();
+          } }, '立即 8 折转股')));
+      }
+      pane.appendChild(box);
+    }
+  }
+
+  function renderFlowPane(self, g, pane, multi) {
+    const E = g.econ, Cap = CM.Capital, s = Cap.ensure(g);
+    const ids = multi ? CM.Guangfo.ids : ['main'];
+    const cards = h('div', { class: 'cap-city-grid' });
+    for (const cid of ids) {
+      const name = multi ? (CM.Guangfo.names[cid] || cid) : ((CM.DATA && CM.DATA.city) || '本城');
+      const cm = (s.cityMetrics && s.cityMetrics[cid]) || { popNetMonth: 0, popCumNet: 0, taxBonus: 0, ratingDelta: 0, dscr: Cap.dscr(g, multi ? ('city:' + cid) : 'gov'), monthlyTaxGrant: 0 };
+      const cr = E.creditProfile(g.clock.y, multi ? cid : undefined);
+      cards.appendChild(h('div', { class: 'fin-box', style: { margin: 0 } },
+        h('div', { class: 'row between', style: { marginBottom: '6px' } },
+          h('strong', null, name),
+          h('span', { class: 'tag ' + (cm.ratingDelta > 0 ? 'good' : (cm.ratingDelta < 0 ? 'bad' : '')) }, cr.grade + (cm.ratingDelta > 0 ? ' ↑' : (cm.ratingDelta < 0 ? ' ↓' : '')))),
+        self.kv([
+          ['本月人口净流', (cm.popNetMonth >= 0 ? '+' : '') + U.fmtNum(cm.popNetMonth) + ' 人'],
+          ['累计净流', (cm.popCumNet >= 0 ? '+' : '') + U.fmtNum(cm.popCumNet) + ' 人'],
+          ['税基活力系数', (cm.taxBonus >= 0 ? '+' : '') + (cm.taxBonus * 100).toFixed(2) + '%'],
+          ['本月税基红利', cm.monthlyTaxGrant > 0 ? '+' + fmtM(cm.monthlyTaxGrant) : '—'],
+          ['DSCR', dscrTxt(cm.dscr)],
+        ])));
+    }
+    pane.appendChild(cards);
+
+    pane.appendChild(h('section', { class: 'fin-box' },
+      h('h3', null, '人口流动 → 税基红利 → 评级降息 传导机制'),
+      h('div', { class: 'cap-chain-grid' },
+        h('div', { class: 'cap-chain-step' }, h('b', null, '1. 轨交通达'), h('div', { class: 'tiny muted' }, '跨城/卫星城线路缩短通勤时间')),
+        h('div', { class: 'cap-chain-step' }, h('b', null, '2. 人口迁移'), h('div', { class: 'tiny muted' }, 'PopFlow 每月将人口导入沿线板块')),
+        h('div', { class: 'cap-chain-step' }, h('b', null, '3. 税基与红利'), h('div', { class: 'tiny muted' }, '净流入城按月获税基活力红利')),
+        h('div', { class: 'cap-chain-step' }, h('b', null, '4. 评级与增信'), h('div', { class: 'tiny muted' }, '利差下降 −25bp，DSCR 达标可为子公司担保')))));
+
+    const spvs = s.spvs.filter(x => x.active);
+    if (spvs.length) {
+      const box = h('section', { class: 'fin-box' }, h('h3', null, '已设立跨城联合体 SPV（' + spvs.length + '）'));
+      for (const sp of spvs) {
+        box.appendChild(h('div', { class: 'cap-mini-row' },
+          h('div', { class: 'grow' }, h('b', null, sp.name + ' (' + sp.id + ')'),
+            h('div', { class: 'tiny muted' }, '资本金 ' + fmtM(sp.capital) + ' · 贴息债 ' + fmtM(sp.debt) + ' · 净年息 ' + fmtPct(sp.netRate)))));
+      }
+      pane.appendChild(box);
+    }
+  }
+})(window.CM);
