@@ -157,6 +157,16 @@ const snap = CM.Capital.snapshot(g);
 const g2 = { clock: g.clock, econ: g.econ, companies: g.companies };
 CM.Capital.restore(g2, snap);
 if (!g2.capital || g2.capital.spvs.length !== 1 || g2.capital.reits.length !== 1) throw new Error('Capital restore failed');
+
+// 10. 回归测试：g.econ 不得挂载 _gameRef 循环引用，JSON.stringify 必须正常通过且 ratingBonus 仍通过 WeakMap 生效
+if (Object.prototype.hasOwnProperty.call(g.econ, '_gameRef')) throw new Error('g.econ must NOT contain _gameRef after monthly/restore');
+const serializedEcon = JSON.stringify(g.econ);
+if (!serializedEcon || serializedEcon.length < 10) throw new Error('g.econ JSON serialization failed');
+g2.capital.cityMetrics.nj = Object.assign({}, g2.capital.cityMetrics.nj || {}, { ratingDelta: 1 });
+const bonusNj = CM.Capital.ratingBonus(g2.econ, 'nj');
+if (bonusNj !== -0.0025) throw new Error('Expected ratingBonus -0.0025 via WeakMap, got ' + bonusNj);
+console.log('PASS: No circular _gameRef on g.econ; JSON.stringify OK & WeakMap ratingBonus OK');
+
 console.log(`PASS: DSCR (nj=${dscrNj}, nm=${dscrNm}) & snapshot/restore OK (${JSON.stringify(snap).length} bytes)`);
 console.log('ALL CAPITAL ENGINE TESTS PASSED');
 process.exit(0);

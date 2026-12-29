@@ -1538,14 +1538,24 @@
       for (const lid of ls) {
         const L = net.lines[lid]; if (!L || M.isLight(L)) continue;
         const gd = M.sysGrade(L), sys = M.system(L);
-        const rM = (gd && gd.accessMaxM) || (sys && sys.accessMaxM) || 0;
+        let rM = (gd && gd.accessMaxM) || (sys && sys.accessMaxM) || 0;
+        if (L.rail) rM = Math.max(rM, CFG.walk.railAccessM || 2400);
+        if (L.grade === 'M3') rM = Math.max(rM, CFG.walk.m3AccessM || 1600);
         if (rM > bestM) bestM = rM;
       }
       return bestM;
     }
-    // 一站被电车+公交共用时取较大半径（服务范围就宽不就窄）
+    // 一站被电车+公交共用时取较大半径（服务范围就宽不就窄），同时兼顾高等级路权（如 BRT / 城际公交 / 封闭电车）
     let best = 0;
-    for (const lid of ls) { const L = net.lines[lid]; if (L && M.isLight(L)) best = Math.max(best, (M.cfgOf(L).accessM || {})[s.size] || 0); }
+    for (const lid of ls) {
+      const L = net.lines[lid];
+      if (L && M.isLight(L)) {
+        const cfg = M.cfgOf(L), gd = M.sysGrade(L);
+        const szM = (cfg.accessM || {})[s.size] || 0;
+        const gdM = (gd && gd.accessMaxM) || 0;
+        best = Math.max(best, szM, gdM);
+      }
+    }
     return best || CFG.walk.maxAccessM;
   };
   // 轻轨类能修的车站规模：只有小型与中型（低地板站台 / 候车亭）

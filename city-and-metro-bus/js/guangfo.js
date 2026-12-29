@@ -204,7 +204,7 @@
       if (!o.silent && ui.toast) {
         ui.toast('切换' + (c.names[id] || id) + '财政', o.auto ? 'info' : 'good');
       }
-      if (ui.page === 'finance' || !o.silent) {
+      if (ui.page === 'finance' || ui.page === 'development' || !o.silent) {
         if (ui.rerenderPage) ui.rerenderPage();
         else if (ui.renderPage) ui.renderPage(false);
       }
@@ -217,7 +217,7 @@
   G.autoSwitch = function (ui, dt) {
     const g = ui && ui.g && ui.g(), R = ui && ui.R, cam = R && R.cam, tl = ui && ui.tools;
     if (!g || !G.on() || !g.econ || !g.econ.cityAccounts || !cam || g.jumping || g.tutorial) { watch.t = 0; return; }
-    if ((ui.screen && !ui.screen.classList.contains('hidden')) || ui.page === 'companies' || ui.page === 'finance' || cam.fly || (CM.Follow && CM.Follow.active()) || (tl && (tl.drag || tl.pinch))) {
+    if ((ui.screen && !ui.screen.classList.contains('hidden')) || ui.page === 'companies' || ui.page === 'finance' || ui.page === 'development' || cam.fly || (CM.Follow && CM.Follow.active()) || (tl && (tl.drag || tl.pinch))) {
       watch.t = 0; return;
     }
     const rg = g.city && g.city.regionAt(cam.cx, cam.cy);

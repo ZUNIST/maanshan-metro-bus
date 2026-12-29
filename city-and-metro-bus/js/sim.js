@@ -12,11 +12,12 @@
   function pmark(name) { if (CM.__mark) CM.__mark(name); }
   CM.pmark = pmark;
   const PK = ['hw', 'sc', 'sh', 'md', 'lz', 'hb'], NPK = 6;
+  const CH_K = 6;   // 每条有向 OD 最多缓存 6 组进出站组合（与 ACC_MAX 对齐，防止大区多站饿死）
   const HW = 0, SH = 2, LZ = 4;
   const skimKeys = new WeakMap(); let skimSerial = 0;
   const DT = ['wd', 'we'];
   // 地铁相关的统计量：夜间时段只运营到 24 时（按 0.9 折算）
-  const METRO_KEYS = new Set(['metro', 'fare', 'metroPkm', 'metroTime', 'mHW', 'mSC', 'mSH', 'mMD', 'mLZ', 'mHB', 'indM']);
+  const METRO_KEYS = new Set(['metro', 'fare', 'metroPkm', 'metroTime', 'mHW', 'mSC', 'mSH', 'mMD', 'mLZ', 'mHB', 'indM', 'mfHi', 'mfMid', 'mfLo', 'mdSh', 'mdMd', 'mdLg']);
   const TKEY = ['tHW', 'tSC', 'tSH', 'tMD', 'tLZ', 'tHB'], MKEY = ['mHW', 'mSC', 'mSH', 'mMD', 'mLZ', 'mHB'];
   CM.TRIP_KEYS = PK;
 
@@ -301,12 +302,12 @@
   // 变化的行程表与结果缓冲区往返转移并复用，避免每帧复制整份需求或保留旧城市。
   // 地铁最短路与客流回溯的固定分段数：只影响计算顺序，线程数不影响结果
   const SKIM_BLOCKS = 16;
-  const OD_OUT = ['carDem', 'hasCar', 'S', 'pT', 'pM', 'zTrips', 'zMetro', 'zAccess', 'zCW', 'zCT', 'desTot', 'desMetro',
+  const OD_OUT = ['carDem', 'hasCar', 'S', 'pT', 'pM', 'segS', 'zTrips', 'zMetro', 'zAccess', 'zCW', 'zCT', 'desTot', 'desMetro',
     'zDest', 'zDestM', 'fIn', 'fInM', 'fOut', 'fOutM', 'fP', 'fPM', 'DS', 'choices', 'chW', 'zBgR', 'zBgF', 'bgDS', 'bgS'];
   const OD_FIXED = ['Z', 'NZ', 'B', 'odStart', 'odDest', 't0', 't1', 't2', 't3', 't4', 't5', 'hostZ', 'nx', 'ny', 'kmPerCell', 'blocks', 'pkO', 'pkR', 'ckR', 'coN', 'coOf'];
   const OD_MOVE = { gtS: 1, tmS: 1, kmS: 1, trS: 1, brS: 1, coIdS: 1, coKmS: 1 };
   const OD_INPUT = ['N', 'co', 'cr', 'facW', 'facWe', 'odOk', 'skT', 'skK', 'zJ', 'cpk', 'park', 'vot', 'carAccess',
-    'walkW', 'occ', 'theta', 'fareFlat', 'fareKm0', 'fareStep', 'fareInc', 'fareCap', 'fareTab', 'fareFlatT', 'fareKm0T', 'fareStepT', 'fareIncT', 'fareCapT', 'fareTabT', 'fareFlatB', 'fareKm0B', 'fareStepB', 'fareIncB', 'fareCapB', 'fareTabB', 'bgShare', 'bgSpeed', 'bgWait', 'bgFare', 'roadKeep', 'bgRoad', 'bgSlow', 'accOk', 'gtS', 'tmS', 'kmS', 'trS', 'brS', 'coIdS', 'coKmS', 'perMin', 'capSh', 'capLz', 'habit', 'habAsc', 'habLite', 'hubAsc', 'hubFeed', 'hubEligible',
+    'walkW', 'occ', 'theta', 'fareFlat', 'fareKm0', 'fareStep', 'fareInc', 'fareCap', 'fareTab', 'fareFlatT', 'fareKm0T', 'fareStepT', 'fareIncT', 'fareCapT', 'fareTabT', 'fareFlatB', 'fareKm0B', 'fareStepB', 'fareIncB', 'fareCapB', 'fareTabB', 'bgShare', 'bgSpeed', 'bgWait', 'bgFare', 'roadKeep', 'bgRoad', 'bgSlow', 'accOk', 'gtS', 'tmS', 'kmS', 'trS', 'brS', 'coIdS', 'coKmS', 'perMin', 'capSh', 'capLz', 'habit', 'habAsc', 'habLite', 'hubAsc', 'hubAscLong', 'hubFeed', 'hubFeedLong', 'hubEligible', 'hubLong', 'facExt', 'distShortMax', 'distMidMax',
     'bgNB', 'bgG', 'bgA', 'bgF', 'bgKM', 'bgZs', 'bgZg', 'bgZt', 'bgMax', 'stTheta', 'stGap'];  function odWorkerMain() {
     let basis = null, id = 0, work = {};
     onmessage = function (e) {
@@ -338,7 +339,7 @@
       if (this.list) return true;
       let url;
       try {
-        const src = '"use strict";\nconst INF=1e30,HW=0,SH=2,LZ=4,NPK=6;\nconst U={dist:' + U.dist.toString() + '};\n' +
+        const src = '"use strict";\nconst INF=1e30,HW=0,SH=2,LZ=4,NPK=6,CH_K=6;\nconst U={dist:' + U.dist.toString() + '};\n' +
           odOrigin.toString() + '\n' + odWorkerMain.toString() + '\nodWorkerMain();\n';
         url = URL.createObjectURL(new Blob([src], { type: 'text/javascript' }));
         this.list = [];
@@ -394,7 +395,7 @@
               const v = K[key]; data[key] = ArrayBuffer.isView(v) ? v.slice() : v;
               if (ArrayBuffer.isView(data[key])) transfer.push(data[key].buffer);
             }
-            data.acc = K.acc ? { zCov: K.acc.zCov, zl: K.acc.zl, zFeedS: K.acc.zFeedS, zFeedD: K.acc.zFeedD } : null;
+            data.acc = K.acc ? { zCov: K.acc.zCov, zl: K.acc.zl, zFeedS: K.acc.zFeedS, zFeedD: K.acc.zFeedD, zFeedLongS: K.acc.zFeedLongS, zFeedLongD: K.acc.zFeedLongD } : null;
             s.w.postMessage({ type: 'basis', id: r.key, data: data }, transfer); s.key = r.key;
           }
           const input = {}, transfer = [];
@@ -619,14 +620,19 @@
     };
     const bgShare = K.bgShare || 0, bgSpeed = K.bgSpeed, bgWait = K.bgWait, bgFare = K.bgFare, roadKeep = K.roadKeep || 0, bgRoad = K.bgRoad != null ? K.bgRoad : -1, bgSlow = K.bgSlow || 1;
     const acc = K.acc, accOk = K.accOk, zCov = acc ? acc.zCov : null, zl = acc ? acc.zl : null, choices = K.choices, chW = K.chW;
-    // 选站分摊（#14）：每个有向小区对最多保留 3 对进出站及各自比例（同一迭代内缓存）
-    const stTh = K.stTheta || 0.2, stGap = K.stGap || 12, chA = new Int32Array(3), chB = new Int32Array(3), chP = new Float64Array(3);
+    // 选站分摊（#14，v5.82 升级）：每个有向小区对最多保留 CH_K=6 对进出站，并对「独立覆盖片区」车站防饿死与对称衰减
+    const stTh = K.stTheta || 0.2, stGap = K.stGap || 12, chA = new Int32Array(CH_K), chB = new Int32Array(CH_K), chP = new Float64Array(CH_K);
+    const cminA = new Float64Array(8), cminB = new Float64Array(8), bestBA = new Int8Array(8), bestAB = new Int8Array(8);
+    const pairCode = new Int8Array(64), pairW = new Float64Array(64), pairUsed = new Uint8Array(64);
+    const selCode = new Int8Array(CH_K), selW = new Float64Array(CH_K);
     const pkO = K.pkO, pkR = K.pkR, ckR = K.ckR;
     const gtS = K.gtS, tmS = K.tmS, kmS = K.kmS, DS = K.DS, perMin = K.perMin, capSh = K.capSh, capLz = K.capLz;
     const carDem = K.carDem, hasCar = K.hasCar, S = K.S, pT = K.pT, pM = K.pM;
     const habit = K.habit, habAsc = K.habAsc || 0, habLite = K.habLite || 0;
-    const hubAsc = K.hubAsc || 0;   // 枢纽接驳（v2.9）：往返火车站、机场的旅客乘地铁的额外倾向（分钟，见 CFG.choice.hubAsc）
+    const hubAsc = K.hubAsc || 0, hubAscLong = K.hubAscLong || hubAsc;   // 枢纽接驳（v2.9）：往返火车站、机场与图外长途接驳口的轨交倾向（分钟）
     const HF = K.hubFeed, zFeedS = acc && HF ? acc.zFeedS : null, zFeedD = acc && HF ? acc.zFeedD : null;   // 枢纽旅客打车 / 坐公交到附近车站（见 CFG.choice.hubFeed）
+    const HFL = K.hubFeedLong, zFeedLongS = acc && HFL ? acc.zFeedLongS : null, zFeedLongD = acc && HFL ? acc.zFeedLongD : null;
+    const hubLong = K.hubLong, facExt = K.facExt, segS = K.segS, dShMax = K.distShortMax || 10, dMdMax = K.distMidMax || 35;
     // 背景交通线路（v2.9）：站到站广义时间 bgG、实际时间 bgA、渡轮比例 bgF、里程 bgKM；各小区最近的 3 个车站 bgZs 与接驳时间 bgZg / bgZt
     const bgNB = K.bgNB || 0, bgG = K.bgG, bgA = K.bgA, bgF = K.bgF, bgKM = K.bgKM, bgZs = K.bgZs, bgZg = K.bgZg, bgZt = K.bgZt, bgMax = K.bgMax || 0;
     const zBgR = K.zBgR, zBgF = K.zBgF, bgDS = K.bgDS, bgS = K.bgS;
@@ -691,36 +697,85 @@
         if (hb > 0) roadF *= 1 - habLite * hb;
         let mTime = 0, fare = 0, mKm = 0, bs = -1, nCh = 0, q = 0, pMc = 0, qH = 0, fM = 0, fS = -1, fT = -1, fTime = 0, fFare = 0, fKm = 0;
         const hubT = j >= Z && K.hubEligible[j - Z] ? comp[5] : 0;
+        const isLongHub = hubT > 0 && hubLong ? !!hubLong[j - Z] : false;
+        const hAsc = isLongHub ? hubAscLong : hubAsc;
         let gtBest = gtCar, ind = 0, indSh = 0, indLz = 0;
         if (acc && (accOk || (o < Z && d < Z))) {
           const fo = zCov[o] || 0, fd = zCov[d] || 0;
           const lo = zl[o], ld = zl[d];
           if (fo > 0 && fd > 0 && lo && ld) {
-            // 选站分摊（#14）：各进出站组合权重 = 两端住处底数 × exp(−stTheta × 比最优多出的广义分钟)，取权重最大的 3 组按比例分摊
-            const pair = isOut ? k : ckR[k], cb = pair * 3;
+            // 选站分摊（#14，v5.82）：保护大交通小区内互相不重叠的「独立覆盖片区」车站（excl > 0），避免近中心站抢光客流；
+            // 当 exclA = exclB = 0（高密度重叠城区）时，严格退化为原式 exp(-stTh * (cost - cmin))
+            const pair = isOut ? k : ckR[k], cb = pair * CH_K;
             if (choices[cb] === -2) {
+              const nLo = lo.length, nLd = ld.length;
               let cmin = INF;
-              for (let a = 0; a < lo.length; a++) { const A = lo[a], row = A.s * N; for (let b = 0; b < ld.length; b++) { const Bq = ld[b]; if (A.s === Bq.s) continue; const g = gtS[row + Bq.s]; if (g >= INF) continue; const w = walkW * (A.w + Bq.w) + g; if (w < cmin) cmin = w; } }
-              let c0 = -1, c1 = -1, c2 = -1, w0 = 0, w1 = 0, w2 = 0;
-              if (cmin < INF) for (let a = 0; a < lo.length; a++) {
-                const A = lo[a], row = A.s * N, pa = A.p != null ? A.p : 1;
-                for (let b = 0; b < ld.length; b++) {
+              for (let a = 0; a < nLo; a++) { cminA[a] = INF; bestBA[a] = -1; }
+              for (let b = 0; b < nLd; b++) { cminB[b] = INF; bestAB[b] = -1; }
+              for (let a = 0; a < nLo; a++) {
+                const A = lo[a], row = A.s * N;
+                for (let b = 0; b < nLd; b++) {
                   const Bq = ld[b]; if (A.s === Bq.s) continue;
                   const g = gtS[row + Bq.s]; if (g >= INF) continue;
-                  const dc = walkW * (A.w + Bq.w) + g - cmin; if (dc > stGap) continue;
-                  const w = pa * (Bq.p != null ? Bq.p : 1) * Math.exp(-stTh * dc), code = (a << 3) | b;
-                  if (w > w0) { c2 = c1; w2 = w1; c1 = c0; w1 = w0; c0 = code; w0 = w; }
-                  else if (w > w1) { c2 = c1; w2 = w1; c1 = code; w1 = w; }
-                  else if (w > w2) { c2 = code; w2 = w; }
+                  const w = walkW * (A.w + Bq.w) + g;
+                  if (w < cmin) cmin = w;
+                  if (w < cminA[a]) { cminA[a] = w; bestBA[a] = b; }
+                  if (w < cminB[b]) { cminB[b] = w; bestAB[b] = a; }
                 }
               }
-              const sw = w0 + w1 + w2;
-              if (c0 >= 0 && sw > 0) { choices[cb] = c0; choices[cb + 1] = c1; choices[cb + 2] = c2; chW[cb] = w0 / sw; chW[cb + 1] = w1 / sw; chW[cb + 2] = w2 / sw; }
-              else { choices[cb] = -1; choices[cb + 1] = -1; choices[cb + 2] = -1; }
+              let nP = 0;
+              if (cmin < INF) for (let a = 0; a < nLo; a++) {
+                const A = lo[a], row = A.s * N, pa = A.p != null ? A.p : 1;
+                const exclA = A.excl || 0, freeA = 1 - exclA, dOrig = cminA[a] - cmin;
+                for (let b = 0; b < nLd; b++) {
+                  const Bq = ld[b]; if (A.s === Bq.s) continue;
+                  const g = gtS[row + Bq.s]; if (g >= INF) continue;
+                  const cost = walkW * (A.w + Bq.w) + g;
+                  const exclB = Bq.excl || 0, freeB = 1 - exclB, dDest = cminB[b] - cmin;
+                  const dPair = Math.max(0, (cost - cmin) - dOrig - dDest);
+                  const dcComp = freeA * dOrig + freeB * dDest + dPair;
+                  if (dcComp > stGap) continue;
+                  const pen = dOrig * (freeA * stTh + exclA * theta * 0.55) + dDest * (freeB * stTh + exclB * theta * 0.55) + dPair * stTh;
+                  const w = pa * (Bq.p != null ? Bq.p : 1) * Math.exp(-pen);
+                  if (w > 0) { pairCode[nP] = (a << 3) | b; pairW[nP] = w; pairUsed[nP] = 0; nP++; }
+                }
+              }
+              let nSel = 0;
+              if (nP <= CH_K) {
+                for (let p = 0; p < nP; p++) { selCode[nSel] = pairCode[p]; selW[nSel] = pairW[p]; nSel++; }
+              } else {
+                // 两阶段防饿死：先对称轮流给每个 excl > 0.25 的起点站与终点站保留 1 组最优组合，再用高权重组合补满
+                const lim = Math.max(nLo, nLd);
+                for (let qIdx = 0; qIdx < lim && nSel < CH_K; qIdx++) {
+                  if (qIdx < nLo && (lo[qIdx].excl || 0) > 0.25 && bestBA[qIdx] >= 0) {
+                    const code = (qIdx << 3) | bestBA[qIdx];
+                    for (let p = 0; p < nP; p++) if (!pairUsed[p] && pairCode[p] === code) { pairUsed[p] = 1; selCode[nSel] = code; selW[nSel] = pairW[p]; nSel++; break; }
+                  }
+                  if (nSel >= CH_K) break;
+                  if (qIdx < nLd && (ld[qIdx].excl || 0) > 0.25 && bestAB[qIdx] >= 0) {
+                    const code = (bestAB[qIdx] << 3) | qIdx;
+                    for (let p = 0; p < nP; p++) if (!pairUsed[p] && pairCode[p] === code) { pairUsed[p] = 1; selCode[nSel] = code; selW[nSel] = pairW[p]; nSel++; break; }
+                  }
+                }
+                while (nSel < CH_K) {
+                  let bp = -1, bw = -1;
+                  for (let p = 0; p < nP; p++) if (!pairUsed[p] && pairW[p] > bw) { bw = pairW[p]; bp = p; }
+                  if (bp < 0) break;
+                  pairUsed[bp] = 1; selCode[nSel] = pairCode[bp]; selW[nSel] = bw; nSel++;
+                }
+              }
+              let sw = 0;
+              for (let qq = 0; qq < nSel; qq++) sw += selW[qq];
+              if (nSel > 0 && sw > 0) {
+                for (let qq = 0; qq < nSel; qq++) { choices[cb + qq] = selCode[qq]; chW[cb + qq] = selW[qq] / sw; }
+                for (let qq = nSel; qq < CH_K; qq++) { choices[cb + qq] = -1; chW[cb + qq] = 0; }
+              } else {
+                for (let qq = 0; qq < CH_K; qq++) { choices[cb + qq] = -1; chW[cb + qq] = 0; }
+              }
             }
             let gtM = 0, sumP = 0;
-            for (let qq = 0; qq < 3; qq++) {
-              const code = choices[cb + qq]; if (code < 0) continue;
+            for (let qq = 0; qq < CH_K; qq++) {
+              const code = choices[cb + qq]; if (code < 0) break;
               const A = lo[code >> 3], Bq = ld[code & 7], w = chW[cb + qq], ix = A.s * N + Bq.s, km = kmS[ix];
               const mTr = trS ? trS[ix] : 0, mBus = brS ? brS[ix] : 0;
               let fr, tabMin;
@@ -761,7 +816,7 @@
               pMc = 1 / (1 + Math.exp(theta * (gtM - gtCar - habAsc * hb)));
               q = fo * fd * pMc;
               // 旅客带着行李、不开自家车，打车还要排队：同样的地铁条件下比一般出行更愿意乘地铁
-              qH = hubT > 0 && hubAsc > 0 ? fo * fd / (1 + Math.exp(theta * (gtM - gtCar - habAsc * hb - hubAsc))) : q;
+              qH = hubT > 0 && hAsc > 0 ? fo * fd / (1 + Math.exp(theta * (gtM - gtCar - habAsc * hb - hAsc))) : q;
               if (gtM < gtBest) gtBest = gtM;
               // 地铁改善可达性带来的新增购物、休闲出行（Logit 组合效用的改善，按覆盖比例折算；有上限）
               if (comp[SH] > 0 || comp[LZ] > 0) {
@@ -772,12 +827,13 @@
               }
             }
           }
-          // 枢纽旅客的接驳（v2.9 玩家反馈：火车站、机场客流太少）：住处步行范围以外的旅客，可以打车或坐公交到 hubFeed.km 以内的
-          // 地铁站，再乘地铁往返车站、机场（一般出行不这样做）。接驳按固定分钟 + 每公里分钟计入广义时间，最多 hubFeed.k 的人愿意这样走
-          if (hubT > 0 && zFeedS) {
-            const zc = isOut ? o : d, zh = isOut ? d : o, fc = zCov[zc] || 0, fh = zCov[zh] || 0, Lh = zl[zh], sF = zc < Z ? zFeedS[zc] : -1;
+          // 枢纽旅客的接驳（v2.9 玩家反馈：火车站、机场客流太少；v5.81 扩展图外长途国铁接驳半径至 hubFeedLong.km）
+          const useLongFeed = isLongHub && HFL && zFeedLongS;
+          const hFeedCfg = useLongFeed ? HFL : HF, hFeedS = useLongFeed ? zFeedLongS : zFeedS, hFeedD = useLongFeed ? zFeedLongD : zFeedD;
+          if (hubT > 0 && hFeedS) {
+            const zc = isOut ? o : d, zh = isOut ? d : o, fc = zCov[zc] || 0, fh = zCov[zh] || 0, Lh = zl[zh], sF = zc < Z ? hFeedS[zc] : -1;
             if (fc < 1 && fh > 0 && Lh && sF >= 0) {
-              const dk = zFeedD[zc], feed = HF.k * Math.min(1, Math.max(0, (HF.km - dk) / (HF.km - 1)));
+              const dk = hFeedD[zc], feed = hFeedCfg.k * Math.min(1, Math.max(0, (hFeedCfg.km - dk) / Math.max(1, hFeedCfg.km - 1)));
               let bh = -1, bestH = INF, bwH = 0;
               if (feed > 0) for (let b = 0; b < Lh.length; b++) {
                 const Bq = Lh[b]; if (Bq.s === sF) continue;
@@ -786,11 +842,11 @@
                 const w = walkW * Bq.w + g2; if (w < bestH) { bestH = w; bh = Bq.s; bwH = Bq.w; }
               }
               if (bh >= 0) {
-                const a2 = isOut ? sF : bh, b2 = isOut ? bh : sF, fMin = HF.min + HF.perKm * dk;
+                const a2 = isOut ? sF : bh, b2 = isOut ? bh : sF, fMin = hFeedCfg.min + hFeedCfg.perKm * dk;
                 fKm = kmS[a2 * N + b2]; fFare = fareFlat; let fN = 0;
                 if (fareInc > 0 && fKm > fareKm0) { fN = Math.ceil((fKm - fareKm0) / fareStep - 1e-9); fFare += fN * fareInc; if (fareCap > 0 && fFare > fareCap) fFare = fareCap; }
                 const gtF = bestH + fMin + fareTab[fN > fareTabN ? fareTabN : fN];
-                const pF = 1 / (1 + Math.exp(theta * (gtF - gtCar - habAsc * hb - hubAsc)));
+                const pF = 1 / (1 + Math.exp(theta * (gtF - gtCar - habAsc * hb - hAsc)));
                 fM = hubT * (1 - fc) * feed * fh * pF; fS = a2; fT = b2; fTime = bwH + fMin + tmS[a2 * N + b2];
                 if (gtF < gtBest) gtBest = gtF;
               }
@@ -833,6 +889,16 @@
         if (cw > 0) { const mb = F0 * q, tc = ((F0 - mb) * tCar + mb * mTime) * cw; S[10] += comp[HW]; S[11] += tc; zCW[ho] += comp[HW]; zCT[ho] += tc; }
         for (let p = 0; p < NPK; p++) { const c = comp[p]; if (c) { pT[p] += c; pM[p] += c * (p === 5 ? qH : q) + (p === 5 ? fM : 0); } }
         if (ind > 0) { pT[SH] += indSh; pT[LZ] += indLz; pM[SH] += indSh * pMc; pM[LZ] += indLz * pMc; S[12] += ind; S[13] += indM; }
+        if (segS) {
+          const fHiT = comp[0] + comp[1], fHiM = fHiT * q;
+          const fMidT = comp[2] + comp[3] + indSh, fMidM = (comp[2] + comp[3]) * q + indSh * pMc;
+          const fLoT = comp[4] + comp[5] + indLz, fLoM = comp[4] * q + comp[5] * qH + fM + indLz * pMc;
+          segS[0] += fHiT; segS[1] += fMidT; segS[2] += fLoT;
+          segS[3] += fHiM; segS[4] += fMidM; segS[5] += fLoM;
+          const isExtTrip = j >= Z && facExt && facExt[j - Z];
+          const dIdx = (isExtTrip || ck >= dMdMax) ? 2 : (ck >= dShMax ? 1 : 0);
+          segS[6 + dIdx] += F; segS[9 + dIdx] += metro;
+        }
         zTrips[ho] += F; zMetro[ho] += metro;
         if (o < Z && d < Z) zAccess[o] += zJ[d] * Math.exp(-gtBest / 30);
         const key = blocks[ho] * B + blocks[hd];
@@ -1615,14 +1681,16 @@
         if (f.lmK < 0) { const hz = fn.hostZ[Z + k]; A[p][hz] = Math.max(A[p][hz] * 0.3, A[p][hz] - a); }
       }
     }
-    // 枢纽接驳：城市一端按人口与岗位（含商务、酒店）分布，距离衰减较弱
+    // 枢纽接驳：城市一端按人口与岗位（含商务、酒店）分布；图外长途国铁/航空口赋予极缓衰减覆盖全城，市内枢纽适度扩宽
     const Lh = L1 * T.decay.hub, hubTours = hubs.map(function (k) {
       const f = fn.list[k], out = new Float64Array(Z), tot = Fac.pax(f, y) / 2 * (ED ? ED.hub : 1);
+      const isExtRail = !!(f.ext && (f.t === 'rail' || f.t === 'air'));
+      const LhF = isExtRail ? Math.max(85, L1 * 9) : (f.ext ? Math.max(45, L1 * 4.5) : Math.max(30, Lh, L1 * 3.2));
       let s = 0;
       for (let z = 0; z < Z; z++) {
         if (this.zHub[z] <= 0 || z === fn.hostZ[Z + k]) continue;
         const d = U.dist(f.x, f.y, this.zCx[z], this.zCy[z]) * kmPerCell;
-        out[z] = this.zHub[z] * Math.exp(-d / Lh); s += out[z];
+        out[z] = this.zHub[z] * Math.exp(-d / LhF); s += out[z];
       }
       if (s > 0) for (let z = 0; z < Z; z++) out[z] *= tot / s;
       return out;
@@ -1639,9 +1707,27 @@
     let ob = this._odBufs[this._odFlip];
     const per = 240 + F + hubs.length;
     if (!ob || ob.cap < Z * 120) ob = this._odBufs[this._odFlip] = odBuffer(Z * 160);
-    // 距离衰减表（见 demandOrigin）：覆盖整张地图的对角距离，步长 5 m
+    // 距离衰减表（见 demandOrigin）：覆盖整张地图的对角距离，步长 5 m，按目的采用混合短/中/长途衰减核
     const LH = 0.005, nT = Math.ceil(Math.hypot(CFG.W, CFG.H) * kmPerCell / LH) + 1;
-    const lut = { inv: 1 / LH, n: nT, t: Ls.map(function (Lk) { const t = new Float64Array(nT + 1); for (let k = 0; k <= nT; k++) t[k] = Math.exp(-k * LH / Lk); return t; }) };
+    const mixSpec = [
+      [0.82, 1.0, 0.18, 2.4], // hw 高频通勤：近中程为主 + 跨区/跨城通勤长尾
+      [1.00, 1.0, 0.00, 1.0], // sc 高频上学：短途主导
+      [0.72, 1.0, 0.28, 4.2], // sh 中频购物/商务：短途 + 中途跨区/城际
+      [0.68, 1.0, 0.32, 4.8], // md 中频医疗：本地 + 区域医疗中心中途
+      [0.55, 1.0, 0.45, 7.2], // lz 低频休闲旅游：中途 + 城际长途周末游
+    ];
+    const lut = {
+      inv: 1 / LH, n: nT,
+      t: Ls.map(function (Lk, p) {
+        const t = new Float64Array(nT + 1), ms = mixSpec[p] || [1, 1, 0, 1];
+        const w1 = ms[0], k1 = ms[1], w2 = ms[2], k2 = ms[3];
+        for (let k = 0; k <= nT; k++) {
+          const d = k * LH;
+          t[k] = w1 * Math.exp(-d / (Lk * k1)) + (w2 > 0 ? w2 * Math.exp(-d / (Lk * k2)) : 0);
+        }
+        return t;
+      })
+    };
     const basis = { Z: Z, F: F, A: A, Ls: Ls, lut: lut, act: act, corr: corr, RN: RN, zReg: this.zReg, fA: fA, fL: fL, rate: rate, rw: rate.map(function (r) { return r / rsum; }),
       zPop: this.zPop, zCx: this.zCx, zCy: this.zCy, nx: fn.nx, ny: fn.ny, hostZ: fn.hostZ, kmPerCell: kmPerCell, hubs: hubs, hubTours: hubTours };
     const D = demandWork(basis, ob), start = new Int32Array(Z + 1);
@@ -1839,6 +1925,20 @@
     const cellWalk = new Float32Array(nC).fill(Infinity), cellStation = new Int32Array(nC).fill(-1);
     // 每个格子的接驳上限取「服务它的那座车站」的半径（电车站更小，城际/高铁站更大），没有车站时为 0（v3.26）
     const cellMax = new Float32Array(nC);
+    // 无道路地区离路直达兜底标记与衰减参数（v5.81）：0 = 沿道路可达（权重 1.0），1 = 无道路直达兜底（权重 offRoadDecay）
+    const cellOffRoad = new Uint8Array(nC);
+    // 统计每格被多少座已服务车站覆盖，用于识别大交通小区内互相不重叠的「独立覆盖片区」车站（v5.82）
+    const cellCovN = new Uint8Array(nC);
+    const offDetour = CFG.walk.offRoadDetour || 1.65;
+    const offExtra = CFG.walk.offRoadExtraM || 120;
+    const offDecay = CFG.walk.offRoadDecay != null ? CFG.walk.offRoadDecay : 0.50;
+    const cellM = CFG.CELL_M || 250;
+    const isDryRay = function (x0, y0, x1, y1) {
+      for (let q = 0.2; q < 0.9; q += 0.2) {
+        if (city.waterDistAt(x0 + (x1 - x0) * q, y0 + (y1 - y0) * q) < 0) return false;
+      }
+      return true;
+    };
     const dist = this._wdist || (this._wdist = new Float64Array(city.V).fill(INF));
     if (dist.length !== city.V) { this._wdist = new Float64Array(city.V).fill(INF); }
     const D_ = this._wdist;
@@ -1936,7 +2036,8 @@
             const cd = Math.min(D_[v0], D_[v0 + 1], D_[v0 + VW], D_[v0 + VW + 1]) + extra;
             if (cd > myMax) continue;
             const c = j * city.W + i;
-            if (cd < cellWalk[c]) { cellWalk[c] = cd; cellStation[c] = k; cellMax[c] = myMax; }
+            if (cellOffRoad[c] || cd < cellWalk[c]) { cellWalk[c] = cd; cellStation[c] = k; cellMax[c] = myMax; cellOffRoad[c] = 0; }
+            if (cellCovN[c] < 255) cellCovN[c]++;
             // 重要设施的场地格：按格计（设施本身可能没有居住人口）
             const fl = cellFac && cellFac.get(c);
             if (fl) for (const f of fl) { let m = fMap.get(f); if (!m) { m = new Map(); fMap.set(f, m); } const e = m.get(k) || [0, 0]; e[0] += 1; e[1] += cd; m.set(k, e); }
@@ -1947,6 +2048,42 @@
             if (cd <= Math.min(750, myMax)) catchPop[k] += city.pop[c] + city.jobs[c];          const z = city.zoneOf(c);
             let m = zMap.get(z); if (!m) { m = new Map(); zMap.set(z, m); }
             const e = m.get(k) || [0, 0]; e[0] += w; e[1] += w * cd; m.set(k, e);
+          }
+        }
+      }
+      // 无道路地区离路直达兜底（v5.81）：陆地格若无道路步程可达且直线不跨水面，按 offDetour 绕行 + offExtra 附加距离覆盖，
+      // 但覆盖与吸引权重施加 offRoadDecay（默认 0.50，有路区的一半）；已有真实道路覆盖的格子优先保持权重 1.0
+      if (myMax > offExtra) {
+        const spanOff = Math.max(2, Math.ceil((myMax - offExtra) / Math.max(1, cellM * offDetour)));
+        for (let j = Math.max(0, cj - spanOff); j <= Math.min(city.H - 1, cj + spanOff); j++) {
+          for (let i = Math.max(0, ci - spanOff); i <= Math.min(city.W - 1, ci + spanOff); i++) {
+            const c = j * city.W + i;
+            if (city.landFrac && city.landFrac[c] < 0.3) continue;
+            if (hasWalkTree) {
+              const v0 = j * VW + i;
+              if (Math.min(D_[v0], D_[v0 + 1], D_[v0 + VW], D_[v0 + VW + 1]) + extra <= myMax) continue;
+            }
+            const cx = i + 0.5, cy = j + 0.5;
+            const offCd = Math.hypot(st.x - cx, st.y - cy) * cellM * offDetour + offExtra;
+            if (offCd > myMax) continue;
+            if (!isDryRay(st.x, st.y, cx, cy)) continue;
+            accessible[k] = 1;
+            const curLim = cellMax[c] || maxM;
+            if (cellWalk[c] > curLim || (cellOffRoad[c] === 1 && offCd < cellWalk[c])) {
+              cellWalk[c] = offCd; cellStation[c] = k; cellMax[c] = myMax; cellOffRoad[c] = 1;
+            }
+            if (cellCovN[c] < 255) cellCovN[c]++;
+            const fl = cellFac && cellFac.get(c);
+            if (fl) for (const f of fl) { let m = fMap.get(f); if (!m) { m = new Map(); fMap.set(f, m); } if (!m.has(k)) m.set(k, [offDecay, offCd * offDecay]); }
+            const rl = ringFac && ringFac.get(c);
+            if (rl) for (const f of rl) { let m = eMap.get(f); if (!m) { m = new Map(); eMap.set(f, m); } const d0 = m.get(k); if (d0 === undefined || offCd < d0) m.set(k, offCd); }
+            const wRaw = city.pop[c] + city.jobs[c];
+            if (wRaw <= 0) continue;
+            const w = wRaw * offDecay;
+            if (offCd <= Math.min(750, myMax)) catchPop[k] += w;
+            const z = city.zoneOf(c);
+            let m = zMap.get(z); if (!m) { m = new Map(); zMap.set(z, m); }
+            const e = m.get(k) || [0, 0]; e[0] += w; e[1] += w * offCd; m.set(k, e);
           }
         }
       }
@@ -1996,14 +2133,22 @@
     // 小区接驳表（下标 0…Z−1 为小区，Z…Z+F−1 为重要设施）
     const zl = new Array(NZ).fill(null), zCov = new Float32Array(NZ), zWalk = new Float32Array(NZ), zTot = new Float64Array(Z);
     // 按住处选站（#14）：小区里每一格记到步行最近的车站 own，以 own + stPrior × share 作为分摊底数
-    const stPrior = CFG.choice.stPrior != null ? CFG.choice.stPrior : 0.3, ownW = new Map();
+    const stPrior = CFG.choice.stPrior != null ? CFG.choice.stPrior : 0.3, ownW = new Map(), exclW = new Map();
     for (let z = 0; z < Z; z++) {
       let tot = 0, cov = 0, wsum = 0;
-      ownW.clear();
+      ownW.clear(); exclW.clear();
       for (const c of this.zoneCells[z]) {
         const w = city.pop[c] + city.jobs[c];
         tot += w;
-        if (cellWalk[c] <= (cellMax[c] || maxM)) { cov += w; wsum += w * cellWalk[c]; if (w > 0) { const s = cellStation[c]; ownW.set(s, (ownW.get(s) || 0) + w); } }
+        if (cellWalk[c] <= (cellMax[c] || maxM)) {
+          const effW = cellOffRoad[c] ? w * offDecay : w;
+          cov += effW; wsum += effW * cellWalk[c];
+          if (effW > 0) {
+            const s = cellStation[c];
+            ownW.set(s, (ownW.get(s) || 0) + effW);
+            if (cellCovN[c] <= 1) exclW.set(s, (exclW.get(s) || 0) + effW);
+          }
+        }
       }
       zCov[z] = tot > 0 ? cov / tot : 0; zTot[z] = tot;
       zWalk[z] = cov > 0 ? wsum / cov / mpm : 0;
@@ -2011,11 +2156,12 @@
       if (m && zCov[z] > 0) {
         const arr = [];
         m.forEach(function (e, s) {
-          const own = cov > 0 ? (ownW.get(s) || 0) / cov : 0, share = e[0] / Math.max(1, tot);
+          const ow = ownW.get(s) || 0, own = cov > 0 ? ow / cov : 0, share = e[0] / Math.max(1, tot);
+          const excl = ow > 0 ? Math.min(1, (exclW.get(s) || 0) / ow) : 0;
           const avgD = e[1] / e[0];
           // 超过 1 km 的进站接驳（如城际/高铁站）按公交/驾车接驳折算时间，避免徒步罚时过大
           const accMin = avgD > 1000 ? (1000 / mpm + (avgD - 1000) / 280 + 3) : (avgD / mpm);
-          arr.push({ s: s, w: wOf(accMin, s), share: share, own: own, p: own + stPrior * share });
+          arr.push({ s: s, w: wOf(accMin, s), share: share, own: own, excl: excl, p: own + stPrior * share });
         });
         arr.sort(function (a, b) { return a.w - b.w; });
         let pick = arr;
@@ -2041,7 +2187,7 @@
         if (j < 0) continue;
         if (j < L.length) cnt[L[j].s]--;
         const share = b.w / Math.max(1, zTot[b.z]);
-        L[j] = { s: s2, w: wOf(b.d / mpm, s2), share: share, own: 0, p: stPrior * share };
+        L[j] = { s: s2, w: wOf(b.d / mpm, s2), share: share, own: 0, excl: 0, p: stPrior * share };
         L.sort(function (x, y) { return x.w - y.w; });
         cnt[s2] = 1;
       }
@@ -2108,22 +2254,32 @@
         zCov[Z + k] = 1; zWalk[Z + k] = 1; zl[Z + k] = [{ s: link.i, w: 1 + this.crossMin(f), share: 1 }];
       }
     }
-    // 枢纽旅客的接驳车站（v2.9）：各小区中心直线 hubFeed.km 以内最近的运营车站（打车或坐公交过去），供 odOrigin 计算
-    const HF = CFG.choice.hubFeed, zFeedS = new Int32Array(Z).fill(-1), zFeedD = new Float32Array(Z);
-    if (HF && this.zCx) {
-      const kmC = CFG.CELL_M / 1000, lim = HF.km / kmC, sv = [];
+    // 枢纽旅客的接驳车站（v2.9）：各小区中心直线 hubFeed.km（或长途枢纽 hubFeedLong.km）以内最近的运营车站
+    const HF = CFG.choice.hubFeed, HFL = CFG.choice.hubFeedLong;
+    const zFeedS = new Int32Array(Z).fill(-1), zFeedD = new Float32Array(Z);
+    const zFeedLongS = new Int32Array(Z).fill(-1), zFeedLongD = new Float32Array(Z);
+    if ((HF || HFL) && this.zCx) {
+      const kmC = CFG.CELL_M / 1000, lim = HF ? HF.km / kmC : 0, limL = HFL ? HFL.km / kmC : 0, sv = [];
       for (let s = 0; s < N; s++) if (!C.serviced || C.serviced[s]) sv.push(s);
       for (let z = 0; z < Z; z++) {
-        const x = this.zCx[z], y = this.zCy[z]; let bd = lim, bs2 = -1;
-        for (const s of sv) { const st = C.stations[s], dx = st.x - x; if (dx > bd || -dx > bd) continue; const d = Math.hypot(dx, st.y - y); if (d < bd) { bd = d; bs2 = s; } }
+        const x = this.zCx[z], y = this.zCy[z];
+        let bd = lim, bs2 = -1, bdL = limL, bsL = -1;
+        for (const s of sv) {
+          const st = C.stations[s], dx = st.x - x;
+          if (limL > 0 && (dx > bdL || -dx > bdL)) continue;
+          const d = Math.hypot(dx, st.y - y);
+          if (lim > 0 && d < bd) { bd = d; bs2 = s; }
+          if (limL > 0 && d < bdL) { bdL = d; bsL = s; }
+        }
         if (bs2 >= 0) { zFeedS[z] = bs2; zFeedD[z] = bd * kmC; }
+        if (bsL >= 0) { zFeedLongS[z] = bsL; zFeedLongD[z] = bdL * kmC; }
       }
     }
-    // 人口覆盖率
+    // 人口覆盖率（无道路直达兜底格按 offDecay 折算）
     yield;
     let pc = 0, pt = 0;
-    for (let c = 0; c < nC; c++) { pt += city.pop[c]; if (cellWalk[c] <= maxM) pc += city.pop[c]; }
-    return { cellWalk: cellWalk, cellStation: cellStation, cellMax: cellMax, zl: zl, zCov: zCov, zWalk: zWalk, trees: trees, accessible: accessible, catchPop: catchPop, transfers: transfers, coverage: pt > 0 ? pc / pt : 0, zFeedS: zFeedS, zFeedD: zFeedD, NZ: NZ, facKey: fn ? fn.key : '', bgLinks: bgLinks };  };
+    for (let c = 0; c < nC; c++) { pt += city.pop[c]; if (cellWalk[c] <= (cellMax[c] || maxM)) pc += city.pop[c] * (cellOffRoad[c] ? offDecay : 1); }
+    return { cellWalk: cellWalk, cellStation: cellStation, cellMax: cellMax, cellOffRoad: cellOffRoad, zl: zl, zCov: zCov, zWalk: zWalk, trees: trees, accessible: accessible, catchPop: catchPop, transfers: transfers, coverage: pt > 0 ? pc / pt : 0, zFeedS: zFeedS, zFeedD: zFeedD, zFeedLongS: zFeedLongS, zFeedLongD: zFeedLongD, NZ: NZ, facKey: fn ? fn.key : '', bgLinks: bgLinks };  };
 
   Model.prototype.buildMetro = function (C, acc0) {
     const N = C.stations.length, R = C.routes.length, mc = CFG.metro;
@@ -2849,7 +3005,7 @@
     pmark('iter:fills');
     const st = { trips: 0, metro: 0, car: 0, timeSum: 0, commTrips: 0, commTime: 0, fare: 0, metroPkm: 0, vkt: 0, carPkm: 0, congNum: 0, congDen: 0, crowdPkm: 0, metroTime: 0, carTime: 0,
       tHW: 0, tSC: 0, tSH: 0, tMD: 0, tLZ: 0, tHB: 0, mHW: 0, mSC: 0, mSH: 0, mMD: 0, mLZ: 0, mHB: 0, ind: 0, indM: 0 };
-    const pT = new Float64Array(NPK), pM = new Float64Array(NPK);
+    const pT = new Float64Array(NPK), pM = new Float64Array(NPK), segS = new Float64Array(12);
     const skT = P.skimT, skK = P.skimK;
     const acc = hasMetro ? net.acc : null;
     const accOk = acc && acc.NZ === NZ && acc.facKey === fn.key;   // 接驳表与设施节点一致（城市刷新与网络同步之间的过渡状态下只用小区部分）
@@ -2863,7 +3019,7 @@
     const blocks = this.zoneBlock;
     // The same directed OD can appear in several purpose flows. Cache top-3 access pairs
     // and weights within this iteration (#14).
-    if (hasMetro && (!buf.choice || buf.choice.length !== lay.nCk * 3)) { buf.choice = new Int8Array(lay.nCk * 3); buf.chW = new Float32Array(lay.nCk * 3); }
+    if (hasMetro && (!buf.choice || buf.choice.length !== lay.nCk * CH_K)) { buf.choice = new Int8Array(lay.nCk * CH_K); buf.chW = new Float32Array(lay.nCk * CH_K); }
     const choices = hasMetro ? buf.choice : null, chW = hasMetro ? buf.chW : null;
     if (choices) { choices.fill(-2); chW.fill(0); }
     const t = od.t;
@@ -2881,9 +3037,13 @@
       acc: acc, accOk: !!accOk, choices: choices, chW: chW, stTheta: CFG.choice.stTheta || 0.2, stGap: CFG.choice.stGap || 12, skimStore: store, gtS: store ? store.gt : null, tmS: store ? store.tm : null, kmS: store ? store.km : null, trS: store ? store.tr : null, brS: store ? store.br : null, DS: store ? store.D : null, perMin: IND.perMin, capSh: IND.cap.sh, capLz: IND.cap.lz,
       // 多公司分开计价（v3.89）：各 OD 上各公司的乘车里程，coN=1 时为 null
       coN: net.coN | 0, coIdS: store && store.coId ? store.coId : null, coKmS: store && store.coKm ? store.coKm : null, coOf: net.coOf || [0],
-      habit: this.habit && this.habit.length === Z ? this.habit : null, habAsc: CFG.habit ? CFG.habit.asc : 0, habLite: CFG.habit ? CFG.habit.carLite : 0, hubAsc: CFG.choice.hubAsc || 0, hubFeed: CFG.choice.hubFeed || null,
-      hubEligible: Uint8Array.from(fn.list, f => f.T?.hub && !f.ext?.gate),
-      carDem: carDem, hasCar: hasCar, S: S, pT: pT, pM: pM, zTrips: P.zTrips, zMetro: P.zMetro, zAccess: P.zAccess, zCW: P.zCW, zCT: P.zCT, zJ: this.zJobs, blocks: blocks, desTot: P.desTot, desMetro: P.desMetro,
+      habit: this.habit && this.habit.length === Z ? this.habit : null, habAsc: CFG.habit ? CFG.habit.asc : 0, habLite: CFG.habit ? CFG.habit.carLite : 0, hubAsc: CFG.choice.hubAsc || 0, hubAscLong: CFG.choice.hubAscLong || CFG.choice.hubAsc || 0, hubFeed: CFG.choice.hubFeed || null, hubFeedLong: CFG.choice.hubFeedLong || null,
+      hubEligible: Uint8Array.from(fn.list, f => (f.T && f.T.hub && (!f.ext || !f.ext.gate || f.t === 'rail' || f.t === 'air')) ? 1 : 0),
+      hubLong: Uint8Array.from(fn.list, f => (f.ext && (f.t === 'rail' || f.t === 'air')) ? 1 : 0),
+      facExt: Uint8Array.from(fn.list, f => f.ext ? 1 : 0),
+      distShortMax: (CFG.trips.distanceBands && CFG.trips.distanceBands.shortMaxKm) || 10,
+      distMidMax: (CFG.trips.distanceBands && CFG.trips.distanceBands.midMaxKm) || 35,
+      carDem: carDem, hasCar: hasCar, S: S, pT: pT, pM: pM, segS: segS, zTrips: P.zTrips, zMetro: P.zMetro, zAccess: P.zAccess, zCW: P.zCW, zCT: P.zCT, zJ: this.zJobs, blocks: blocks, desTot: P.desTot, desMetro: P.desMetro,
       zDest: P.zDest, zDestM: P.zDestM, fIn: P.fIn, fInM: P.fInM, fOut: P.fOut, fOutM: P.fOutM, fP: P.fP, fPM: P.fPM,
       bgNB: bgn ? bgn.NB : 0, bgG: bgn ? bgn.G : null, bgA: bgn ? bgn.A : null, bgF: bgn ? bgn.F : null, bgKM: bgn ? bgn.KM : null, bgZs: bgn ? bgn.zs : null, bgZg: bgn ? bgn.zg : null, bgZt: bgn ? bgn.zt : null, bgMax: bgn ? bgn.max : 0,
       zBgR: bgn ? P.zBgR : null, zBgF: bgn ? P.zBgF : null, bgDS: bgn ? P.bgDS : null, bgS: bgn ? bgS : null };
@@ -2918,6 +3078,10 @@
     // 各公司自收票款（v3.89）：键是公司 id，值为该时段该公司的票款（元）
     if ((K.coN | 0) > 1) { const byCo = {}; for (let c = 0; c < K.coN; c++) byCo[K.coOf[c]] = S[14 + c]; st.byCo = byCo; } else st.byCo = null;
     st.commTrips = S[10]; st.commTime = S[11]; st.ind = S[12]; st.indM = S[13];
+    st.fHi = segS[0]; st.fMid = segS[1]; st.fLo = segS[2];
+    st.mfHi = segS[3]; st.mfMid = segS[4]; st.mfLo = segS[5];
+    st.dSh = segS[6]; st.dMd = segS[7]; st.dLg = segS[8];
+    st.mdSh = segS[9]; st.mdMd = segS[10]; st.mdLg = segS[11];
     if (bgn) { st.bg = bgS[0]; st.bgFerry = bgS[1]; st.bgPkm = bgS[2]; }
     for (let k = 0; k < NPK; k++) { st[TKEY[k]] = pT[k]; st[MKEY[k]] = pM[k]; }
     // ---- 地铁客流加载与自动运营 ----
@@ -3403,6 +3567,14 @@
     D.crowdShare = D.metroPkm > 0 ? D.crowdPkm / D.metroPkm : 0;
     D.avgFare = D.metro > 0 ? D.fare / D.metro : 0;
     D.coverage = net ? net.acc.coverage : 0;
+    D.freqMix = {
+      all: [D.fHi || 0, D.fMid || 0, D.fLo || 0],
+      metro: [D.mfHi || 0, D.mfMid || 0, D.mfLo || 0],
+    };
+    D.distMix = {
+      all: [D.dSh || 0, D.dMd || 0, D.dLg || 0],
+      metro: [D.mdSh || 0, D.mdMd || 0, D.mdLg || 0],
+    };
     return D;
   };
   // 周平均日：5 个工作日 + 2 个周末日加权（可加总的量按权重相加，比例重新计算）

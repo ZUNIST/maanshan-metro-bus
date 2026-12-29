@@ -6,6 +6,15 @@
   const C = CM.Capital = {};
   C.VERSION = 1;
 
+  // 使用 WeakMap 绑定 econ -> game，避免在 g.econ 上挂载 _gameRef 形成循环引用导致月末检查点 JSON.stringify 崩溃
+  const _econGame = new WeakMap();
+  function bindGame(g) {
+    if (g && g.econ) {
+      _econGame.set(g.econ, g);
+      if (Object.prototype.hasOwnProperty.call(g.econ, '_gameRef')) delete g.econ._gameRef;
+    }
+  }
+
   C.DIV_POLICIES = {
     growth:   { id: 'growth',   label: '留存扩线', pct: 0.20, desc: '20% 分红，留存资金供子公司建 TOD 与扩线' },
     balanced: { id: 'balanced', label: '均衡派息', pct: 0.45, desc: '45% 分红，兼顾扩线与母体现金流' },
@@ -27,6 +36,7 @@
 
   C.ensure = function (g) {
     if (!g) return emptyState();
+    bindGame(g);
     if (!g.capital || typeof g.capital !== 'object') g.capital = emptyState();
     const s = g.capital;
     if (!Array.isArray(s.interLoans)) s.interLoans = [];
@@ -165,7 +175,7 @@
 
   // 由 PopFlow 驱动的城市信用利差修正（正值=更优，降低发债利差）
   C.ratingBonus = function (econ, accountId) {
-    const g = econ && econ._gameRef;
+    const g = (econ && _econGame.get(econ)) || (CM.game && CM.game.econ === econ ? CM.game : null);
     const s = g && g.capital;
     if (!s || !s.cityMetrics) return 0;
     const cid = accountId || (econ.cityAccounts ? econ.cityAccounts.active : 'main');
@@ -425,7 +435,7 @@
   C.monthly = function (g) {
     if (!g || !g.econ) return null;
     const s = C.ensure(g), E = g.econ;
-    E._gameRef = g;
+    bindGame(g);
     const multi = isMultiCity(g);
     const ids = cityIdsOf(g);
 
@@ -555,6 +565,6 @@
     if (!g || !data) return;
     g.capital = JSON.parse(JSON.stringify(data));
     C.ensure(g);
-    if (g.econ) g.econ._gameRef = g;
+    bindGame(g);
   };
 })(window.CM);

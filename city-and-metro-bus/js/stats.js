@@ -310,8 +310,102 @@
     el.appendChild(cg);
   }
 
+  // ---------- 客流频次 / 距离构成饼图（stats.js 与 pages.js 共用） ----------
+  const FREQ_META = [
+    { name: '高频（每日）', short: '高频', color: '#2563eb' },
+    { name: '中频（一周几日）', short: '中频', color: '#f59e0b' },
+    { name: '低频（其他/长途）', short: '低频', color: '#10b981' },
+  ];
+  const DIST_META = [
+    { name: '短途（<10 km）', short: '短途', color: '#0ea5e9' },
+    { name: '中途（10–35 km）', short: '中途', color: '#8b5cf6' },
+    { name: '长途（≥35 km/图外）', short: '长途', color: '#ef4444' },
+  ];
+  function buildDonutSvg(vals, meta, total) {
+    const cx = 60, cy = 60, r = 46, ir = 26, tau = Math.PI * 2;
+    let body = '';
+    if (!(total > 0)) {
+      body = '<circle cx="' + cx + '" cy="' + cy + '" r="' + ((r + ir) / 2) + '" fill="none" stroke="var(--line-strong)" stroke-width="' + (r - ir) + '"/>';
+    } else {
+      let ang = -Math.PI / 2;
+      for (let i = 0; i < meta.length; i++) {
+        const v = Math.max(0, vals[i] || 0);
+        const f = v / total;
+        if (f <= 0.0005) continue;
+        if (f >= 0.9995) {
+          body += '<circle cx="' + cx + '" cy="' + cy + '" r="' + ((r + ir) / 2) + '" fill="none" stroke="' + meta[i].color + '" stroke-width="' + (r - ir) + '"/>';
+          break;
+        }
+        const a0 = ang, a1 = ang + f * tau; ang = a1;
+        const large = f > 0.5 ? 1 : 0;
+        const x0 = cx + r * Math.cos(a0), y0 = cy + r * Math.sin(a0);
+        const x1 = cx + r * Math.cos(a1), y1 = cy + r * Math.sin(a1);
+        const ix1 = cx + ir * Math.cos(a1), iy1 = cy + ir * Math.sin(a1);
+        const ix0 = cx + ir * Math.cos(a0), iy0 = cy + ir * Math.sin(a0);
+        body += '<path d="M' + x0.toFixed(2) + ' ' + y0.toFixed(2) + ' A' + r + ' ' + r + ' 0 ' + large + ' 1 ' + x1.toFixed(2) + ' ' + y1.toFixed(2) + ' L' + ix1.toFixed(2) + ' ' + iy1.toFixed(2) + ' A' + ir + ' ' + ir + ' 0 ' + large + ' 0 ' + ix0.toFixed(2) + ' ' + iy0.toFixed(2) + ' Z" fill="' + meta[i].color + '" stroke="var(--surface)" stroke-width="1.2"/>';
+      }
+    }
+    const center = total > 0 ? U.fmtPeople(total) : '0';
+    return '<svg class="trip-pie-svg" viewBox="0 0 120 120" aria-hidden="true">' + body +
+      '<text x="60" y="57" text-anchor="middle" class="trip-pie-tot">' + center + '</text>' +
+      '<text x="60" y="71" text-anchor="middle" class="trip-pie-sub">人次/日</text></svg>';
+  }
+  function renderTripMixPies(d, opts) {
+    opts = opts || {};
+    const compact = !!opts.compact;
+    const freq = (d && d.freqMix) || { all: [0, 0, 0], metro: [0, 0, 0] };
+    const dist = (d && d.distMix) || { all: [0, 0, 0], metro: [0, 0, 0] };
+    const hasMetro = (freq.metro[0] + freq.metro[1] + freq.metro[2]) > 0.5;
+    let mode = opts.mode || (hasMetro ? 'metro' : 'all');
+    const wrap = h('div', { class: 'trip-mix-card' + (compact ? ' compact' : '') });
+    const head = h('div', { class: 'trip-mix-head' },
+      compact ? null : h('div', { class: 'trip-mix-title' }, CM.icon('chart', 15), h('b', null, '客流频次与距离构成'), h('span', { class: 'tiny muted' }, '周平均日')),
+      h('div', { class: 'trip-mix-tabs' }));
+    const grid = h('div', { class: 'trip-mix-grid' });
+    const tabsEl = head.querySelector('.trip-mix-tabs');
+    function onePie(title, vals, meta) {
+      const tot = vals.reduce(function (a, b) { return a + Math.max(0, b || 0); }, 0);
+      const leg = h('div', { class: 'trip-pie-legend' });
+      meta.forEach(function (m, i) {
+        const v = Math.max(0, vals[i] || 0);
+        const pct = tot > 0 ? (v / tot * 100).toFixed(1) + '%' : '—';
+        leg.appendChild(h('div', { class: 'trip-pie-row' },
+          h('i', { class: 'trip-pie-dot', style: { background: m.color } }),
+          h('span', { class: 'trip-pie-name' }, compact ? m.short : m.name),
+          h('b', { class: 'trip-pie-pct' }, pct),
+          compact ? null : h('span', { class: 'trip-pie-val muted' }, U.fmtPeople(v))));
+      });
+      return h('div', { class: 'trip-pie-box' },
+        h('div', { class: 'trip-pie-hd' }, title),
+        h('div', { class: 'trip-pie-body' },
+          h('div', { class: 'trip-pie-chart', html: buildDonutSvg(vals, meta, tot) }),
+          leg));
+    }
+    function paint() {
+      tabsEl.replaceChildren();
+      [['metro', '轨交客流'], ['all', '全方式出行']].forEach(function (it) {
+        tabsEl.appendChild(h('button', {
+          type: 'button',
+          class: 'trip-mix-tab' + (mode === it[0] ? ' on' : ''),
+          onclick: function () { if (mode !== it[0]) { mode = it[0]; paint(); } }
+        }, it[1]));
+      });
+      grid.replaceChildren(
+        onePie('频次构成', freq[mode] || [0, 0, 0], FREQ_META),
+        onePie('距离构成', dist[mode] || [0, 0, 0], DIST_META));
+    }
+    paint();
+    wrap.append(head, grid);
+    return wrap;
+  }
+  CM.renderTripMixPies = renderTripMixPies;
+
   function pageTraffic(g, el) {
     const H = timeline(g), P = pal();
+    const dNow = g.model && (g.model.daily || g.model.dailyWk);
+    if (dNow && dNow.freqMix && dNow.distMix) {
+      el.appendChild(renderTripMixPies(dNow, { compact: false }));
+    }
     const cg = h('div', { class: 'chart-grid' });
     cg.append(
       ts(H, '地铁分担率与覆盖率', '分担率：地铁出行占全部出行；覆盖率：步行 15 分钟可达车站的人口', [{ name: '分担率', color: P[0], vals: pick(H, 'share') }, { name: '覆盖率', color: P[2], vals: pick(H, 'coverage') }], { fmt: function (v) { return U.fmtPct(v, 1); }, axisFmt: axisPct, icon: 'metro' }),

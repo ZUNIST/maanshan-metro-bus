@@ -526,7 +526,7 @@
       cityAccounts: econ.cityAccounts && { ...econ.cityAccounts, cash: { ...econ.cityAccounts.cash }, capital: { ...econ.cityAccounts.capital }, cur: M.clone(econ.cityAccounts.cur) } };
     if (!monthEnd) return lastDay;
 
-    const { ledger, flow, ...accounts } = econ;
+    const { ledger, flow, _gameRef, ...accounts } = econ;
     if (this.stationPolicy?.auto) lastDay.kits = Object.values(this.net.stations).filter(x => x.equipment).map(x => [x, x.equipment]);
     lastDay.accounts = { ...accounts, ...M.clone(accounts), revIdx: econ.revIdx, ledger: ledger.slice(), flow: flow.slice() };
     yield;
@@ -543,7 +543,7 @@
       trafficChangedYm: this.trafficChangedYm, taskRecheckYM: this.taskRecheckYM,
     };
     state.tasks = Object.assign(new CM.Tasks(), this.tasks, M.clone(this.tasks));
-    for (const key of ['firedEvents', 'foresight', 'macro', 'corp', 'fleet', 'milestones', 'bgBase', 'eraLog']) {
+    for (const key of ['firedEvents', 'foresight', 'macro', 'corp', 'fleet', 'milestones', 'bgBase', 'eraLog', 'capital']) {
       state[key] = this[key] && M.clone(this[key]);
     }
     if (this.twin && this.twin.state) {

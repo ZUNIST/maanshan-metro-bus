@@ -254,8 +254,91 @@
     }
   };
 
+  // ---- 可复用卡片：轨交 REITs 证券化（供财经指挥台与土地资产页共用） ----
+  proto.capReitsCard = function (g, cid) {
+    const self = this, E = g.econ, Cap = CM.Capital;
+    const wrap = h('div', { style: { display: 'flex', flexDirection: 'column', gap: '8px' } });
+    if (!Cap) return wrap;
+    const s = Cap.ensure(g);
+    const multi = !!(E.cityAccounts && CM.Guangfo && CM.Guangfo.ids.length >= 2);
+    const accId = cid || (multi ? E.cityAccounts.active : 'main');
+    const reitsEl = Cap.reitsEligible(g, accId);
+    const rAmtIn = h('input', { type: 'number', min: '1000', step: '5000', value: String(Math.max(1000, Math.round(reitsEl.maxRaise * 0.5))), style: { width: '110px' } });
+    wrap.appendChild(h('section', { class: 'fin-box cap-card-accent' },
+      h('div', { class: 'row between' },
+        h('h3', null, '★ 轨交 REITs 资产证券化（不计入负债率）'),
+        h('span', { class: 'tag info' }, '年化派息 4.2%')),
+      h('div', { class: 'tiny muted', style: { margin: '4px 0 8px' } },
+        '当前账户共有 ' + reitsEl.assetCount + ' 座可打包车站/TOD，剩余估值 ' + fmtM(reitsEl.availableVal) + '，最高可回笼 ' + fmtM(reitsEl.maxRaise) + '（入建设专项户）。'),
+      h('div', { class: 'row wrap', style: { gap: '8px', alignItems: 'center' } },
+        rAmtIn,
+        h('button', { class: 'btn sm primary', onclick: function () {
+          const r = Cap.issueReits(g, { account: accId, amount: Number(rAmtIn.value) || 0 });
+          if (!r.ok) return self.toast(r.why, 'bad');
+          g.touch(); self.markUnsaved(); if (self.refreshHud) self.refreshHud(g);
+          self.toast('已发行 REITs：' + r.reit.id + '（募集 ' + fmtM(r.reit.raised) + '）', 'good');
+          self.rerenderPage();
+        } }, '打包发行 REITs'),
+        h('button', { class: 'btn sm ghost', onclick: function () { self._coTab = 'finance'; self.openPage('companies', 'finance', { root: true }); } }, '常规公营发债 / 私铁贷款 →'))));
+    const activeReits = s.reits.filter(r => r.active);
+    if (activeReits.length) {
+      const box = h('section', { class: 'fin-box' }, h('h3', null, '在途 REITs 产品（' + activeReits.length + '）'));
+      for (const r of activeReits) {
+        box.appendChild(h('div', { class: 'cap-mini-row' },
+          h('div', { class: 'grow' }, h('b', null, r.name + ' (' + r.id + ')'), h('div', { class: 'tiny muted' }, '募集 ' + fmtM(r.raised) + ' · 月派息 ' + fmtM(r.monthlyDiv))),
+          h('button', { class: 'btn xs ghost', onclick: function () {
+            const res = Cap.redeemReits(g, r.id);
+            if (!res.ok) return self.toast(res.why, 'bad');
+            g.touch(); self.markUnsaved(); if (self.refreshHud) self.refreshHud(g);
+            self.toast('已赎回 ' + r.id + '，停止月度派息', 'good'); self.rerenderPage();
+          } }, '按 102% 赎回')));
+      }
+      wrap.appendChild(box);
+    }
+    return wrap;
+  };
+
+  // ---- 可复用卡片：都市圈人口流动与税基传导（供城市大势与财经指挥台共用） ----
+  proto.capFlowSummaryCard = function (g) {
+    const self = this, E = g.econ, Cap = CM.Capital;
+    const wrap = h('section', { class: 'fin-box' });
+    if (!Cap) return wrap;
+    const s = Cap.ensure(g);
+    const multi = !!(E.cityAccounts && CM.Guangfo && CM.Guangfo.ids.length >= 2);
+    const ids = multi ? CM.Guangfo.ids : ['main'];
+    const canFlow = !!(CM.PopFlow && CM.PopFlow.active && CM.PopFlow.active(g));
+    wrap.appendChild(h('div', { class: 'row between', style: { marginBottom: '8px', flexWrap: 'wrap', gap: '6px' } },
+      h('h3', null, '都市圈人口流动与税基传导'),
+      canFlow ? h('button', { class: 'btn xs ghost', onclick: function () {
+        if (self.R && self.R.layerOpt) self.R.layerOpt.flow = 'migration';
+        if (self.setLayer) self.setLayer('flow');
+        if (self.renderLegend) self.renderLegend();
+        self.toast('已切换至「人口迁移」图层', 'info');
+      } }, '查看人口迁移图层 →') : null));
+    const cards = h('div', { class: 'cap-city-grid' });
+    for (const cid of ids) {
+      const name = multi ? (CM.Guangfo.names[cid] || cid) : ((CM.DATA && CM.DATA.city) || '本城');
+      const cm = (s.cityMetrics && s.cityMetrics[cid]) || { popNetMonth: 0, popCumNet: 0, taxBonus: 0, ratingDelta: 0, dscr: Cap.dscr(g, multi ? ('city:' + cid) : 'gov'), monthlyTaxGrant: 0 };
+      const cr = E.creditProfile(g.clock.y, multi ? cid : undefined);
+      cards.appendChild(h('div', { class: 'fin-box', style: { margin: 0 } },
+        h('div', { class: 'row between', style: { marginBottom: '6px' } },
+          h('strong', null, name),
+          h('span', { class: 'tag ' + (cm.ratingDelta > 0 ? 'good' : (cm.ratingDelta < 0 ? 'bad' : '')) }, cr.grade + (cm.ratingDelta > 0 ? ' ↑' : (cm.ratingDelta < 0 ? ' ↓' : '')))),
+        self.kv([
+          ['本月人口净流', (cm.popNetMonth >= 0 ? '+' : '') + U.fmtNum(cm.popNetMonth) + ' 人'],
+          ['累计净流', (cm.popCumNet >= 0 ? '+' : '') + U.fmtNum(cm.popCumNet) + ' 人'],
+          ['税基活力系数', (cm.taxBonus >= 0 ? '+' : '') + (cm.taxBonus * 100).toFixed(2) + '%'],
+          ['本月税基红利', cm.monthlyTaxGrant > 0 ? '+' + fmtM(cm.monthlyTaxGrant) : '—'],
+          ['DSCR', dscrTxt(cm.dscr)],
+        ])));
+    }
+    wrap.appendChild(cards);
+    return wrap;
+  };
+
   // ---- 形态 1：宽屏双栏「财经指挥台」 ----
-  proto.finCommandCenter = function (body) {
+  proto.finCommandCenter = function (body, opts) {
+    opts = opts || {};
     const self = this, g = this.g(), E = g.econ, Cap = CM.Capital;
     if (!Cap) return;
     Cap.ensure(g);
@@ -302,7 +385,11 @@
         h('i', { class: 'dot', style: { background: ent.color } }),
         h('strong', { style: { fontSize: '15px' } }, ent.name),
         h('span', { class: 'tag' }, ent.tag)),
-      h('button', { class: 'btn sm ghost', onclick: function () { self.finWide = false; self.rerenderPage(); } }, '收起为抽屉 ↙')));
+      opts.embedded
+        ? h('div', { class: 'row', style: { gap: '6px', flexWrap: 'wrap' } },
+            h('span', { class: 'tag ' + dscrCls(ent.dscr) }, ent.grade + ' · DSCR ' + dscrTxt(ent.dscr)),
+            h('button', { class: 'btn sm ghost', onclick: function () { self._coTab = 'finance'; self.openPage('companies', 'finance', { root: true }); } }, '融资中心 →'))
+        : h('button', { class: 'btn sm ghost', onclick: function () { self.finWide = false; self.rerenderPage(); } }, '收起为抽屉 ↙')));
 
     const subTabs = [
       ['overview', '总览与现金流'],
@@ -375,43 +462,9 @@
   function renderDebtPane(self, g, ent, pane, multi) {
     const E = g.econ, Cap = CM.Capital, s = Cap.ensure(g);
     const cid = ent.kind === 'city' ? ent.cityId : (multi ? E.cityAccounts.active : 'main');
-    const reitsEl = Cap.reitsEligible(g, cid);
 
-    // 1. 轨交 REITs 证券化卡片（方案 A）
-    const rAmtIn = h('input', { type: 'number', min: '1000', step: '5000', value: String(Math.max(1000, Math.round(reitsEl.maxRaise * 0.5))), style: { width: '110px' } });
-    pane.appendChild(h('section', { class: 'fin-box cap-card-accent' },
-      h('div', { class: 'row between' },
-        h('h3', null, '★ 轨交 REITs 资产证券化（不计入负债率）'),
-        h('span', { class: 'tag info' }, '年化派息 4.2%')),
-      h('div', { class: 'tiny muted', style: { margin: '4px 0 8px' } },
-        '当前账户共有 ' + reitsEl.assetCount + ' 座可打包车站/TOD，剩余估值 ' + fmtM(reitsEl.availableVal) + '，最高可回笼 ' + fmtM(reitsEl.maxRaise) + '（入建设专项户）。'),
-      h('div', { class: 'row wrap', style: { gap: '8px', alignItems: 'center' } },
-        rAmtIn,
-        h('button', { class: 'btn sm primary', onclick: function () {
-          const r = Cap.issueReits(g, { account: cid, amount: Number(rAmtIn.value) || 0 });
-          if (!r.ok) return self.toast(r.why, 'bad');
-          g.touch(); self.markUnsaved(); if (self.refreshHud) self.refreshHud(g);
-          self.toast('已发行 REITs：' + r.reit.id + '（募集 ' + fmtM(r.reit.raised) + '）', 'good');
-          self.rerenderPage();
-        } }, '打包发行 REITs'),
-        h('button', { class: 'btn sm ghost', onclick: function () { self._coTab = 'finance'; self.openPage('companies', 'finance', { root: true }); } }, '常规公营发债 / 私铁贷款 →'))));
-
-    // 已发行 REITs 清单
-    const activeReits = s.reits.filter(r => r.active);
-    if (activeReits.length) {
-      const box = h('section', { class: 'fin-box' }, h('h3', null, '在途 REITs 产品（' + activeReits.length + '）'));
-      for (const r of activeReits) {
-        box.appendChild(h('div', { class: 'cap-mini-row' },
-          h('div', { class: 'grow' }, h('b', null, r.name + ' (' + r.id + ')'), h('div', { class: 'tiny muted' }, '募集 ' + fmtM(r.raised) + ' · 月派息 ' + fmtM(r.monthlyDiv))),
-          h('button', { class: 'btn xs ghost', onclick: function () {
-            const res = Cap.redeemReits(g, r.id);
-            if (!res.ok) return self.toast(res.why, 'bad');
-            g.touch(); self.markUnsaved(); if (self.refreshHud) self.refreshHud(g);
-            self.toast('已赎回 ' + r.id + '，停止月度派息', 'good'); self.rerenderPage();
-          } }, '按 102% 赎回')));
-      }
-      pane.appendChild(box);
-    }
+    // 1. 轨交 REITs 证券化卡片（方案 A，复用共享组件）
+    if (self.capReitsCard) pane.appendChild(self.capReitsCard(g, cid));
 
     // 2. 跨城内部委贷 & 跨城联合体 SPV（方案 B + C，仅多城图）
     if (multi && !E.isFree()) {
@@ -553,26 +606,8 @@
   }
 
   function renderFlowPane(self, g, pane, multi) {
-    const E = g.econ, Cap = CM.Capital, s = Cap.ensure(g);
-    const ids = multi ? CM.Guangfo.ids : ['main'];
-    const cards = h('div', { class: 'cap-city-grid' });
-    for (const cid of ids) {
-      const name = multi ? (CM.Guangfo.names[cid] || cid) : ((CM.DATA && CM.DATA.city) || '本城');
-      const cm = (s.cityMetrics && s.cityMetrics[cid]) || { popNetMonth: 0, popCumNet: 0, taxBonus: 0, ratingDelta: 0, dscr: Cap.dscr(g, multi ? ('city:' + cid) : 'gov'), monthlyTaxGrant: 0 };
-      const cr = E.creditProfile(g.clock.y, multi ? cid : undefined);
-      cards.appendChild(h('div', { class: 'fin-box', style: { margin: 0 } },
-        h('div', { class: 'row between', style: { marginBottom: '6px' } },
-          h('strong', null, name),
-          h('span', { class: 'tag ' + (cm.ratingDelta > 0 ? 'good' : (cm.ratingDelta < 0 ? 'bad' : '')) }, cr.grade + (cm.ratingDelta > 0 ? ' ↑' : (cm.ratingDelta < 0 ? ' ↓' : '')))),
-        self.kv([
-          ['本月人口净流', (cm.popNetMonth >= 0 ? '+' : '') + U.fmtNum(cm.popNetMonth) + ' 人'],
-          ['累计净流', (cm.popCumNet >= 0 ? '+' : '') + U.fmtNum(cm.popCumNet) + ' 人'],
-          ['税基活力系数', (cm.taxBonus >= 0 ? '+' : '') + (cm.taxBonus * 100).toFixed(2) + '%'],
-          ['本月税基红利', cm.monthlyTaxGrant > 0 ? '+' + fmtM(cm.monthlyTaxGrant) : '—'],
-          ['DSCR', dscrTxt(cm.dscr)],
-        ])));
-    }
-    pane.appendChild(cards);
+    const Cap = CM.Capital, s = Cap.ensure(g);
+    if (self.capFlowSummaryCard) pane.appendChild(self.capFlowSummaryCard(g));
 
     pane.appendChild(h('section', { class: 'fin-box' },
       h('h3', null, '人口流动 → 税基红利 → 评级降息 传导机制'),

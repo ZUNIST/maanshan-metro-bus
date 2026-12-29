@@ -140,7 +140,7 @@
         hb('search', 'search', '搜索车站、线路、道路、区域', function () { self.openSearch(); }, 'ui.search'),
         taskBtn,
         hb('companies', 'briefcase', '公司运营', function () { self.openTop('companies'); }, 'ui.companies'),
-        hb('development', 'building', '城市发展', function () { self.openTop('development'); }, 'ui.development'),
+        hb('development', 'building', '城市与资本', function () { self.openTop('development'); }, 'ui.development'),
         hb('stats', 'chart', '城市统计', function () { self.openStats(); }, 'ui.stats'),
         hb('theme', 'moon', '深色模式', function () { self.toggleTheme(); }, 'ui.theme'),
         hb('settings', 'gear', '设置', function () { self.showSettings(); }),
@@ -918,16 +918,19 @@
     })].join('|');
     if (fitKey !== this._fitKey) { this._fitKey = fitKey; this.fitHud(); }
     const top = this.stack[this.stack.length - 1];
+    const hubOpen = !!top && (top.kind === 'development' || top.kind === 'finance');
     for (const k in c) {
-      const kind = k === 'money' || k === 'econ' ? 'finance' : (k === 'date' ? 'date' : 'metric');
-      let on = !!top && top.kind === kind && (kind !== 'metric' || top.id === k);
-      if (on && kind === 'finance') on = (top.id === 'econ') === (k === 'econ');
+      let on = false;
+      if (k === 'money') on = hubOpen && (this._hubTab === 'cap' || (this._hubTab === 'fisc' && this._fiscSub !== 'econ'));
+      else if (k === 'econ') on = hubOpen && this._hubTab === 'fisc' && this._fiscSub === 'econ';
+      else if (k === 'date') on = !!top && top.kind === 'date';
+      else on = !!top && top.kind === 'metric' && top.id === k;
       c[k].el.classList.toggle('on', on);
     }
     this.mFold.classList.toggle('has-on', !!this.mMore.querySelector('.pill.on'));
     this.hbtns.tasks.classList.toggle('on', !!top && top.kind === 'tasks');
     if (this.hbtns.companies) this.hbtns.companies.classList.toggle('on', !!top && top.kind === 'companies');
-    if (this.hbtns.development) this.hbtns.development.classList.toggle('on', !!top && top.kind === 'development');
+    if (this.hbtns.development) this.hbtns.development.classList.toggle('on', hubOpen && (this._hubTab === 'dev' || this._hubTab === 'market' || this._hubTab === 'city'));
   };
   // 存档状态：注明已保存的是哪个游戏时刻，避免把旧快照当作当前进度
   UI.prototype.saveStatusText = function () {
@@ -3171,12 +3174,18 @@
   UI.prototype.openTop = function (key) {
     const top = this.stack[this.stack.length - 1], open = !!top && !this.right.classList.contains('closed');
     if (key === 'date') this.openPage('date', null, { toggle: true, root: true });
-    // 资金与经济：同一个面板的不同分页。面板已打开时再次点击同一入口收起，点击另一入口切换分页
+    // 资金 / 经济增长 / 城市与资本：统一入口为宽屏「城市与资本」工作台，方案 A 一步直达对应页签
     else if (key === 'money' || key === 'econ') {
-      const want = key === 'econ' ? 'econ' : 'ov';
-      if (open && top.kind === 'finance' && ((want === 'econ') === (top.id === 'econ'))) { this.closePanel(); return; }
-      this.finTab = want;
-      this.openPage('finance', want, { root: true });
+      const isHub = open && (top.kind === 'development' || top.kind === 'finance');
+      if (key === 'money') {
+        if (isHub && this._hubTab === 'cap') { this.closePanel(); return; }
+        this._hubTab = 'cap'; this.finTab = 'cap';
+        this.openPage('development', 'cap', { root: true });
+      } else {
+        if (isHub && this._hubTab === 'fisc' && this._fiscSub === 'econ') { this.closePanel(); return; }
+        this._hubTab = 'fisc'; this._fiscSub = 'econ'; this.finTab = 'econ';
+        this.openPage('development', 'fisc', { root: true });
+      }
     }
     else if (key === 'tasks') {
       if (open && top.kind === 'tasks') { this.closePanel(); return; }
@@ -3190,7 +3199,9 @@
       this.openPage('companies', null, { root: true });
     }
     else if (key === 'development') {
-      if (open && top.kind === 'development') { this.closePanel(); return; }
+      const isHub = open && (top.kind === 'development' || top.kind === 'finance');
+      if (isHub && (this._hubTab === 'dev' || this._hubTab === 'market' || this._hubTab === 'city')) { this.closePanel(); return; }
+      this._hubTab = 'dev';
       this.openPage('development', 'dev', { root: true });
     }
     else this.openPage('metric', key, { toggle: true, root: true });
@@ -3275,7 +3286,7 @@
     this.rBody.scrollTop = scroll;
     const wasClosed = this.right.classList.contains('closed');
     // 宽屏面板（约 780px）：公司运营，以及同风格三页签的「城市发展」（v5.59）
-    const isWide = top.kind === 'companies' || top.kind === 'development' || (top.kind === 'finance' && !!this.finWide);
+    const isWide = top.kind === 'companies' || top.kind === 'development' || top.kind === 'finance';
     const wideChanged = this.right.classList.contains('panel-wide') !== isWide;
     this.right.classList.toggle('panel-wide', isWide);
     this.right.inert = false;

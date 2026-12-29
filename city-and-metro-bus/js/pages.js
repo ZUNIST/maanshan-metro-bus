@@ -1669,41 +1669,120 @@
     return { title: f.name, el: el };
   };
 
-  // ======================== 页面：城市发展 2.0（规划主体 + 执行层） ========================
-  // v5.1 合页：规划与开发单元合成一页（片区是主轴，片区卡下面直接挂单元），
-  // 再往下只剩土地市场（成交/在建/收租）与城市大势（只读）。旧入口全部按 alias 落到新页。
-  UI.prototype.page_development = function (id) {
-    const g = this.g();
-    const alias = {
-      land: 'market', project: 'market', property: 'market', auction: 'market',
-      hubs: 'city', zones: 'city',
-      plan: 'dev', units: 'dev', region: 'dev'
-    };
-    const norm = alias[id] || id;
-    const valid = ['dev', 'market', 'city'];
-    const tab = valid.indexOf(norm) >= 0 ? norm : 'dev';
-    const self = this;
+  // ======================== 页面：城市与资本统一工作台（原「城市发展」+「财经与经济」） ========================
+  UI.prototype.renderCityCapitalHub = function (tab, fiscSub) {
+    const g = this.g(), E = g.econ, self = this;
+    const mv = CM.Macro && g.macro ? CM.Macro.view(g) : null;
+    const hasCap = !!(CM.Capital && this.finCommandCenter);
+    const tabs = [
+      ['dev', '城市开发', 'map'],
+      ['market', '土地与资产', 'coin'],
+      hasCap ? ['cap', '财经指挥台', 'wallet'] : null,
+      ['fisc', '收支与财政', 'bank'],
+      ['city', '城市大势', 'flag'],
+    ].filter(Boolean);
+    if (!tabs.some(function (t) { return t[0] === tab; })) tab = 'dev';
+    this._hubTab = tab;
+    const subTabs = [
+      ['ov', '收支概览'],
+      mv ? ['econ', '宏观经济'] : null,
+      ['fisc', '财政与税制'],
+      (E.cityAccounts && CM.Guangfo) ? ['gf', CM.Guangfo.tabLabel()] : null,
+      (CM.Twin && CM.Twin.on(g)) ? ['tw', '双城账户'] : null,
+    ].filter(Boolean);
+    let sub = fiscSub || this._fiscSub || 'ov';
+    if (!subTabs.some(function (t) { return t[0] === sub; })) sub = 'ov';
+    this._fiscSub = sub;
+    if (tab === 'cap') this.finTab = 'cap';
+    else if (tab === 'fisc') this.finTab = sub;
+
     const el = h('div');
-    // 页签与「公司运营」同款（co-tabs / co-tab-btn），面板同样按宽屏展开（见 ui.js isWide）
     const tabsEl = h('div', { class: 'co-tabs', role: 'tablist' });
-    [['dev', '城市开发', 'map'], ['market', '土地资产', 'coin'], ['city', '城市大势', 'flag']].forEach(function (t) {
+    tabs.forEach(function (t) {
       tabsEl.appendChild(h('button', {
         class: 'co-tab-btn' + (t[0] === tab ? ' on' : ''), role: 'tab', 'aria-selected': t[0] === tab ? 'true' : 'false', 'data-silent': '1',
         onclick: function () {
           if (t[0] === tab) return;
+          self._hubTab = t[0];
           self.openPage('development', t[0], { replaceTop: true });
           self.rBody.scrollTop = 0;
         }
       }, CM.icon(t[2], 15), h('span', null, t[1])));
     });
     el.appendChild(tabsEl);
-    const body = h('div', { class: 'dev-dash' });
-    if (tab === 'market' && CM.UrbanGrowth) body.appendChild(CM.UrbanGrowth.renderMarketTab(this, g));
-    else if (tab === 'city' && CM.UrbanGrowth) body.appendChild(CM.UrbanGrowth.renderCityTab(this, g));
-    else if (CM.UrbanGrowth) body.appendChild(CM.UrbanGrowth.renderDevTab(this, g));
-    else body.appendChild(h('div', { class: 'note' }, '城市发展功能在正式游玩中开放。'));
-    el.appendChild(body);
-    return { title: '城市发展', el };
+
+    if (tab === 'cap' && hasCap) {
+      const body = h('div', { class: 'fin-body cap-hub-body page-enter' });
+      this.finCommandCenter(body, { embedded: true });
+      if (g.macroError) body.appendChild(this.callout('warn', 'warn', g.macroError));
+      el.appendChild(body);
+    } else if (tab === 'fisc') {
+      const wrap = h('div', { class: 'fin-page fin-hub-wide' });
+      const subBar = h('div', { class: 'cap-subtabs' });
+      subTabs.forEach(function (st) {
+        subBar.appendChild(h('button', {
+          class: 'cap-subtab' + (st[0] === sub ? ' on' : ''), 'data-silent': '1',
+          onclick: function () {
+            if (st[0] === sub) return;
+            self._fiscSub = st[0];
+            self.finTab = st[0];
+            self.renderPage(false);
+            self.rBody.scrollTop = 0;
+          }
+        }, st[1]));
+      });
+      wrap.appendChild(subBar);
+      const body = h('div', { class: 'fin-body page-enter' });
+      wrap.appendChild(body);
+      if (sub === 'gf' && E.cityAccounts && CM.Guangfo) this.finGuangfo(body);
+      else if (sub === 'tw' && CM.Twin && CM.Twin.on(g)) this.finTwin(body);
+      else if (sub === 'econ') this.finEcon(body, mv);
+      else if (sub === 'fisc') this.finFiscal(body, mv);
+      else this.finOverview(body, mv);
+      if (g.macroError) body.appendChild(this.callout('warn', 'warn', g.macroError));
+      el.appendChild(wrap);
+    } else {
+      const body = h('div', { class: 'dev-dash' });
+      if (tab === 'market' && CM.UrbanGrowth) {
+        const mktEl = CM.UrbanGrowth.renderMarketTab(this, g);
+        if (this.capReitsCard) {
+          const span = h('div', { class: 'cap-hub-span' }, this.capReitsCard(g));
+          const ugWrap = mktEl && mktEl.classList && mktEl.classList.contains('ug-wrap') ? mktEl : (mktEl && mktEl.querySelector ? mktEl.querySelector('.ug-wrap') : null);
+          if (ugWrap) ugWrap.appendChild(span); else mktEl.appendChild(span);
+        }
+        body.appendChild(mktEl);
+      } else if (tab === 'city' && CM.UrbanGrowth) {
+        const cityEl = CM.UrbanGrowth.renderCityTab(this, g);
+        if (this.capFlowSummaryCard) {
+          const span = h('div', { class: 'cap-hub-span' }, this.capFlowSummaryCard(g));
+          const ugWrap = cityEl && cityEl.classList && cityEl.classList.contains('ug-wrap') ? cityEl : (cityEl && cityEl.querySelector ? cityEl.querySelector('.ug-wrap') : null);
+          if (ugWrap) ugWrap.appendChild(span); else cityEl.appendChild(span);
+        }
+        body.appendChild(cityEl);
+      } else if (CM.UrbanGrowth) {
+        body.appendChild(CM.UrbanGrowth.renderDevTab(this, g));
+      } else {
+        body.appendChild(h('div', { class: 'note' }, '城市发展功能在正式游玩中开放。'));
+      }
+      el.appendChild(body);
+    }
+    const title = (tab === 'cap' || tab === 'fisc') ? '城市与资本 · 财政' : '城市与资本';
+    return { title: title, el: el };
+  };
+
+  UI.prototype.page_development = function (id) {
+    const alias = {
+      land: 'market', project: 'market', property: 'market', auction: 'market',
+      hubs: 'city', zones: 'city',
+      plan: 'dev', units: 'dev', region: 'dev',
+      ov: 'fisc', econ: 'fisc', gf: 'fisc', tw: 'fisc',
+    };
+    const fiscAlias = { ov: 'ov', econ: 'econ', gf: 'gf', tw: 'tw' };
+    if (fiscAlias[id]) this._fiscSub = fiscAlias[id];
+    const norm = alias[id] || id;
+    const valid = ['dev', 'market', 'cap', 'fisc', 'city'];
+    const tab = valid.indexOf(norm) >= 0 ? norm : (this._hubTab || 'dev');
+    return this.renderCityCapitalHub(tab, this._fiscSub);
   };
 
   // ======================== 页面：指标 ========================
@@ -1760,6 +1839,9 @@
     if (key === 'share' && d.ready) {
       const dw = g.model.dailyWk || d, de = g.model.dailyWe || d;
       el.appendChild(this.kv([['日均出行（全方式，周平均）', U.fmtPeople(d.trips) + ' 人次'], ['其中地铁', U.fmtPeople(d.metro) + ' 人次'], ['工作日 / 周末分担率', U.fmtPct(dw.metroShare || 0) + ' / ' + U.fmtPct(de.metroShare || 0)], ['工作日 / 周末地铁客运量', U.fmtPeople(dw.metro || 0) + ' / ' + U.fmtPeople(de.metro || 0) + ' 人次'], ['步行 15 分钟可达地铁的人口', U.fmtPct(d.coverage)], ['平均票价', d.metro > 0 ? U.fmtNum(U.cur(d.avgFare), 2) + ' ' + CFG.money.unit : '—']]));
+      if (CM.renderTripMixPies && d.freqMix && d.distMix) {
+        el.appendChild(this.sec('m-trip-mix', '客流频次与距离构成', '占比饼图', function () { return CM.renderTripMixPies(d, { compact: true }); }, true, 'chart'));
+      }
     }
     if(key==='cong'||key==='share')el.appendChild(this.trafficImpactBlock());
     if (key === 'cong') {
@@ -1993,40 +2075,20 @@
     else requestAnimationFrame(apply);
   };
   const snd2 = function (n) { if (CM.Sound) CM.Sound.play(n); };
-  // 顶栏「资金」打开的右侧面板：默认「财经中心」悬浮抽屉（可一键展开宽屏双栏指挥台），保留收支/经济/财政/多城账户
+  // 兼容旧入口：openPage('finance', ...) 全部统一映射到「城市与资本」工作台对应页签
   UI.prototype.page_finance = function (id) {
-    const g = this.g(), E = g.econ, self = this, free = E.isFree();
-    const mv = CM.Macro && g.macro ? CM.Macro.view(g) : null;
-    const hasCap = !!(CM.Capital && this.finCommandCenter && this.finDrawer);
-    const tabs = [];
-    if (hasCap) tabs.push(['cap', '财经中心', 'wallet']);
-    tabs.push(['ov', '收支', 'chart']);
-    if (mv) tabs.push(['econ', '经济', 'trend']);
-    tabs.push(['fisc', '财政', 'bank']);
-    if (E.cityAccounts && CM.Guangfo) tabs.push(['gf', CM.Guangfo.tabLabel(), 'coin']);
-    if (CM.Twin && CM.Twin.on(g)) tabs.push(['tw', '双城账户', 'coin']);
-    let tab = id || this.finTab || (hasCap ? 'cap' : 'ov');
-    if (!tabs.some(function (t) { return t[0] === tab; })) tab = hasCap ? 'cap' : 'ov';
-    this.finTab = tab;
-    const el = h('div', { class: 'fin-page' });
-    el.appendChild(this.pageTabs(tabs, tab, function (t) {
-      self.finTab = t;
-      if (t !== 'cap') self.finWide = false;
-      const top = self.stack[self.stack.length - 1]; if (top && top.kind === 'finance') top.id = t;
-      self.renderPage(false); self.rBody.scrollTop = 0;
-    }));
-    const body = h('div', { class: 'fin-body page-enter' });
-    el.appendChild(body);
-    if (tab === 'cap' && hasCap) {
-      if (this.finWide) this.finCommandCenter(body);
-      else this.finDrawer(body);
-    } else if (tab === 'gf' && E.cityAccounts && CM.Guangfo) this.finGuangfo(body);
-    else if (tab === 'tw' && CM.Twin && CM.Twin.on(g)) this.finTwin(body);
-    else if (tab === 'econ') this.finEcon(body, mv);
-    else if (tab === 'fisc') this.finFiscal(body, mv);
-    else this.finOverview(body, mv);
-    if (g.macroError) body.appendChild(this.callout('warn', 'warn', g.macroError));
-    return { title: this.finWide && tab === 'cap' ? '财经中心 · 双栏指挥台' : '财政与经济', el: el };
+    const hasCap = !!(CM.Capital && this.finCommandCenter);
+    let tab = hasCap ? 'cap' : 'fisc';
+    let sub = this._fiscSub || 'ov';
+    if (!id || id === 'cap') {
+      tab = hasCap ? 'cap' : 'fisc';
+    } else if (id === 'dev' || id === 'market' || id === 'city') {
+      tab = id;
+    } else if (id === 'ov' || id === 'econ' || id === 'fisc' || id === 'gf' || id === 'tw') {
+      tab = 'fisc';
+      sub = id;
+    }
+    return this.renderCityCapitalHub(tab, sub);
   };
   UI.prototype.finGuangfo = function (body) {
     const self = this, g = this.g(), E = g.econ, A = E.cityAccounts;
@@ -2136,7 +2198,13 @@
     body.appendChild(h('div', { class: 'note' }, '两城共用一份存档与同一个日期，但拨款、票款、运营、建设与债务各自结算；切到哪座城就按哪座城的账户花钱。按 ' + (CM.Keys.hint('city.switch') || 'Q') + ' 可快速切换。'));
   };
   const goFin = function (self, t) {
-    const go = function () { self.finTab = t; self.openPage('finance', t, { replaceTop: self.topIs(['finance']), root: !self.topIs(['finance']) }); };
+    const go = function () {
+      const isFisc = (t === 'ov' || t === 'econ' || t === 'fisc' || t === 'gf' || t === 'tw');
+      if (isFisc) { self._hubTab = 'fisc'; self._fiscSub = t; self.finTab = t; }
+      else { self._hubTab = t || 'cap'; self.finTab = t || 'cap'; }
+      const onHub = self.topIs(['development', 'finance']);
+      self.openPage('development', isFisc ? 'fisc' : (t || 'cap'), { replaceTop: onHub, root: !onHub });
+    };
     if (self.opsApp) self.opsApp.close(go); else go();
   };
 

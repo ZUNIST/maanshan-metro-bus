@@ -3,8 +3,8 @@
 (function (CM) {
   CM.CFG = {
     GAME_VERSION: '2.9.5',   // 上游引擎版本（合并到 2.9.5）
-    APP_VERSION: '5.80',     // 本分支（马鞍山公交版）的发布版本：只用于更新公告与「关于」页显示
-    TRAFFIC_MODEL: 6,      // 背景交通与共用区段采用新模型，旧可重建缓存作废
+    APP_VERSION: '5.81',     // 本分支（马鞍山公交版）的发布版本：只用于更新公告与「关于」页显示
+    TRAFFIC_MODEL: 8,      // 独立覆盖片区保护 + 6 槽防饿死 + 轻轨/公交分级吸引半径，旧可重建缓存作废
     RULES_REVISION: 26,    // 方案 B′：公司运营四栏目 / 统一融资层 / 私铁融资重置 / 股权公式重写
     SAVE_FORMAT: 'city-metro-save',
     SAVE_VERSION: 2,
@@ -69,6 +69,8 @@
       },
       // 距离衰减：上学、购物、医疗、休闲相对 distDecayHO，枢纽接驳相对 distDecayHW
       decay: { sc: 0.55, sh: 1, md: 1.2, lz: 1.5, hub: 1.6 },
+      // 距离分档阈值（km）：短途 <10 / 中途 10–35 / 长途 ≥35（或图外长途设施）
+      distanceBands: { shortMaxKm: 10, midMaxKm: 35 },
       // 地铁改善可达性带来的新增出行（只用于购物与休闲）：每节省 1 分钟广义出行时间增加 perMin，单个起讫点上限 cap；
       // 通勤、上学、医疗与枢纽接驳不产生新增出行（机场与铁路旅客量由外部给定）
       induced: { perMin: 0.006, cap: { sh: 0.10, lz: 0.15 } },
@@ -83,6 +85,11 @@
       maxAccessM: 1125,         // 进出站最大步行距离（15 分钟）DEFAULT
       transferMaxM: 500,        // 站外换乘最大步行距离 DEFAULT
       cellExtraM: 60,           // 街道到建筑的平均附加距离
+      offRoadDetour: 1.65,      // 无道路地区直线兜底绕行系数
+      offRoadExtraM: 120,       // 无道路地区进出站附加距离（m）
+      offRoadDecay: 0.50,       // 无道路地区覆盖与需求衰减系数（有路区的一半）
+      railAccessM: 2400,        // 国铁普速铁路车站服务覆盖半径（m）
+      m3AccessM: 1600,          // 市域快线（M3）车站服务覆盖半径（m）
     },
 
     metro: {
@@ -172,7 +179,7 @@
         // ops：车公里运营成本系数（相对地铁单节 310 人车厢 = 1.00）
         { id: 'T1', name: '混行', track: 2400, crossPerKm: 4.0, crossSec: 12, congSens: 1.0, mixSpeedK: 0.78, dwell: 20, maxCars: 2, carCap: 160, ops: 0.62, defaultSpeed: 35, desc: '街面与社会车辆混行：平交口密、平峰受干扰且高峰与社会车流同堵，最便宜但车速与运力最低' },
         { id: 'T2', name: '专用道', track: 3600, crossPerKm: 2.0, crossSec: 7, congSens: 0.20, mixSpeedK: 0.92, dwell: 16, maxCars: 4, carCap: 190, ops: 0.55, defaultSpeed: 50, desc: '路中专用道与绿波信号优先：仅轻微受道路拥堵影响，单位运营成本最低，主力走廊首选' },
-        { id: 'T3', name: '封闭道', track: 5200, crossPerKm: 0, crossSec: 0, congSens: 0, mixSpeedK: 1.0, dwell: 16, maxCars: 5, carCap: 200, ops: 0.58, defaultSpeed: 70, desc: '全封闭独立路基、高架或浅埋：零平交道口、免疫社会车流拥堵，可跑 5 节大编组快车' },
+        { id: 'T3', name: '封闭道', track: 5200, crossPerKm: 0, crossSec: 0, congSens: 0, mixSpeedK: 1.0, dwell: 16, maxCars: 5, carCap: 200, ops: 0.58, defaultSpeed: 70, accessMaxM: 700, desc: '全封闭独立路基、高架或浅埋：零平交道口、免疫社会车流拥堵，可跑 5 节大编组快车' },
       ],
       defaultGrade: 'T2',
       dwell: 20,                  // 低地板、多车门：停站比地铁短（地铁 30 s）
@@ -245,9 +252,9 @@
         // carCap：该等级典型配车的「单车定员」；laneTake：沿路借道时对该道路走廊通行能力的折减系数
         // ops：车公里运营成本系数（相对地铁单节 310 人车厢 = 1.00）；bridgeLanePerKm：跨江桥面改造费；refundRate：改线撤站回款比例
         { id: 'B1', name: '普通', track: 0, bridgeLanePerKm: 0, refundRate: 0.85, crossPerKm: 4.0, crossSec: 12, congSens: 1.0, mixSpeedK: 0.78, dwell: 25, maxCars: 1, carCap: 70, ops: 0.24, laneTake: 0.97, defaultSpeed: 35, desc: '与社会车辆混行，线路 0 土建仅花站点与配车费；改线撤站返还 85% 站点费，调线最灵活' },
-        { id: 'B2', name: '专用道', track: 150, bridgeLanePerKm: 40, refundRate: 0.65, crossPerKm: 2.8, crossSec: 9, congSens: 0.45, mixSpeedK: 0.90, dwell: 20, maxCars: 1, carCap: 95, ops: 0.26, laneTake: 0.78, defaultSpeed: 45, desc: '公交专用道划线与信号优先，改造便宜；改线撤站返还 65% 设施残值' },
-        { id: 'B3', name: 'BRT 快线', track: 1800, bridgeLanePerKm: 120, refundRate: 0, crossPerKm: 0.8, crossSec: 5, congSens: 0, mixSpeedK: 1.0, dwell: 14, maxCars: 1, carCap: 160, ops: 0.34, laneTake: 0.65, defaultSpeed: 55, desc: '全封闭专用道 + 站台预刷卡水平登乘 + 过街设施，建设投入高且固定土建变动不回款，免疫社会车流拥堵' },
-        { id: 'B4', name: '城际公交', track: 15, bridgeLanePerKm: 0, refundRate: 0.80, crossPerKm: 0.4, crossSec: 5, congSens: 0.20, mixSpeedK: 1.0, dwell: 25, maxCars: 1, carCap: 55, ops: 0.30, laneTake: 0.96, defaultSpeed: 80, desc: '全座高速/快速路客车（55 座），沿既有高快速路运行几乎仅花车站与车辆费；改线撤站返还 80%' },
+        { id: 'B2', name: '专用道', track: 150, bridgeLanePerKm: 40, refundRate: 0.65, crossPerKm: 2.8, crossSec: 9, congSens: 0.45, mixSpeedK: 0.90, dwell: 20, maxCars: 1, carCap: 95, ops: 0.26, laneTake: 0.78, defaultSpeed: 45, accessMaxM: 450, desc: '公交专用道划线与信号优先，改造便宜；改线撤站返还 65% 设施残值' },
+        { id: 'B3', name: 'BRT 快线', track: 1800, bridgeLanePerKm: 120, refundRate: 0, crossPerKm: 0.8, crossSec: 5, congSens: 0, mixSpeedK: 1.0, dwell: 14, maxCars: 1, carCap: 160, ops: 0.34, laneTake: 0.65, defaultSpeed: 55, accessMaxM: 600, desc: '全封闭专用道 + 站台预刷卡水平登乘 + 过街设施，建设投入高且固定土建变动不回款，免疫社会车流拥堵' },
+        { id: 'B4', name: '城际公交', track: 15, bridgeLanePerKm: 0, refundRate: 0.80, crossPerKm: 0.4, crossSec: 5, congSens: 0.20, mixSpeedK: 1.0, dwell: 25, maxCars: 1, carCap: 55, ops: 0.30, laneTake: 0.96, defaultSpeed: 80, accessMaxM: 700, desc: '全座高速/快速路客车（55 座），沿既有高快速路运行几乎仅花车站与车辆费；改线撤站返还 80%' },
       ],
       defaultGrade: 'B1',
       dwell: 12,                  // 公交停站比电车更短（电车 20s、地铁 30s）
@@ -280,7 +287,7 @@
       // 步行接驳半径（需求侧，乘客愿意走多远）：普通站牌 200 m（规范 300–500 取密站下限），
       // 站台化后 300 m，大型换乘站 400 m，BRT 有专用候车厅与地道、吸引范围更大取 600 m。
       // 与容量是两个维度：容量是供给侧，半径是需求侧，不按容量等比缩放。
-      accessM: { S: 200, M: 300, L: 400, XL: 600 },
+      accessM: { S: 300, M: 420, L: 520, XL: 650 },
       // 换乘（v-bus）：公交是虚拟线路、站台就是路边的站牌，可以与**别的公交线路**共站同站换乘；
       // 但不能与地铁/有轨电车同站（票务与站台体系不同），只能 100–500 m 站外步行换乘。
       // 公交只有地面站，公交之间共站天然同层——所以公交不参与「不同平面才能同站」的那套校验。
@@ -369,9 +376,11 @@
       // 枢纽接驳（v2.9 玩家反馈：主要火车站客流太少）：往返火车站、机场的旅客带着行李、多不开自家车、打车要排队，
       // 同样的地铁条件下比一般出行更愿意乘地铁，相当于地铁一侧少算这么多分钟
       hubAsc: 18,
+      hubAscLong: 24,                                       // 国铁长途/图外接驳口额外轨交偏好（分钟）
       // 枢纽旅客的接驳（v2.9）：住处步行范围外的旅客可打车或坐公交到 km 公里内最近的地铁站，再乘地铁往返车站、机场；
       // 接驳计 min 分钟 + 每公里 perKm 分钟，越远越少人这样走，最多 k 的人愿意
       hubFeed: { km: 5, k: 0.6, min: 6, perKm: 2.5 },
+      hubFeedLong: { km: 12, k: 0.72, min: 7, perKm: 2.0 }, // 长途国铁/枢纽扩展接驳半径（12 km）
       // 以下为估算曲线：[年份, 值]
       vot: [[1990, 2.5], [1995, 5], [2000, 9], [2005, 14], [2010, 22], [2015, 32], [2020, 42], [2030, 58], [2050, 80]], // 元/小时
       carCostPerKm: [[1990, 0.40], [2000, 0.60], [2010, 0.85], [2020, 1.0], [2050, 1.2]],
