@@ -240,13 +240,19 @@
   const thin = function (p, gap) { const out = [p[0], p[1]]; for (let i = 2; i + 1 < p.length - 2; i += 2) if (Math.abs(p[i] - out[out.length - 2]) + Math.abs(p[i + 1] - out[out.length - 1]) >= gap) out.push(p[i], p[i + 1]); out.push(p[p.length - 2], p[p.length - 1]); return out; };
   const lenOf = function (p) { let L = 0; for (let i = 0; i + 3 < p.length; i += 2) L += U.dist(p[i], p[i + 1], p[i + 2], p[i + 3]); return L; };
   const surfaceCache = new WeakMap(), NO_RAIL = [];
-  // 底图铁路隐藏规则的缓存签名：按线名与段序号一起算，避免切图后沿用上一张图的过滤结果
-  const hideSig = function (D) { return D ? ((D.baseRailHide || []).join('|') + '#' + (D.baseRailHideIdx || []).join(',')) : ''; };
+  // 底图铁路隐藏规则与白名单的缓存签名：按线名、段序号与白名单一起算，避免切图后沿用上一张图的过滤结果
+  const hideSig = function (D) { return D ? ((D.baseRailHide || []).join('|') + '#' + (D.baseRailHideIdx || []).join(',') + '@' + (D.bgRailAllow || []).join('|')) : ''; };
+  // 白名单过滤：仅在地图显式声明 DATA.bgRailAllow 时生效，彻底过滤无名货场股道、矿山/港口专用线
+  const bgRailAllowed = function (D, r) {
+    const A = D && D.bgRailAllow;
+    if (!Array.isArray(A)) return true;
+    return !!(r && r.name && A.indexOf(r.name) >= 0);
+  };
   function surfaceRail(D) {
     const ck = (CM.Geo && CM.Geo.rail) || NO_RAIL, sig = hideSig(D);
     let C = surfaceCache.get(ck); if (C && C.sig === sig) return C.S;
-    const hid = function (r) { return CM.Geo.railHidden && CM.Geo.railHidden(r); };
-    const S = ((CM.Geo && CM.Geo.rail) || []).filter(function (r) { return !(r.flags & 2) && CM.Geo.railShown(r) && !hid(r); }).concat(CM.Geo ? CM.Geo.railJoins().filter(function (r) { return !hid(r); }) : []);   // 连接段让线路不在隧道处断开；已做成独立运营线路的铁路（DATA.baseRailHide）不再算背景铁路
+    const hid = function (r) { return (CM.Geo.railHidden && CM.Geo.railHidden(r)) || !bgRailAllowed(D, r); };
+    const S = ((CM.Geo && CM.Geo.rail) || []).filter(function (r) { return !(r.flags & 2) && CM.Geo.railShown(r) && !hid(r); }).concat(CM.Geo ? CM.Geo.railJoins().filter(function (r) { return !hid(r); }) : []);   // 连接段让线路不在隧道处断开；已做成独立运营线路的铁路（DATA.baseRailHide）及非白名单货运线不再算背景铁路
     surfaceCache.set(ck, { sig: sig, S: S }); return S;
   }
   // 标注的主要车站：铁路设施和铁路地标
@@ -287,8 +293,8 @@
       L.near.push(thin(r.p, 0.12)); L.far.push(thin(r.p, 0.7));
     }
     const rail = Array.from(byName.values()).sort(function (a, b) { return (a.name ? 1 : 0) - (b.name ? 1 : 0) || a.km - b.km; });   // 无名线路先画，有名线路压在上面
-    // 枢纽设施里也有不通铁路的（如公路口岸），约 300 m 内要有铁路（隧道段也算，大中央这样的地下车站不能漏）才算铁路站
-    const onRail = function (s) { for (const r of (CM.Geo && CM.Geo.rail) || []) { const b = r.bbox; if (s.x < b[0] - 1.2 || s.x > b[2] + 1.2 || s.y < b[1] - 1.2 || s.y > b[3] + 1.2 || CM.Geo.railIsMetro(r) || (CM.Geo.railHidden && CM.Geo.railHidden(r)) || !CM.City.railActiveAt(r, t)) continue; for (let i = 0; i + 3 < r.p.length; i += 2) if (U.distToSeg(s.x, s.y, r.p[i], r.p[i + 1], r.p[i + 2], r.p[i + 3]) <= 1.2) return true; } return false; };
+    // 枢纽设施里也有不通铁路的（如公路口岸），约 300 m 内要有白名单内未隐藏铁路（隧道段也算）才算铁路站
+    const onRail = function (s) { for (const r of (CM.Geo && CM.Geo.rail) || []) { const b = r.bbox; if (s.x < b[0] - 1.2 || s.x > b[2] + 1.2 || s.y < b[1] - 1.2 || s.y > b[3] + 1.2 || CM.Geo.railIsMetro(r) || (CM.Geo.railHidden && CM.Geo.railHidden(r)) || !bgRailAllowed(D, r) || !CM.City.railActiveAt(r, t)) continue; for (let i = 0; i + 3 < r.p.length; i += 2) if (U.distToSeg(s.x, s.y, r.p[i], r.p[i + 1], r.p[i + 2], r.p[i + 3]) <= 1.2) return true; } return false; };
     const stations = majorStations(D).filter(function (s) { return t >= s.y0 && (s.y1 == null || t < s.y1) && onRail(s); });
     return (autoCache = { key: key, src: D, rail: rail, stations: stations, named: rail.filter(function (L) { return L.name; }).sort(function (a, b) { return b.km - a.km; }), km: rail.reduce(function (s, L) { return s + L.km; }, 0) });
   };
@@ -296,12 +302,18 @@
   const linesCache = new WeakMap();
   function autoLines(D) {
     const ck = (CM.Geo && CM.Geo.rail) || NO_RAIL, sig = hideSig(D); { const C = linesCache.get(ck); if (C && C.sig === sig) return C.res; }   // CM.DATA 切换地图时是同一个对象，缓存要按各图自己的铁路数据
-    const out = [], byName = new Map();
-    for (const r of surfaceRail(D)) { if (!r.name || (r.flags & 16)) continue; let a = byName.get(r.name); if (!a) byName.set(r.name, a = []); a.push(r); }
+    const out = [], byName = new Map(), allowList = Array.isArray(D.bgRailAllow);
+    for (const r of surfaceRail(D)) {
+      if (!r.name) continue;
+      // 未设 bgRailAllow 的地图维持跳过高铁；显式列入 bgRailAllow 的高铁干线允许参与串联与背景客流分配
+      if ((r.flags & 16) && !allowList) continue;
+      let a = byName.get(r.name); if (!a) byName.set(r.name, a = []); a.push(r);
+    }
     const major = majorStations(D);
     byName.forEach(function (ways, name) {
+      const isHsr = ways.some(function (r) { return !!(r.flags & 16); });
       const G = segGrid(ways.map(function (r) { return { p: r.p, L: 1 }; }));
-      const st = major.filter(function (s) { return linesNear(G, s.x, s.y, 0.8).size; });
+      const st = major.filter(function (s) { return linesNear(G, s.x, s.y, allowList ? 1.2 : 0.8).size; });
       if (st.length < 2) return;
       // 沿线路主方向排序（线路大致是直的，够用）
       let cx = 0, cy = 0; for (const s of st) { cx += s.x; cy += s.y; } cx /= st.length; cy /= st.length;
@@ -310,7 +322,7 @@
       st.sort(function (a, b) { return (a.x * ux + a.y * uy) - (b.x * ux + b.y * uy); });
       for (let i = 0; i + 1 < st.length; i++) {
         const a = st[i], b2 = st[i + 1]; if (U.dist(a.x, a.y, b2.x, b2.y) < 2) continue;
-        out.push({ id: 'auto_r_' + name + '_' + i, kind: 'rail', name: name, speed: 45, head: 30, y0: Math.max(a.y0, b2.y0), y1: a.y1 != null || b2.y1 != null ? Math.min(a.y1 != null ? a.y1 : 9999, b2.y1 != null ? b2.y1 : 9999) : null, stops: [[a.name, a.x, a.y], [b2.name, b2.x, b2.y]] });
+        out.push({ id: 'auto_r_' + name + '_' + i, kind: 'rail', name: name, speed: isHsr ? 240 : 45, head: isHsr ? 20 : 30, y0: Math.max(a.y0, b2.y0), y1: a.y1 != null || b2.y1 != null ? Math.min(a.y1 != null ? a.y1 : 9999, b2.y1 != null ? b2.y1 : 9999) : null, stops: [[a.name, a.x, a.y], [b2.name, b2.x, b2.y]] });
       }
     });
     ((D.bgViz && D.bgViz.ferries) || []).forEach(function (f, i) {
@@ -398,12 +410,29 @@
     stopCache.set(city, { key: key, src: D, terrain: city.terrainVer, list: out });
     return out;
   };
-  // 各地铁站的接驳：bonus 为感知步行时间的减少（分钟）。一座地铁站接最近的一个站点
+  // 各地铁站的接驳：bonus 为感知步行时间的减少（分钟）。一座地铁站接最近的一个站点；纯国铁站不给自己加「背景铁路换乘加成」
   BgNet.links = function (t, C, city) {
     const stops = BgNet.stops(t, city), N = C.stations.length, bonus = new Float32Array(N), list = [], cell = CM.CFG.CELL_M, R = LINK_M / cell;
     if (!stops.length) return null;
+    const g = CM.game;
+    const isRailOnly = function (s) {
+      if (!C.net || !C.net.lines || !C.stationLines || !C.stationLines[s]) return false;
+      const ls = C.stationLines[s];
+      if (!ls.size) return false;
+      for (const lid of ls) {
+        const L = C.net.lines[lid];
+        if (!L) continue;
+        if (L.rail) continue;
+        const ow = L.owner != null ? L.owner : (L.coId != null ? L.coId : 0);
+        const co = (g && CM.Companies && CM.Companies.get) ? CM.Companies.get(g, ow) : null;
+        if (co && co.kind === 'state_rail') continue;
+        return false;
+      }
+      return true;
+    };
     for (let s = 0; s < N; s++) {
       if (C.serviced && !C.serviced[s]) continue;
+      if (isRailOnly(s)) continue;
       const st = C.stations[s]; let best = null, bd = Infinity;
       for (const p of stops) { const d = U.dist(st.x, st.y, p.x, p.y); if (d <= R && d < bd) { bd = d; best = p; } }
       if (!best) continue;
@@ -413,19 +442,22 @@
     return { bonus: bonus, list: list };
   };
   const stopKey = p => p.kind + ':' + p.x + ',' + p.y + ':' + p.name;
-  // 图层用的接驳统计：互补带来的上车人次按 Logit 弹性估算（与不接驳相比）
+  // 图层用的接驳统计：互补带来的上车人次按 Logit 弹性估算（按背景站去重合并，避免同一枢纽出现两条「南京站 ⇄ 南京站」）
   BgNet.linkStats = function (g, kind) {
     const m = g.model, acc = m.net && m.net.acc, L = acc && acc.bgLinks, sd = m.stDaily;
     const stops = BgNet.stops(g.year(), g.city).filter(p => p.kind === kind), active = new Set(stops.map(stopKey));
     const c = CM.CFG, sh = m.dailyWk && m.dailyWk.metroShare ? m.dailyWk.metroShare : 0.15, th = c.choice.theta, ww = c.choice.walkW;
-    const items = [], done = new Set(); let gain = 0;
+    const byStop = new Map(), done = new Set(); let gain = 0;
     if (L && m.net.C && m.net.C.stations.length === L.bonus.length) for (const e of L.list) {
       const key = stopKey(e.stop);
       if (!active.has(key)) continue;
       const inn = sd && !m.dailyStale && sd.inn ? sd.inn[e.s] || 0 : 0, u = 0.4 * (1 - Math.exp(-th * ww * e.b * (1 - sh))), add = inn * u;   // 0.4：换乘吸引只作用在这座站能到达的出行上，按实测（约为弹性值的两到四成）取偏保守的值
-      items.push({ stop: e.stop, st: e.st, m: e.m, add: add }); gain += add; done.add(key);
+      gain += add; done.add(key);
+      const prev = byStop.get(key);
+      if (!prev) byStop.set(key, { stop: e.stop, st: e.st, m: e.m, add: add });
+      else { prev.add += add; if (e.m < prev.m) { prev.m = e.m; prev.st = e.st; } }
     }
-    items.sort(function (a, b) { return b.add - a.add; });
+    const items = Array.from(byStop.values()).sort(function (a, b) { return b.add - a.add; });
     return { total: stops.length, linked: done.size, gain: gain, items: items, done: done };
   };
   function drawAuto(ctx, R, kind, P, halo, night) {

@@ -269,6 +269,9 @@
   Economy.prototype.openMonth = function (y, m) { this.cur = blankMonth(y, m, this.funds, this.capex); if (this.cityAccounts && CM.Guangfo) CM.Guangfo.openMonth(this, y, m); };
   Economy.prototype.payGrant = function (y, m) {
     if (!this.isFree()) {
+      if (CM.Fiscal && CM.Fiscal.applyMonthlyFiscal && CM.game && CM.game.econ === this) {
+        if (CM.Fiscal.applyMonthlyFiscal(CM.game, y, m)) return;
+      }
       const parts = this.cityAccounts && CM.Guangfo ? CM.Guangfo.grants(this, y, m, this.baseGrantFor(y, m)) : null;
       const v = parts ? CM.Guangfo.sum(parts) : this.grantFor(y, m);
       this.income('grant', v, parts || null); this.log('grant', v, 'gen', '政府拨款', { y: y, m: m, d: 1 });
@@ -307,9 +310,11 @@
   // 不设时用本城配置。作为政府，补贴力度本来就是可以自己定的政策参数。
   Economy.opsSubRate = function (g) {
     const gg = g || CM.game;
-    if (gg && gg.coRule && gg.coRule.subRate != null) return U.clamp(+gg.coRule.subRate || 0, 0, 1);
-    const k = CFG.economy.opsSubsidy;
-    return k != null ? U.clamp(+k || 0, 0, 1) : 0.5;
+    const base = (gg && gg.coRule && gg.coRule.subRate != null)
+      ? U.clamp(+gg.coRule.subRate || 0, 0, 1)
+      : (CFG.economy.opsSubsidy != null ? U.clamp(+CFG.economy.opsSubsidy || 0, 0, 1) : 0.5);
+    const delta = (CM.Fiscal && CM.Fiscal.opsSubDelta && gg) ? CM.Fiscal.opsSubDelta(gg) : 0;
+    return U.clamp(base + delta, 0, 1);
   };
   // 私营铁路运营补贴力度：独立于公营补贴，真实从政府账户（pppOut）向私铁划转
   Economy.privSubRate = function (g) {
@@ -389,6 +394,10 @@
     for (const md of this.mods) if (md.kind === 'sat' && md.until >= ym) f.push({ label: md.reason, v: md.delta });
     // 历史事件的满意度效果（v2.2，如大型国际活动），按时间计算
     if (CM.Eras) for (const x of CM.Eras.satBonus(y + (m - 1) / 12)) if (Math.abs(x.v) > 0.05) f.push({ label: x.label, v: x.v });
+    if (CM.Fiscal && CM.Fiscal.satDelta && CM.game && CM.game.econ === this) {
+      const fd = CM.Fiscal.satDelta(CM.game);
+      if (Math.abs(fd) > 0.05) f.push({ label: '公营政策（公服投入与票价策略）', v: fd });
+    }
     let target = 55;
     for (const x of f) target += x.v;
     target = U.clamp(target, 0, 100);
@@ -672,6 +681,12 @@
       annual = Math.max(1, this.baseGrant(y) * 12 * frac);
       debt = this.bonds.reduce((s, b) => s + ((b.account || defId) === id && !b.done ? this.bondRem(b) : 0), 0) + CM.Guangfo.overdue(this, id);
       if (CM.Guangfo.overdue(this, id) <= MONEY_EPS) odM = 0;
+    }
+    if (CM.Fiscal && CM.game && CM.game.econ === this) {
+      const fid = (this.cityAccounts && CM.Guangfo && accountId !== 'all') ? (accountId || this.cityAccounts.active) : 'all';
+      const spv = CM.Fiscal.spvLiability ? CM.Fiscal.spvLiability(CM.game, fid) : { debt: 0 };
+      const ppp = CM.Fiscal.pppLiability ? CM.Fiscal.pppLiability(CM.game, fid) : { pv: 0 };
+      debt += (spv.debt || 0) + (ppp.pv || 0);
     }
     const ratio = debt / annual;
     const capAdj = (CM.Capital && CM.Capital.ratingBonus) ? CM.Capital.ratingBonus(this, accountId) : 0;

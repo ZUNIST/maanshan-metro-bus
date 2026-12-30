@@ -1,28 +1,113 @@
 'use strict';
-// 人口流动与迁移引擎（试点：宁马滁 msnj / msnj2027，只要地图声明 D.popFlowNodes 即启用）。
-// 设计目标：
-//   1. 每月基于各区县/卫星城节点的职住比、地价/拥挤度、轨交覆盖率与跨城/跨区广义通勤时间，
-//      模拟三类人口流动：职住虹吸、高房价/拥挤外溢至轨交卫星城、跨城同城化双向通勤/迁移。
-//   2. 严格总量守恒（sum(deltaPop) == 0），单月限幅 ±0.6%，温和搬迁格子人口并联动少量服务业岗位。
-//   3. 将实时跨区/跨城通勤流强度输出 corrBoost 给 sim.js buildDemandGen，让轨交通车真正诱导跨城客流。
-//   4. 性能红线：预索引 cellNode / nodeCells，单月计算 O(N + K^2)（K≈39），实测 < 5 ms/月。
+// 人口流动与迁移引擎 2.0（PopFlow 2.0，全局自适应启用）：
+//   1. 有 D.popFlowNodes 的精细图（宁马滁等）优先使用手工节点表；其余所有非教程地图自动按 city.regions 聚类生成节点。
+//   2. 动态城市键（支持单城 'main' 与任意多城地图，不再硬编码 nj/ms/cz）。
+//   3. 五因子迁移模型：职住引力 + 轨交减时 + 公服水平（Policy: service） - 地价挤出（Policy: land） - 票价负担（Policy: fare）。
+//   4. 输出每个节点的 factors（-100~+100）供图层图例与「人口与大势」卡片展示；严格总量守恒（sum(deltaPop) == 0），单月限幅 ±0.6%。
 (function (CM) {
   const U = CM.U, CFG = CM.CFG;
   const MAX_HIST = 36;
   const MAX_LINKS = 24;
+  const MAX_AUTO_NODES = 28;
   const FLOW_CAP_FRAC = 0.006; // 单节点单月最大净迁移比例 0.6%
   const JOB_FOLLOW = 0.25;     // 人口迁入带动的配套服务业岗位系数
 
   const active = function (g) {
+    if (!g || g.tutorial || g.preview || !g.city) return false;
     const D = CM.DATA;
-    return !!(g && g.city && D && Array.isArray(D.popFlowNodes) && D.popFlowNodes.length >= 2);
+    if (D && Array.isArray(D.popFlowNodes) && D.popFlowNodes.length >= 2) return true;
+    return !!(Array.isArray(g.city.regions) && g.city.regions.length >= 2);
   };
+
+  function resolveDefs(g) {
+    const D = CM.DATA;
+    if (D && Array.isArray(D.popFlowNodes) && D.popFlowNodes.length >= 2) return D.popFlowNodes;
+    const city = g && g.city;
+    if (!city || !Array.isArray(city.regions) || !city.regions.length) return [];
+    const cacheKey = (city.uid || 0) + '|' + city.regions.length + '|' + (city.geoVer || 0);
+    if (city._pfAutoDefs && city._pfAutoDefs.key === cacheKey) return city._pfAutoDefs.defs;
+
+    const multi = !!(g.econ && g.econ.cityAccounts && CM.Guangfo && CM.Guangfo.ids && CM.Guangfo.ids.length >= 2);
+    const regions = city.regions;
+    const rPop = new Float64Array(regions.length);
+    const rJobs = new Float64Array(regions.length);
+    if (city.region && city.pop && city.jobs && city.region.length === city.N) {
+      const step = city.N > 250000 ? 3 : (city.N > 100000 ? 2 : 1);
+      for (let c = 0; c < city.N; c += step) {
+        const rk = city.region[c];
+        if (rk >= 0 && rk < regions.length) {
+          rPop[rk] += (city.pop[c] || 0) * step;
+          rJobs[rk] += (city.jobs[c] || 0) * step;
+        }
+      }
+    }
+
+    const cands = [];
+    for (let rk = 0; rk < regions.length; rk++) {
+      const rg = regions[rk];
+      if (!rg || rg.empty || rg.id === 'outer') continue;
+      const cx = rg.cx != null ? rg.cx : (rg.x != null ? rg.x : city.W / 2);
+      const cy = rg.cy != null ? rg.cy : (rg.y != null ? rg.y : city.H / 2);
+      if (!isFinite(cx) || !isFinite(cy)) continue;
+      const pop = rPop[rk] || rg.pop || 0;
+      const jobs = rJobs[rk] || rg.jobs || 0;
+      const score = pop + jobs * 1.4;
+      cands.push({ rk, rg, cx, cy, pop, jobs, score });
+    }
+    cands.sort((a, b) => b.score - a.score);
+    const pick = cands.slice(0, MAX_AUTO_NODES);
+    const maxJobs = pick.length ? Math.max(1, ...pick.map(x => x.jobs)) : 1;
+    const defs = pick.map((it, idx) => {
+      const cid = multi && CM.Guangfo && CM.Guangfo.cityAt
+        ? (it.rg.account || CM.Guangfo.cityAt(city, it.cx, it.cy) || CM.Guangfo.ids[0])
+        : 'main';
+      const jr = it.pop > 0 ? it.jobs / it.pop : 0.5;
+      const kind = (idx === 0 || it.jobs >= maxJobs * 0.65) ? 'core'
+        : (it.jobs >= maxJobs * 0.30 ? 'subcenter' : (jr < 0.42 ? 'satellite' : 'county'));
+      return {
+        id: 'auto_' + (it.rg.id != null ? it.rg.id : it.rk),
+        name: it.rg.name || ('片区' + (it.rk + 1)),
+        city: cid,
+        district: (D && D.districtOf && (D.districtOf[it.rg.id] || D.districtOf[it.rg.name])) || it.rg.name || '',
+        kind,
+        x: it.cx,
+        y: it.cy,
+        radiusKm: kind === 'core' ? 6.5 : 5.0,
+        _autoRk: it.rk,
+        _auto: true,
+      };
+    });
+    city._pfAutoDefs = { key: cacheKey, defs };
+    return defs;
+  }
+
+  function cityKeysOf(defs) {
+    const set = new Set();
+    for (const d of defs) if (d && d.city) set.add(d.city);
+    return Array.from(set);
+  }
+
+  function emptyMatrix(keys) {
+    const m = {};
+    for (const a of keys) {
+      m[a] = {};
+      for (const b of keys) m[a][b] = 0;
+    }
+    return m;
+  }
+
+  function cityLabelOf(g, cid) {
+    if (cid === 'main') return (CM.DATA && CM.DATA.city) || '本城';
+    if (CM.Guangfo && CM.Guangfo.names && CM.Guangfo.names[cid]) return CM.Guangfo.names[cid];
+    return cid;
+  }
 
   // 构建（或复用）格子到节点的映射缓存，挂在 city 上不进存档
   function ensureIndex(g) {
-    const city = g.city, D = CM.DATA, defs = D.popFlowNodes;
-    if (!defs || !defs.length) return null;
-    const key = (city.uid || 0) + '|' + defs.length + '|' + (city.geoVer || 0);
+    const city = g.city, D = CM.DATA || {}, defs = resolveDefs(g);
+    if (!defs || defs.length < 2) return null;
+    const isAuto = !!defs[0]._auto;
+    const key = (city.uid || 0) + '|' + defs.length + '|' + (city.geoVer || 0) + '|' + (isAuto ? 'a' : 'm');
     if (city._pfIdx && city._pfIdx.key === key) return city._pfIdx;
 
     const W = city.W, H = city.H, N = city.N, K = defs.length;
@@ -31,66 +116,90 @@
     const dOf = D.districtOf || {};
     const LU = CM.LU || {};
 
-    // 建立 district -> 主节点索引（优先 core/subcenter/county，避免卫星城吞并全区）
-    const distMain = new Map();
-    const distPriority = { core: 4, subcenter: 3, county: 2, satellite: 1 };
-    for (let k = 0; k < K; k++) {
-      const nd = defs[k], d = nd.district || '';
-      if (!d) continue;
-      const cur = distMain.get(d);
-      const pr = distPriority[nd.kind] || 1;
-      const curPr = cur != null ? (distPriority[defs[cur].kind] || 1) : -1;
-      if (pr > curPr || (pr === curPr && (nd.basePop2027 || 0) > (defs[cur].basePop2027 || 0))) {
-        distMain.set(d, k);
-      }
-    }
-
-    const regToMain = new Int16Array(city.regions.length).fill(-1);
-    for (let rk = 0; rk < city.regions.length; rk++) {
-      const rg = city.regions[rk];
-      if (!rg || rg.empty) continue;
-      const dn = dOf[rg.id] || dOf[rg.name] || '';
-      if (dn && distMain.has(dn)) regToMain[rk] = distMain.get(dn);
-    }
-
-    // 所有非区县主节点（含 satellite / subcenter / county 副片区）均按 radiusKm 从小到大优先匹配
-    const mainSet = new Set(distMain.values());
-    const satOrder = [];
-    for (let k = 0; k < K; k++) if (!mainSet.has(k)) satOrder.push(k);
-    satOrder.sort((a, b) => (defs[a].radiusKm || 5) - (defs[b].radiusKm || 5));
-    const satR2 = satOrder.map(k => Math.pow((defs[k].radiusKm || 4.5) * kmToCell, 2));
-
     const cellNode = new Int16Array(N).fill(-1);
     const nodeCells = Array.from({ length: K }, () => []);
     const nodeRegs = Array.from({ length: K }, () => new Set());
     const regNodeCnt = Array.from({ length: city.regions.length }, () => new Map());
 
-    for (let c = 0; c < N; c++) {
-      const L = city.lu[c];
-      if (L === LU.WATER || L === LU.HILL || L === LU.PARK || L === LU.AIRPORT) continue;
-      const rk = city.region[c];
-      const rg = city.regions[rk];
-      if (!rg || rg.empty) continue;
-      const x = (c % W) + 0.5, y = ((c / W) | 0) + 0.5;
-      const dName = dOf[rg.id] || dOf[rg.name] || '';
-
-      let best = -1;
-      for (let s = 0; s < satOrder.length; s++) {
-        const k = satOrder[s], nd = defs[k];
-        if (!nd.crossDistrict && nd.district && dName && nd.district !== dName) continue;
-        const dx = x - nd.x, dy = y - nd.y;
-        if (dx * dx + dy * dy <= satR2[s]) { best = k; break; }
+    if (isAuto) {
+      const rkToK = new Int16Array(city.regions.length).fill(-1);
+      for (let k = 0; k < K; k++) if (defs[k]._autoRk != null) rkToK[defs[k]._autoRk] = k;
+      for (let c = 0; c < N; c++) {
+        const L = city.lu[c];
+        if (L === LU.WATER || L === LU.HILL || L === LU.PARK || L === LU.AIRPORT) continue;
+        const rk = city.region[c];
+        if (rk < 0 || rk >= city.regions.length) continue;
+        let best = rkToK[rk];
+        if (best < 0) {
+          const rg = city.regions[rk];
+          if (!rg || rg.empty || rg.id === 'outer') continue;
+          const x = (c % W) + 0.5, y = ((c / W) | 0) + 0.5;
+          let d2Min = Infinity;
+          for (let k = 0; k < K; k++) {
+            const dx = x - defs[k].x, dy = y - defs[k].y, d2 = dx * dx + dy * dy;
+            if (d2 < d2Min) { d2Min = d2; best = k; }
+          }
+        }
+        if (best < 0) continue;
+        cellNode[c] = best;
+        nodeCells[best].push(c);
+        nodeRegs[best].add(rk);
+        const rm = regNodeCnt[rk];
+        rm.set(best, (rm.get(best) || 0) + 1);
       }
-      if (best < 0) best = regToMain[rk];
-      if (best < 0) continue;
-      cellNode[c] = best;
-      nodeCells[best].push(c);
-      nodeRegs[best].add(rk);
-      const rm = regNodeCnt[rk];
-      rm.set(best, (rm.get(best) || 0) + 1);
+    } else {
+      // 建立 district -> 主节点索引（优先 core/subcenter/county，避免卫星城吞并全区）
+      const distMain = new Map();
+      const distPriority = { core: 4, subcenter: 3, county: 2, satellite: 1 };
+      for (let k = 0; k < K; k++) {
+        const nd = defs[k], d = nd.district || '';
+        if (!d) continue;
+        const cur = distMain.get(d);
+        const pr = distPriority[nd.kind] || 1;
+        const curPr = cur != null ? (distPriority[defs[cur].kind] || 1) : -1;
+        if (pr > curPr || (pr === curPr && (nd.basePop2027 || 0) > (defs[cur].basePop2027 || 0))) {
+          distMain.set(d, k);
+        }
+      }
+      const regToMain = new Int16Array(city.regions.length).fill(-1);
+      for (let rk = 0; rk < city.regions.length; rk++) {
+        const rg = city.regions[rk];
+        if (!rg || rg.empty) continue;
+        const dn = dOf[rg.id] || dOf[rg.name] || '';
+        if (dn && distMain.has(dn)) regToMain[rk] = distMain.get(dn);
+      }
+      const mainSet = new Set(distMain.values());
+      const satOrder = [];
+      for (let k = 0; k < K; k++) if (!mainSet.has(k)) satOrder.push(k);
+      satOrder.sort((a, b) => (defs[a].radiusKm || 5) - (defs[b].radiusKm || 5));
+      const satR2 = satOrder.map(k => Math.pow((defs[k].radiusKm || 4.5) * kmToCell, 2));
+
+      for (let c = 0; c < N; c++) {
+        const L = city.lu[c];
+        if (L === LU.WATER || L === LU.HILL || L === LU.PARK || L === LU.AIRPORT) continue;
+        const rk = city.region[c];
+        const rg = city.regions[rk];
+        if (!rg || rg.empty) continue;
+        const x = (c % W) + 0.5, y = ((c / W) | 0) + 0.5;
+        const dName = dOf[rg.id] || dOf[rg.name] || '';
+
+        let best = -1;
+        for (let s = 0; s < satOrder.length; s++) {
+          const k = satOrder[s], nd = defs[k];
+          if (!nd.crossDistrict && nd.district && dName && nd.district !== dName) continue;
+          const dx = x - nd.x, dy = y - nd.y;
+          if (dx * dx + dy * dy <= satR2[s]) { best = k; break; }
+        }
+        if (best < 0) best = regToMain[rk];
+        if (best < 0) continue;
+        cellNode[c] = best;
+        nodeCells[best].push(c);
+        nodeRegs[best].add(rk);
+        const rm = regNodeCnt[rk];
+        rm.set(best, (rm.get(best) || 0) + 1);
+      }
     }
 
-    // 每个 region 的主导节点（供 sim.js corr 矩阵快速映射）
     const regMainNode = new Int16Array(city.regions.length).fill(-1);
     for (let rk = 0; rk < city.regions.length; rk++) {
       let bk = -1, bv = -1;
@@ -98,7 +207,6 @@
       regMainNode[rk] = bk;
     }
 
-    // 预计算节点间欧氏距离（km）与是否跨长江（粗判：南京长江线约沿东北-西南斜线）
     const distKm = new Float32Array(K * K);
     const sameCity = new Uint8Array(K * K);
     for (let i = 0; i < K; i++) {
@@ -108,7 +216,8 @@
       }
     }
 
-    const idx = { key, K, defs, cellNode, nodeCells, nodeRegs, regMainNode, distKm, sameCity, idToK: new Map() };
+    const cityKeys = cityKeysOf(defs);
+    const idx = { key, K, defs, isAuto, cityKeys, cellNode, nodeCells, nodeRegs, regMainNode, distKm, sameCity, idToK: new Map() };
     defs.forEach((d, k) => idx.idToK.set(d.id, k));
     city._pfIdx = idx;
     return idx;
@@ -124,7 +233,6 @@
       return { railMin, railName, nodeSt: new Int16Array(K).fill(-1) };
     }
 
-    // 每座运营车站归属到最近且在合理范围内的节点
     const stNode = new Int16Array(C.stations.length).fill(-1);
     const nodeHasSt = new Uint8Array(K);
     const nodeWalkBest = new Float32Array(K).fill(Infinity);
@@ -154,7 +262,6 @@
       }
     }
 
-    // 用运营路由构建节点间无向最短轨交时间图（K≈39，Floyd-Warshall 仅 39^3=5.9万次加法，<0.2 ms）
     for (let i = 0; i < K; i++) railMin[i * K + i] = 0;
     for (const rt of C.routes) {
       if (!rt || !rt.stIdx || rt.stIdx.length < 2) continue;
@@ -165,7 +272,6 @@
         const dw = (rt.dw && rt.dw[m]) || 30;
         stopT[m + 1] = stopT[m] + (leg + dw) / 60;
       }
-      // 记录本路由触达的每个节点的代表站时间
       const touched = new Map();
       for (let m = 0; m < rt.stIdx.length; m++) {
         const nk = stNode[rt.stIdx[m]];
@@ -179,7 +285,7 @@
         for (let b = a + 1; b < list.length; b++) {
           const i = list[a][0], j = list[b][0];
           const ta = list[a][1], tb = list[b][1];
-          const dt = Math.max(3, Math.min(Math.abs(ta.min - tb.min), Math.abs(ta.max - tb.max), Math.abs(ta.min - tb.max), Math.abs(ta.max - tb.min))) + 6; // 含进站/候车 6 min
+          const dt = Math.max(3, Math.min(Math.abs(ta.min - tb.min), Math.abs(ta.max - tb.max), Math.abs(ta.min - tb.max), Math.abs(ta.max - tb.min))) + 6;
           if (dt < railMin[i * K + j]) {
             railMin[i * K + j] = railMin[j * K + i] = dt;
             railName[i * K + j] = railName[j * K + i] = lName;
@@ -187,7 +293,6 @@
         }
       }
     }
-    // 允许一次或多次换乘（每次换乘附加 5 min）
     for (let m = 0; m < K; m++) {
       if (!nodeHasSt[m]) continue;
       for (let i = 0; i < K; i++) {
@@ -212,13 +317,21 @@
       g.popFlow = {
         cumNet: new Array(idx.K).fill(0),
         lastMonth: null,
-        cityMatrix: { nj: { nj: 0, ms: 0, cz: 0 }, ms: { nj: 0, ms: 0, cz: 0 }, cz: { nj: 0, ms: 0, cz: 0 } },
+        cityMatrix: emptyMatrix(idx.cityKeys),
         history: [],
         corrBoost: null,
         lastMs: 0,
       };
     }
     return g.popFlow;
+  }
+
+  function policyModsOf(g) {
+    const pol = (CM.Fiscal && CM.Fiscal.policyOf) ? CM.Fiscal.policyOf(g) : null;
+    const svc = !pol ? 1.0 : (pol.service === 'high' ? 1.12 : (pol.service === 'low' ? 0.88 : 1.0));
+    const fare = !pol ? 1.0 : (pol.fare === 'sub' ? 0.86 : (pol.fare === 'biz' ? 1.16 : 1.0));
+    const land = !pol ? 1.0 : (pol.land === 'tight' ? 1.10 : (pol.land === 'open' ? 0.92 : 1.0));
+    return { svc, fare, land };
   }
 
   // 每月计算与温和搬迁人口
@@ -232,8 +345,8 @@
     const acc = g.model && g.model.net ? g.model.net.acc : null;
     const cellWalk = acc && acc.cellWalk ? acc.cellWalk : null;
     const lpArr = city.landPrice || null;
+    const pMod = policyModsOf(g);
 
-    // 1. 单次线性扫描汇总各节点人口、岗位、拥挤度、地价与轨交覆盖
     const nPop = new Float64Array(K);
     const nJobs = new Float64Array(K);
     const nWalkPop = new Float64Array(K);
@@ -257,33 +370,30 @@
     const nWalkCov = new Float64Array(K);
     const nDensity = new Float64Array(K);
     const cellKm2 = Math.pow((CFG.CELL_M || 250) / 1000, 2);
-    const BASE_PRICE = {
-      nj: { core: 1.75, subcenter: 1.25, satellite: 0.92, county: 0.72 },
-      ms: { core: 0.85, subcenter: 0.68, satellite: 0.50, county: 0.50 },
-      cz: { core: 0.85, subcenter: 0.68, satellite: 0.50, county: 0.50 },
-    };
+    const KIND_PRICE = { core: 1.55, subcenter: 1.15, satellite: 0.85, county: 0.68 };
+    const mainKey = idx.cityKeys[0] || 'main';
     for (let k = 0; k < K; k++) {
       const area = Math.max(0.25, (nStCells[k] || Math.min(20, nTotalCells[k])) * cellKm2);
       nDensity[k] = nPop[k] / area;
       nWalkCov[k] = nPop[k] > 10 ? nWalkPop[k] / nPop[k] : 0;
-      const bp = (BASE_PRICE[defs[k].city] && BASE_PRICE[defs[k].city][defs[k].kind]) || 0.75;
+      const cityMul = defs[k].city === mainKey ? 1.12 : 0.78;
+      const bp = (KIND_PRICE[defs[k].kind] || 0.78) * cityMul;
       const mod = nTotalCells[k] > 0 && cntPrice > 0
         ? U.clamp((nPriceSum[k] / nTotalCells[k]) / meanPrice, 0.75, 1.25)
         : U.clamp(0.85 + 0.15 * (nDensity[k] / 12000), 0.75, 1.25);
-      nPrice[k] = bp * mod;
+      nPrice[k] = bp * mod * pMod.land;
     }
 
-    // 2. 节点间广义通勤时间与引力矩阵
     const rail = buildRailMatrix(g, idx);
     const flows = [];
     const deltaP = new Float64Array(K);
-    const cityDelta = { nj: 0, ms: 0, cz: 0 };
-    const cityPop = { nj: 0, ms: 0, cz: 0 };
+    const cityDelta = {};
+    const cityPop = {};
+    for (const ck of idx.cityKeys) { cityDelta[ck] = 0; cityPop[ck] = 0; }
     for (let k = 0; k < K; k++) cityPop[defs[k].city] = (cityPop[defs[k].city] || 0) + nPop[k];
 
-    // 跨区/跨城走廊增幅表（按 region 对稀疏存储）
     const corrPairs = [];
-    const cityMat = { nj: { nj: 0, ms: 0, cz: 0 }, ms: { nj: 0, ms: 0, cz: 0 }, cz: { nj: 0, ms: 0, cz: 0 } };
+    const cityMat = emptyMatrix(idx.cityKeys);
     const yr = g.clock ? g.clock.y : 2027;
 
     for (let i = 0; i < K; i++) {
@@ -295,34 +405,31 @@
         const dk = idx.distKm[i * K + j];
         if (dk > 95) continue;
 
-        // 公路基线时间：市区慢、城际稍快，早年跨省/跨江略慢
         const roadSpd = dk < 12 ? 26 : (dk < 35 ? 42 : 58);
         const roadMin = dk * 1.28 / roadSpd * 60 + (idx.sameCity[i * K + j] ? 0 : 8);
         const rMin = rail.railMin[i * K + j];
         const hasRail = isFinite(rMin) && rMin < roadMin * 1.15;
         const effMin = hasRail ? Math.min(roadMin, rMin) : roadMin;
-        const Gij = Math.exp(-Math.pow(effMin / 42, 1.55));
+        // 票价政策影响广义通勤阻力衰减尺度
+        const effScale = 42 / pMod.fare;
+        const Gij = Math.exp(-Math.pow(effMin / effScale, 1.55));
         if (Gij < 0.04) continue;
 
         const jrJ = nJobs[j] / Math.max(1000, nPop[j]);
         const costJ = nPrice[j];
         const satBonus = (defs[j].kind === 'satellite' || defs[j].kind === 'subcenter') ? 1.18 : 1.0;
 
-        // 三类迁移力合成（i -> j）
-        // (a) 职住虹吸：高岗位比 + 就业能级共同吸引周边低就业区人口
+        // 五因子合成：职住引力 + 公服加权 + 轨交覆盖 - 地价挤出 - 票价阻尼
         const jobScale = 0.6 + 0.35 * Math.log10(nJobs[j] / 4000 + 1);
         const jobPull = Math.max(0, jrJ - jrI - 0.02) * 1.65 * jobScale;
-        // (b) 高地价/高密度外溢：仅对轨交直连或同城近距（<=18 km）卫星城/副中心强生效，防止主城往无轨交远郊农田倒流
         const spillReach = hasRail ? 1.55 : (idx.sameCity[i * K + j] && dk <= 18 ? 0.55 : 0.12);
         const spillPush = Math.max(0, costI - costJ * 1.08) * spillReach * satBonus;
-        // (c) 跨城同城化：轨交连通后大幅提升双城间定居迁移活力
         const crossBoost = idx.sameCity[i * K + j] ? 1.0 : (hasRail ? 1.45 : 0.45);
 
-        const netDrive = jobPull + spillPush;
+        const netDrive = (jobPull + spillPush) * pMod.svc;
         if (netDrive <= 0.02) continue;
-        // 基础月迁移规模：与出发地人口、引力、驱动力及轨交覆盖正相关
         let amt = nPop[i] * 0.00055 * Gij * netDrive * crossBoost * (0.85 + 0.35 * nWalkCov[j]);
-        if (yr < 2010) amt *= 0.72; // 2000 年代早期跨城流动较弱
+        if (yr < 2010) amt *= 0.72;
         if (amt < 15) continue;
 
         deltaP[i] -= amt;
@@ -341,7 +448,6 @@
             kind: idx.sameCity[i * K + j] ? 'intra' : 'inter',
           });
         }
-        // 给 sim.js 的走廊需求增幅（有轨交连通且跨区/跨城显著时）
         if (hasRail && dk >= 6 && amt >= 45) {
           const boost = U.clamp(1 + amt / 1200 * 0.45, 1.0, 1.75);
           corrPairs.push([i, j, boost]);
@@ -349,7 +455,7 @@
       }
     }
 
-    // 3. 限幅 + 严格守恒（sum(deltaP) === 0）
+    // 限幅 + 严格守恒（sum(deltaP) === 0）
     let posSum = 0, negSum = 0;
     for (let k = 0; k < K; k++) {
       const cap = nPop[k] * FLOW_CAP_FRAC;
@@ -367,7 +473,7 @@
       deltaP.fill(0);
     }
 
-    // 4. 温和落地到格子（净迁入优先有地铁覆盖与建成住宅/混合格，净迁出按人口占比平滑扣减）
+    // 温和落地到格子
     const LU = CM.LU || {};
     let movedTotal = 0;
     for (let k = 0; k < K; k++) {
@@ -383,7 +489,6 @@
         }
         movedTotal += -d;
       } else if (d > 0) {
-        // 先算节点内权重总和：已通地铁、建成住宅/混合格优先
         let wSum = 0;
         for (let m = 0; m < cells.length; m++) {
           const c = cells[m], L = city.lu[c];
@@ -403,17 +508,31 @@
             city.pop[c] += inc;
             if (city.street[c]) city.jobs[c] += inc * JOB_FOLLOW;
           }
-          // 轻度扣除全图岗位增量以保持宏观职住比稳定
         }
       }
       pf.cumNet[k] = (pf.cumNet[k] || 0) + d;
       cityDelta[defs[k].city] = (cityDelta[defs[k].city] || 0) + d;
     }
 
-    // 5. 整理输出快照与历史趋势
+    // 整理输出节点 + 五因子吸引力拆解（供图层与「人口与大势」卡片展示）
     flows.sort((a, b) => b.count - a.count);
     const nodesOut = [];
+    const avgFactors = { jobs: 0, rail: 0, svc: 0, landCost: 0, fareBurden: 0 };
+    const svcScore = Math.round(U.clamp(60 + (pMod.svc - 1) * 140, 25, 95));
+    const fareScore = -Math.round(U.clamp(24 * pMod.fare, 10, 55));
+
     for (let k = 0; k < K; k++) {
+      const jr = nJobs[k] / Math.max(1000, nPop[k]);
+      const fJobs = Math.round(U.clamp(jr * 95, 10, 98));
+      const fRail = Math.round(U.clamp(nWalkCov[k] * 115 + (rail.nodeSt[k] >= 0 ? 18 : 0), 8, 98));
+      const fLand = -Math.round(U.clamp(nPrice[k] * 32, 8, 88));
+      const factors = { jobs: fJobs, rail: fRail, svc: svcScore, landCost: fLand, fareBurden: fareScore };
+      avgFactors.jobs += fJobs;
+      avgFactors.rail += fRail;
+      avgFactors.svc += svcScore;
+      avgFactors.landCost += fLand;
+      avgFactors.fareBurden += fareScore;
+
       nodesOut.push({
         id: defs[k].id, name: defs[k].name, city: defs[k].city, district: defs[k].district,
         kind: defs[k].kind, x: defs[k].x, y: defs[k].y,
@@ -423,15 +542,16 @@
         cumNet: Math.round(pf.cumNet[k] || 0),
         walkCov: +nWalkCov[k].toFixed(3),
         priceIdx: +nPrice[k].toFixed(2),
+        factors,
       });
     }
+    if (K > 0) {
+      for (const fk of Object.keys(avgFactors)) avgFactors[fk] = Math.round(avgFactors[fk] / K);
+    }
 
-    // 计算 region 级 corrBoost（供 sim.js buildDemandGen 读取）
-    const RN = city.regions.length;
     const corrBoost = [];
     for (const [i, j, boost] of corrPairs) {
       if (boost <= 1.02) continue;
-      // 仅取每对节点的主 region，避免膨胀数组
       let ri = -1, rj = -1;
       for (const rk of idx.nodeRegs[i]) { if (ri < 0) { ri = rk; break; } }
       for (const rk of idx.nodeRegs[j]) { if (rj < 0) { rj = rk; break; } }
@@ -442,21 +562,26 @@
     pf.corrBoost = corrBoost.slice(0, 60);
     if (g.model) g.model._popFlowCorr = pf.corrBoost;
     pf.cityMatrix = cityMat;
+
+    const cityPopOut = {}, cityNetOut = {};
+    for (const ck of idx.cityKeys) {
+      cityPopOut[ck] = Math.round(cityPop[ck] || 0);
+      cityNetOut[ck] = Math.round(cityDelta[ck] || 0);
+    }
     pf.lastMonth = {
       y: g.clock.y, m: g.clock.m,
+      isAuto: idx.isAuto,
+      cityKeys: idx.cityKeys.slice(),
       movedTotal: Math.round(movedTotal),
-      cityPop: { nj: Math.round(cityPop.nj), ms: Math.round(cityPop.ms), cz: Math.round(cityPop.cz) },
-      cityNet: { nj: Math.round(cityDelta.nj), ms: Math.round(cityDelta.ms), cz: Math.round(cityDelta.cz) },
+      cityPop: cityPopOut,
+      cityNet: cityNetOut,
+      avgFactors,
       nodes: nodesOut,
       topFlows: flows.slice(0, MAX_LINKS),
     };
-    pf.history.push({
-      y: g.clock.y, m: g.clock.m,
-      moved: Math.round(movedTotal),
-      njNet: Math.round(cityDelta.nj),
-      msNet: Math.round(cityDelta.ms),
-      czNet: Math.round(cityDelta.cz),
-    });
+    const histRec = { y: g.clock.y, m: g.clock.m, moved: Math.round(movedTotal) };
+    for (const ck of idx.cityKeys) histRec[ck + 'Net'] = Math.round(cityDelta[ck] || 0);
+    pf.history.push(histRec);
     if (pf.history.length > MAX_HIST) pf.history.shift();
     pf.lastMs = +(typeof performance !== 'undefined' ? performance.now() - t0 : 0).toFixed(2);
     city.version++;
@@ -477,10 +602,12 @@
 
   function restore(g, data) {
     if (!data || !active(g)) return;
+    const defs = resolveDefs(g);
+    const keys = cityKeysOf(defs);
     g.popFlow = {
-      cumNet: Array.isArray(data.cumNet) ? data.cumNet.slice() : new Array(CM.DATA.popFlowNodes.length).fill(0),
+      cumNet: Array.isArray(data.cumNet) ? data.cumNet.slice() : new Array(defs.length).fill(0),
       lastMonth: data.lastMonth || null,
-      cityMatrix: data.cityMatrix || { nj: { nj: 0, ms: 0, cz: 0 }, ms: { nj: 0, ms: 0, cz: 0 }, cz: { nj: 0, ms: 0, cz: 0 } },
+      cityMatrix: data.cityMatrix || emptyMatrix(keys),
       history: Array.isArray(data.history) ? data.history.slice(-MAX_HIST) : [],
       corrBoost: Array.isArray(data.corrBoost) ? data.corrBoost.slice(0, 60) : null,
       lastMs: 0,
@@ -506,7 +633,6 @@
     ctx.lineJoin = 'round';
     ctx.lineCap = 'round';
 
-    // 1. 绘制 Top 15 迁移弧线
     const flows = (lm.topFlows || []).slice(0, 15);
     const maxF = flows.length ? Math.max(1, flows[0].count) : 1;
     const nodes = lm.nodes;
@@ -532,7 +658,6 @@
       ctx.stroke();
       ctx.setLineDash([]);
 
-      // 动态箭头
       const t = motion ? 0.16 + 0.68 * ((R.time * 0.28 + fi * 0.19) % 1) : 0.62;
       const s = 1 - t;
       const ux = s * s * a.x + 2 * t * s * mx + t * t * b.x;
@@ -546,7 +671,6 @@
       ctx.restore();
     });
 
-    // 2. 绘制各区县/卫星城净迁移气泡与标签
     let maxNet = 100;
     for (const nd of nodes) maxNet = Math.max(maxNet, Math.abs(nd.net));
     const placed = [];
@@ -566,7 +690,6 @@
       ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, Math.PI * 2); ctx.stroke();
       ctx.fillStyle = col; ctx.fill();
 
-      // 简单碰撞去重，避免文字重叠
       const lx = p.x, ly = p.y - r - 9;
       let hit = false;
       for (const bx of placed) {
@@ -587,5 +710,5 @@
     ctx.restore();
   }
 
-  CM.PopFlow = { active, ensureIndex, monthly, snapshot, restore, drawOverlay };
+  CM.PopFlow = { active, resolveDefs, ensureIndex, monthly, snapshot, restore, drawOverlay, cityLabelOf };
 })(window.CM);

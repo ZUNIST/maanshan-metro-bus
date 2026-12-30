@@ -966,11 +966,22 @@
     }
 
     candidates.sort(function (a, b) { return b.basePrice - a.basePrice; });
-    const need = Math.max(0, 4 - s.auctions.length);
-    let added = 0;
+    const lpPol = (CM.Fiscal && CM.Fiscal.landPolicyMul) ? CM.Fiscal.landPolicyMul(g) : { priceMul: 1, supplyMul: 1 };
+    const mf = (CM.Fiscal && CM.Fiscal.macroFactors) ? CM.Fiscal.macroFactors(g) : { landMul: 1 };
+    const targetCap = Math.max(2, Math.min(6, Math.round(4 * (lpPol.supplyMul || 1))));
+    const need = Math.max(0, targetCap - s.auctions.length);
+    let added = 0, coldCount = 0;
     for (let i = 0; i < candidates.length && added < need; i++) {
       const cd = candidates[i];
+      const aud = (CM.Fiscal && CM.Fiscal.audit) ? CM.Fiscal.audit(g, cd.cityId || 'main') : null;
+      const creditK = aud ? (aud.level === 'red' ? 0.86 : (aud.level === 'orange' ? 0.93 : (aud.level === 'ok' ? 1.04 : 1.0))) : 1.0;
+      const mktMul = U.clamp((mf.landMul || 1) * (lpPol.priceMul || 1) * creditK, 0.78, 1.35);
       const priv = findPrivateBidder(g, cd.cx, cd.cy, cd.basePrice);
+      const mktPremPct = Math.round((mktMul - 1) * 100);
+      const isCold = !priv && mktPremPct < -4;
+      if (isCold) coldCount++;
+      const finalPrem = priv ? priv.premiumPct : mktPremPct;
+      const finalPrice = priv ? Math.round(priv.finalPrice * U.clamp(lpPol.priceMul || 1, 0.92, 1.12)) : Math.max(100, Math.round(cd.basePrice * mktMul));
       const id = 'au' + (s.nextId++);
       const item = {
         id: id,
@@ -990,15 +1001,20 @@
         hubName: cd.hubName,
         bidderType: priv ? 'private' : 'market',
         bidderOrgId: priv ? priv.bidderOrgId : 0,
-        bidderName: priv ? priv.bidderName : '社会开发商联合体',
-        bidderColor: priv ? priv.bidderColor : '#3b82f6',
-        premiumPct: priv ? priv.premiumPct : 0,
-        finalPrice: priv ? priv.finalPrice : cd.basePrice,
+        bidderName: priv ? priv.bidderName : (isCold ? '冷拍折价承接' : '社会开发商联合体'),
+        bidderColor: priv ? priv.bidderColor : (isCold ? '#64748b' : '#3b82f6'),
+        premiumPct: finalPrem,
+        finalPrice: finalPrice,
+        coldMarket: isCold,
       };
       s.auctions.push(item);
       added++;
     }
-    return { added: added };
+    if (coldCount > 0 && g.logEvent && ym - (s._coldWarnYm || -999) >= 6) {
+      s._coldWarnYm = ym;
+      g.logEvent({ tag: '土地', title: '土拍市场转冷（' + coldCount + ' 宗折价挂牌）', desc: '受宏观周期或城市信用评级影响，社会开发商出价趋紧；可适当控量保价或先通过 REITs/减债修复信用。' });
+    }
+    return { added: added, cold: coldCount };
   };
 
   function calcInjectionTotals(domMode, cellCount, hubLv) {

@@ -341,6 +341,33 @@ table.tbl th:first-child, table.tbl td:first-child { text-align: left; }
 .trip-pie-pct { font-variant-numeric: tabular-nums; color: var(--text); flex: none; }
 .trip-pie-val { font-size: 11px; font-variant-numeric: tabular-nums; white-space: nowrap; min-width: 48px; text-align: right; }
 @media (max-width: 680px) { .trip-mix-grid { grid-template-columns: 1fr; } }
+
+/* ---------- 建设草案按线路融资面板（v5.82） ---------- */
+.df-chip { display: inline-flex; align-items: center; font-size: 11px; font-weight: 600; padding: 1px 7px; border-radius: 999px; background: var(--grad-soft); color: var(--accent); margin-left: 4px; white-space: nowrap; }
+.df-chip.bad { background: var(--bad-soft); color: var(--bad); }
+.df-wrap { display: flex; flex-direction: column; gap: 7px; }
+.df-summary { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+.df-kpi { background: var(--surface-2); border: 1px solid var(--line); border-radius: 9px; padding: 6px 7px; text-align: center; }
+.df-kpi span { display: block; font-size: 10.5px; color: var(--muted); }
+.df-kpi b { display: block; font-size: 12px; font-variant-numeric: tabular-nums; margin-top: 2px; color: var(--text); }
+.df-kpi b.good { color: var(--good); }
+.df-kpi b.bad { color: var(--bad); }
+.df-quick { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.df-line-card { background: var(--surface-2); border: 1px solid var(--line); border-radius: 10px; padding: 8px 9px; display: flex; flex-direction: column; gap: 6px; }
+.df-line-card.bad { border-color: var(--bad); background: var(--bad-soft); }
+.df-line-hd { display: flex; align-items: center; gap: 6px; font-size: 12px; }
+.df-dot { width: 9px; height: 9px; border-radius: 50%; flex: none; }
+.df-lname { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.df-lcost { font-weight: 700; color: var(--text); white-space: nowrap; }
+.df-modes { display: flex; gap: 3px; flex-wrap: wrap; }
+.df-mbtn { border: 1px solid var(--line-strong); background: var(--surface); color: var(--muted); font-size: 11px; font-weight: 600; padding: 2px 7px; border-radius: 6px; cursor: pointer; transition: background .15s, color .15s, border-color .15s; }
+.df-mbtn:hover:not(:disabled) { color: var(--text); background: var(--hover); }
+.df-mbtn.on { background: var(--accent); color: #fff; border-color: var(--accent); }
+.df-mbtn:disabled { opacity: 0.45; cursor: not-allowed; }
+.df-sub { display: flex; align-items: center; gap: 6px; }
+.df-sel { flex: 1; min-width: 0; font-size: 11.5px; padding: 2px 6px; border-radius: 6px; border: 1px solid var(--line-strong); background: var(--surface); color: var(--text); }
+.df-msg { font-size: 11px; color: var(--muted); line-height: 1.4; }
+.df-msg.bad { color: var(--bad); font-weight: 600; }
 .list-item { display: flex; gap: 8px; align-items: flex-start; padding: 8px 4px; border-bottom: 1px solid var(--line); }
 .list-item:last-child { border-bottom: 0; }
 .clickable { cursor: pointer; border-radius: 9px; transition: background .15s; }
@@ -5021,3 +5048,47 @@ body.cam-moving #banner .b {
   .cap-chain-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .fin-hub-wide .fin-cards { grid-template-columns: 1fr; }
 }
+
+/* ---------- 公营财政 Phase 1（三本预算、政策控制台、广义债务条、全口径 ROI、HUD 信用灯） ---------- */
+.fisc-dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; margin-left: 4px; vertical-align: middle; background: var(--good); }
+.fisc-dot.warn { background: var(--warn); }
+.fisc-dot.orange { background: #e07a5f; }
+.fisc-dot.red { background: var(--bad); }
+.fisc-three-box { display: flex; flex-direction: column; gap: 8px; }
+.fisc-budget-row { padding: 8px 10px; border-radius: 10px; background: var(--surface-2); border: 1px solid var(--line); display: flex; flex-direction: column; gap: 5px; }
+.fisc-bbar { display: flex; flex-direction: column; gap: 4px; }
+.fisc-bbar-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.fisc-bbar-track { height: 7px; border-radius: 999px; background: var(--surface-3); overflow: hidden; }
+.fisc-bbar-track i { display: block; height: 100%; border-radius: 999px; }
+.fisc-budget-meta { line-height: 1.45; }
+.fisc-pol-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.fisc-pol-item { padding: 8px 9px; border-radius: 9px; background: var(--surface-2); border: 1px solid var(--line); display: flex; flex-direction: column; gap: 5px; }
+.fisc-pol-btns { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; }
+.fisc-debt-wrap { position: relative; padding-top: 16px; }
+.fisc-debt-mark { position: absolute; top: 0; transform: translateX(-50%); font-size: 10px; color: var(--muted); }
+.fisc-debt-mark.warn { color: var(--warn); }
+.fisc-debt-bar { height: 14px; border-radius: 999px; background: var(--surface-3); overflow: hidden; display: flex; border: 1px solid var(--line); }
+.fisc-debt-bar i { display: block; height: 100%; }
+.fisc-tax-row { width: 100%; background: transparent; border: 0; cursor: pointer; text-align: left; }
+.fisc-tax-row:hover { background: var(--hover); border-radius: 6px; }
+.fisc-coop-tbl { width: 100%; font-size: 12px; }
+.fisc-roi-card { margin: 8px 0; }
+.fisc-roi-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.fisc-roi-col { padding: 8px 9px; border-radius: 9px; background: var(--surface-2); border: 1px solid var(--line); display: flex; flex-direction: column; gap: 4px; font-size: 12px; }
+.fisc-roi-h { font-size: 11px; font-weight: 700; color: var(--muted); margin-bottom: 2px; }
+.fisc-roi-r { display: flex; justify-content: space-between; gap: 8px; }
+.fisc-roi-sum { display: flex; justify-content: space-between; gap: 8px; padding-top: 4px; margin-top: 2px; border-top: 1px solid var(--line); font-weight: 700; }
+.fisc-draft-check { margin-top: 8px; padding: 8px 10px; border-radius: 9px; background: var(--surface-2); border: 1px solid var(--line); }
+@media (max-width: 720px) {
+  .fisc-pol-grid, .fisc-roi-grid { grid-template-columns: 1fr; }
+}
+.pop-flow-tag { display: inline-block; margin-left: 4px; font-size: 10px; font-weight: 600; }
+.pop-flow-tag.good { color: var(--good); }
+.pop-flow-tag.bad { color: var(--bad); }
+.pf-legend-factors { margin-top: 6px; padding-top: 5px; border-top: 1px solid var(--line); }
+.pf-factor-row { display: grid; grid-template-columns: 68px minmax(0, 1fr) 32px; align-items: center; gap: 6px; margin: 2px 0; }
+.pf-factor-track { height: 6px; border-radius: 999px; background: var(--surface-3); overflow: hidden; }
+.pf-factor-track i { display: block; height: 100%; border-radius: 999px; }
+.pf-factor-track i.pos { background: var(--good); }
+.pf-factor-track i.neg { background: var(--warn); }
+.fisc-coop-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; margin-bottom: 6px; }

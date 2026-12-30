@@ -160,6 +160,9 @@
       const mem = (sp.members || []).find(m => m.cityId === cid);
       if (mem) debtM += (sp.debt * (mem.pct / 100) * (sp.netRate || 0.0255)) / 12;
     }
+    if (CM.Fiscal && CM.Fiscal.pppLiability) {
+      debtM += CM.Fiscal.pppLiability(g, multi ? cid : 'all').apM || 0;
+    }
     if (debtM < 0.5) return 9.99;
     return +U.clamp((inflow - outflow) / debtM, -2, 9.99).toFixed(2);
   };

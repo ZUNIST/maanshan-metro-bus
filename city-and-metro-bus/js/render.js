@@ -3990,28 +3990,6 @@
             }
           }
         }
-        // 已实体化为国铁公司或 railway 线路的走廊也纳入背景轨交辐射
-        const C = g.compiled;
-        if (C && C.stations && C.net && C.net.lines) {
-          const isRailLine = function (L) {
-            if (!L) return false;
-            if (L.rail) return true;
-            const ow = L.owner != null ? L.owner : (CM.Companies ? CM.Companies.lineCo(L) : (L.coId || 0));
-            const co = CM.Companies && CM.Companies.get ? CM.Companies.get(g, ow) : null;
-            return !!(co && co.kind === 'state_rail');
-          };
-          for (let i = 0; i < C.stations.length; i++) {
-            const s = C.stations[i]; if (!s || s.v || !C.serviced[i]) continue;
-            let rail = false;
-            for (const lid of C.stationLines[i]) if (isRailLine(C.net.lines[lid])) { rail = true; break; }
-            if (rail) stamp(s.x, s.y, 14, 0.9, 6);
-          }
-          for (const cs of (C.segs && C.segs.values ? C.segs.values() : [])) {
-            const L = cs && cs.seg && C.net.lines[cs.seg.line]; if (!isRailLine(L) || !cs.g || !cs.g.pts) continue;
-            const pts = cs.g.pts;
-            for (let i = 0; i + 1 < pts.length; i += 2) stamp(pts[i][0], pts[i][1], 5, 0.45, 2.5);
-          }
-        }
       }
     }
     // 城市发展（v2.2）：与本阶段开始（或本局开始）相比，每约 1 km 方块的人口、岗位或已开发用地的增减（按方块面积折算为密度变化）
@@ -5055,10 +5033,11 @@
       let alpha = 1;
       if (hlLine && !lines.has(hlLine)) alpha = 0.35;
       alpha *= lyrDim;
-      // 已接通的接驳口车站：在地图边缘画成线路颜色的双向箭头（drawPortals），这里不画站点圆
-      if (s.portal && serviced && portalA > 0.5 && CM.Fac && CM.Fac.isPortalStation(s)) continue;
-      if (showBars && !s.portal && (lines.size > 1 || (s.po && lines.size))) continue;
-      if (pfU > 0.01 && !s.portal) this.drawPlatFoot(ctx, C, i, s, alpha * pfU, alpha * pfA, under);
+      const isPort = !!(CM.Fac && CM.Fac.isPortalStation(s));
+      // 已接通的接驳口车站：在地图边缘画成线路颜色的双向箭头（drawPortals），这里不画站点圆（含既有线网未显式写 portal 字段的图缘站）
+      if (isPort && serviced && portalA > 0.5) continue;
+      if (showBars && !isPort && (lines.size > 1 || (s.po && lines.size))) continue;
+      if (pfU > 0.01 && !isPort) this.drawPlatFoot(ctx, C, i, s, alpha * pfU, alpha * pfA, under);
       ctx.globalAlpha = alpha;
       const p = this.P(s.x, s.y, h, tmp);
       if (s.type === 'underground' && under > 0.05) {
@@ -7646,7 +7625,7 @@
         const p = this.stPx[i]; if (!p) continue;
         if (this.stationHidden(C, i) || this.stationLodHidden(C, i, rs, lodTier)) continue;
         const s = C.stations[i];
-        if (s.portal && CM.Fac && CM.Fac.isPortalStation(s)) continue;   // 接驳口车站的名称由接驳口名称牌显示
+        if (CM.Fac && CM.Fac.isPortalStation(s)) continue;   // 接驳口车站的名称由接驳口名称牌显示（含既有线网未显式写 portal 字段的图缘站）
         if (named && named.has(s.id)) continue;
         const isMajorSt = C.stationLines[i].size > 1 || !!(rs && rs.inter && rs.inter[i]);
         const font = isMajorSt ? TYPE.placeMajor : TYPE.place;   // 按实际字重测宽，避免换乘站名与旁边标注重叠

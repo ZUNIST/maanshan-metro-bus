@@ -333,6 +333,19 @@
         ])));
     }
     wrap.appendChild(cards);
+    const lm = g.popFlow && g.popFlow.lastMonth;
+    if (lm && lm.avgFactors) {
+      const af = lm.avgFactors;
+      wrap.appendChild(h('div', { class: 'fin-box', style: { marginTop: '8px' } },
+        h('div', { class: 'row between', style: { marginBottom: '6px' } },
+          h('strong', { class: 'small' }, 'PopFlow 2.0 五因子吸引力（全城均值）'),
+          h('span', { class: 'tiny muted' }, lm.isAuto ? '自适应节点' : '精细节点')),
+        ...[['岗位机会拉动', af.jobs, true], ['轨交通勤减时', af.rail, true], ['公共服务水平', af.svc, true], ['居住地价挤出', af.landCost, false], ['通勤票价负担', af.fareBurden, false]].map(([lbl, v, pos]) =>
+          h('div', { class: 'pf-factor-row tiny' },
+            h('span', { class: 'muted' }, lbl),
+            h('span', { class: 'pf-factor-track' }, h('i', { class: pos ? 'pos' : 'neg', style: { width: Math.min(100, Math.abs(v || 0)) + '%' } })),
+            h('b', { class: 'num ' + (pos ? 'good' : 'warn') }, (v > 0 ? '+' : '') + v)))));
+    }
     return wrap;
   };
 
@@ -346,20 +359,25 @@
     const curId = self._capEnt || ents[0].id;
     const ent = ents.find(x => x.id === curId) || ents[0];
     self._capEnt = ent.id;
-    const tab = self._capTab || 'overview';
+    const subAlias = { overview: 'budget', ov: 'budget', fisc: 'budget', econ: 'macro', equity: 'coop', flow: 'coop', gf: 'coop', tw: 'coop' };
+    const rawTab = self._capTab || 'budget';
+    const tab = subAlias[rawTab] || (['budget', 'debt', 'macro', 'coop'].indexOf(rawTab) >= 0 ? rawTab : 'budget');
     self._capTab = tab;
     const sum = Cap.summary(g);
     const multi = !!(E.cityAccounts && CM.Guangfo && CM.Guangfo.ids.length >= 2);
+    const mv = opts.mv || (CM.Macro && g.macro ? CM.Macro.view(g) : null);
+    const entCityId = ent.kind === 'city' ? (multi ? ent.cityId : 'main') : (multi ? 'all' : 'main');
+    const aud = CM.Fiscal && CM.Fiscal.audit ? CM.Fiscal.audit(g, entCityId) : null;
 
     const totCash = ents.filter(e => e.kind === 'city').reduce((s, e) => s + (E.isFree() ? 0 : Math.max(0, e.cash)), 0);
-    const totDebt = ents.reduce((s, e) => s + (e.debt || 0), 0);
+    const totDebt = aud && entCityId === 'all' ? aud.broadDebt : ents.reduce((s, e) => s + (e.debt || 0), 0);
     const totDiv = (g.companies || []).reduce((s, c) => s + ((c && c.fin && c.fin.divPaid) || 0), 0);
 
     const wrap = h('div', { class: 'cap-cc' });
 
     // 左栏：主体导航 + 合并集团视角
     const side = h('aside', { class: 'cap-side' },
-      h('div', { class: 'cap-side-title' }, '资金与融资主体（' + ents.length + '）'),
+      h('div', { class: 'cap-side-title' }, '财政与公司主体（' + ents.length + '）'),
       h('div', { class: 'cap-ent-list' },
         ...ents.map(e => h('button', {
           class: 'cap-ent-btn' + (e.id === ent.id ? ' on' : ''),
@@ -374,9 +392,11 @@
       h('div', { class: 'cap-group-box' },
         h('div', { class: 'cap-group-title' }, '合并集团视角'),
         h('div', { class: 'row between tiny' }, h('span', { class: 'muted' }, '公营总现金'), h('b', { class: 'num' }, E.isFree() ? '无限' : fmtM(totCash))),
-        h('div', { class: 'row between tiny' }, h('span', { class: 'muted' }, '合并总负债'), h('b', { class: 'num' }, fmtM(totDebt))),
+        h('div', { class: 'row between tiny' }, h('span', { class: 'muted' }, '广义总负债'), h('b', { class: 'num' }, fmtM(totDebt))),
         h('div', { class: 'row between tiny' }, h('span', { class: 'muted' }, 'REITs 规模'), h('b', { class: 'num' }, fmtM(sum.reitsRaised))),
-        h('div', { class: 'row between tiny' }, h('span', { class: 'muted' }, '月股息回流'), h('b', { class: 'num good' }, '+' + fmtM(totDiv)))));
+        h('div', { class: 'row between tiny' }, h('span', { class: 'muted' }, '月股息回流'), h('b', { class: 'num good' }, '+' + fmtM(totDiv)))),
+      h('div', { class: 'tiny muted', style: { padding: '0 2px', lineHeight: '1.45' } },
+        '本页聚焦三本预算、政策与税基；具体发债/展期仍在「公司运营 · 融资中心」办理。'));
 
     // 右栏：主工作台
     const main = h('div', { class: 'cap-main' });
@@ -387,15 +407,16 @@
         h('span', { class: 'tag' }, ent.tag)),
       opts.embedded
         ? h('div', { class: 'row', style: { gap: '6px', flexWrap: 'wrap' } },
-            h('span', { class: 'tag ' + dscrCls(ent.dscr) }, ent.grade + ' · DSCR ' + dscrTxt(ent.dscr)),
+            h('span', { class: 'tag ' + (aud ? (aud.level === 'red' ? 'bad' : (aud.level === 'orange' || aud.level === 'warn' ? 'warn' : 'good')) : dscrCls(ent.dscr)) },
+              (aud ? aud.grade : ent.grade) + ' · DSCR ' + dscrTxt(aud ? aud.dscr : ent.dscr)),
             h('button', { class: 'btn sm ghost', onclick: function () { self._coTab = 'finance'; self.openPage('companies', 'finance', { root: true }); } }, '融资中心 →'))
         : h('button', { class: 'btn sm ghost', onclick: function () { self.finWide = false; self.rerenderPage(); } }, '收起为抽屉 ↙')));
 
     const subTabs = [
-      ['overview', '总览与现金流'],
-      ['debt', '借贷与资本工具'],
-      ['equity', '股权与控股树'],
-      ['flow', multi ? '都市圈人口协同' : '人口与税基传导'],
+      ['budget', '三本预算与政策'],
+      ['debt', '广义债务与资本'],
+      ['macro', '宏观周期与税基'],
+      ['coop', multi ? '都市圈协同 & 股权' : '股权与控股树'],
     ];
     main.appendChild(h('div', { class: 'cap-subtabs' },
       ...subTabs.map(([id, label]) => h('button', {
@@ -404,15 +425,275 @@
       }, label))));
 
     const pane = h('div', { class: 'cap-pane' });
-    if (tab === 'overview') renderOverviewPane(self, g, ent, pane, sum);
+    if (tab === 'budget') renderBudgetPane(self, g, ent, pane, sum, multi);
     else if (tab === 'debt') renderDebtPane(self, g, ent, pane, multi);
-    else if (tab === 'equity') renderEquityPane(self, g, pane);
-    else renderFlowPane(self, g, pane, multi);
+    else if (tab === 'macro') renderMacroPane(self, g, ent, pane, mv, multi);
+    else renderCoopEquityPane(self, g, ent, pane, multi);
     main.appendChild(pane);
 
     wrap.append(side, main);
     body.appendChild(wrap);
   };
+
+  function budgetBarEl(inc, out, title, rightTxt, color) {
+    const mx = Math.max(1, inc, out);
+    const wi = Math.min(100, Math.round((Math.max(0, inc) / mx) * 100));
+    const wo = Math.min(100, Math.round((Math.max(0, out) / mx) * 100));
+    return h('div', { class: 'fisc-bbar' },
+      h('div', { class: 'row between tiny' }, h('span', { class: 'muted' }, title), h('b', { class: 'num' }, rightTxt)),
+      h('div', { class: 'fisc-bbar-grid' },
+        h('div', { class: 'fisc-bbar-track' }, h('i', { style: { width: wi + '%', background: color } })),
+        h('div', { class: 'fisc-bbar-track' }, h('i', { style: { width: wo + '%', background: '#e07a5f' } }))));
+  }
+
+  function renderBudgetPane(self, g, ent, pane, sum, multi) {
+    const E = g.econ, F = CM.Fiscal;
+    const cid = ent.kind === 'city' ? (multi ? ent.cityId : 'main') : (multi ? 'all' : 'main');
+    const tb = F && F.threeBudgets ? F.threeBudgets(g, cid) : null;
+    const aud = F && F.audit ? F.audit(g, cid) : null;
+    const dscrV = aud ? aud.dscr : ent.dscr;
+    const lvCls = aud ? (aud.level === 'red' ? 'bad' : (aud.level === 'orange' || aud.level === 'warn' ? 'warn' : 'good')) : dscrCls(dscrV);
+
+    pane.appendChild(h('div', { class: 'cap-kpi-grid' },
+      h('div', { class: 'cap-kpi' },
+        h('small', null, '可用一般资金'),
+        h('b', { class: 'num' }, E.isFree() && ent.kind === 'city' ? '无限' : fmtM(ent.cash)),
+        h('span', { class: 'tiny muted' }, ent.capex > 0 ? ('专项资金 ' + fmtM(ent.capex)) : '运营主体')),
+      h('div', { class: 'cap-kpi' },
+        h('small', null, '土地基金 / 专项'),
+        h('b', { class: 'num' }, fmtM((tb && tb.fund ? tb.fund.landFundBal : 0) + (ent.capex || 0))),
+        h('span', { class: 'tiny muted' }, '仅限基建与化债')),
+      h('div', { class: 'cap-kpi' },
+        h('small', null, '广义负债率 / 评级'),
+        h('b', { class: 'num' }, (aud ? Math.round(aud.broadPct * 100) + '% · ' : '') + (aud ? aud.grade : ent.grade)),
+        h('span', { class: 'tiny ' + lvCls }, aud ? aud.label : '显性+隐性并表')),
+      h('div', { class: 'cap-kpi' },
+        h('small', null, '统一 DSCR'),
+        h('b', { class: 'num ' + dscrCls(dscrV) }, dscrTxt(dscrV)),
+        h('span', { class: 'tiny muted' }, '安全线 ≥ 1.20×'))));
+
+    if (tb && !E.isFree()) {
+      const gn = tb.general, fd = tb.fund, so = tb.soe;
+      const endoPct = Math.round((gn.endogenousPct || 0.70) * 100);
+      pane.appendChild(h('section', { class: 'fin-box fisc-three-box' },
+        h('div', { class: 'row between', style: { flexWrap: 'wrap', gap: '6px', marginBottom: '8px' } },
+          h('h3', { style: { margin: 0 } }, '公营「三本预算」月度收支'),
+          h('span', { class: 'tag info' }, '内生税 ' + endoPct + '% / 保底 ' + (100 - endoPct) + '%')),
+        h('div', { class: 'fisc-budget-row' },
+          budgetBarEl(gn.totalIn, gn.railSub + gn.debtSvc + gn.railAlloc,
+            '① 一般公共预算（划拨轨交池：产业税 + 居民税 + 保底转移支付）',
+            '收 ' + fmtM(gn.totalIn) + ' / 支 ' + fmtM(gn.railSub + gn.debtSvc + gn.railAlloc), '#2f6fa8'),
+          h('div', { class: 'fisc-budget-meta tiny muted num' },
+            '产业税 +' + fmtM(gn.corpTax) + ' · 居民税 +' + fmtM(gn.resTax) + ' · 保底 +' + fmtM(gn.transfer) +
+            ' · 专项划拨 −' + fmtM(gn.railAlloc) + ' · 全市公服参考 −' + fmtM(gn.cityPubSvc))),
+        h('div', { class: 'fisc-budget-row' },
+          budgetBarEl(fd.landRev + fd.rnpRev, fd.specialDebtSvc,
+            '② 政府性基金预算（土拍与 R+P 增值 − SPV/PPP 偿付）',
+            '收 ' + fmtM(fd.landRev + fd.rnpRev) + ' / 支 ' + fmtM(fd.specialDebtSvc), '#2a9d8f'),
+          h('div', { class: 'fisc-budget-meta tiny muted num' },
+            '土拍均摊 +' + fmtM(fd.landRev) + ' · 竞拍/R+P +' + fmtM(fd.rnpRev) + ' · SPV/PPP −' + fmtM(fd.specialDebtSvc))),
+        h('div', { class: 'fisc-budget-row' },
+          budgetBarEl(so.fare + so.todRev + so.divIn, so.ops + so.todCost,
+            '③ 国有资本经营预算（票款 + TOD + 控股分红 − 运营维护）',
+            '票箱净额 ' + (so.net >= 0 ? '+' : '−') + fmtM(Math.abs(so.net)), '#7c5cd6'),
+          h('div', { class: 'fisc-budget-meta tiny muted num' },
+            '票款 +' + fmtM(so.fare) + ' · TOD +' + fmtM(so.todRev) + ' · 分红 +' + fmtM(so.divIn) +
+            ' · 运营 −' + fmtM(so.ops + so.todCost)))));
+    }
+
+    // 4 联公营政策控制台
+    if (F && F.POLICIES) {
+      const pol = F.policyOf(g);
+      const grid = h('div', { class: 'fisc-pol-grid' });
+      for (const pKey of Object.keys(F.POLICIES)) {
+        const def = F.POLICIES[pKey];
+        const curOpt = def.options[pol[pKey]] || Object.values(def.options)[0];
+        const btns = h('div', { class: 'fisc-pol-btns' },
+          ...Object.values(def.options).map(opt => h('button', {
+            class: 'btn xs ' + (pol[pKey] === opt.id ? 'primary' : 'ghost'),
+            'data-tip': opt.desc,
+            onclick: function () {
+              const res = F.setPolicy(g, pKey, opt.id);
+              if (!res.ok) return self.toast(res.why, 'bad');
+              self.markUnsaved(); if (self.refreshHud) self.refreshHud(g);
+              self.toast('已调整「' + def.label + '」为：' + opt.label + '（下月结算生效）', 'good');
+              self.rerenderPage();
+            }
+          }, opt.label)));
+        grid.appendChild(h('div', { class: 'fisc-pol-item' },
+          h('div', { class: 'row between', style: { gap: '6px' } },
+            h('span', { class: 'tiny', style: { fontWeight: 700 } }, def.label),
+            h('span', { class: 'tiny muted' }, curOpt.label)),
+          btns,
+          h('div', { class: 'tiny muted' }, curOpt.desc)));
+      }
+      pane.appendChild(h('section', { class: 'fin-box' },
+        h('div', { class: 'row between', style: { marginBottom: '8px', flexWrap: 'wrap', gap: '6px' } },
+          h('h3', { style: { margin: 0 } }, '公营政策控制台（市政府交通 + 财政统筹官）'),
+          h('span', { class: 'tiny muted' }, '点击即生效，下月结算反映在账本与满意度')),
+        grid));
+    }
+
+    // 快捷直达条：票价管理 & 资金流水折叠
+    pane.appendChild(h('div', { class: 'row between wrap', style: { gap: '8px', padding: '4px 2px' } },
+      h('button', { class: 'btn sm ghost', onclick: function () { self.openOpsApp && self.openOpsApp('fare'); } }, '票价管理（地铁 / 电车 / 公交）→'),
+      h('button', { class: 'btn sm ghost', onclick: function () { self._capTab = 'debt'; self.rerenderPage(); } }, '广义债务与资本工具 →')));
+
+    if (self.finFlowBox) {
+      pane.appendChild(self.sec('fisc-flow-fold', '近期资金流水', (E.flow ? E.flow.length : 0) + ' 条', function () {
+        return self.finFlowBox();
+      }, false, 'wallet'));
+    }
+  }
+
+  function broadForecastSvg(rows) {
+    if (!rows || !rows.length) return h('div', { class: 'tiny muted' }, '暂无在途债务排期');
+    const maxV = Math.max(500, ...rows.map(r => r.total || 0)) * 1.15;
+    const bw = 26, gap = 14, H = 128, W = rows.length * (bw + gap) + 18;
+    const NS = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(NS, 'svg');
+    svg.setAttribute('viewBox', '0 0 ' + W + ' ' + H);
+    svg.setAttribute('class', 'cap-svg');
+    const add = (tag, attrs, text) => {
+      const el = document.createElementNS(NS, tag);
+      for (const k in attrs) el.setAttribute(k, attrs[k]);
+      if (text != null) el.textContent = text;
+      svg.appendChild(el);
+    };
+    add('line', { x1: 6, y1: H - 22, x2: W - 6, y2: H - 22, stroke: 'currentColor', 'stroke-opacity': '0.15' });
+    rows.forEach((r, i) => {
+      const x = 10 + i * (bw + gap);
+      let y = H - 22;
+      const segs = [[r.explicit || 0, '#2f6fa8'], [r.spv || 0, '#7c5cd6'], [r.ppp || 0, '#e07a5f'], [r.reits || 0, '#2a9d8f']];
+      for (const [val, col] of segs) {
+        if (!(val > 0)) continue;
+        const sh = Math.max(1, Math.round((val / maxV) * (H - 36)));
+        y -= sh;
+        add('rect', { x: x, y: y, width: bw, height: sh, rx: 2, fill: col, 'fill-opacity': '0.9' });
+      }
+      add('text', { x: x + bw / 2, y: H - 7, 'text-anchor': 'middle', 'font-size': '10', fill: 'currentColor', 'fill-opacity': '0.7' }, String(r.y).slice(2));
+    });
+    return h('div', { class: 'cap-svg-wrap' }, svg);
+  }
+
+  function renderMacroPane(self, g, ent, pane, mv, multi) {
+    const F = CM.Fiscal;
+    const cid = ent.kind === 'city' ? (multi ? ent.cityId : 'main') : (multi ? 'all' : 'main');
+    if (F && F.macroFactors) {
+      const mf = F.macroFactors(g);
+      pane.appendChild(h('section', { class: 'fin-box' },
+        h('div', { class: 'row between', style: { marginBottom: '6px', flexWrap: 'wrap', gap: '6px' } },
+          h('h3', { style: { margin: 0 } }, '宏观周期实时传导乘数'),
+          h('span', { class: 'tag ' + (mf.envCls || 'info') }, mf.envLabel)),
+        h('div', { class: 'cap-kpi-grid', style: { marginBottom: 0 } },
+          h('div', { class: 'cap-kpi' }, h('small', null, '土拍溢价乘数'), h('b', { class: 'num' }, '×' + mf.landMul.toFixed(2))),
+          h('div', { class: 'cap-kpi' }, h('small', null, '发债基准利差'), h('b', { class: 'num ' + (mf.spreadBp <= 0 ? 'good' : 'bad') }, (mf.spreadBp > 0 ? '+' : '') + mf.spreadBp + ' bp')),
+          h('div', { class: 'cap-kpi' }, h('small', null, 'TOD 商业租金'), h('b', { class: 'num' }, '×' + mf.comMul.toFixed(2))),
+          h('div', { class: 'cap-kpi' }, h('small', null, '产业税收弹性'), h('b', { class: 'num' }, '×' + mf.taxMul.toFixed(2))))));
+    }
+
+    if (F && F.districtTaxTop) {
+      const top = F.districtTaxTop(g, cid, 6);
+      if (top.length) {
+        const box = h('section', { class: 'fin-box' },
+          h('div', { class: 'row between', style: { marginBottom: '6px' } },
+            h('h3', { style: { margin: 0 } }, '片区税收贡献 Top ' + top.length + '（月估算）'),
+            h('span', { class: 'tiny muted' }, '点击定位片区')));
+        top.forEach((r, i) => {
+          box.appendChild(h('button', {
+            class: 'cap-mini-row fisc-tax-row',
+            onclick: function () { if (self.R && self.R.focus) self.R.focus(r.x, r.y); }
+          },
+            h('b', { class: 'tiny muted num', style: { width: '22px' } }, '#' + (i + 1)),
+            h('span', { class: 'grow', style: { textAlign: 'left', fontWeight: 600 } }, r.name),
+            h('span', { class: 'tiny good num' }, '+' + (r.growth * 100).toFixed(1) + '%'),
+            h('b', { class: 'num' }, fmtM(r.taxM))));
+        });
+        pane.appendChild(box);
+      }
+    }
+
+    if (mv && self.finEcon) {
+      const econBox = h('div', { style: { display: 'flex', flexDirection: 'column', gap: '8px' } });
+      self.finEcon(econBox, mv);
+      pane.appendChild(econBox);
+    }
+  }
+
+  function renderCoopEquityPane(self, g, ent, pane, multi) {
+    const E = g.econ, F = CM.Fiscal;
+    if (multi && CM.Guangfo) {
+      const ids = CM.Guangfo.ids, names = CM.Guangfo.names;
+      const cp = F && F.coopPreview ? F.coopPreview(g) : null;
+      const sF = F && F.ensure ? F.ensure(g) : null;
+      const curRate = cp ? cp.rate : 0;
+      const tbl = h('table', { class: 'tbl fisc-coop-tbl' },
+        h('tr', null, h('th', null, '城市'), h('th', null, '角色'), h('th', null, '人口 / 岗位'), h('th', null, '跨城返还'), h('th', null, '评级'), h('th', null, 'DSCR')));
+      let weakestId = ids[0], weakestScore = Infinity;
+      for (const id of ids) {
+        const aud = F && F.audit ? F.audit(g, id) : null;
+        const info = (cp && cp.byCity && cp.byCity[id]) || { popShare: 0, jobsShare: 0, role: '职住均衡', taxDelta: 0 };
+        const rCls = info.role === '核心吸税城' ? 'info' : (info.role === '睡城公服承压' ? 'warn' : 'good');
+        if (aud && aud.dscr < weakestScore) { weakestScore = aud.dscr; weakestId = id; }
+        tbl.appendChild(h('tr', null,
+          h('td', null, h('b', null, names[id] || id)),
+          h('td', null, h('span', { class: 'tag ' + rCls }, info.role)),
+          h('td', { class: 'num' }, Math.round(info.popShare * 100) + '% / ' + Math.round(info.jobsShare * 100) + '%'),
+          h('td', { class: 'num ' + (info.taxDelta > 0 ? 'good' : (info.taxDelta < 0 ? 'warn' : 'muted')) },
+            info.taxDelta ? ((info.taxDelta > 0 ? '+' : '−') + fmtM(Math.abs(info.taxDelta))) : '—'),
+          h('td', null, h('span', { class: 'tag ' + (aud ? (aud.level === 'red' ? 'bad' : (aud.level === 'orange' || aud.level === 'warn' ? 'warn' : 'good')) : '') }, aud ? aud.grade : '—')),
+          h('td', { class: 'num' }, aud ? dscrTxt(aud.dscr) : '—')));
+      }
+      const rateBar = h('div', { class: 'fisc-coop-bar' },
+        h('span', { class: 'tiny muted' }, '跨城通勤税收返还：'),
+        ...[0, 0.10, 0.20, 0.25].map(r => h('button', {
+          class: 'btn xs ' + (Math.abs(curRate - r) < 0.001 ? 'primary' : 'ghost'),
+          onclick: function () {
+            F.setCoop(g, { taxShareRate: r });
+            self.markUnsaved(); self.toast('已将跨城通勤税收返还设为 ' + Math.round(r * 100) + '%（下月自动划转，全图守恒）', 'good');
+            self.rerenderPage();
+          }
+        }, Math.round(r * 100) + '%')),
+        h('button', {
+          class: 'btn xs ' + (cp && cp.fundOn ? 'primary' : 'ghost'),
+          onclick: function () {
+            const nx = !(cp && cp.fundOn);
+            F.setCoop(g, { fundOn: nx });
+            self.markUnsaved(); self.toast('都市圈协同基建基金已' + (nx ? '开启（每月提取产业税 3.5% 入池）' : '关闭'), 'good');
+            self.rerenderPage();
+          }
+        }, '协同基金：' + (cp && cp.fundOn ? '开' : '关')));
+      const fundBal = sF && sF.coop ? Math.round(sF.coop.fundBalance || 0) : 0;
+      const fundRow = (fundBal >= 100 || (cp && cp.fundOn)) ? h('div', { class: 'row between wrap tiny', style: { gap: '8px', marginTop: '6px' } },
+        h('span', { class: 'muted num' }, '协同基金余额：' + fmtM(fundBal) + (cp && cp.fundOn ? (' · 预计月归集 ' + fmtM(cp.fundMonthly)) : '')),
+        fundBal >= 100 ? h('button', {
+          class: 'btn xs primary',
+          onclick: function () {
+            const res = F.grantCoopFund(g, weakestId, fundBal);
+            if (!res.ok) return self.toast(res.why, 'bad');
+            self.markUnsaved(); if (self.refreshHud) self.refreshHud(g);
+            self.toast('已将 ' + fmtM(res.amount) + ' 协同基金拨付至 ' + (names[res.cityId] || res.cityId) + ' 专项户', 'good');
+            self.rerenderPage();
+          }
+        }, '拨付至 ' + (names[weakestId] || weakestId) + ' 专项户') : null) : null;
+      pane.appendChild(h('section', { class: 'fin-box' },
+        h('div', { class: 'row between', style: { marginBottom: '6px', flexWrap: 'wrap', gap: '6px' } },
+          h('h3', { style: { margin: 0 } }, '都市圈财政协同协议'),
+          h('span', { class: 'tiny muted' }, '严格总额守恒 · 缓解睡城公服赤字')),
+        rateBar, fundRow, tbl));
+      if (self.finGuangfo) {
+        pane.appendChild(self.sec('fisc-gf-fold', CM.Guangfo.tabLabel() + '明细', '', function () {
+          const b = h('div'); self.finGuangfo(b); return b;
+        }, false, 'network'));
+      }
+    }
+    if (CM.Twin && CM.Twin.on && CM.Twin.on(g) && self.finTwin) {
+      pane.appendChild(self.sec('fisc-tw-fold', '双城账户明细', '', function () {
+        const b = h('div'); self.finTwin(b); return b;
+      }, false, 'network'));
+    }
+    renderEquityPane(self, g, pane);
+  }
 
   function renderOverviewPane(self, g, ent, pane, sum) {
     const E = g.econ, Cap = CM.Capital;
@@ -460,8 +741,42 @@
   }
 
   function renderDebtPane(self, g, ent, pane, multi) {
-    const E = g.econ, Cap = CM.Capital, s = Cap.ensure(g);
+    const E = g.econ, Cap = CM.Capital, s = Cap.ensure(g), F = CM.Fiscal;
     const cid = ent.kind === 'city' ? ent.cityId : (multi ? E.cityAccounts.active : 'main');
+    const aud = F && F.audit ? F.audit(g, ent.kind === 'city' ? (multi ? ent.cityId : 'main') : (multi ? 'all' : 'main')) : null;
+    if (aud) {
+      const den = Math.max(1, aud.annualBase * 4);
+      const pExp = Math.min(100, (aud.explicitDebt / den) * 100);
+      const pSpv = Math.min(100 - pExp, (aud.spvDebt / den) * 100);
+      const pPpp = Math.min(100 - pExp - pSpv, (aud.pppPv / den) * 100);
+      const fc = F.broadForecast ? F.broadForecast(g, aud.cityId, 8) : [];
+      const lvCls = aud.level === 'red' ? 'bad' : (aud.level === 'orange' || aud.level === 'warn' ? 'warn' : 'good');
+      pane.appendChild(h('section', { class: 'fin-box' },
+        h('div', { class: 'row between', style: { flexWrap: 'wrap', gap: '6px', marginBottom: '6px' } },
+          h('h3', { style: { margin: 0 } }, '广义债务穿透监控条（显性 + 隐性并表）'),
+          h('span', { class: 'tag ' + lvCls }, aud.grade + ' · ' + aud.label)),
+        h('div', { class: 'fisc-debt-wrap' },
+          h('span', { class: 'fisc-debt-mark', style: { left: '65%' } }, '65%'),
+          h('span', { class: 'fisc-debt-mark warn', style: { left: '85%' } }, '85%'),
+          h('div', { class: 'fisc-debt-bar' },
+            h('i', { style: { width: pExp + '%', background: '#2f6fa8' } }),
+            h('i', { style: { width: pSpv + '%', background: '#7c5cd6' } }),
+            h('i', { style: { width: pPpp + '%', background: '#e07a5f' } }))),
+        h('div', { class: 'row wrap tiny num', style: { gap: '12px', marginTop: '6px' } },
+          h('span', null, '显性债 ', h('b', null, fmtM(aud.explicitDebt))),
+          h('span', null, 'SPV 份额 ', h('b', null, fmtM(aud.spvDebt))),
+          h('span', null, 'PPP 折现 ', h('b', null, fmtM(aud.pppPv))),
+          h('span', { class: 'muted' }, '广义合计 ', h('b', null, fmtM(aud.broadDebt)), '（' + Math.round(aud.broadPct * 100) + '%）')),
+        h('div', { class: 'tiny muted', style: { marginTop: '4px' } },
+          'REITs 在途 ' + fmtM(aud.reitsRaised) + '（不计负债率分子，派息占一般财力 ' + (aud.reitsDivShare * 100).toFixed(2) + '%，已计入统一 DSCR）。')));
+      if (fc.length) {
+        pane.appendChild(h('section', { class: 'fin-box' },
+          h('div', { class: 'row between', style: { marginBottom: '6px', flexWrap: 'wrap', gap: '6px' } },
+            h('h3', { style: { margin: 0 } }, '未来 8 年广义偿债峰值'),
+            h('span', { class: 'tiny muted' }, '蓝=显性 紫=SPV 橙=PPP 绿=REITs')),
+          broadForecastSvg(fc)));
+      }
+    }
 
     // 1. 轨交 REITs 证券化卡片（方案 A，复用共享组件）
     if (self.capReitsCard) pane.appendChild(self.capReitsCard(g, cid));

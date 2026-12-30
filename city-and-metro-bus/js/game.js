@@ -967,6 +967,9 @@
     if (CM.Capital && !this._twinCatchUp) {
       this.safeStep('财经资本', null, '月度结算', () => CM.Capital.monthly(this));
     }
+    if (CM.Fiscal && !this._twinCatchUp) {
+      this.safeStep('公营财政', null, '月度审计', () => CM.Fiscal.monthly(this));
+    }
     if (CM.Twin && !this._twinCatchUp) CM.Twin.monthly(this);   // 双城跨市客流与按里程票款分账
     this.econ.payGrant(y, m);
     this.econ.serviceDebt(y, m);   // 债券：到期利息与本金、逾期处理（每月一次，不会重复结算）
@@ -2112,10 +2115,12 @@
     if (!ev.changed && !partnerChg) return { ok: false, reason: '草案没有变化' };
     if (ev.conflicts.length) return { ok: false, reason: phase ? ('本期所选存在冲突：' + ev.conflicts[0].msg) : ('存在 ' + ev.conflicts.length + ' 处冲突，需先解决') };
     const targetNet = phase ? phase.net : this.draft.net;
-    let pvRes = null;
+    let pvRes = null, dfPlan = null;
     const pvPlan = CM.Private && CM.Private.planOrg ? CM.Private.planOrg(this) : null;
     if (pvPlan && CM.Private.evaluateDraft) {
-      pvRes = CM.Private.evaluateDraft(this, ev, targetNet, pvPlan);
+      pvRes = (CM.DraftFinance && CM.DraftFinance.evaluatePrivate)
+        ? CM.DraftFinance.evaluatePrivate(this, ev, targetNet, pvPlan)
+        : CM.Private.evaluateDraft(this, ev, targetNet, pvPlan);
       if (!pvRes || !pvRes.ok) return { ok: false, reason: (pvRes && pvRes.reason) || '私铁规划校验未通过' };
       if (!pvRes.afford) return { ok: false, reason: pvRes.reason || '资金或财承不足', priv: pvRes };
     } else {
@@ -2123,35 +2128,40 @@
         const guard = CM.Private.checkOwnershipGuard(this, ev, targetNet, null);
         if (guard && !guard.ok) return guard;
       }
-      const accounts = this.econ.cityAccounts && CM.Guangfo ? CM.Guangfo.building(this, ev, targetNet) : null;
-      const refAmt = ev.refund || 0;
-      const refBy = (this.econ.cityAccounts && CM.Guangfo && refAmt > 0.5 && ev.refundItems && ev.refundItems.length) ? (function () {
-        const map = CM.Guangfo.pair(0, 0);
-        for (const it of ev.refundItems) {
-          const cid = (it.x != null && it.y != null) ? CM.Guangfo.cityAt(this.city, it.x, it.y) : CM.Guangfo.activeCity(this);
-          map[cid] = (map[cid] || 0) + (it.amount || 0);
-        }
-        return map;
-      }).call(this) : null;
-      let short = null;
-      if (accounts && CM.Guangfo && !this.econ.isFree()) {
-        const A = this.econ.cityAccounts; CM.Guangfo.align(this.econ);
-        short = CM.Guangfo.ids.find(function (id) {
-          let cost = 0;
-          for (const k in (accounts[id] || {})) cost += accounts[id][k] || 0;
-          const avail = Math.max(0, A.cash[id] || 0) + (A.capital[id] || 0) + (refBy ? (refBy[id] || 0) : 0);
-          return cost > 0.5 && cost > avail + 0.5;
-        }) || null;
+      if (CM.DraftFinance && CM.DraftFinance.evaluatePublic) {
+        dfPlan = CM.DraftFinance.evaluatePublic(this, ev, targetNet);
+        if (!dfPlan.ok || !dfPlan.afford) return { ok: false, reason: dfPlan.reason || '资金或融资额度不足', dfPlan: dfPlan };
       } else {
-        short = this.econ.shortBuildAccount ? this.econ.shortBuildAccount(Math.max(0, ev.total - refAmt), accounts) : null;
+        const accounts = this.econ.cityAccounts && CM.Guangfo ? CM.Guangfo.building(this, ev, targetNet) : null;
+        const refAmt = ev.refund || 0;
+        const refBy = (this.econ.cityAccounts && CM.Guangfo && refAmt > 0.5 && ev.refundItems && ev.refundItems.length) ? (function () {
+          const map = CM.Guangfo.pair(0, 0);
+          for (const it of ev.refundItems) {
+            const cid = (it.x != null && it.y != null) ? CM.Guangfo.cityAt(this.city, it.x, it.y) : CM.Guangfo.activeCity(this);
+            map[cid] = (map[cid] || 0) + (it.amount || 0);
+          }
+          return map;
+        }).call(this) : null;
+        let short = null;
+        if (accounts && CM.Guangfo && !this.econ.isFree()) {
+          const A = this.econ.cityAccounts; CM.Guangfo.align(this.econ);
+          short = CM.Guangfo.ids.find(function (id) {
+            let cost = 0;
+            for (const k in (accounts[id] || {})) cost += accounts[id][k] || 0;
+            const avail = Math.max(0, A.cash[id] || 0) + (A.capital[id] || 0) + (refBy ? (refBy[id] || 0) : 0);
+            return cost > 0.5 && cost > avail + 0.5;
+          }) || null;
+        } else {
+          short = this.econ.shortBuildAccount ? this.econ.shortBuildAccount(Math.max(0, ev.total - refAmt), accounts) : null;
+        }
+        if (short) return { ok: false, reason: CM.Guangfo.names[short] + '账户资金不足，无法共同确认这份草案' };
+        const netCost = Math.max(0, ev.total - refAmt);
+        if (!accounts && !this.econ.canAffordBuild(netCost, null)) return { ok: false, reason: '资金不足：需要 ' + U.fmtMoney(netCost) + (refAmt > 0.5 ? '（已抵扣回款 ' + U.fmtMoney(refAmt) + '）' : '') + '，当前一般资金 ' + U.fmtMoney(this.econ.funds) + (this.econ.capex > 0.5 ? ' + 建设专项资金 ' + U.fmtMoney(this.econ.capex) : '') };
       }
-      if (short) return { ok: false, reason: CM.Guangfo.names[short] + '账户资金不足，无法共同确认这份草案' };
-      const netCost = Math.max(0, ev.total - refAmt);
-      if (!accounts && !this.econ.canAffordBuild(netCost, null)) return { ok: false, reason: '资金不足：需要 ' + U.fmtMoney(netCost) + (refAmt > 0.5 ? '（已抵扣回款 ' + U.fmtMoney(refAmt) + '）' : '') + '，当前一般资金 ' + U.fmtMoney(this.econ.funds) + (this.econ.capex > 0.5 ? ' + 建设专项资金 ' + U.fmtMoney(this.econ.capex) : '') };
     }
     if (this.jumping || this.pending) return { ok: false, reason: '正在结算，请稍候' };
     if (!phase && CM.Twin) { const joint = CM.Twin.jointCheck(this); if (joint && !joint.ok) return joint; }
-    return pvRes ? { ok: true, priv: pvRes } : { ok: true };
+    return pvRes ? { ok: true, priv: pvRes } : (dfPlan ? { ok: true, dfPlan: dfPlan } : { ok: true });
   };
   Game.prototype.confirmDraft = function (phaseIds) {
     const partial = Array.isArray(phaseIds) && phaseIds.length > 0;
@@ -2172,12 +2182,16 @@
     if (!partial) delete d.net.__twin;
     // 扣费（按类别记入当月收支）；私铁规划模式走私企自筹 + 中央配套 + 本市补差
     const pvPlan = CM.Private && CM.Private.planOrg ? CM.Private.planOrg(this) : null;
-    let pvCommit = null;
+    let pvCommit = null, dfCommit = null;
     if (pvPlan && CM.Private.evaluateDraft && CM.Private.commitManualDraft) {
-      const pv = can.priv || CM.Private.evaluateDraft(this, ev, targetNet, pvPlan);
+      const pv = can.priv || ((CM.DraftFinance && CM.DraftFinance.evaluatePrivate) ? CM.DraftFinance.evaluatePrivate(this, ev, targetNet, pvPlan) : CM.Private.evaluateDraft(this, ev, targetNet, pvPlan));
       if (!pv || !pv.ok || !pv.afford) return { ok: false, reason: (pv && pv.reason) || '私铁董事会审查未通过' };
       if (ev.refund > 0.5 && pvPlan.fin) pvPlan.fin.cash = (pvPlan.fin.cash || 0) + ev.refund;
-      pvCommit = CM.Private.commitManualDraft(this, pv, targetNet, beforeNet, ev);
+      pvCommit = (CM.DraftFinance && CM.DraftFinance.commitPrivate && pv.hasCustomLineFunding)
+        ? CM.DraftFinance.commitPrivate(this, pv, targetNet, beforeNet, ev)
+        : CM.Private.commitManualDraft(this, pv, targetNet, beforeNet, ev);
+    } else if (can.dfPlan && can.dfPlan.hasNonFiscal && CM.DraftFinance && CM.DraftFinance.commitPublic) {
+      dfCommit = CM.DraftFinance.commitPublic(this, can.dfPlan, ev, targetNet, beforeNet);
     } else {
       // 非 BRT 公交改线/撤站回款先于扣费入账
       if (ev.refund > 0.5) {
@@ -2322,9 +2336,11 @@
       this.emit('toast', { kind: 'good', text: '【' + coNm + '】建成投运（' + (pvv.gap === 0 ? '本市 0 元' : ('本市补差 ' + (pvv.coPayMode === 'ppp' ? (U.fmtMoney(pvv.govApM) + '/月') : U.fmtMoney(pvv.govUpfront)))) + '）' });
     } else {
       const refAmt = ev.refund || 0;
-      const costDesc = refAmt > 0.5
-        ? (ev.total <= 0.5 ? ('，回款 +' + U.fmtMoney(refAmt)) : (ev.total >= refAmt ? ('，费用 ' + U.fmtMoney(ev.total - refAmt) + '（含公交回款 ' + U.fmtMoney(refAmt) + '）') : ('，净回款 +' + U.fmtMoney(refAmt - ev.total))))
-        : (ev.total > 0 ? '，费用 ' + U.fmtMoney(ev.total) : '，无费用');
+      const costDesc = dfCommit
+        ? ('，财政现付 ' + U.fmtMoney(can.dfPlan.totals.fiscal) + dfCommit.summary)
+        : (refAmt > 0.5
+          ? (ev.total <= 0.5 ? ('，回款 +' + U.fmtMoney(refAmt)) : (ev.total >= refAmt ? ('，费用 ' + U.fmtMoney(ev.total - refAmt) + '（含公交回款 ' + U.fmtMoney(refAmt) + '）') : ('，净回款 +' + U.fmtMoney(refAmt - ev.total))))
+          : (ev.total > 0 ? '，费用 ' + U.fmtMoney(ev.total) : '，无费用'));
       this.logEvent({ tag: '建设', title: '建设完成并投入运营', desc: summary + costDesc });
       this.tasks?.quickCheck?.(this).forEach((o) => this.logTask(o));
       if (CM.Milestones) CM.Milestones.onNetwork(this);
@@ -2552,6 +2568,7 @@
       urbanGrowth: CM.UrbanGrowth ? CM.UrbanGrowth.serialize(this) : undefined,
       popFlow: CM.PopFlow && CM.PopFlow.active(this) ? CM.PopFlow.snapshot(this) : undefined,
       capital: CM.Capital ? CM.Capital.snapshot(this) : undefined,
+      fiscal: CM.Fiscal ? CM.Fiscal.snapshot(this) : undefined,
       urbanState: this.urbanState || undefined,
       propertyContracts: this.propertyContracts && this.propertyContracts.length ? this.propertyContracts : undefined,   // 站城物业合同
       congRef: this.congRef ? Game.packCong(this.congRef) : undefined,   // 拥堵变化的对比基准（v2.3）
@@ -2661,6 +2678,7 @@
       if (CM.UrbanGrowth) CM.UrbanGrowth.restore(g, s.urbanGrowth);
       if (CM.PopFlow && s.popFlow) CM.PopFlow.restore(g, s.popFlow);
       if (CM.Capital && s.capital) CM.Capital.restore(g, s.capital);
+      if (CM.Fiscal && s.fiscal) CM.Fiscal.restore(g, s.fiscal);
       if (CM.Urban && CM.Urban.init) { try { CM.Urban.init(g, s.urbanState); } catch (e) { console.warn('Urban.init 失败', e); } }
       g.buildSeq = Number.isSafeInteger(s.buildSeq) && s.buildSeq > 0 ? s.buildSeq : 0;
       g.corp = s.corp && Array.isArray(s.corp.contracts) ? (CM.Corp ? CM.Corp.restore(s.corp, g.ym()) : s.corp) : null;

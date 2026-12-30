@@ -1067,6 +1067,35 @@
         }
         grid.append(this.stat('日运营费用（' + (g.model.dayType === 'we' ? '周末' : '工作日') + '）', U.fmtMoney(ckw * CFG.ops.carKmCost * oi), '列车 ' + U.fmtInt(ckm) + ' 车厢公里'));
         el.appendChild(grid);
+        // 公营全口径回报（Social-Fiscal ROI）：对比票箱窄口径与城市外溢全口径
+        const lObj = g.net.lines[lid];
+        const isPrivLn = !!(lObj && CM.Private && CM.Private.isPrivate && CM.Private.isPrivate(g, lObj.owner != null ? lObj.owner : lObj.coId));
+        if (CM.Fiscal && CM.Fiscal.lineRoi && !isPrivLn) {
+          const roi = CM.Fiscal.lineRoi(g, lid);
+          if (roi) {
+            const fm = function (v) { return (v >= 0 ? '+' : '−') + U.fmtMoney(Math.abs(v)); };
+            el.appendChild(h('section', { class: 'fin-box fisc-roi-card' },
+              h('div', { class: 'row between', style: { marginBottom: '6px', flexWrap: 'wrap', gap: '6px' } },
+                h('h3', { style: { margin: 0 } }, '公营财政回报（月估算）'),
+                h('span', { class: 'tag ' + roi.verdictCls }, roi.verdict)),
+              h('div', { class: 'fisc-roi-grid' },
+                h('div', { class: 'fisc-roi-col' },
+                  h('div', { class: 'fisc-roi-h' }, '运营票箱账'),
+                  h('div', { class: 'fisc-roi-r' }, h('span', null, '票款'), h('b', { class: 'num good' }, '+' + U.fmtMoney(roi.fareM))),
+                  h('div', { class: 'fisc-roi-r' }, h('span', null, '站商 TOD'), h('b', { class: 'num' }, fm(roi.todM))),
+                  h('div', { class: 'fisc-roi-r' }, h('span', null, '运营维护'), h('b', { class: 'num' }, '−' + U.fmtMoney(roi.opsM))),
+                  h('div', { class: 'fisc-roi-r' }, h('span', null, '折旧摊销'), h('b', { class: 'num' }, '−' + U.fmtMoney(roi.amortM))),
+                  h('div', { class: 'fisc-roi-sum' }, h('span', null, '账面净额'), h('b', { class: 'num ' + (roi.boxNet >= 0 ? 'good' : 'bad') }, fm(roi.boxNet)))),
+                h('div', { class: 'fisc-roi-col' },
+                  h('div', { class: 'fisc-roi-h' }, '城市外溢账'),
+                  h('div', { class: 'fisc-roi-r' }, h('span', null, '沿线新增税收'), h('b', { class: 'num good' }, '+' + U.fmtMoney(roi.attrTaxM))),
+                  h('div', { class: 'fisc-roi-r' }, h('span', null, '土地增值回流'), h('b', { class: 'num good' }, '+' + U.fmtMoney(roi.landGainM))),
+                  h('div', { class: 'fisc-roi-r' }, h('span', null, '道路减堵效益'), h('b', { class: 'num good' }, '+' + U.fmtMoney(roi.congSaveM))),
+                  h('div', { class: 'fisc-roi-r' }, h('span', null, '叠加票箱净额'), h('b', { class: 'num' }, fm(roi.boxNet))),
+                  h('div', { class: 'fisc-roi-sum' }, h('span', null, '全口径净贡献'), h('b', { class: 'num ' + (roi.fullNet >= 0 ? 'good' : 'bad') }, fm(roi.fullNet))))),
+              h('div', { class: 'tiny muted', style: { marginTop: '6px' } }, roi.note)));
+          }
+        }
         el.appendChild(this.sec('ln-crowd', '早高峰各区段满载率', '', function () { return self.crowdTable(lid, 12); }, false, 'people'));
         for (const it of routes) {
           const r = it[0], ri = it[1];
@@ -1669,32 +1698,27 @@
     return { title: f.name, el: el };
   };
 
-  // ======================== 页面：城市与资本统一工作台（原「城市发展」+「财经与经济」） ========================
+  // ======================== 页面：城市与资本统一工作台（二合一：4 页签） ========================
   UI.prototype.renderCityCapitalHub = function (tab, fiscSub) {
     const g = this.g(), E = g.econ, self = this;
     const mv = CM.Macro && g.macro ? CM.Macro.view(g) : null;
     const hasCap = !!(CM.Capital && this.finCommandCenter);
     const tabs = [
+      ['fiscal', '公营财政', 'bank'],
       ['dev', '城市开发', 'map'],
       ['market', '土地与资产', 'coin'],
-      hasCap ? ['cap', '财经指挥台', 'wallet'] : null,
-      ['fisc', '收支与财政', 'bank'],
-      ['city', '城市大势', 'flag'],
-    ].filter(Boolean);
-    if (!tabs.some(function (t) { return t[0] === tab; })) tab = 'dev';
+      ['city', '人口与大势', 'flag'],
+    ];
+    if (tab === 'cap' || tab === 'fisc') tab = 'fiscal';
+    if (!tabs.some(function (t) { return t[0] === tab; })) tab = 'fiscal';
     this._hubTab = tab;
-    const subTabs = [
-      ['ov', '收支概览'],
-      mv ? ['econ', '宏观经济'] : null,
-      ['fisc', '财政与税制'],
-      (E.cityAccounts && CM.Guangfo) ? ['gf', CM.Guangfo.tabLabel()] : null,
-      (CM.Twin && CM.Twin.on(g)) ? ['tw', '双城账户'] : null,
-    ].filter(Boolean);
-    let sub = fiscSub || this._fiscSub || 'ov';
-    if (!subTabs.some(function (t) { return t[0] === sub; })) sub = 'ov';
-    this._fiscSub = sub;
-    if (tab === 'cap') this.finTab = 'cap';
-    else if (tab === 'fisc') this.finTab = sub;
+    const validSubs = ['budget', 'debt', 'macro', 'coop'];
+    const subAlias = { ov: 'budget', fisc: 'budget', econ: 'macro', gf: 'coop', tw: 'coop' };
+    let sub = subAlias[fiscSub] || fiscSub || subAlias[this._capTab] || this._capTab || 'budget';
+    if (validSubs.indexOf(sub) < 0) sub = 'budget';
+    this._capTab = sub;
+    this._fiscSub = fiscSub || sub;
+    if (tab === 'fiscal') this.finTab = sub;
 
     const el = h('div');
     const tabsEl = h('div', { class: 'co-tabs', role: 'tablist' });
@@ -1711,36 +1735,15 @@
     });
     el.appendChild(tabsEl);
 
-    if (tab === 'cap' && hasCap) {
+    if (tab === 'fiscal') {
       const body = h('div', { class: 'fin-body cap-hub-body page-enter' });
-      this.finCommandCenter(body, { embedded: true });
+      if (hasCap) {
+        this.finCommandCenter(body, { embedded: true, mv: mv });
+      } else {
+        this.finOverview(body, mv);
+      }
       if (g.macroError) body.appendChild(this.callout('warn', 'warn', g.macroError));
       el.appendChild(body);
-    } else if (tab === 'fisc') {
-      const wrap = h('div', { class: 'fin-page fin-hub-wide' });
-      const subBar = h('div', { class: 'cap-subtabs' });
-      subTabs.forEach(function (st) {
-        subBar.appendChild(h('button', {
-          class: 'cap-subtab' + (st[0] === sub ? ' on' : ''), 'data-silent': '1',
-          onclick: function () {
-            if (st[0] === sub) return;
-            self._fiscSub = st[0];
-            self.finTab = st[0];
-            self.renderPage(false);
-            self.rBody.scrollTop = 0;
-          }
-        }, st[1]));
-      });
-      wrap.appendChild(subBar);
-      const body = h('div', { class: 'fin-body page-enter' });
-      wrap.appendChild(body);
-      if (sub === 'gf' && E.cityAccounts && CM.Guangfo) this.finGuangfo(body);
-      else if (sub === 'tw' && CM.Twin && CM.Twin.on(g)) this.finTwin(body);
-      else if (sub === 'econ') this.finEcon(body, mv);
-      else if (sub === 'fisc') this.finFiscal(body, mv);
-      else this.finOverview(body, mv);
-      if (g.macroError) body.appendChild(this.callout('warn', 'warn', g.macroError));
-      el.appendChild(wrap);
     } else {
       const body = h('div', { class: 'dev-dash' });
       if (tab === 'market' && CM.UrbanGrowth) {
@@ -1766,7 +1769,7 @@
       }
       el.appendChild(body);
     }
-    const title = (tab === 'cap' || tab === 'fisc') ? '城市与资本 · 财政' : '城市与资本';
+    const title = tab === 'fiscal' ? '城市与资本 · 公营财政' : '城市与资本';
     return { title: title, el: el };
   };
 
@@ -1775,14 +1778,15 @@
       land: 'market', project: 'market', property: 'market', auction: 'market',
       hubs: 'city', zones: 'city',
       plan: 'dev', units: 'dev', region: 'dev',
-      ov: 'fisc', econ: 'fisc', gf: 'fisc', tw: 'fisc',
+      cap: 'fiscal', fisc: 'fiscal', ov: 'fiscal', econ: 'fiscal', gf: 'fiscal', tw: 'fiscal',
+      budget: 'fiscal', debt: 'fiscal', macro: 'fiscal', coop: 'fiscal',
     };
-    const fiscAlias = { ov: 'ov', econ: 'econ', gf: 'gf', tw: 'tw' };
-    if (fiscAlias[id]) this._fiscSub = fiscAlias[id];
+    const subMap = { ov: 'budget', fisc: 'budget', budget: 'budget', cap: 'debt', debt: 'debt', econ: 'macro', macro: 'macro', gf: 'coop', tw: 'coop', coop: 'coop' };
+    if (subMap[id]) { this._capTab = subMap[id]; this._fiscSub = id; }
     const norm = alias[id] || id;
-    const valid = ['dev', 'market', 'cap', 'fisc', 'city'];
-    const tab = valid.indexOf(norm) >= 0 ? norm : (this._hubTab || 'dev');
-    return this.renderCityCapitalHub(tab, this._fiscSub);
+    const valid = ['fiscal', 'dev', 'market', 'city'];
+    const tab = valid.indexOf(norm) >= 0 ? norm : (this._hubTab || 'fiscal');
+    return this.renderCityCapitalHub(tab, this._capTab);
   };
 
   // ======================== 页面：指标 ========================

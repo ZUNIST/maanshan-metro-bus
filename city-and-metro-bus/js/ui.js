@@ -823,10 +823,17 @@
       this._funds = f; this._moneyCity = cid;
       setC(c.money.v, 'v' + (f < 0 ? ' bad' : ''));
       const fxNote = (curMo && curMo.div && curMo.div !== 1) ? ('（汇率 1 ' + (curMo.unit || curMo.code || '') + ' = ' + curMo.div + ' 人民币，内核统一人民币记账）') : '';
+      const audM = (CM.Fiscal && CM.Fiscal.audit) ? CM.Fiscal.audit(g, cid) : null;
+      const audTip = audM ? (' · 信用 ' + audM.grade + ' · 广义负债率 ' + Math.round(audM.broadPct * 100) + '% · DSCR ' + (audM.dscr >= 3.4 ? '≥3.0×' : audM.dscr.toFixed(2) + '×')) : '';
       setA(c.money.el, 'data-tip', CM.Guangfo.ids.map(function (id) {
         const m = CM.Guangfo.moneyOf ? CM.Guangfo.moneyOf(id) : undefined;
         return ((CM.Guangfo.names && CM.Guangfo.names[id]) || id) + '：' + U.fmtMoney(g.econ.cityAccounts.cash[id], undefined, m);
-      }).join(' · ') + ' · 合计(RMB)：' + U.fmtMoney(g.econ.funds) + fxNote + '（拖地图越界自动切换，不刷新地图）');
+      }).join(' · ') + ' · 合计(RMB)：' + U.fmtMoney(g.econ.funds) + audTip + fxNote + '（点击打开公营财政）');
+      if (audM) {
+        c.money.el.dataset.fiscLevel = audM.level;
+        if (!c.money.dot) { c.money.dot = h('i', { class: 'fisc-dot' }); c.money.k.appendChild(c.money.dot); }
+        c.money.dot.className = 'fisc-dot ' + audM.level;
+      }
     } else {
       setT(c.money.k, '资金'); this._moneyCity = null;
       const f = g.econ.funds;
@@ -834,7 +841,13 @@
       this.tweenNum(c.money.v, this._funds == null ? f : this._funds, f, function (x) { return U.fmtMoney(x); });
       this._funds = f;
       setC(c.money.v, 'v' + (f < 0 ? ' bad' : ''));
-      setA(c.money.el, 'data-tip', '一般资金：' + U.fmtMoney(f) + (g.econ.capex > 0.5 ? ' · 建设专项：' + U.fmtMoney(g.econ.capex) : '') + ' · 点击查看详情');
+      const audS = (CM.Fiscal && CM.Fiscal.audit) ? CM.Fiscal.audit(g, 'main') : null;
+      const audTipS = audS ? (' · 信用 ' + audS.grade + ' · 广义负债率 ' + Math.round(audS.broadPct * 100) + '% · DSCR ' + (audS.dscr >= 3.4 ? '≥3.0×' : audS.dscr.toFixed(2) + '×')) : '';
+      setA(c.money.el, 'data-tip', '一般资金：' + U.fmtMoney(f) + (g.econ.capex > 0.5 ? ' · 建设专项：' + U.fmtMoney(g.econ.capex) : '') + audTipS + ' · 点击打开公营财政');
+      if (audS) {
+        if (!c.money.dot) { c.money.dot = h('i', { class: 'fisc-dot' }); c.money.k.appendChild(c.money.dot); }
+        c.money.dot.className = 'fisc-dot ' + audS.level;
+      }
     }
     const tot = this._tot && this._totCity === g.city && this._totVer === g.city.version ? this._tot : (this._tot = g.city.totals(), this._totCity = g.city, this._totVer = g.city.version, this._tot);
     if (CM.Guangfo && CM.Guangfo.on() && g.econ && g.econ.cityAccounts && CM.Guangfo.popByCity) {
@@ -849,9 +862,16 @@
         this.tweenNum(c.pop.v, this._popShown == null ? curPop : this._popShown, curPop, U.fmtPeople);
       }
       this._popShown = curPop; this._popCity = cid;
+      const lmP = g.popFlow && g.popFlow.lastMonth && g.popFlow.lastMonth.cityNet;
+      const pNet = (lmP && Number.isFinite(lmP[cid])) ? lmP[cid] : 0;
+      if (Math.abs(pNet) >= 50) {
+        if (!c.pop.flowTag) { c.pop.flowTag = h('span', { class: 'pop-flow-tag' }); c.pop.k.appendChild(c.pop.flowTag); }
+        c.pop.flowTag.textContent = (pNet > 0 ? '▲+' : '▼−') + (Math.abs(pNet) >= 10000 ? (Math.abs(pNet) / 10000).toFixed(2) + '万' : Math.round(Math.abs(pNet)));
+        c.pop.flowTag.className = 'pop-flow-tag ' + (pNet > 0 ? 'good' : 'bad');
+      } else if (c.pop.flowTag) { c.pop.flowTag.textContent = ''; }
       setA(c.pop.el, 'data-tip', CM.Guangfo.ids.map(function (id) {
         return ((CM.Guangfo.names && CM.Guangfo.names[id]) || id) + '：' + U.fmtPeople(pb.by[id] || 0);
-      }).join(' · ') + ' · 全图合计：' + U.fmtPeople(pb.total) + ' · 点击查看详情');
+      }).join(' · ') + ' · 全图合计：' + U.fmtPeople(pb.total) + (Math.abs(pNet) >= 50 ? (' · 本月净流 ' + (pNet > 0 ? '+' : '') + U.fmtNum(pNet)) : '') + ' · 点击查看详情');
     } else {
       setT(c.pop.k, '人口'); this._popCity = null;
       this.tweenNum(c.pop.v, this._popShown == null ? tot.pop : this._popShown, tot.pop, U.fmtPeople);
@@ -876,10 +896,12 @@
     if (hasEco && (!this._ecoT || performance.now() - this._ecoT > 1500 || this._ecoRev !== g.macro.rec.length)) {
       this._ecoT = performance.now(); this._ecoRev = g.macro.rec.length;
       const mv = CM.Macro.view(g), L = mv.last, gr = L && L.growth != null ? L.growth : mv.fc.growth;
+      const fbr = (CM.Fiscal && CM.Fiscal.grantBreakdown) ? CM.Fiscal.grantBreakdown(g, g.clock.y, g.clock.m) : null;
+      const taxHint = fbr ? (' · 内生税基 ' + Math.round(fbr.endogenousPct * 100) + '%') : '';
       c.econ.v.innerHTML = U.esc(gr == null ? '—' : UI.pctS(gr)) + ' <small>' + U.esc(mv.env.label) + '</small>';
       c.econ.k.textContent = L && L.growth != null ? L.y + ' 年实际增长' : '本年预测增长';
       setC(c.econ.badge, 'badge ' + (mv.env.cls === 'good' ? 'b-green' : (mv.env.cls === 'bad' ? 'b-red' : (mv.env.cls === 'warn' ? 'b-orange' : 'b-violet'))));
-      setA(c.econ.el, 'data-tip', '城市经济：' + mv.env.label + ' · ' + (L ? L.y + ' 年 GDP ' + UI.fmtBig(L.nom) : '本年 GDP 预测 ' + UI.fmtBig(mv.fc.nom)) + ' · 点击查看');
+      setA(c.econ.el, 'data-tip', '城市经济：' + mv.env.label + ' · ' + (L ? L.y + ' 年 GDP ' + UI.fmtBig(L.nom) : '本年 GDP 预测 ' + UI.fmtBig(mv.fc.nom)) + taxHint + ' · 点击查看');
     }
     const sat = g.econ.sat;
     setH(c.sat.v, Math.round(sat) + ' ' + trend(sat, prev && prev.sat, true));
@@ -2088,12 +2110,13 @@
     const pvSt = (CM.Private && CM.Private.planState) ? CM.Private.planState(g) : null;
     const pvOrg = (pvSt && CM.Private.planOrg) ? CM.Private.planOrg(g) : null;
     const pvKey = pvSt && pvOrg ? ('|pv:' + pvSt.orgId + ':' + pvSt.coPayMode + ':' + Math.round((pvOrg.fin && pvOrg.fin.cash) || 0)) : '';
+    const dfKey = (CM.DraftFinance && CM.DraftFinance.signature) ? ('|df:' + CM.DraftFinance.signature(g, g.draft)) : '';
     const phaseIds = (g.draft.phaseIds && g.draft.phaseIds.length) ? g.draft.phaseIds : [];
     const phasePickOn = !!(this.tools && this.tools.phasePick);
     const phaseObj = phaseIds.length ? g.draftPhaseQuote(phaseIds) : null;
     const canPh = phaseObj ? g.canConfirm(phaseObj) : null;
     const phNetCost = (phaseObj && phaseObj.ev) ? Math.max(0, (phaseObj.ev.total || 0) - (phaseObj.ev.refund || 0)) : 0;
-    const key = g.draft.ver + '|' + (g.fleet && g.fleet.ver) + '|' + g.clock.y + '|' + can.ok + '|' + Math.round(g.econ.funds) + gfKey + pvKey + '|' + g.draft.pred.state + '|' + g.draft.undo.length + '|' + g.draft.redo.length + '|ph:' + phaseIds.join(',') + ':' + Math.round(phNetCost) + ':' + (canPh && canPh.ok ? 1 : 0) + ':' + (phasePickOn ? 1 : 0) + '|sl:' + sumKey;
+    const key = g.draft.ver + '|' + (g.fleet && g.fleet.ver) + '|' + g.clock.y + '|' + can.ok + '|' + Math.round(g.econ.funds) + gfKey + pvKey + dfKey + '|' + g.draft.pred.state + '|' + g.draft.undo.length + '|' + g.draft.redo.length + '|ph:' + phaseIds.join(',') + ':' + Math.round(phNetCost) + ':' + (canPh && canPh.ok ? 1 : 0) + ':' + (phasePickOn ? 1 : 0) + '|sl:' + sumKey;
     if (key === this._dbKey && ev === this._dbEval) return;
     this._dbKey = key; this._dbEval = ev;
     bar.classList.remove('hidden');
@@ -2196,10 +2219,16 @@
               ? h('span', { class: 'cost good' }, ic('coin'), '净回款 +' + U.fmtMoney(ev.refund - ev.total))
               : h('span', { class: 'cost' }, ic('coin'), U.fmtMoney(ev.total - ev.refund), h('span', { class: 'muted', style: { marginLeft: '4px', fontSize: '11px' } }, '含回款 ' + U.fmtMoney(ev.refund)))))
           : h('span', { class: 'cost' }, ic('coin'), U.fmtMoney(ev.total)));
+    const dfPlan = (!activePvOrg && can && can.dfPlan) ? can.dfPlan : ((!activePvOrg && CM.DraftFinance && CM.DraftFinance.evaluatePublic && !g.econ.isFree()) ? CM.DraftFinance.evaluatePublic(g, ev, g.draft.net) : null);
+    const dfChip = (dfPlan && dfPlan.hasNonFiscal)
+      ? h('span', { class: 'df-chip' + (dfPlan.ok && dfPlan.afford ? '' : ' bad'), 'data-tip': '点击展开「建设草案」面板调整各线路融资来源' },
+          '融资 ' + U.fmtMoney(dfPlan.totals.leveraged) + ' · 财政现付 ' + U.fmtMoney(dfPlan.totals.fiscal))
+      : null;
     bar.append.apply(bar, [
       h('button', { class: 'db-main', 'data-tip': '查看草案详情：变更、费用与效果预测', onclick: function () { self.openPage('build', null, { root: true }); } },
         h('span', { class: 'db-slot-dot', style: { background: curSlot.color } }), h('b', null, curSlot.shortName + '草案'), h('span', { class: 'muted' }, n + ' 项'),
         totalCostEl,
+        dfChip,
         pvChip, (!activePvOrg && CM.Guangfo && CM.Guangfo.draftChip) ? CM.Guangfo.draftChip(g, ev) : null, CM.Twin && CM.Twin.draftChip ? CM.Twin.draftChip(g) : null),
       otherDrafts.length ? h('div', { class: 'db-slots' }, ...otherDrafts.map(mkSlotPill)) : null,
       pvModes,
@@ -2971,26 +3000,43 @@
           if (lm) {
             const cn = lm.cityNet || {}, cp = lm.cityPop || {};
             const fmtNet = v => (v >= 0 ? '+' : '') + U.fmtNum(v);
-            const sumRow = h('div', { style: { display: 'grid', gridTemplateColumns: 'repeat(3,1fr)', gap: '4px', margin: '6px 0', fontSize: '11px' } },
-              ['nj', 'ms', 'cz'].map(cid => h('div', { style: { padding: '4px 6px', borderRadius: '6px', background: 'rgba(127,127,127,0.08)' } },
-                h('div', { style: { opacity: 0.72 } }, { nj: '南京', ms: '马鞍山', cz: '滁州' }[cid]),
-                h('b', null, ((cp[cid] || 0) / 10000).toFixed(1) + '万'),
-                h('div', { style: { color: (cn[cid] || 0) >= 0 ? '#0f9d6e' : '#d64545', fontWeight: 600 } }, fmtNet(cn[cid] || 0) + '/月')
-              ))
-            );
-            box.appendChild(sumRow);
+            const cKeys = Object.keys(cp);
+            if (cKeys.length >= 2) {
+              const sumRow = h('div', { style: { display: 'grid', gridTemplateColumns: 'repeat(' + Math.min(3, cKeys.length) + ',1fr)', gap: '4px', margin: '6px 0', fontSize: '11px' } },
+                cKeys.slice(0, 6).map(cid => h('div', { style: { padding: '4px 6px', borderRadius: '6px', background: 'rgba(127,127,127,0.08)' } },
+                  h('div', { style: { opacity: 0.72 } }, (CM.PopFlow && CM.PopFlow.cityLabelOf) ? CM.PopFlow.cityLabelOf(gPF, cid) : cid),
+                  h('b', null, ((cp[cid] || 0) / 10000).toFixed(1) + '万'),
+                  h('div', { style: { color: (cn[cid] || 0) >= 0 ? '#0f9d6e' : '#d64545', fontWeight: 600 } }, fmtNet(cn[cid] || 0) + '/月')
+                ))
+              );
+              box.appendChild(sumRow);
+            }
             const topIn = lm.nodes.slice().sort((a, b) => b.net - a.net).slice(0, 5);
             const topOut = lm.nodes.slice().sort((a, b) => a.net - b.net).slice(0, 5);
+            const facBox = h('div', { class: 'pf-legend-factors' });
+            const drawFac = function (nd) {
+              if (!nd || !nd.factors) { facBox.innerHTML = ''; return; }
+              const f = nd.factors;
+              facBox.replaceChildren(
+                h('div', { class: 'tiny', style: { fontWeight: 600, marginBottom: '3px' } }, nd.name + ' · 五因子吸引力'),
+                ...[['岗位拉动', f.jobs, true], ['轨交通勤', f.rail, true], ['公服水平', f.svc, true], ['地价挤出', f.landCost, false], ['票价负担', f.fareBurden, false]].map(([lbl, v, pos]) =>
+                  h('div', { class: 'pf-factor-row tiny' },
+                    h('span', { class: 'muted' }, lbl),
+                    h('span', { class: 'pf-factor-track' }, h('i', { class: pos ? 'pos' : 'neg', style: { width: Math.min(100, Math.abs(v || 0)) + '%' } })),
+                    h('b', { class: 'num ' + (pos ? 'good' : 'warn') }, (v > 0 ? '+' : '') + v))));
+            };
+            if (topIn[0]) drawFac(topIn[0]);
             const makeChips = (list, color) => h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: '4px', marginTop: '3px' } },
               list.map(nd => h('button', {
                 class: 'btn sm ghost', style: { padding: '1px 6px', fontSize: '11px', color: color },
-                onclick: function () { R.flyTo(nd.x, nd.y, Math.max(R.cam.zoom, 14)); }
+                onclick: function () { R.flyTo(nd.x, nd.y, Math.max(R.cam.zoom, 14)); drawFac(nd); }
               }, nd.name + ' ' + fmtNet(nd.net)))
             );
             box.appendChild(h('div', { style: { fontSize: '11px', marginTop: '4px', opacity: 0.85 } }, '净流入 Top 5（点击定位）'));
             box.appendChild(makeChips(topIn, '#0f9d6e'));
             box.appendChild(h('div', { style: { fontSize: '11px', marginTop: '5px', opacity: 0.85 } }, '净流出 Top 5（点击定位）'));
             box.appendChild(makeChips(topOut, '#d64545'));
+            box.appendChild(facBox);
             if (lm.topFlows && lm.topFlows.length) {
               box.appendChild(h('div', { style: { fontSize: '11px', marginTop: '5px', opacity: 0.85 } }, '主要迁移走廊 Top 5'));
               for (const fl of lm.topFlows.slice(0, 5)) {
@@ -3174,17 +3220,17 @@
   UI.prototype.openTop = function (key) {
     const top = this.stack[this.stack.length - 1], open = !!top && !this.right.classList.contains('closed');
     if (key === 'date') this.openPage('date', null, { toggle: true, root: true });
-    // 资金 / 经济增长 / 城市与资本：统一入口为宽屏「城市与资本」工作台，方案 A 一步直达对应页签
+    // 资金 / 经济增长 / 城市与资本：统一入口为宽屏 4 页签工作台
     else if (key === 'money' || key === 'econ') {
       const isHub = open && (top.kind === 'development' || top.kind === 'finance');
       if (key === 'money') {
-        if (isHub && this._hubTab === 'cap') { this.closePanel(); return; }
-        this._hubTab = 'cap'; this.finTab = 'cap';
-        this.openPage('development', 'cap', { root: true });
+        if (isHub && this._hubTab === 'fiscal' && this._capTab === 'budget') { this.closePanel(); return; }
+        this._hubTab = 'fiscal'; this._capTab = 'budget'; this.finTab = 'budget';
+        this.openPage('development', 'budget', { root: true });
       } else {
-        if (isHub && this._hubTab === 'fisc' && this._fiscSub === 'econ') { this.closePanel(); return; }
-        this._hubTab = 'fisc'; this._fiscSub = 'econ'; this.finTab = 'econ';
-        this.openPage('development', 'fisc', { root: true });
+        if (isHub && this._hubTab === 'fiscal' && this._capTab === 'macro') { this.closePanel(); return; }
+        this._hubTab = 'fiscal'; this._capTab = 'macro'; this.finTab = 'macro';
+        this.openPage('development', 'macro', { root: true });
       }
     }
     else if (key === 'tasks') {
@@ -3686,6 +3732,118 @@
     if (refreshFn) refreshFn();
     return secEl;
   };
+  // ---------------- 建设草案：按线路融资面板（v5.82） ----------------
+  UI.prototype.draftFinanceBlock = function () {
+    const g = this.g(), DF = CM.DraftFinance, self = this;
+    if (!g || !g.draft || !DF || !g.econ || g.econ.isFree()) return null;
+    const d = g.draft;
+    const phaseIds = (d.phaseIds && d.phaseIds.length) ? d.phaseIds : null;
+    const ph = phaseIds ? g.draftPhaseQuote(phaseIds) : null;
+    const ev = (ph && ph.ev) ? ph.ev : g.draftEval();
+    const targetNet = (ph && ph.net) ? ph.net : d.net;
+    const netTotal = Math.max(0, (ev && ev.total || 0) - (ev && ev.refund || 0));
+    if (netTotal <= 0.5) return null;
+
+    const pvOrg = CM.Private && CM.Private.planOrg ? CM.Private.planOrg(g) : null;
+    const isPriv = !!pvOrg;
+    const multi = !!(g.econ.cityAccounts && CM.Guangfo && CM.Guangfo.ids && CM.Guangfo.ids.length >= 2);
+    const plan = isPriv ? DF.evaluatePrivate(g, ev, targetNet, pvOrg) : DF.evaluatePublic(g, ev, targetNet);
+    if (!plan) return null;
+    const lineRows = isPriv ? (plan.linePlan || []) : (plan.lines || []);
+    const sumTxt = isPriv
+      ? ('本市补差 ' + U.fmtMoney(plan.govUpfront || 0) + (plan.govApM > 0 ? (' + PPP ' + U.fmtMoney(plan.govApM) + '/月') : ''))
+      : ('财政现付 ' + U.fmtMoney(plan.totals.fiscal) + (plan.totals.leveraged > 0 ? (' · 融资 ' + U.fmtMoney(plan.totals.leveraged)) : ''));
+
+    return this.sec('dr-finance', '按线路融资配置', (phaseIds ? '本期 · ' : '') + sumTxt, function () {
+      const box = h('div', { class: 'df-wrap' });
+      if (!isPriv) {
+        box.appendChild(h('div', { class: 'df-summary' },
+          h('div', { class: 'df-kpi' }, h('span', null, '财政现付'), h('b', { class: plan.afford ? '' : 'bad' }, U.fmtMoney(plan.totals.fiscal))),
+          h('div', { class: 'df-kpi' }, h('span', null, '融资撬动'), h('b', { class: plan.totals.leveraged > 0 ? 'good' : '' }, U.fmtMoney(plan.totals.leveraged))),
+          h('div', { class: 'df-kpi' }, h('span', null, '新增月付'), h('b', null, plan.totals.monthly > 0 ? (U.fmtMoney(plan.totals.monthly) + '/月') : '0'))));
+      } else {
+        box.appendChild(h('div', { class: 'df-summary' },
+          h('div', { class: 'df-kpi' }, h('span', null, '私企自筹'), h('b', null, U.fmtMoney(plan.privPay || 0))),
+          h('div', { class: 'df-kpi' }, h('span', null, '本市补差'), h('b', { class: plan.afford ? '' : 'bad' }, U.fmtMoney(plan.govUpfront || 0))),
+          h('div', { class: 'df-kpi' }, h('span', null, 'PPP 月付'), h('b', null, plan.govApM > 0 ? (U.fmtMoney(plan.govApM) + '/月') : '0'))));
+      }
+
+      if (lineRows.length >= 2) {
+        const quickList = isPriv ? [['loan', '全银行贷'], ['equity', '全股权'], ['ppp', '全PPP']] : [['fiscal', '全财政'], ['bond', '全发债'], ['ppp', '全PPP']];
+        box.appendChild(h('div', { class: 'df-quick' },
+          h('span', { class: 'tiny muted' }, '快捷统配：'),
+          ...quickList.map(function (it) {
+            return h('button', { type: 'button', class: 'btn xs ghost', onclick: function () { DF.setAll(g, it[0]); self.rerenderPage(); } }, it[1]);
+          })));
+      }
+
+      const privOrgs = (g.companies || []).filter(function (c) { return c && c.kind === 'private'; });
+      const modes = isPriv ? DF.PRIV_MODES : DF.PUB_MODES.filter(function (m) { return m.id !== 'spv' || multi; });
+      const displayRows = isPriv && !lineRows.length
+        ? DF.extractLineCosts(g, ev, targetNet).map(function (grp) {
+            return { key: grp.key, name: grp.name, color: grp.color, cost: grp.cost, mode: plan.coPayMode || 'equity', ok: plan.ok, msg: plan.gap === 0 ? '自筹全覆盖（本市 0 元）' : '按全局补差方式出资' };
+          })
+        : lineRows;
+
+      for (const row of displayRows) {
+        const card = h('div', { class: 'df-line-card' + (row.ok === false ? ' bad' : '') });
+        card.appendChild(h('div', { class: 'df-line-hd' },
+          h('i', { class: 'df-dot', style: { background: row.color || '#2f6fb6' } }),
+          h('b', { class: 'df-lname' }, row.name),
+          h('span', { class: 'num df-lcost' }, U.fmtMoney(row.cost))));
+        const modeBar = h('div', { class: 'df-modes' });
+        for (const m of modes) {
+          const disabled = row.key === DF.SHARED_KEY && (m.id === 'ppp' || m.id === 'spv');
+          modeBar.appendChild(h('button', {
+            type: 'button',
+            class: 'df-mbtn' + (row.mode === m.id ? ' on' : ''),
+            disabled: disabled,
+            onclick: function () { DF.set(g, row.key, { mode: m.id }); self.rerenderPage(); },
+          }, m.label));
+        }
+        card.appendChild(modeBar);
+
+        if (!isPriv && row.mode === 'bond') {
+          const sel = h('select', { class: 'df-sel', onchange: function (e) { DF.set(g, row.key, { mode: 'bond', bondKind: e.target.value }); self.rerenderPage(); } });
+          for (const bk of DF.BOND_KINDS) {
+            const opt = h('option', { value: bk.id }, bk.label);
+            if ((row.bondKind || 'special') === bk.id) opt.selected = true;
+            sel.appendChild(opt);
+          }
+          card.appendChild(h('div', { class: 'df-sub' }, h('span', { class: 'tiny muted' }, '债券品种：'), sel));
+        } else if (!isPriv && row.mode === 'ppp' && privOrgs.length > 0) {
+          const sel = h('select', { class: 'df-sel', onchange: function (e) { DF.set(g, row.key, { mode: 'ppp', orgId: Number(e.target.value) }); self.rerenderPage(); } });
+          for (const org of privOrgs) {
+            const opt = h('option', { value: String(org.id) }, org.name);
+            if (row.pppOrg && String(row.pppOrg.id) === String(org.id)) opt.selected = true;
+            sel.appendChild(opt);
+          }
+          card.appendChild(h('div', { class: 'df-sub' }, h('span', { class: 'tiny muted' }, '合作私铁：'), sel));
+        }
+        if (row.msg) card.appendChild(h('div', { class: 'df-msg' + (row.ok === false ? ' bad' : '') }, row.msg));
+        box.appendChild(card);
+      }
+
+      if (plan.fiscalPreview && plan.fiscalPreview.before && plan.fiscalPreview.after) {
+        const fp = plan.fiscalPreview, b = fp.before, a = fp.after;
+        const lvCls = a.level === 'red' ? 'bad' : (a.level === 'orange' || a.level === 'warn' ? 'warn' : 'good');
+        box.appendChild(h('div', { class: 'fisc-draft-check' },
+          h('div', { class: 'row between', style: { gap: '6px', flexWrap: 'wrap' } },
+            h('span', { class: 'tiny', style: { fontWeight: 600 } }, '落地后财政体检 · ' + fp.cityName),
+            h('span', { class: 'tag ' + lvCls }, a.grade + ' · ' + a.label)),
+          h('div', { class: 'tiny muted num', style: { marginTop: '3px' } },
+            '广义负债率 ' + Math.round(b.broadPct * 100) + '% → ' + Math.round(a.broadPct * 100) + '%' +
+            ' · DSCR ' + (b.dscr >= 3.4 ? '≥3.0×' : b.dscr.toFixed(2) + '×') + ' → ' + (a.dscr >= 3.4 ? '≥3.0×' : a.dscr.toFixed(2) + '×') +
+            (fp.addDebt > 0.5 ? (' · 新增广义债 ' + U.fmtMoney(fp.addDebt)) : '')),
+          fp.warnText ? h('div', { class: 'tiny warn', style: { marginTop: '3px' } }, fp.warnText) : null));
+      }
+      if (plan.reason && (!plan.ok || !plan.afford)) {
+        box.appendChild(h('div', { class: 'callout warn', style: { marginTop: '6px' } }, plan.reason));
+      }
+      return box;
+    }, true, 'wallet');
+  };
+
   UI.prototype.page_build = function () {
     const g = this.g(), self = this;
     const el = h('div');
@@ -3720,6 +3878,8 @@
     if (neighbor) el.appendChild(neighbor);
     const gfSplit = CM.Guangfo && CM.Guangfo.draftSection ? CM.Guangfo.draftSection(g, ev) : null;
     if (gfSplit) el.appendChild(gfSplit);
+    const finBlock = this.draftFinanceBlock ? this.draftFinanceBlock() : null;
+    if (finBlock) el.appendChild(finBlock);
     const phaseBlock = this.draftPhaseBlock(); if (phaseBlock) el.appendChild(phaseBlock);
     const nAdd = ev.changes.add.length, nMod = ev.changes.mod.length, nDel = ev.changes.del.length;
     el.appendChild(this.sec('dr-changes', '变更内容', nAdd + ' 新建 · ' + nMod + ' 修改 · ' + nDel + ' 拆除', function () {
