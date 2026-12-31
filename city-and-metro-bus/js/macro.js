@@ -246,32 +246,39 @@
     }
     return clamp(score, 0, 1);
   }
+  let _inDebtPen = false;
   function debtPenaltyOf(g, share) {
+    if (_inDebtPen) return 0;
     const E = g && g.econ;
     if (!E || (E.isFree && E.isFree())) return 0;
-    const multi = !!(E.cityAccounts && CM.Guangfo && CM.Guangfo.ids && CM.Guangfo.ids.length >= 2);
-    let aud = null;
-    if (CM.Fiscal && CM.Fiscal.audit) {
-      try { aud = CM.Fiscal.audit(g, multi ? 'all' : 'main'); } catch (_) { aud = null; }
+    _inDebtPen = true;
+    try {
+      const multi = !!(E.cityAccounts && CM.Guangfo && CM.Guangfo.ids && CM.Guangfo.ids.length >= 2);
+      let aud = null;
+      if (CM.Fiscal && CM.Fiscal.audit) {
+        try { aud = CM.Fiscal.audit(g, multi ? 'all' : 'main'); } catch (_) { aud = null; }
+      }
+      const y = (g.clock && g.clock.y) || CFG.START.y;
+      const overdue = E.overdue || 0;
+      const odMonths = (aud && aud.overdueMonths) || E.overdueMonths || 0;
+      if (overdue > 0.5 || (aud && aud.level === 'red')) {
+        return -0.08 - Math.min(0.02, odMonths * 0.005);
+      }
+      const broadPct = aud ? aud.broadPct : (E.principalDebt && E.baseGrant ? (E.principalDebt() / Math.max(1, E.baseGrant(y) * 12 * 9.0)) : 0);
+      if (broadPct >= 0.75 || (aud && aud.level === 'orange')) {
+        return -clamp(0.02 + Math.max(0, broadPct - 0.75) * 0.16, 0.02, 0.07);
+      }
+      if (E.sat != null && E.sat < 45) {
+        return -clamp(0.01 + ((45 - E.sat) / 45) * 0.03, 0.01, 0.04);
+      }
+      const grade = aud ? aud.grade : 'AAA';
+      if ((grade === 'AAA' || grade === 'AA+') && (E.sat == null || E.sat >= 65) && (share || 0) > 0.05) {
+        return clamp(0.01 + Math.max(0, ((E.sat || 65) - 65) / 35) * 0.02, 0.01, 0.03);
+      }
+      return 0;
+    } finally {
+      _inDebtPen = false;
     }
-    const y = (g.clock && g.clock.y) || CFG.START.y;
-    const overdue = E.overdue || 0;
-    const odMonths = (aud && aud.overdueMonths) || E.overdueMonths || 0;
-    if (overdue > 0.5 || (aud && aud.level === 'red')) {
-      return -0.08 - Math.min(0.02, odMonths * 0.005);
-    }
-    const broadPct = aud ? aud.broadPct : (E.principalDebt && E.baseGrant ? (E.principalDebt() / Math.max(1, E.baseGrant(y) * 12 * 9.0)) : 0);
-    if (broadPct >= 0.75 || (aud && aud.level === 'orange')) {
-      return -clamp(0.02 + Math.max(0, broadPct - 0.75) * 0.16, 0.02, 0.07);
-    }
-    if (E.sat != null && E.sat < 45) {
-      return -clamp(0.01 + ((45 - E.sat) / 45) * 0.03, 0.01, 0.04);
-    }
-    const grade = aud ? aud.grade : 'AAA';
-    if ((grade === 'AAA' || grade === 'AA+') && (E.sat == null || E.sat >= 65) && (share || 0) > 0.05) {
-      return clamp(0.01 + Math.max(0, ((E.sat || 65) - 65) / 35) * 0.02, 0.01, 0.03);
-    }
-    return 0;
   }
   // 采样：可达与分担、通勤、拥堵、TOD/R+P、枢纽/跨城、财政健康与基础设施滞后惩罚
   // 交通效率按工作日计算（通勤与工作出行的效率，v1.9 起显式取工作日结果，与此前的典型工作日口径一致）
@@ -633,30 +640,64 @@
       pi: pi, gap: gap, shock: shock, jobs: jobs, sim: Y > c.histEnd,
     };
   }
-  Macro.view = function (g) {
-    const st = g.macro, c = Macro.config();
+  // O(1) 轻量宏观因子（供 Fiscal 等模块调用，绝不反调 Fiscal.audit / teSample / forecast，避免循环依赖）
+  Macro.fastFactors = function (g) {
+    const st = g && g.macro, c = Macro.config();
     if (!st || !c) return null;
-    const Y = g.clock.y, last = st.rec.length ? st.rec[st.rec.length - 1] : null;
+    const Y = (g.clock && g.clock.y) || CFG.START.y;
     const dev = devOf(st, c, Y), prevDev = devOf(st, c, Y - 1), mom = (1 + dev) / (1 + prevDev) - 1;
-    const s = teSample(g), parts = teParts(st.te0, s);
     const playCum = st.playCum > 0 ? st.playCum : 1;
-    const playerIdx = st.teEff * playCum;
-    const driftAnnual = driftOf(st.teEff);
-    const trend = U.interp(c.prod, Y);
-    const shocks = [];
-    for (const ev of allEvents(st, c)) {
-      const f = st.fired[ev.id]; if (!f) continue;
-      const now = lvAt(f, ev, Y), next = lvAt(f, ev, Y + 1);
-      if (Math.abs(now) < 5e-4 && Math.abs(next) < 5e-4 && !(ev.y === Y)) continue;
-      shocks.push({ ev: ev, f: f, now: now, next: next });
-    }
-    const fc = forecast(g, st, c);
+    const eff = st.teEff > 0 ? st.teEff : 1;
     return {
-      cfg: c, st: st, last: last, fc: fc, dev: dev, mom: mom, env: envOf(mom, dev), trend: trend, trendLabel: trendLabel(trend),
-      te: { now: s ? teRatio(st.te0, s) : st.teEff, eff: st.teEff, playCum: playCum, playerIdx: playerIdx, driftAnnual: driftAnnual, parts: parts, sample: s, base: st.te0 },
-      shocks: shocks, fisc: st.fisc, sim: Y > c.histEnd, histEnd: c.histEnd, factors: Macro.cityFactors(g),
-      upcoming: eventsOf(c).filter(function (ev) { return !st.fired[ev.id] && ev.y <= c.histEnd; }).length,
+      dev: dev, mom: mom, env: envOf(mom, dev),
+      te: { eff: eff, playCum: playCum, playerIdx: eff * playCum },
     };
+  };
+  let _inMacroView = false;
+  Macro.view = function (g) {
+    const st = g && g.macro, c = Macro.config();
+    if (!st || !c) return null;
+    if (_inMacroView) return Macro.fastFactors(g);
+    const Y = g.clock.y;
+    const key = [
+      g.rev || 0, Y, g.clock.m || 1,
+      g.city ? g.city.version : 0, g.netVersion || 0,
+      g.model ? (g.model.version || 0) : 0,
+      st.rec ? st.rec.length : 0, st.cur ? st.cur.n : 0,
+      st.teEff, st.playCum,
+      g.econ ? Math.round(g.econ.funds || 0) : 0,
+      g.econ ? Math.round(g.econ.overdue || 0) : 0,
+      g.fiscal ? (g.fiscal._ver || 0) : 0,
+    ].join('|');
+    if (st._viewCache && st._viewCache.key === key) return st._viewCache.val;
+    _inMacroView = true;
+    try {
+      const last = st.rec.length ? st.rec[st.rec.length - 1] : null;
+      const dev = devOf(st, c, Y), prevDev = devOf(st, c, Y - 1), mom = (1 + dev) / (1 + prevDev) - 1;
+      const s = teSample(g), parts = teParts(st.te0, s);
+      const playCum = st.playCum > 0 ? st.playCum : 1;
+      const playerIdx = st.teEff * playCum;
+      const driftAnnual = driftOf(st.teEff);
+      const trend = U.interp(c.prod, Y);
+      const shocks = [];
+      for (const ev of allEvents(st, c)) {
+        const f = st.fired[ev.id]; if (!f) continue;
+        const now = lvAt(f, ev, Y), next = lvAt(f, ev, Y + 1);
+        if (Math.abs(now) < 5e-4 && Math.abs(next) < 5e-4 && !(ev.y === Y)) continue;
+        shocks.push({ ev: ev, f: f, now: now, next: next });
+      }
+      const fc = forecast(g, st, c);
+      const val = {
+        cfg: c, st: st, last: last, fc: fc, dev: dev, mom: mom, env: envOf(mom, dev), trend: trend, trendLabel: trendLabel(trend),
+        te: { now: s ? teRatio(st.te0, s) : st.teEff, eff: st.teEff, playCum: playCum, playerIdx: playerIdx, driftAnnual: driftAnnual, parts: parts, sample: s, base: st.te0 },
+        shocks: shocks, fisc: st.fisc, sim: Y > c.histEnd, histEnd: c.histEnd, factors: Macro.cityFactors(g),
+        upcoming: eventsOf(c).filter(function (ev) { return !st.fired[ev.id] && ev.y <= c.histEnd; }).length,
+      };
+      st._viewCache = { key: key, val: val };
+      return val;
+    } finally {
+      _inMacroView = false;
+    }
   };
   Macro.kindName = function (k) { return KIND_NAME[k] || '经济事件'; };
   // 参考：全国 / 地区的实际增速（公开统计的近似值），与地图范围的游戏数据分开展示

@@ -164,6 +164,7 @@
       sl: ['sl', 'sl2000'],
       gba: ['gba', 'gba2027', 'gba2035'],
       cd: ['cd', 'cd2000'],
+      hezhou: ['hezhou', 'hezhou26'],
     };
     const SCENARIO_TAG = {
       ms: '无地铁开局', ms27: '宁马初通', ms30: '扩网模拟',
@@ -180,6 +181,7 @@
       sl: '1980 无地铁', sl2000: '2000 既有线网',
       gba: '2010 早期城际', gba2027: '2027 既有全网', gba2035: '2035 规划落地',
       cd: '2010 年开局', cd2000: '2000 年开局',
+      hezhou: '1985 起飞期', hezhou26: '2026 都会期',
     };
     const cardOf = function (id) {
       for (const k in variants) if (variants[k].includes(id) && CM.MAPS[k]) return k;

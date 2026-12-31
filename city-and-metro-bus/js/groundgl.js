@@ -112,7 +112,7 @@
     ' float a = clamp(hw + 0.5 - d, 0.0, 1.0); if (hw < 0.5) a *= hw * 2.0;',
     ' float ppc = uPPC * invWpp;',   // 每格像素（按原位图级别的口径）
     ' if (uFade.y > 0.0) a *= smoothstep(uFade.x, uFade.y, ppc);',
-    ' if (uDash.w > 0.5 && ppc >= uDash.z) { float s = vS0 + vLen * hc * vInvWpp.y / invWpp; if (mod(s, uDash.x + uDash.y) > uDash.x) discard; }',
+    ' if (uDash.w > 1.5) { float s = vS0 + vLen * hc * vInvWpp.y / invWpp; float p = mod(s, uDash.x + uDash.y * 2.0 + uDash.z); if (p > uDash.x && (p < uDash.x + uDash.y || p > uDash.x + uDash.y + uDash.z)) discard; } else if (uDash.w > 0.5 && ppc >= uDash.z) { float s = vS0 + vLen * hc * vInvWpp.y / invWpp; if (mod(s, uDash.x + uDash.y) > uDash.x) discard; }',
     ' a *= uColor.a * uAlpha; if (a < 0.004) discard;',
     ' vec3 col = uColor.rgb;',
     ' if (uDetail > 0.0 && uRoad < 0.0) a *= 0.29 * (1.0 - smoothstep(0.01,0.71,d/max(hw,0.5)));',
@@ -782,12 +782,26 @@
     if (W1) v4(W1.mat.uniforms.uColor, parseColor(TH.night ? '#3f3a33' : '#8f8573')); if (W2) v4(W2.mat.uniforms.uColor, parseColor(TH.night ? '#6a6252' : '#cfc4ad'));
     const W3 = lineLayer(this, 'cwallCase', -80, cw, { ww: 0.05, wp: 3.2 }), W4 = lineLayer(this, 'cwallCore', -79, cw, { ww: 0.03, wp: 1.9 });
     if (W3) v4(W3.mat.uniforms.uColor, parseColor(TH.night ? '#3a3d42' : '#7d8188')); if (W4) v4(W4.mat.uniforms.uColor, parseColor(TH.night ? '#7a7e84' : '#e6e6e2'));
-    // 国界（v3.6，D.borders）：与平面图相同的衬底与紫色虚线
-    const bc = new LineBuf();
-    for (const b of D.borders || []) { const f = []; for (const p of b.ring) f.push(p[0], p[1]); bc.poly(f, 0, 0, true); }
-    const B1 = lineLayer(this, 'borderCase', -78.6, bc, { ww: 0.05, wp: 3.6 }), B2 = lineLayer(this, 'borderCore', -78.5, bc, { ww: 0.022, wp: 1.5 });
+    // 国界与政区界（v3.6，D.borders）：兼容虚线国界、gray 白衬底灰点划线与 solid 连续实线（outer 外围国界 / 内部政区界），严格尊重 b.open 避免斜穿封口
+    const bcDash = new LineBuf(), bcGray = new LineBuf(), bcSolid = new LineBuf(), bcOuter = new LineBuf();
+    for (const b of D.borders || []) {
+      const f = [];
+      for (const p of b.ring) f.push(p[0], p[1]);
+      const buf = b.solid ? (b.outer ? bcOuter : bcSolid) : (b.gray ? bcGray : bcDash);
+      buf.poly(f, 0, 0, !b.open);
+    }
+    const B1 = lineLayer(this, 'borderCase', -78.6, bcDash, { ww: 0.05, wp: 3.6 }), B2 = lineLayer(this, 'borderCore', -78.5, bcDash, { ww: 0.022, wp: 1.5 });
     if (B1) v4(B1.mat.uniforms.uColor, parseColor(TH.night ? 'rgba(24,20,34,0.6)' : 'rgba(255,255,255,0.8)'));
     if (B2) { v4(B2.mat.uniforms.uColor, parseColor(TH.night ? '#b89ce0' : '#6d3fa2')); B2.mat.uniforms.uDash.value.set(0.14, 0.08, 0, 1); }
+    const BG1 = lineLayer(this, 'borderGrayCase', -78.55, bcGray, { ww: 0.055, wp: 3.8 }), BG2 = lineLayer(this, 'borderGrayCore', -78.45, bcGray, { ww: 0.024, wp: 1.6 });
+    if (BG1) v4(BG1.mat.uniforms.uColor, parseColor(TH.night ? 'rgba(18,22,32,0.75)' : 'rgba(255,255,255,0.92)'));
+    if (BG2) { v4(BG2.mat.uniforms.uColor, parseColor(TH.night ? '#94a3b8' : '#64748b')); BG2.mat.uniforms.uDash.value.set(0.16, 0.06, 0.035, 2); }
+    const BS1 = lineLayer(this, 'borderSolidCase', -78.4, bcSolid, { ww: 0.075, wp: 4.0 }), BS2 = lineLayer(this, 'borderSolidCore', -78.3, bcSolid, { ww: 0.034, wp: 2.0 });
+    if (BS1) v4(BS1.mat.uniforms.uColor, parseColor(TH.night ? 'rgba(18,16,28,0.78)' : 'rgba(255,255,255,0.92)'));
+    if (BS2) { v4(BS2.mat.uniforms.uColor, parseColor(TH.night ? '#a78bfa' : '#6d28d9')); BS2.mat.uniforms.uDash.value.set(1, 0, 0, 1); }
+    const BO1 = lineLayer(this, 'borderOuterCase', -78.2, bcOuter, { ww: 0.095, wp: 4.8 }), BO2 = lineLayer(this, 'borderOuterCore', -78.1, bcOuter, { ww: 0.044, wp: 2.6 });
+    if (BO1) v4(BO1.mat.uniforms.uColor, parseColor(TH.night ? 'rgba(18,16,28,0.82)' : 'rgba(255,255,255,0.95)'));
+    if (BO2) { v4(BO2.mat.uniforms.uColor, parseColor(TH.night ? '#f59e0b' : '#7c2d12')); BO2.mat.uniforms.uDash.value.set(1, 0, 0, 1); }
     // 校园和地标的完整分区先于水面与道路。
     const under = new PolyBuf(true), rec0 = new FlatRec(under);
     const plots=fm?.plots;
@@ -963,6 +977,16 @@
     this.S.uNear.value = cam.near;
     this.S.uPPC.value = Math.min(pr, 1.5) / pr;
     this.S.uAlpha.value = alpha;
+    // 远景视距剔除不可见高密支路与装饰层（与 PAVE_FS / uFade 下限一致，视觉零差异）
+    const maxPpc = R.p3
+      ? (sz.y / Math.max(1e-3, 2 * this.S.uTanH.value * Math.max(0.5, cam.position.y))) * this.S.uPPC.value
+      : R.z * Math.min(pr, 1.5);
+    const visSt = maxPpc >= 13.5, visPe = maxPpc >= 12.5;
+    let Ltmp;
+    if ((Ltmp = this.layers.get('stCase'))) Ltmp.mesh.visible = visSt;
+    if ((Ltmp = this.layers.get('stCore'))) Ltmp.mesh.visible = visSt;
+    if ((Ltmp = this.layers.get('shore'))) Ltmp.mesh.visible = visSt;
+    if ((Ltmp = this.layers.get('parkEdge'))) Ltmp.mesh.visible = visPe;
     // 水面波纹（v3.3）：白天约 ±2%、夜里约 ±3% 亮度；减少动态效果时停在一帧
     this.S.uRip.value = R.th && R.th.night ? 0.03 : 0.02;
     if (!(CM.Settings && CM.Settings.reducedMotion && CM.Settings.reducedMotion())) this.S.uTime.value = (R.time || 0) % 6283.2;

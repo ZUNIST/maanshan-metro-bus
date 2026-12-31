@@ -362,23 +362,138 @@ for (const row of G.water) {
   if (rings.length) { waterOut.push([nm(name)].concat(rings)); stats.water++; }
 }
 
-const roadsOut = [], streetsOut = [];
+const roadsRaw = [];
 for (const row of G.roads) {
   const name = G.names[row[0]] || '';
   const pts = dec(row[3]).map((v, i) => i % 2 ? py(v) : px(v));
   for (const run of clipLine(pts)) {
-    const s = enc(dp(run, 0.08, false));
-    if (s.length < 4) continue;
-    roadsOut.push([nm(name), row[1], row[2], s]);
-    streetsOut.push(s);
-    stats.roads++;
+    const f = dp(run, 0.08, false);
+    if (f.length >= 4) roadsRaw.push({ n: nm(name), cls: row[1], br: row[2], pts: f });
   }
 }
+
+// ---------- 路网整理：合并共属性首尾相连折线 + 剔除孤立碎片短线 ----------
+const ptKey = (x, y) => `${Math.round(x * 100)},${Math.round(y * 100)}`;
+const polyLen = (pts) => {
+  let l = 0;
+  for (let i = 2; i < pts.length; i += 2) l += Math.hypot(pts[i] - pts[i - 2], pts[i + 1] - pts[i - 1]);
+  return l;
+};
+
+// 1) 按 (name, cls, br) 合并首尾相连段
+const byGroup = new Map();
+for (const r of roadsRaw) {
+  const gk = `${r.n}|${r.cls}|${r.br}`;
+  if (!byGroup.has(gk)) byGroup.set(gk, []);
+  byGroup.get(gk).push(r);
+}
+const merged = [];
+for (const list of byGroup.values()) {
+  const used = new Uint8Array(list.length);
+  const endMap = new Map();
+  const addEnd = (k, idx) => { if (!endMap.has(k)) endMap.set(k, []); endMap.get(k).push(idx); };
+  for (let i = 0; i < list.length; i++) {
+    const p = list[i].pts;
+    addEnd(ptKey(p[0], p[1]), i);
+    addEnd(ptKey(p[p.length - 2], p[p.length - 1]), i);
+  }
+  for (let i = 0; i < list.length; i++) {
+    if (used[i]) continue;
+    used[i] = 1;
+    let cur = list[i].pts.slice();
+    let changed = true;
+    while (changed) {
+      changed = false;
+      const tailK = ptKey(cur[cur.length - 2], cur[cur.length - 1]);
+      for (const j of (endMap.get(tailK) || [])) {
+        if (used[j]) continue;
+        const q = list[j].pts;
+        if (ptKey(q[0], q[1]) === tailK) {
+          cur = cur.concat(q.slice(2)); used[j] = 1; changed = true; break;
+        }
+        if (ptKey(q[q.length - 2], q[q.length - 1]) === tailK) {
+          for (let t = q.length - 4; t >= 0; t -= 2) cur.push(q[t], q[t + 1]);
+          used[j] = 1; changed = true; break;
+        }
+      }
+      const headK = ptKey(cur[0], cur[1]);
+      for (const j of (endMap.get(headK) || [])) {
+        if (used[j]) continue;
+        const q = list[j].pts;
+        if (ptKey(q[q.length - 2], q[q.length - 1]) === headK) {
+          cur = q.slice(0, -2).concat(cur); used[j] = 1; changed = true; break;
+        }
+        if (ptKey(q[0], q[1]) === headK) {
+          const rev = [];
+          for (let t = q.length - 2; t >= 2; t -= 2) rev.push(q[t], q[t + 1]);
+          cur = rev.concat(cur); used[j] = 1; changed = true; break;
+        }
+      }
+    }
+    merged.push({ n: list[i].n, cls: list[i].cls, br: list[i].br, pts: cur, len: polyLen(cur) });
+  }
+}
+
+// 2) 建立全局路网连通图（允许不同路名在交叉口连通），剔除孤立碎片短桩
+const cellKey = (x, y) => `${Math.round(x * 8)},${Math.round(y * 8)}`;
+const adj = new Map();
+for (let i = 0; i < merged.length; i++) {
+  const p = merged[i].pts;
+  for (let k = 0; k < p.length; k += 2) {
+    // 只取端点和步长节点做连通哈希
+    if (k !== 0 && k !== p.length - 2 && (k % 8 !== 0)) continue;
+    const ck = cellKey(p[k], p[k + 1]);
+    if (!adj.has(ck)) adj.set(ck, []);
+    adj.get(ck).push(i);
+  }
+}
+const compId = new Int32Array(merged.length).fill(-1);
+const compLen = [];
+const compCnt = [];
+for (let i = 0; i < merged.length; i++) {
+  if (compId[i] >= 0) continue;
+  const cid = compLen.length;
+  const q = [i];
+  compId[i] = cid;
+  let totL = 0, cnt = 0;
+  while (q.length) {
+    const u = q.pop();
+    totL += merged[u].len;
+    cnt++;
+    const p = merged[u].pts;
+    for (let k = 0; k < p.length; k += 2) {
+      if (k !== 0 && k !== p.length - 2 && (k % 8 !== 0)) continue;
+      for (const v of (adj.get(cellKey(p[k], p[k + 1])) || [])) {
+        if (compId[v] < 0) { compId[v] = cid; q.push(v); }
+      }
+    }
+  }
+  compLen.push(totL);
+  compCnt.push(cnt);
+}
+
+const roadsOut = [], streetsOut = [];
+let prunedFragments = 0;
+for (let i = 0; i < merged.length; i++) {
+  const r = merged[i], cid = compId[i];
+  // 剔除：孤立小连通片（总长 < 4.5 格且非干线/高速）、或极短碎段（< 0.55 格且无名低等级）
+  const isTinyComp = r.cls <= 2 && compLen[cid] < 4.5 && compCnt[cid] < 4;
+  const isMicroStub = r.cls <= 2 && r.len < 0.55 && r.n === 0;
+  if (isTinyComp || isMicroStub) { prunedFragments++; continue; }
+  const s = enc(dp(r.pts, 0.08, false));
+  if (s.length < 4) continue;
+  roadsOut.push([r.n, r.cls, r.br, s]);
+  streetsOut.push(s);
+  stats.roads++;
+}
+stats.prunedFragments = prunedFragments;
 for (const s of (G.streets || '').split('!')) {
   if (!s) continue;
   const pts = dec(s).map((v, i) => i % 2 ? py(v) : px(v));
   for (const run of clipLine(pts)) {
-    const c = enc(dp(run, 0.08, false));
+    const f = dp(run, 0.08, false);
+    if (polyLen(f) < 0.65) continue;
+    const c = enc(f);
     if (c.length >= 4) streetsOut.push(c);
   }
 }
@@ -467,172 +582,9 @@ for (const p of (G.places || [])) {
   stats.places++;
 }
 
-// ---------- 架空高密建成区城市干支路网生成（严格限定于和州 18 镇陆地内）----------
-function canDrawCell(x, y) {
-  const gx = Math.floor(x), gy = Math.floor(y);
-  if (gx < 2 || gy < 2 || gx >= W - 2 || gy >= H - 2) return false;
-  const idx = gy * W + gx;
-  return inHezhou[idx] === 1 && blocked[idx] === 0;
-}
-
-// 按给定中心与倾角（弧度）织入网格，自动沿河岸/山脚/镇界截断
-function addUrbanGrid(cfg) {
-  const { cx, cy, halfU, halfV, stepU, stepV, angleDeg, arterialEvery, namesU, namesV, bridgeFlag } = cfg;
-  const rad = angleDeg * Math.PI / 180;
-  const ux = Math.cos(rad), uy = Math.sin(rad);
-  const vx = -uy, vy = ux;
-  const emitAxis = (isU) => {
-    const halfA = isU ? halfV : halfU;
-    const halfB = isU ? halfU : halfV;
-    const stepA = isU ? stepV : stepU;
-    const pool = isU ? namesU : namesV;
-    let idx = 0;
-    for (let a = -halfA; a <= halfA + 0.01; a += stepA) {
-      const isArt = (idx % arterialEvery === 0);
-      const cls = isArt ? 2 : 1;
-      const roadName = pool[idx % pool.length];
-      let cur = [];
-      const flush = () => {
-        if (cur.length >= 6) {
-          const s = enc(dp(cur, 0.06, false));
-          if (s.length >= 4) {
-            roadsOut.push([nm(roadName), cls, bridgeFlag || 0, s]);
-            streetsOut.push(s);
-            stats.synthRoads++;
-          }
-        }
-        cur = [];
-      };
-      const marchStep = 0.5;
-      for (let b = -halfB; b <= halfB + 0.01; b += marchStep) {
-        const u = isU ? b : a;
-        const v = isU ? a : b;
-        const x = cx + u * ux + v * vx;
-        const y = cy + u * uy + v * vy;
-        if (canDrawCell(x, y)) cur.push(+x.toFixed(2), +y.toFixed(2));
-        else flush();
-      }
-      flush();
-      idx++;
-    }
-  };
-  emitAxis(true);
-  emitAxis(false);
-}
-
-// 1) 第一大组团：历阳 — 城北关厢 — 濮集 — 西埠 连片都市核
-const [lyCx, lyCy] = ll(31.718, 118.356);
-addUrbanGrid({
-  cx: lyCx, cy: lyCy, halfU: 17.5, halfV: 13.0, stepU: 1.75, stepV: 1.65,
-  angleDeg: -16, arterialEvery: 3,
-  namesU: ['历阳东路', '镇淮新街', '和州迎宾大道', '海峰西延路', '外滩中轴'],
-  namesV: ['历阳外滩大道', '文昌北延路', '历阳中央大道', '西埠官道', '滨江览胜路'],
-});
-// 历阳—濮集无缝连片走廊（缝合历阳北关与濮集坊市）
-const [lpCx, lpCy] = ll(31.756, 118.368);
-addUrbanGrid({
-  cx: lpCx, cy: lpCy, halfU: 12.0, halfV: 14.0, stepU: 1.85, stepV: 1.80,
-  angleDeg: -14, arterialEvery: 3,
-  namesU: ['北关正街', '和濮官道', '濮南横街', '北郊环路'],
-  namesV: ['濮历大道', '城北长街', '青溪东路', '北关外路'],
-});
-// 濮集坊市
-const [pjCx, pjCy] = ll(31.788, 118.380);
-addUrbanGrid({
-  cx: pjCx, cy: pjCy, halfU: 10.5, halfV: 8.5, stepU: 1.85, stepV: 1.85,
-  angleDeg: -12, arterialEvery: 3,
-  namesU: ['濮集正街', '濮集东路', '濮北横街'],
-  namesV: ['濮集长街', '濮集西路', '乌濮官道'],
-});
-// 西埠安居坊（向东衔接历阳西翼）
-const [xbCx, xbCy] = ll(31.768, 118.286);
-addUrbanGrid({
-  cx: xbCx, cy: xbCy, halfU: 10.5, halfV: 8.5, stepU: 1.85, stepV: 1.85,
-  angleDeg: -12, arterialEvery: 3,
-  namesU: ['西埠正街', '历西官道', '西埠北郭路', '安居坊街'],
-  namesV: ['西埠东路', '西郭路', '西埠书院路'],
-});
-
-// 2) 第二大组团：郑蒲关 — 天门港 — 姥桥 — 白桥 连片临港大城
-const [zpCx, zpCy] = ll(31.656, 118.352);
-addUrbanGrid({
-  cx: zpCx, cy: zpCy, halfU: 10.5, halfV: 9.5, stepU: 1.85, stepV: 1.85,
-  angleDeg: -10, arterialEvery: 3,
-  namesU: ['郑蒲关大道', '太阳河南街', '北港横街'],
-  namesV: ['郑蒲长街', '天门北延路', '江北滨水路'],
-});
-const [tmCx, tmCy] = ll(31.600, 118.318);
-addUrbanGrid({
-  cx: tmCx, cy: tmCy, halfU: 15.5, halfV: 12.0, stepU: 1.75, stepV: 1.75,
-  angleDeg: -8, arterialEvery: 3,
-  namesU: ['天门港大道', '郑蒲商埠路', '姥桥正街', '天门南郭路'],
-  namesV: ['和州大道南段', '天门渡路', '姥桥长街', '白桥滨江路'],
-});
-// 白桥南港坊
-const [bqCx, bqCy] = ll(31.538, 118.312);
-addUrbanGrid({
-  cx: bqCx, cy: bqCy, halfU: 8.5, halfV: 7.5, stepU: 1.9, stepV: 1.9,
-  angleDeg: -6, arterialEvery: 3,
-  namesU: ['白桥正街', '南港横路', '白桥东街'],
-  namesV: ['白桥长街', '天白大道', '江堤南路'],
-});
-// 沈巷实业坊
-const [sxCx, sxCy] = ll(31.463, 118.226);
-addUrbanGrid({
-  cx: sxCx, cy: sxCy, halfU: 9.5, halfV: 8.0, stepU: 1.9, stepV: 1.9,
-  angleDeg: 6, arterialEvery: 3,
-  namesU: ['沈家巷正街', '兴业坊路', '裕溪南岸路'],
-  namesV: ['沈巷中路', '西梁山大道', '沈巷东郭路'],
-});
-// 功桥转运坊
-const [gqCx, gqCy] = ll(31.568, 118.188);
-addUrbanGrid({
-  cx: gqCx, cy: gqCy, halfU: 6.5, halfV: 5.5, stepU: 2.0, stepV: 2.0,
-  angleDeg: 0, arterialEvery: 2,
-  namesU: ['功桥官道', '功桥中街'],
-  namesV: ['功桥长街', '功桥东路'],
-});
-
-// 3) 乌江扩张城（北关口岸大商埠）
-const [wjCx, wjCy] = ll(31.849, 118.453);
-addUrbanGrid({
-  cx: wjCx, cy: wjCy, halfU: 11.5, halfV: 10.5, stepU: 1.8, stepV: 1.8,
-  angleDeg: -20, arterialEvery: 3,
-  namesU: ['乌江关大道', '霸王渡大街', '霸王祠东路', '乌江西郭路'],
-  namesV: ['乌江界河路', '北关长街', '浦乌官道', '乌江南路'],
-});
-
-// 4) 环峰（小岘城）扩张城（西翼副中心）
-const [xxCx, xxCy] = ll(31.706, 118.099);
-addUrbanGrid({
-  cx: xxCx, cy: xxCy, halfU: 12.5, halfV: 10.5, stepU: 1.8, stepV: 1.8,
-  angleDeg: -6, arterialEvery: 3,
-  namesU: ['环峰正街', '小岘署前街', '褒禅西路', '环峰南郭路'],
-  namesV: ['小岘长街', '环峰东郭路', '昭关官道', '小岘西环路'],
-});
-
-// 5) 运漕古埠新城（沿裕溪河两岸扩张）+ 林头/铜闸节点
-const [yxCx, yxCy] = ll(31.423, 118.076);
-addUrbanGrid({
-  cx: yxCx, cy: yxCy, halfU: 10.5, halfV: 8.5, stepU: 1.85, stepV: 1.85,
-  angleDeg: 10, arterialEvery: 3,
-  namesU: ['运漕商埠街', '裕溪北岸路', '运漕东街', '漕运新街'],
-  namesV: ['运漕古镇街', '裕溪渡路', '运漕西街', '运漕长街'],
-});
-const [ltCx, ltCy] = ll(31.546, 117.956);
-addUrbanGrid({
-  cx: ltCx, cy: ltCy, halfU: 6.5, halfV: 5.5, stepU: 2.0, stepV: 2.0,
-  angleDeg: -4, arterialEvery: 2,
-  namesU: ['林头官道', '林头东街'],
-  namesV: ['林头长街', '太湖山北路'],
-});
-const [tzCx, tzCy] = ll(31.487, 118.075);
-addUrbanGrid({
-  cx: tzCx, cy: tzCy, halfU: 5.5, halfV: 4.5, stepU: 2.0, stepV: 2.0,
-  angleDeg: 2, arterialEvery: 2,
-  namesU: ['铜闸正街', '铜闸新街'],
-  namesV: ['铜闸长街', '裕溪东路'],
-});
+// ---------- 保留真实 OSM 路网（不再叠加人工矩形网格，确保建成区严格贴合真实道路走向）----------
+// 注：previously here was addUrbanGrid() which generated 530 synthetic rectangular grids.
+// 已移除，使道路网与建成区形态完全跟随真实路网与地形。
 
 // ---------- 输出 ----------
 const geo = {

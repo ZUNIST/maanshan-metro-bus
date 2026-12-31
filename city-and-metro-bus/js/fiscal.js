@@ -91,8 +91,34 @@
     if (!Array.isArray(s.rnpProjects)) s.rnpProjects = [];
     if (!Number.isInteger(s.rnpSeq) || s.rnpSeq < 1) s.rnpSeq = 1;
     if (s.v == null) s.v = F.VERSION;
+    if (s._ver == null) s._ver = 0;
     return s;
   };
+
+  function fiscalStateKey(g, extra) {
+    const E = g && g.econ, s = g && g.fiscal;
+    const cur = E && E.cur;
+    return [
+      g ? (g.rev || 0) : 0,
+      g && g.clock ? g.clock.y : 0,
+      g && g.clock ? g.clock.m : 0,
+      g && g.city ? (g.city.version || 0) : 0,
+      g ? (g.netVersion || 0) : 0,
+      g && g.model ? (g.model.version || 0) : 0,
+      E ? Math.round(E.funds || 0) : 0,
+      E ? Math.round(E.capex || 0) : 0,
+      E ? Math.round(E.overdue || 0) : 0,
+      E ? (E.overdueMonths || 0) : 0,
+      E && Array.isArray(E.bonds) ? E.bonds.length : 0,
+      cur ? Math.round((cur.grant || 0) + (cur.fare || 0) + (cur.commerce || 0) + (cur.ops || 0)) : 0,
+      g && g.ppp && Array.isArray(g.ppp.contracts) ? g.ppp.contracts.length : 0,
+      g && g.capital && Array.isArray(g.capital.spvs) ? g.capital.spvs.length : 0,
+      g && g.capital && Array.isArray(g.capital.reits) ? g.capital.reits.length : 0,
+      g && g.capital && Array.isArray(g.capital.interLoans) ? g.capital.interLoans.length : 0,
+      s ? (s._ver || 0) : 0,
+      extra || '',
+    ].join('|');
+  }
 
   F.policyOf = function (g) {
     return F.ensure(g).policy;
@@ -104,6 +130,7 @@
     }
     const s = F.ensure(g);
     s.policy[key] = val;
+    s._ver = (s._ver || 0) + 1;
     if (g && g.touch) g.touch();
     return { ok: true, policy: Object.assign({}, s.policy), def: F.POLICIES[key].options[val] };
   };
@@ -209,10 +236,10 @@
 
   // ---------------- 70% 内生税基 + 30% 上级保底转移支付 ----------------
   function macroFactorsOf(g) {
-    if (!g || !g.macro || !CM.Macro || !CM.Macro.view) {
+    if (!g || !g.macro || !CM.Macro) {
       return { taxMul: 1, landMul: 1, comMul: 1, teMul: 1, envLabel: '平稳', envCls: 'info', spreadBp: 0, dev: 0 };
     }
-    const mv = CM.Macro.view(g);
+    const mv = CM.Macro.fastFactors ? CM.Macro.fastFactors(g) : (CM.Macro.view ? CM.Macro.view(g) : null);
     const dev = mv ? (mv.dev || 0) : 0;
     const te = mv && mv.te ? (mv.te.playerIdx || mv.te.eff || 1) : 1;
     const teLift = 1 + (te - 1) * 0.55;
@@ -235,11 +262,13 @@
     if (!E) return null;
     y = y || (g.clock ? g.clock.y : 2027);
     m = m || (g.clock ? g.clock.m : 1);
+    const s = F.ensure(g);
+    const brKey = fiscalStateKey(g, y + ':' + m + ':' + (cityId || ''));
+    if (s._brCache && s._brCache.key === brKey) return s._brCache.val;
     const multi = isMultiCity(g);
     const baseTotal = E.baseGrantFor ? E.baseGrantFor(y, m) : 0;
     const parts = multi && CM.Guangfo ? CM.Guangfo.grants(E, y, m, baseTotal) : null;
     const pj = F.cityPopJobs(g);
-    const s = F.ensure(g);
     const pol = F.policyOf(g);
     const svOpt = F.POLICIES.service.options[pol.service] || F.POLICIES.service.options.std;
     const alOpt = F.POLICIES.alloc.options[pol.alloc] || F.POLICIES.alloc.options.mid;
@@ -297,12 +326,15 @@
       }
       tot.endogenousPct = tot.rawSum > 0 ? tot.endogenous / tot.rawSum : 0.70;
       tot.byCity = byCity;
+      s._brCache = { key: brKey, val: tot };
       return tot;
     }
 
     const cid = cityId || activeCid(g);
     const b = parts ? (parts[cid] || 0) : baseTotal;
-    return calcOne(cid, b);
+    const out = calcOne(cid, b);
+    s._brCache = { key: brKey, val: out };
+    return out;
   };
 
   // 由 economy.js payGrant 在实时对局中调用，按 70% 内生税基 + 30% 保底入账
@@ -354,6 +386,7 @@
       E.cur.opsSub = sub;
       E.log('grant', sub, 'gen', '运营补贴（上月运营缺口的 ' + U.fmtPct(CM.Economy.opsSubRate(g), 0) + '）', { y: y, m: m, d: 1 });
     }
+    F.ensure(g)._ver = (F.ensure(g)._ver || 0) + 1;
     return br;
   };
 
@@ -453,6 +486,7 @@
       done: false,
     };
     s.projectLoans.push(loan);
+    s._ver = (s._ver || 0) + 1;
     if (E && E.log) {
       E.log('bond', principal, 'capex', '项目贷立项：' + loan.lineName + '（' + Math.round(termMonths / 12) + '年 · ' + (rate * 100).toFixed(2) + '% · 月供 ' + U.fmtMoney(monthlyPay) + '）', { y: g.clock.y, m: g.clock.m, d: g.clock.d || 1 });
     }
@@ -489,6 +523,7 @@
     }
     l.remaining = 0;
     l.done = true;
+    s._ver = (s._ver || 0) + 1;
     if (g && g.touch) g.touch();
     return { ok: true, loan: l, paid: rem };
   };
@@ -527,6 +562,7 @@
         l.done = true;
       }
     }
+    if (count > 0) s._ver = (s._ver || 0) + 1;
     return { paid: Math.round(totalPaid), count: count };
   };
 
@@ -605,6 +641,7 @@
       reitRetainPct: 100,
     };
     s.rnpProjects.push(proj);
+    s._ver = (s._ver || 0) + 1;
     // 自动激活沿线新建站 TOD 等级，立即体现站城联合开发
     if (g && g.net && g.net.stations) {
       for (const stInfo of stations) {
@@ -674,6 +711,7 @@
         pubDivTotal += pubShare;
       }
     }
+    if (count > 0) s._ver = (s._ver || 0) + 1;
     return { rent: rentTotal, pubPaid: pubDivTotal, count: count };
   };
 
@@ -748,11 +786,17 @@
     return { raised: raised, divM: divM };
   };
 
+  let _inAudit = false;
   F.audit = function (g, cityId) {
     const E = g && g.econ;
-    if (!E) return null;
+    if (!E || _inAudit) return null;
     const multi = isMultiCity(g);
     const cid = cityId || (multi ? activeCid(g) : 'main');
+    const s = F.ensure(g);
+    const audKey = fiscalStateKey(g, cid);
+    if (s._audCache && s._audCache.key === audKey) return s._audCache.val;
+    _inAudit = true;
+    try {
     const isAll = cid === 'all';
     const y = g.clock ? g.clock.y : 2027;
     const defId = cityIds(g)[0];
@@ -804,7 +848,7 @@
     else if (broadPct >= 0.65 || dscr < 1.35) { grade = 'AA'; level = 'warn'; label = '偏高关注'; spread = 0.0035; }
     else if (broadPct >= 0.40) { grade = 'AA+'; level = 'ok'; label = '良好稳健'; spread = 0; }
 
-    return {
+    const res = {
       cityId: cid,
       cityName: cityName(g, cid),
       annualBase: annualBase,
@@ -834,6 +878,11 @@
       overdueMonths: odM,
       ctBlocked: level === 'orange' || level === 'red' || od > 1e-6,
     };
+    s._audCache = { key: audKey, val: res };
+    return res;
+    } finally {
+      _inAudit = false;
+    }
   };
 
   // ---------------- 三本预算月度快照 ----------------
@@ -1140,6 +1189,7 @@
       s.coop.taxShareRate = v;
     }
     if (patch && typeof patch.fundOn === 'boolean') s.coop.fundOn = patch.fundOn;
+    s._ver = (s._ver || 0) + 1;
     if (g && g.touch) g.touch();
     return { ok: true, coop: Object.assign({}, s.coop) };
   };
@@ -1230,6 +1280,7 @@
       }
     }
     s.coop.lastTransfer = { y: g.clock.y, m: g.clock.m, movedTax: Math.round(movedTax), collected: Math.round(collected) };
+    s._ver = (s._ver || 0) + 1;
     return s.coop.lastTransfer;
   };
 
@@ -1246,6 +1297,7 @@
     E.cityAccounts.capital[cid] = (E.cityAccounts.capital[cid] || 0) + amt;
     E.capex = (E.capex || 0) + amt;
     E.log('grant', amt, 'capex', '都市圈协同基金拨付：' + cityName(g, cid) + '专项户 ' + U.fmtMoney(amt), { y: g.clock.y, m: g.clock.m, d: 1 });
+    s._ver = (s._ver || 0) + 1;
     if (g.touch) g.touch();
     return { ok: true, cityId: cid, amount: amt, remaining: Math.round(s.coop.fundBalance) };
   };
@@ -1255,6 +1307,7 @@
     if (!g || !g.econ) return null;
     const s = F.ensure(g);
     s._pjCache = null; // 下月重算一次分城人口岗位
+    s._ver = (s._ver || 0) + 1;
     const coopRes = F.settleCoop(g);
     const loanRes = F.settleProjectLoans(g);
     const rnpRes = F.settleRnpProjects(g);

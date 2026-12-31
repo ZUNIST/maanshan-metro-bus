@@ -584,7 +584,7 @@
     pf.history.push(histRec);
     if (pf.history.length > MAX_HIST) pf.history.shift();
     pf.lastMs = +(typeof performance !== 'undefined' ? performance.now() - t0 : 0).toFixed(2);
-    city.version++;
+    if (movedTotal > 0) city.version++;
     return pf.lastMonth;
   }
 
@@ -615,10 +615,16 @@
     if (g.model && g.popFlow.corrBoost) g.model._popFlowCorr = g.popFlow.corrBoost;
   }
 
+  const _tmpA = { x: 0, y: 0 }, _tmpB = { x: 0, y: 0 };
+
   // 在「出行方向 → 人口迁移」图层中绘制节点气泡与跨区/跨城迁移弧线
   function drawOverlay(ctx, R, g) {
     if (!active(g)) return;
-    if (!g.popFlow || !g.popFlow.lastMonth) monthly(g);
+    if (!g.popFlow || (!g.popFlow.lastMonth && !g.popFlow._initTried)) {
+      if (!g.popFlow) g.popFlow = {};
+      g.popFlow._initTried = true;
+      monthly(g);
+    }
     const lm = g.popFlow && g.popFlow.lastMonth;
     if (!lm || !lm.nodes) return;
 
@@ -629,25 +635,45 @@
     const cRoad = AX && AX.color ? AX.color('#d97706') : '#d97706';
     const motion = !(CM.Settings && CM.Settings.reducedMotion && CM.Settings.reducedMotion());
 
+    // 仅在月度数据更新时构建一次索引与排序缓存，避免每帧分配数组与 Map
+    if (!lm._renderCache) {
+      const byId = new Map();
+      let maxNet = 100;
+      for (const nd of lm.nodes) {
+        byId.set(nd.id, nd);
+        maxNet = Math.max(maxNet, Math.abs(nd.net));
+      }
+      const sorted = lm.nodes.slice().sort((a, b) => Math.abs(b.net) - Math.abs(a.net));
+      for (const nd of sorted) {
+        const sgn = nd.net >= 0 ? '+' : '';
+        nd._lbl = nd.name + ' ' + sgn + U.fmtNum(nd.net);
+      }
+      lm._renderCache = {
+        byId,
+        maxNet,
+        sorted,
+        flows: (lm.topFlows || []).slice(0, 15),
+      };
+    }
+    const rc = lm._renderCache;
+    const flows = rc.flows;
+    const maxF = flows.length ? Math.max(1, flows[0].count) : 1;
+    const byId = rc.byId;
+
     ctx.save();
     ctx.lineJoin = 'round';
     ctx.lineCap = 'round';
 
-    const flows = (lm.topFlows || []).slice(0, 15);
-    const maxF = flows.length ? Math.max(1, flows[0].count) : 1;
-    const nodes = lm.nodes;
-    const byId = new Map();
-    for (const nd of nodes) byId.set(nd.id, nd);
-
-    flows.forEach((fl, fi) => {
+    for (let fi = 0; fi < flows.length; fi++) {
+      const fl = flows[fi];
       const na = byId.get(fl.fromId), nb = byId.get(fl.toId);
-      if (!na || !nb) return;
-      const a = R.P(na.x, na.y), b = R.P(nb.x, nb.y);
+      if (!na || !nb) continue;
+      const a = R.P(na.x, na.y, 0, _tmpA), b = R.P(nb.x, nb.y, 0, _tmpB);
       const dx = b.x - a.x, dy = b.y - a.y, len = Math.hypot(dx, dy);
-      if (!(len > 14 && len < 1e5)) return;
+      if (!(len > 14 && len < 1e5)) continue;
       const bend = Math.min(72, len * 0.19) / len;
       const mx = (a.x + b.x) * 0.5 + dy * bend, my = (a.y + b.y) * 0.5 - dx * bend;
-      if (Math.max(a.x, b.x, mx) < -20 || Math.min(a.x, b.x, mx) > R.w + 20 || Math.max(a.y, b.y, my) < -20 || Math.min(a.y, b.y, my) > R.h + 20) return;
+      if (Math.max(a.x, b.x, mx) < -20 || Math.min(a.x, b.x, mx) > R.w + 20 || Math.max(a.y, b.y, my) < -20 || Math.min(a.y, b.y, my) > R.h + 20) continue;
       const w = 1.4 + 4.2 * Math.sqrt(fl.count / maxF);
       const hue = fl.hasRail ? cRail : cRoad;
       ctx.globalAlpha = 0.85;
@@ -669,16 +695,17 @@
       ctx.lineWidth = 2; ctx.strokeStyle = '#fff'; ctx.stroke();
       ctx.fillStyle = hue; ctx.fill();
       ctx.restore();
-    });
+    }
 
-    let maxNet = 100;
-    for (const nd of nodes) maxNet = Math.max(maxNet, Math.abs(nd.net));
+    const maxNet = rc.maxNet;
     const placed = [];
-    const sorted = nodes.slice().sort((a, b) => Math.abs(b.net) - Math.abs(a.net));
+    const sorted = rc.sorted;
+    ctx.font = '600 11px system-ui, -apple-system, sans-serif';
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
 
-    for (const nd of sorted) {
-      const p = R.P(nd.x, nd.y);
+    for (let ni = 0; ni < sorted.length; ni++) {
+      const nd = sorted[ni];
+      const p = R.P(nd.x, nd.y, 0, _tmpA);
       if (p.x < -30 || p.x > R.w + 30 || p.y < -30 || p.y > R.h + 30) continue;
       const r = 6 + 13 * Math.sqrt(Math.abs(nd.net) / maxNet);
       const col = nd.net >= 0 ? cIn : cOut;
@@ -692,14 +719,12 @@
 
       const lx = p.x, ly = p.y - r - 9;
       let hit = false;
-      for (const bx of placed) {
-        if (Math.abs(lx - bx[0]) < 68 && Math.abs(ly - bx[1]) < 22) { hit = true; break; }
+      for (let bi = 0; bi < placed.length; bi += 2) {
+        if (Math.abs(lx - placed[bi]) < 68 && Math.abs(ly - placed[bi + 1]) < 22) { hit = true; break; }
       }
       if (!hit || R.cam.zoom >= 10) {
-        placed.push([lx, ly]);
-        const sgn = nd.net >= 0 ? '+' : '';
-        const txt = nd.name + ' ' + sgn + U.fmtNum(nd.net);
-        ctx.font = '600 11px system-ui, -apple-system, sans-serif';
+        placed.push(lx, ly);
+        const txt = nd._lbl;
         ctx.globalAlpha = 0.95;
         ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(255,255,255,0.9)';
         ctx.strokeText(txt, lx, ly);

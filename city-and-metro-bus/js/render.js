@@ -1502,13 +1502,30 @@
       ctx.strokeStyle = TH.night ? (cc ? '#3a3d42' : '#3f3a33') : (cc ? '#7d8188' : '#8f8573'); ctx.lineWidth = Math.max(cc ? 0.05 : 0.09, px * (cc ? 3.2 : 4.2)); ctx.stroke(path);
       ctx.strokeStyle = TH.night ? (cc ? '#7a7e84' : '#6a6252') : (cc ? '#e6e6e2' : '#cfc4ad'); ctx.lineWidth = Math.max(cc ? 0.03 : 0.055, px * (cc ? 1.9 : 2.6)); ctx.stroke(path);
     }
-    // 国界（v3.6，D.borders）：真实国界线，淡色衬底上的紫色点划线（只是一条线，不是墙）
+    // 国界与政区界（v3.6，D.borders）：支持 solid 连续清晰实线（和州内部大政区）、open 不闭合共享边与默认虚线/点划线
     for (const b of D.borders || []) {
       const bp = this._borderPath || (this._borderPath = new WeakMap()); let path = bp.get(b);
-      if (!path) { path = new Path2D(); b.ring.forEach(function (p, k) { if (k) path.lineTo(p[0], p[1]); else path.moveTo(p[0], p[1]); }); path.closePath(); bp.set(b, path); }
-      ctx.lineJoin = 'round'; ctx.lineCap = 'butt';
-      ctx.strokeStyle = TH.night ? 'rgba(24,20,34,0.6)' : 'rgba(255,255,255,0.8)'; ctx.lineWidth = Math.max(0.05, px * 3.6); ctx.stroke(path);
-      ctx.setLineDash([0.14, 0.05, 0.03, 0.05]); ctx.strokeStyle = TH.night ? '#b89ce0' : '#6d3fa2'; ctx.lineWidth = Math.max(0.022, px * 1.5); ctx.stroke(path); ctx.setLineDash([]);
+      if (!path) {
+        path = new Path2D();
+        b.ring.forEach(function (p, k) { if (k) path.lineTo(p[0], p[1]); else path.moveTo(p[0], p[1]); });
+        if (!b.open) path.closePath();
+        bp.set(b, path);
+      }
+      ctx.lineJoin = 'round'; ctx.lineCap = b.solid ? 'round' : 'butt';
+      if (b.solid) {
+        ctx.setLineDash([]);
+        const outer = !!b.outer;
+        ctx.strokeStyle = TH.night ? (outer ? 'rgba(18,16,28,0.82)' : 'rgba(18,16,28,0.78)') : (outer ? 'rgba(255,255,255,0.95)' : 'rgba(255,255,255,0.92)');
+        ctx.lineWidth = Math.max(outer ? 0.095 : 0.075, px * (b.caseWidth || (outer ? 4.8 : 4.0))); ctx.stroke(path);
+        ctx.strokeStyle = b.color || (outer ? (TH.night ? '#f59e0b' : '#7c2d12') : (TH.night ? '#a78bfa' : '#6d28d9'));
+        ctx.lineWidth = Math.max(outer ? 0.044 : 0.034, px * (b.width || (outer ? 2.6 : 2.0))); ctx.stroke(path);
+      } else if (b.gray) {
+        ctx.strokeStyle = TH.night ? 'rgba(18,22,32,0.75)' : 'rgba(255,255,255,0.92)'; ctx.lineWidth = Math.max(0.055, px * 3.8); ctx.stroke(path);
+        ctx.setLineDash([0.16, 0.06, 0.035, 0.06]); ctx.strokeStyle = TH.night ? 'rgba(148,163,184,0.95)' : 'rgba(100,116,139,0.92)'; ctx.lineWidth = Math.max(0.024, px * 1.6); ctx.stroke(path); ctx.setLineDash([]);
+      } else {
+        ctx.strokeStyle = TH.night ? 'rgba(24,20,34,0.65)' : 'rgba(255,255,255,0.88)'; ctx.lineWidth = Math.max(0.05, px * 3.8); ctx.stroke(path);
+        ctx.setLineDash([0.14, 0.06, 0.03, 0.06]); ctx.strokeStyle = TH.night ? 'rgba(212,178,255,0.95)' : 'rgba(88,48,140,0.92)'; ctx.lineWidth = Math.max(0.024, px * 1.6); ctx.stroke(path); ctx.setLineDash([]);
+      }
     }
     // 原生图幅已经投影了主楼与附属楼，不能再次绘制整片地标模型。
     for (let k = 0; k < D.landmarks.length; k++) {
@@ -4210,15 +4227,19 @@
     const hiThresh = fixedCap * 0.4;
     let hiCnt = 0;
     const regs = city.regions || [], rc = regs.length;
-    const rSum = new Float64Array(rc), rCnt = new Int32Array(rc), rPeak = new Float32Array(rc);
+    const rSum = new Float64Array(rc), rCnt = new Int32Array(rc), rPeak = new Float32Array(rc), rCells = new Int32Array(rc);
     const rPx = new Float32Array(rc), rPy = new Float32Array(rc), rPop = new Float64Array(rc), rJobs = new Float64Array(rc);
     const regIdx = city.region;
+    let totalPop = 0, totalLandCells = 0;
     for (let c = 0; c < N; c++) {
       if (!isLand[c]) continue;
+      totalPop += popArr[c];
+      totalLandCells++;
       const sv = smooth[c];
       if (sv >= hiThresh) hiCnt++;
       const k = regIdx ? regIdx[c] : -1;
       if (k >= 0 && k < rc) {
+        rCells[k]++;
         if (sv >= 150) { rSum[k] += sv; rCnt[k]++; }
         rPop[k] += popArr[c]; rJobs[k] += jobArr[c];
         if (sv > rPeak[k]) {
@@ -4233,6 +4254,7 @@
       const rg = regs[k];
       if (!rg || !rg.name || rg.scenic || rg.outside || rg.passOnly) continue;
       if (rPeak[k] < 400 || rCnt[k] < 2) continue;
+      const aKm2 = Math.max(areaKm2, rCells[k] * areaKm2);
       areas.push({
         k: k,
         name: rg.name,
@@ -4241,7 +4263,9 @@
         x: rPx[k] || rg.cx || W / 2,
         y: rPy[k] || rg.cy || H / 2,
         pop: rPop[k],
-        jobs: rJobs[k]
+        jobs: rJobs[k],
+        areaKm2: aKm2,
+        dens: rPop[k] / aKm2
       });
     }
     areas.sort(function (a, b) { return b.peak - a.peak; });
@@ -4258,7 +4282,7 @@
       ? (hiActCnt > 0 ? (hiActBlind / hiActCnt) * 100 : 0)
       : (smoothCnt > 0 ? (hiCnt / smoothCnt) * 100 : 0);
     this._popSmooth = smooth;
-    this.popStats = { metric: metric, pal: pal, scaleMode: scaleMode, scaleMax: scaleMax, avg: avg, peak: peak, rawPeak: rawPeak, hiShare: hiShare, hiActBlind: hiActBlind, hiActCnt: hiActCnt, topAreas: topAreas, peaks: peaks };
+    this.popStats = { metric: metric, pal: pal, scaleMode: scaleMode, scaleMax: scaleMax, avg: avg, peak: peak, rawPeak: rawPeak, totalPop: totalPop, totalAreaKm2: totalLandCells * areaKm2, hiShare: hiShare, hiActBlind: hiActBlind, hiActCnt: hiActCnt, topAreas: topAreas, peaks: peaks };
     return { metric: metric, pal: pal, scaleMode: scaleMode, scaleMax: scaleMax, smooth: smooth, isLand: isLand };
   };
   // 密度峰值气泡标注（避免屏幕重叠）
@@ -4642,7 +4666,8 @@
     ctx.globalAlpha = 1;
     // ---- 图层（地面） ----
     const layerOn = this.layer !== 'none';
-    if (layerOn && ['pop', 'jobs', 'land', 'cover', 'region', 'fac', 'gap', 'dev', 'flow', 'mshare', 'bgt', 'econ'].indexOf(this.layer) >= 0) {
+    const isMigration = this.layer === 'flow' && this.layerOpt.flow === 'migration';
+    if (layerOn && !isMigration && ['pop', 'jobs', 'land', 'cover', 'region', 'fac', 'gap', 'dev', 'flow', 'mshare', 'bgt', 'econ'].indexOf(this.layer) >= 0) {
       if (this.layer === 'econ') {
         // 区域经济：矢量轮廓整片填充（2D 直接画；3D 铺地面位图）
         if (v3on) this.drawEconOverlay();
@@ -4653,6 +4678,8 @@
         else ctx.drawImage(this.heat, 0, 0, CFG.W, CFG.H);
       }
       ctx.globalAlpha = 1;
+    } else if (v3on && isMigration) {
+      this.v3.overlay('heat', null);
     }
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     // 分析图层开启时：地面加一层浅色蒙版，隐藏建筑与车辆，让图层本身清楚可读（渐变过渡）

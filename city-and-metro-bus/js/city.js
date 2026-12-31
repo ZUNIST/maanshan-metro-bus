@@ -2241,8 +2241,12 @@
   };
 
   City.prototype.totals = function () {
+    if (this._totCache && this._totCache.ver === this.version && this._totCache.n === this.N) {
+      return { pop: this._totCache.pop, jobs: this._totCache.jobs };
+    }
     let p = 0, j = 0;
     for (let c = 0; c < this.N; c++) { p += this.pop[c]; j += this.jobs[c]; }
+    this._totCache = { ver: this.version, n: this.N, pop: p, jobs: j };
     return { pop: p, jobs: j };
   };
 
