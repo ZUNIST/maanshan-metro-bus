@@ -2461,11 +2461,13 @@
     if (hidden) { card.classList.add('hidden'); this._legendTop0 = null; this.placeFeed(); return; }
     const previousBody = card.querySelector('.lc-body');
     const scrollTop = previousBody ? previousBody.scrollTop : 0;
-    card.innerHTML = '';
     const self = this;
     const badge = h('span', { class: 'badge lc-badge' }, ic(L.icon)); badge.style.background = L.color;
     this._revenueLegend = L.id === 'tod' ? this.R.stationRevenue() : null;
-    const legendEl = this.legend(L.id);
+    this._inLegend = true;
+    let legendEl;
+    try { legendEl = this.legend(L.id); } finally { this._inLegend = false; }
+    card.innerHTML = '';
     const barEl = legendEl && legendEl.querySelector && legendEl.querySelector('.bar');
     const swatchGrad = barEl && barEl.style ? barEl.style.background : '';
     const foldBtn = h('button', {
@@ -2870,7 +2872,82 @@
     const CC = AX.enabled() ? AX.statuses() : CM.Renderer.CONG_COLS;
     let note = '';
     switch (id) {
-      case 'pop': grad(['#ffe296', '#f99e4c', '#de5434'], '0', '6 万人/km²'); note = '每个街区的常住人口密度（每月更新）。'; break;
+      case 'pop': {
+        const LO = R.layerOpt;
+        const metric = LO.popK || 'pop', pal = LO.popPal || 'warm', scaleMode = LO.popScale || 'fixed';
+        const mCtl = h('div', { class: 'seg-ctl sm lg-pop-metrics' });
+        for (const o of [['pop', '常住人口'], ['jobs', '就业岗位'], ['total', '人岗合计'], ['blind', '待覆盖热区']]) {
+          mCtl.appendChild(h('button', { class: metric === o[0] ? 'on' : '', 'data-silent': '1', onclick: function () { LO.popK = o[0]; if (R._mLayer) R._mLayer.key = ''; R.labelImage = null; snd('soft'); self.renderDock(); } }, o[1]));
+        }
+        box.append(mCtl);
+        opts('popPal', [['warm', '暖阳赤紫'], ['viridis', '蓝绿青黄']]);
+        opts('popScale', [['fixed', '固定标尺'], ['auto', '自适应']]);
+        opts('popLines', [[1, '显示轨道'], [0, '隐藏轨道']]);
+        opts('popLabels', [[1, '峰值标注'], [0, '隐藏标注']]);
+        if (R.layer === 'pop' && R.game && R.game.city && (!R.popStats || R.popStats.metric !== metric || R.popStats.pal !== pal || R.popStats.scaleMode !== scaleMode)) {
+          R.buildHeat();
+        }
+        const ps = R.popStats;
+        const ramps = CM.Renderer.POP_RAMPS || {};
+        const ramp = (metric === 'blind' && pal !== 'viridis') ? (ramps.blind || []) : (ramps[pal] || ramps.warm || []);
+        const cssStops = ramp.map(function (st) {
+          const rgb = AX.color('rgb(' + st[1].join(',') + ')');
+          return rgb + ' ' + Math.round(st[0] * 100) + '%';
+        }).join(',');
+        const maxV = ps ? ps.scaleMax : ((CM.Renderer.POP_FIXED_CAP && CM.Renderer.POP_FIXED_CAP[metric]) || 50000);
+        const fmtTick = function (v) { return v <= 0 ? '0' : (v >= 10000 ? (v / 10000).toFixed(v % 10000 === 0 ? 0 : 1) + '万' : String(Math.round(v))); };
+        const unitShort = metric === 'jobs' ? '岗/km²' : (metric === 'total' ? '人+岗/km²' : (metric === 'blind' ? '缺轨热度' : '人/km²'));
+        box.append(
+          h('div', { class: 'bar', style: { background: 'linear-gradient(90deg,' + cssStops + ')' } }),
+          h('div', { class: 'lg-pop-ticks tiny muted' },
+            h('span', null, '0'),
+            h('span', null, fmtTick(maxV * 0.25)),
+            h('span', null, fmtTick(maxV * 0.5)),
+            h('span', null, fmtTick(maxV * 0.75)),
+            h('span', null, fmtTick(maxV) + '+')),
+          h('div', { class: 'tiny muted', style: { textAlign: 'right', marginTop: '-1px', marginBottom: '6px' } }, '单位：' + unitShort + (scaleMode === 'auto' ? '（自动适配）' : '（固定标尺）'))
+        );
+        if (ps) {
+          const fmtKpi = function (v) { return v >= 10000 ? (v / 10000).toFixed(2) + '万' : Math.round(v).toLocaleString('en-US'); };
+          const hiLabel = metric === 'blind' ? '无地铁热区' : '高密区占比';
+          const hiVal = ps.hiShare.toFixed(1) + '%';
+          box.append(h('div', { class: 'lg-pop-kpis' },
+            h('div', { class: 'lg-pop-kpi' }, h('span', { class: 'tiny muted' }, '全城均值'), h('b', null, fmtKpi(ps.avg))),
+            h('div', { class: 'lg-pop-kpi' }, h('span', { class: 'tiny muted' }, '最高峰值'), h('b', null, fmtKpi(ps.peak))),
+            h('div', { class: 'lg-pop-kpi' + (metric === 'blind' ? ' warn' : '') }, h('span', { class: 'tiny muted' }, hiLabel), h('b', null, hiVal))
+          ));
+          if (ps.topAreas && ps.topAreas.length) {
+            const listWrap = h('div', { class: 'lg-pop-list' });
+            const fmtRow = function (v) { return v >= 10000 ? (v / 10000).toFixed(1) + '万' : Math.round(v).toLocaleString('en-US'); };
+            ps.topAreas.forEach(function (it, idx) {
+              const t = Math.pow(U.clamp(it.peak / Math.max(1, maxV), 0, 1), 0.62);
+              const rgb = AX.rgb(AX.ramp(ramp, t));
+              listWrap.appendChild(h('button', {
+                type: 'button',
+                class: 'lg-pop-row',
+                'data-silent': '1',
+                onclick: function () { R.flyTo(it.x, it.y, Math.max(R.cam.zoom, 13)); }
+              },
+                h('span', { class: 'rk' }, (idx + 1) + '.'),
+                h('span', { class: 'dot', style: { background: 'rgb(' + rgb.join(',') + ')' } }),
+                h('span', { class: 'nm' }, it.name),
+                h('span', { class: 'vl' }, fmtRow(it.peak))));
+            });
+            box.append(
+              h('div', { class: 'tiny muted', style: { margin: '6px 0 3px' } }, (metric === 'blind' ? '待优先覆盖片区 Top ' : '人口高密片区 Top ') + ps.topAreas.length + '（点击定位）'),
+              listWrap
+            );
+          }
+        }
+        note = metric === 'blind'
+          ? '人口和岗位都很密集、但步行范围内还没有地铁站的片区——颜色越深，越值得优先规划新线。鼠标移到地图上可查看实时人口、岗位与最近车站。'
+          : (metric === 'jobs'
+            ? '用柔和渐变云图展示每平方公里有多少就业岗位（每月更新），帮你看清白天通勤最集中的商业和产业中心。'
+            : (metric === 'total'
+              ? '把常住居民和就业岗位合在一起看（白天与夜晚总活跃度），越深代表全天候客流越旺盛。'
+              : '用柔和渐变云图展示每平方公里住了多少常住居民（每月更新），江河海岸边界清晰不外溢。鼠标移到地图上可查看实时数值与地铁覆盖。'));
+        break;
+      }
       case 'econ': {
         opts('econK', [['gdp', '按 GDP'], ['pop', '按人口'], ['pc', '按人均']]);
         opts('econLines', [[0, '隐藏轨道'], [1, '显示轨道']]);   // v3.72：轨道线网可开关，默认隐藏，看分区更干净

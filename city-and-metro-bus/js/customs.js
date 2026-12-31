@@ -8,15 +8,26 @@
   const nrm = (name) => String(name || '').replace(/\s+/g, '').replace(/\(/g, '（').replace(/\)/g, '）');
   C.configured = function (g) { return !!(g && g.data && g.data.customs) || !!(CM.DATA && CM.DATA.customs); };
   C.cfgOf = function (g) { return (g && g.data && g.data.customs) || (g && g.customs) || (CM.DATA && CM.DATA.customs) || null; };
-  // 公司 → 关区：hk（香港）、mo（澳门）、sz（港铁深圳，内地关境）、mainland（内地）
+  // 公司 → 关区：支持通用 cfg.companyZones（供和州自治共和国等南北双口径地图使用），
+  // 同时完整保留粤港澳大湾区原有 hk / mo / sz / mainland 判定规则。
   C.zoneOfCompany = function (g, coOrId) {
     let name = '', key = '';
     if (typeof coOrId === 'object' && coOrId) { name = coOrId.name || ''; key = coOrId.key || ''; }
     else if (g && g.companies) { const c = g.companies[coOrId | 0]; if (c) { name = c.name || ''; key = c.key || ''; } }
-    if (key === 'hk_mtr' || /^香港铁路有限公司$/.test(nrm(name)) || /港铁$/.test(nrm(name)) && !/深圳/.test(nrm(name))) return 'hk';
-    if (key === 'mtr_sz' || /（深圳）|\(深圳\)|港铁深圳|港铁（深圳）|港铁轨道交通/.test(nrm(name))) return 'sz';
-    if (key === 'mo_lrt' || /澳门轻轨/.test(nrm(name))) return 'mo';
-    if (/香港铁路|MTRCorporation|MTR/.test(nrm(name)) && !/深圳/.test(nrm(name))) return /澳门/.test(nrm(name)) ? 'mo' : 'hk';
+    const cfg = C.cfgOf(g);
+    const nn = nrm(name);
+    if (cfg && cfg.companyZones) {
+      if (key && cfg.companyZones[key]) return cfg.companyZones[key];
+      if (nn && cfg.companyZones[nn]) return cfg.companyZones[nn];
+      for (const k in cfg.companyZones) {
+        if (Object.prototype.hasOwnProperty.call(cfg.companyZones, k) && nrm(k) === nn) return cfg.companyZones[k];
+      }
+      if (cfg.defaultZone) return cfg.defaultZone;
+    }
+    if (key === 'hk_mtr' || /^香港铁路有限公司$/.test(nn) || /港铁$/.test(nn) && !/深圳/.test(nn)) return 'hk';
+    if (key === 'mtr_sz' || /（深圳）|\(深圳\)|港铁深圳|港铁（深圳）|港铁轨道交通/.test(nn)) return 'sz';
+    if (key === 'mo_lrt' || /澳门轻轨/.test(nn)) return 'mo';
+    if (/香港铁路|MTRCorporation|MTR/.test(nn) && !/深圳/.test(nn)) return /澳门/.test(nn) ? 'mo' : 'hk';
     return 'mainland';
   };
   // 是否跨关境：港澳 ↔ 内地（含深圳关区）
@@ -30,6 +41,12 @@
     const cfg = C.cfgOf(g); if (!cfg) return 0;
     if (!CM.Companies || !CM.Companies.enabled || !CM.Companies.enabled(g)) return 0;
     const a = C.zoneOfCompany(g, coA), b = C.zoneOfCompany(g, coB);
+    if (!a || !b || a === b) return 0;
+    if (cfg.pairMin) {
+      const k1 = a + '-' + b, k2 = b + '-' + a;
+      if (cfg.pairMin[k1] != null) return cfg.pairMin[k1];
+      if (cfg.pairMin[k2] != null) return cfg.pairMin[k2];
+    }
     return C.crosses(a, b) ? (cfg.clearanceMin != null ? cfg.clearanceMin : 25) : 0;
   };
   C.gates = function (g, year) {

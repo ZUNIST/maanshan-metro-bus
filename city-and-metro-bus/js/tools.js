@@ -652,6 +652,32 @@
             ],
           };
         }
+      } else if (this.tool === 'select' && R.layer === 'pop' && R.popProbeAt) {
+        const pr = R.popProbeAt(Math.floor(w.x), Math.floor(w.y));
+        if (pr && !pr.water && (pr.total >= 80 || pr.smooth >= 120)) {
+          const mk = (R.layerOpt && R.layerOpt.popK) || 'pop';
+          const fp = function (v) { return v >= 10000 ? (v / 10000).toFixed(2) + ' 万/km²' : Math.round(v).toLocaleString('en-US') + ' /km²'; };
+          const headTxt = mk === 'jobs' ? ('岗位 ' + fp(pr.jobs)) : (mk === 'total' ? ('人+岗 ' + fp(pr.total)) : (mk === 'blind' ? (pr.blind ? '待覆盖热区 · ' + fp(pr.pop + pr.jobs * 0.5) : (pr.covered ? '地铁已覆盖 · ' + fp(pr.pop + pr.jobs * 0.5) : '人不多 · ' + fp(pr.pop + pr.jobs * 0.5))) : ('常住 ' + fp(pr.pop))));
+          const detailLine = mk === 'jobs'
+            ? ('常住 ' + fp(pr.pop) + ' · 人+岗 ' + fp(pr.total))
+            : (mk === 'total'
+              ? ('常住 ' + fp(pr.pop) + ' · 岗位 ' + fp(pr.jobs))
+              : (mk === 'pop'
+                ? ('岗位 ' + fp(pr.jobs) + ' · 人+岗 ' + fp(pr.total))
+                : ('常住 ' + fp(pr.pop) + ' · 岗位 ' + fp(pr.jobs))));
+          const lines = [
+            detailLine,
+            '职住比 ' + pr.ratioText + ' · ' + (pr.covered ? ('地铁已覆盖（步行 ' + Math.round(pr.walkM) + ' m）') : (pr.blind ? '人多暂无地铁（建议覆盖）' : '暂无地铁覆盖'))
+          ];
+          if (pr.covered && pr.stationName) {
+            lines.push('最近车站：' + pr.stationName + '（步行约 ' + Math.max(1, Math.round(pr.walkM / ((CFG.walk && CFG.walk.mPerMin) || 75))) + ' 分钟）');
+          }
+          tip = {
+            title: (mk === 'blind' && pr.blind ? '⚠ ' : '') + pr.regionName + ' · ' + headTxt,
+            lines: lines,
+            bad: mk === 'blind' && pr.blind
+          };
+        }
       } else if (this.tool === 'select' && R.tEase < 0.5) {
         const L = R.pickLink(w.x, w.y, 0.22);
         if (L && L.name) {

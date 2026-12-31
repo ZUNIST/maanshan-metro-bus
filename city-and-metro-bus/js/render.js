@@ -112,7 +112,7 @@
     this.overview = null; this.overviewStale = true; this.overviewAt = 0;
     this.frame = 0; this.time = 0;
     this.layer = 'none'; this.modeFilter = null; this.modeOtherSt = true; this.coFilter = null; this.coOtherSt = false; this._coFilterGame = null;
-    this.layerOpt = { flow: 'all', station: 'all', stView: 'flow', stDt: 'avg', cover: 'time', facP: 'all', facDt: 'wd', gapDt: 'wd', shareDt: 'wd', devK: 'pop', devB: 'era', bgK: 'rail', bgDt: 'avg', bgtLines: 0, econK: 'gdp', econLines: 0, coColor: 'co' };
+    this.layerOpt = { flow: 'all', station: 'all', stView: 'flow', stDt: 'avg', cover: 'time', facP: 'all', facDt: 'wd', gapDt: 'wd', shareDt: 'wd', devK: 'pop', devB: 'era', bgK: 'rail', bgDt: 'avg', bgtLines: 0, econK: 'gdp', econLines: 0, coColor: 'co', popK: 'pop', popPal: 'warm', popScale: 'fixed', popLines: 1, popLabels: 1 };
     this.heat = null; this.heatKey = '';
     this.roadVer = -1;
     this.labelsOn = true;
@@ -3880,10 +3880,10 @@
   };
   Renderer.prototype.buildHeat = function () {
     const g = this.game, city = g.city, model = g.model, W = city.W, H = city.H, LO = this.layerOpt, lay = this.layer;
-    const access = lay === 'cover' || lay === 'gap' ? model.net : null;
+    const access = lay === 'cover' || lay === 'gap' || (lay === 'pop' && LO.popK === 'blind') ? model.net : null;
     const dyn = lay === 'fac' || lay === 'gap' || lay === 'flow' || lay === 'mshare';
     const bgdReady = lay === 'bgt' && model.bgDaily && model.bgDaily[LO.bgDt || 'avg'] && model.bgDaily[LO.bgDt || 'avg'].ready ? 1 : 0;
-    const staticKey = this.themeName + ':' + AX.flag() + ':' + lay + ':' + city.version + ':' + g.clock.y + ':' + g.clock.m + ':' + (lay === 'cover' ? g.netVersion + ':' + LO.cover : '') + (lay === 'bgt' ? LO.bgK + ':' + LO.bgDt + ':' + bgdReady + ':' + g.netVersion : '') + (lay === 'fac' ? LO.facP + ':' + LO.facDt : '') + (lay === 'gap' ? LO.gapDt + ':' + g.netVersion : '') + (lay === 'mshare' ? LO.shareDt : '') + (lay === 'dev' ? LO.devK + ':' + LO.devB + ':' + (g.eraBase ? g.eraBase.id : '') + (LO.devK === 'pull' ? ':' + g.netVersion : '') : '') + (lay === 'land' ? ':' + g.netVersion + ':' + (g.urbanGrowth ? (g.urbanGrowth.zoningVer + ':' + g.urbanGrowth.hubVer) : 0) : '') + (lay === 'econ' ? ':' + LO.econK : '');
+    const staticKey = this.themeName + ':' + AX.flag() + ':' + lay + ':' + city.version + ':' + g.clock.y + ':' + g.clock.m + ':' + (lay === 'cover' ? g.netVersion + ':' + LO.cover : '') + (lay === 'bgt' ? LO.bgK + ':' + LO.bgDt + ':' + bgdReady + ':' + g.netVersion : '') + (lay === 'fac' ? LO.facP + ':' + LO.facDt : '') + (lay === 'gap' ? LO.gapDt + ':' + g.netVersion : '') + (lay === 'mshare' ? LO.shareDt : '') + (lay === 'dev' ? LO.devK + ':' + LO.devB + ':' + (g.eraBase ? g.eraBase.id : '') + (LO.devK === 'pull' ? ':' + g.netVersion : '') : '') + (lay === 'land' ? ':' + g.netVersion + ':' + (g.urbanGrowth ? (g.urbanGrowth.zoningVer + ':' + g.urbanGrowth.hubVer) : 0) : '') + (lay === 'econ' ? ':' + LO.econK : '') + (lay === 'pop' ? ':' + (LO.popK || 'pop') + ':' + (LO.popPal || 'warm') + ':' + (LO.popScale || 'fixed') + (LO.popK === 'blind' ? ':' + g.netVersion : '') : '');
     const key = staticKey + (lay === 'bgt' ? ':' + model.version + ':' + model.cycles + ':' + (model.settled ? 's' : '') : '') + (lay === 'dev' && LO.devK === 'pull' ? ':' + (model.dailyStale ? 0 : model.version) : '') + (dyn ? ':' + model.cycles + ':' + (model.settled ? 's' : '') : '');
     const old = this.heatLayers.get(lay);
     if (old && old.key === key && old.access === access) { this.heat = old.cv; this.heatKey = key; return; }
@@ -4021,6 +4021,10 @@
     if (lay === 'land' && CM.UrbanGrowth && CM.UrbanGrowth.updateLandPrices) {
       landStats = CM.UrbanGrowth.updateLandPrices(g);
     }
+    const popData = lay === 'pop' ? this.buildPopField(g, acc) : null;
+    const popRamp = popData ? ((popData.metric === 'blind' && popData.pal !== 'viridis') ? Renderer.POP_RAMPS.blind : (Renderer.POP_RAMPS[popData.pal] || Renderer.POP_RAMPS.warm)) : null;
+    const popMinV = popData ? Math.max(180, popData.scaleMax * 0.012) : 0;
+    const popNight = !!this.th.night;
     for (let c = 0; c < W * H; c++) {
       let col = null, a = 0;
       const p = city.pop[c] / 0.0625, jb = city.jobs[c] / 0.0625;
@@ -4066,9 +4070,16 @@
           else if (v > 0.0005 && lay === 'bgt') { const t = U.clamp(Math.sqrt(v / Math.max(0.03, rateScale.hi)), 0, 1); col = LO.bgK === 'ferry' ? AX.ramp([[0, [208, 238, 236]], [0.5, [80, 182, 176]], [1, [16, 110, 120]]], t) : AX.ramp([[0, [236, 228, 210]], [0.5, [214, 150, 80]], [1, [150, 70, 30]]], t); a = 0.14 + 0.42 * t; }
           else if (v >= 0 && lay !== 'bgt') { const t = U.clamp(v / rateScale.hi, 0, 1); col = AX.ramp([[0, [214, 232, 245]], [0.5, [90, 160, 220]], [1, [20, 70, 159]]], t); a = 0.16 + 0.42 * t; }
         }
-      } else if (lay === 'pop') {
-        // 浅色单色渐变、半透明（最高约 0.5），道路与地名仍清楚可见
-        if (p > 200) { const t = U.clamp(Math.sqrt(p / 60000), 0, 1); col = AX.ramp([[0, [255, 226, 150]], [0.5, [249, 158, 76]], [1, [222, 84, 52]]], t); a = 0.12 + 0.4 * t; }
+      } else if (lay === 'pop' && popData) {
+        // 方案 B：空间平滑连续热力云图（水体边界锐利不外溢，半透明保持道路/水系/轨道清晰）
+        if (popData.isLand[c]) {
+          const v = popData.smooth[c];
+          if (v > popMinV) {
+            const t = Math.pow(U.clamp(v / popData.scaleMax, 0, 1), 0.62);
+            col = AX.ramp(popRamp, t);
+            a = popNight ? U.clamp(0.10 + 0.52 * Math.pow(t, 0.78), 0, 0.62) : U.clamp(0.07 + 0.49 * Math.pow(t, 0.78), 0, 0.58);
+          }
+        }
       } else if (this.layer === 'jobs') {
         const t = p + jb;
         if (t > 300) { const sh = p / t; col = AX.mix([52, 104, 214], [240, 150, 60], sh); a = U.clamp(0.12 + 0.4 * Math.sqrt(t / 90000), 0, 0.5); }
@@ -4103,6 +4114,217 @@
       const lsig = landStats.min + ':' + landStats.p95 + ':' + landStats.avg;
       if (lsig !== this._landSig) { this._landSig = lsig; if (CM.ui && CM.ui.layer === 'land' && CM.ui.renderDock) CM.ui.renderDock(); }
     }
+    if (lay === 'pop' && this.popStats) {
+      const ps = this.popStats;
+      const psig = ps.metric + ':' + ps.pal + ':' + ps.scaleMode + ':' + Math.round(ps.scaleMax) + ':' + Math.round(ps.avg) + ':' + Math.round(ps.peak);
+      if (psig !== this._popSig) { this._popSig = psig; if (CM.ui && CM.ui.layer === 'pop' && !CM.ui._inLegend && CM.ui.renderDock) CM.ui.renderDock(); }
+    }
+  };
+  // 人口密度图层（方案 B：柔和连续热力云图）色带定义，供热力像素与图例面板共用
+  Renderer.POP_RAMPS = {
+    warm: [[0, [254, 243, 199]], [0.22, [253, 212, 120]], [0.44, [249, 146, 60]], [0.68, [234, 72, 62]], [0.86, [186, 30, 104]], [1.0, [108, 18, 108]]],
+    viridis: [[0, [224, 244, 248]], [0.25, [118, 206, 194]], [0.52, [54, 152, 168]], [0.78, [44, 94, 148]], [1.0, [32, 36, 98]]],
+    blind: [[0, [254, 226, 226]], [0.35, [248, 144, 108]], [0.72, [225, 45, 57]], [1.0, [136, 19, 55]]]
+  };
+  Renderer.POP_FIXED_CAP = { pop: 50000, jobs: 45000, total: 80000, blind: 35000 };
+  // 生成水体遮罩平滑热力场，并聚合全城 KPI、片区 Top 排名与峰值标注点
+  Renderer.prototype.buildPopField = function (g, acc) {
+    const city = g.city, W = city.W, H = city.H, N = W * H, LO = this.layerOpt;
+    const metric = LO.popK || 'pop', pal = LO.popPal || 'warm', scaleMode = LO.popScale || 'fixed';
+    const cellM = CFG.CELL_M || 250, areaKm2 = (cellM * cellM) / 1e6;
+    const maxM = (CFG.walk && CFG.walk.maxAccessM) || 900, blindStart = maxM * 0.85;
+    const landFrac = city.landFrac, lu = city.lu, waterLU = CM.LU.WATER;
+    const popArr = city.pop, jobArr = city.jobs, walkArr = acc && acc.cellWalk ? acc.cellWalk : null;
+    const raw = new Float32Array(N), isLand = new Uint8Array(N);
+    let actSum = 0, actCnt = 0, rawPeak = 0, hiActCnt = 0, hiActBlind = 0;
+    for (let c = 0; c < N; c++) {
+      if (lu[c] === waterLU || (landFrac && landFrac[c] < 0.15)) continue;
+      isLand[c] = 1;
+      const p = popArr[c] / areaKm2, jb = jobArr[c] / areaKm2;
+      let v = 0;
+      if (metric === 'jobs') v = jb;
+      else if (metric === 'total') v = p + jb;
+      else if (metric === 'blind') {
+        const act = p + jb * 0.5;
+        const w = walkArr ? walkArr[c] : Infinity;
+        if (act >= 8000) { hiActCnt++; if (!(w <= maxM)) hiActBlind++; }
+        if (!(w <= blindStart)) {
+          const gap = isFinite(w) ? U.clamp((w - blindStart) / blindStart, 0, 1) : 1;
+          v = act * gap * gap;
+        }
+      } else {
+        v = p;
+      }
+      raw[c] = v;
+      if (v > rawPeak) rawPeak = v;
+      if (v >= 200) { actSum += v; actCnt++; }
+    }
+    // 可分离 5 点平滑滤波（水体遮罩，保持江河海岸线锐利不外溢）
+    const K0 = 0.12, K1 = 0.22, K2 = 0.32, K3 = 0.22, K4 = 0.12;
+    const tmp = new Float32Array(N), smooth = new Float32Array(N);
+    for (let y = 0; y < H; y++) {
+      const row = y * W;
+      for (let x = 0; x < W; x++) {
+        const c = row + x;
+        if (!isLand[c]) continue;
+        let ws = K2, vs = raw[c] * K2;
+        if (x >= 2 && isLand[c - 2]) { vs += raw[c - 2] * K0; ws += K0; }
+        if (x >= 1 && isLand[c - 1]) { vs += raw[c - 1] * K1; ws += K1; }
+        if (x + 1 < W && isLand[c + 1]) { vs += raw[c + 1] * K3; ws += K3; }
+        if (x + 2 < W && isLand[c + 2]) { vs += raw[c + 2] * K4; ws += K4; }
+        tmp[c] = vs / ws;
+      }
+    }
+    let smoothSum = 0, smoothCnt = 0, peak = 0;
+    const W2 = W * 2;
+    for (let y = 0; y < H; y++) {
+      const row = y * W;
+      for (let x = 0; x < W; x++) {
+        const c = row + x;
+        if (!isLand[c]) continue;
+        let ws = K2, vs = tmp[c] * K2;
+        if (y >= 2 && isLand[c - W2]) { vs += tmp[c - W2] * K0; ws += K0; }
+        if (y >= 1 && isLand[c - W]) { vs += tmp[c - W] * K1; ws += K1; }
+        if (y + 1 < H && isLand[c + W]) { vs += tmp[c + W] * K3; ws += K3; }
+        if (y + 2 < H && isLand[c + W2]) { vs += tmp[c + W2] * K4; ws += K4; }
+        const sv = vs / ws;
+        smooth[c] = sv;
+        if (sv > peak) peak = sv;
+        if (sv >= 200) { smoothSum += sv; smoothCnt++; }
+      }
+    }
+    // 标尺上限计算（固定规范 vs 98.5% 自适应分位）
+    const fixedCap = Renderer.POP_FIXED_CAP[metric] || 50000;
+    let scaleMax = fixedCap;
+    if (scaleMode === 'auto') {
+      const step = N > 60000 ? 2 : 1, samples = [];
+      for (let c = 0; c < N; c += step) if (isLand[c] && smooth[c] >= 200) samples.push(smooth[c]);
+      if (samples.length) {
+        samples.sort(function (a, b) { return a - b; });
+        const p985 = samples[Math.min(samples.length - 1, Math.floor(samples.length * 0.985))];
+        const unit = p985 >= 15000 ? 5000 : 1000;
+        scaleMax = Math.max(4000, Math.ceil(p985 / unit) * unit);
+      }
+    }
+    // 高密占比 & 片区聚合排名
+    const hiThresh = fixedCap * 0.4;
+    let hiCnt = 0;
+    const regs = city.regions || [], rc = regs.length;
+    const rSum = new Float64Array(rc), rCnt = new Int32Array(rc), rPeak = new Float32Array(rc);
+    const rPx = new Float32Array(rc), rPy = new Float32Array(rc), rPop = new Float64Array(rc), rJobs = new Float64Array(rc);
+    const regIdx = city.region;
+    for (let c = 0; c < N; c++) {
+      if (!isLand[c]) continue;
+      const sv = smooth[c];
+      if (sv >= hiThresh) hiCnt++;
+      const k = regIdx ? regIdx[c] : -1;
+      if (k >= 0 && k < rc) {
+        if (sv >= 150) { rSum[k] += sv; rCnt[k]++; }
+        rPop[k] += popArr[c]; rJobs[k] += jobArr[c];
+        if (sv > rPeak[k]) {
+          rPeak[k] = sv;
+          const x = c % W;
+          rPx[k] = x + 0.5; rPy[k] = ((c - x) / W) + 0.5;
+        }
+      }
+    }
+    const areas = [];
+    for (let k = 0; k < rc; k++) {
+      const rg = regs[k];
+      if (!rg || !rg.name || rg.scenic || rg.outside || rg.passOnly) continue;
+      if (rPeak[k] < 400 || rCnt[k] < 2) continue;
+      areas.push({
+        k: k,
+        name: rg.name,
+        avg: rSum[k] / rCnt[k],
+        peak: rPeak[k],
+        x: rPx[k] || rg.cx || W / 2,
+        y: rPy[k] || rg.cy || H / 2,
+        pop: rPop[k],
+        jobs: rJobs[k]
+      });
+    }
+    areas.sort(function (a, b) { return b.peak - a.peak; });
+    const topAreas = areas.slice(0, 12);
+    const minSep = Math.max(8, Math.round(Math.min(W, H) * 0.05));
+    const peaks = [];
+    for (const it of areas) {
+      if (peaks.length >= 6) break;
+      if (peaks.some(function (o) { return Math.hypot(o.x - it.x, o.y - it.y) < minSep; })) continue;
+      peaks.push(it);
+    }
+    const avg = smoothCnt > 0 ? smoothSum / smoothCnt : (actCnt > 0 ? actSum / actCnt : 0);
+    const hiShare = metric === 'blind'
+      ? (hiActCnt > 0 ? (hiActBlind / hiActCnt) * 100 : 0)
+      : (smoothCnt > 0 ? (hiCnt / smoothCnt) * 100 : 0);
+    this._popSmooth = smooth;
+    this.popStats = { metric: metric, pal: pal, scaleMode: scaleMode, scaleMax: scaleMax, avg: avg, peak: peak, rawPeak: rawPeak, hiShare: hiShare, hiActBlind: hiActBlind, hiActCnt: hiActCnt, topAreas: topAreas, peaks: peaks };
+    return { metric: metric, pal: pal, scaleMode: scaleMode, scaleMax: scaleMax, smooth: smooth, isLand: isLand };
+  };
+  // 密度峰值气泡标注（避免屏幕重叠）
+  Renderer.prototype.drawPopLabels = function (ctx) {
+    const ps = this.popStats;
+    if (!ps || !ps.peaks || !ps.peaks.length || !this.layerOpt.popLabels) return;
+    const tmp = {}, dark = !!this.th.night, blind = ps.metric === 'blind';
+    const fmt = function (v) { return v >= 10000 ? (v / 10000).toFixed(1) + '万' : Math.round(v).toLocaleString('en-US'); };
+    const unit = ps.metric === 'jobs' ? '岗' : (ps.metric === 'total' ? '人+岗' : (ps.metric === 'blind' ? '待覆盖' : '人'));
+    const leftPad = (CM.ui && CM.ui.legendCard && !CM.ui.legendCard.classList.contains('hidden') && !CM.ui._lyFold) ? 256 : 16;
+    const rects = [];
+    ctx.save(); ctx.font = '700 11.5px ' + FONT; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    for (const pk of ps.peaks) {
+      const p = this.P(pk.x, pk.y, 0, tmp);
+      if (p.x < -60 || p.y < -20 || p.x > this.w + 60 || p.y > this.h + 20) continue;
+      const label = (blind ? '⚠ ' : '') + pk.name + ' · ' + fmt(pk.peak) + unit + '/km²';
+      const w = ctx.measureText(label).width + 16, h = 22;
+      const x0 = U.clamp(p.x - w / 2, leftPad, Math.max(leftPad, this.w - w - 12));
+      const y0 = U.clamp(p.y - h / 2 - 6, 62, Math.max(62, this.h - h - 18));
+      if (rects.some(function (r) { return x0 < r[2] + 6 && x0 + w > r[0] - 6 && y0 < r[3] + 4 && y0 + h > r[1] - 4; })) continue;
+      rects.push([x0, y0, x0 + w, y0 + h]);
+      ctx.globalAlpha = 0.92;
+      ctx.fillStyle = blind ? (dark ? 'rgba(185,28,28,0.92)' : 'rgba(220,38,38,0.92)') : (dark ? 'rgba(20,28,40,0.88)' : 'rgba(255,255,255,0.92)');
+      ctx.strokeStyle = blind ? 'rgba(255,255,255,0.75)' : (dark ? 'rgba(255,255,255,0.22)' : 'rgba(15,23,42,0.14)');
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      if (ctx.roundRect) ctx.roundRect(x0, y0, w, h, 11); else ctx.rect(x0, y0, w, h);
+      ctx.fill(); ctx.stroke();
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = blind ? '#ffffff' : (dark ? '#f8fafc' : '#0f172a');
+      ctx.fillText(label, x0 + w / 2, y0 + h / 2 + 0.5);
+    }
+    ctx.restore();
+  };
+  // 地图悬停实时密度探针（O(1) 读取单格人口、岗位、职住比与轨交覆盖）
+  Renderer.prototype.popProbeAt = function (gx, gy) {
+    const g = this.game, city = g && g.city;
+    if (!city || gx < 0 || gy < 0 || gx >= city.W || gy >= city.H) return { water: true };
+    const c = gy * city.W + gx;
+    if (city.lu[c] === CM.LU.WATER || (city.landFrac && city.landFrac[c] < 0.15)) return { water: true };
+    const areaKm2 = ((CFG.CELL_M || 250) * (CFG.CELL_M || 250)) / 1e6;
+    const pop = city.pop[c] / areaKm2, jobs = city.jobs[c] / areaKm2, total = pop + jobs;
+    const smooth = this._popSmooth && this._popSmooth.length === city.N ? this._popSmooth[c] : total;
+    const rg = city.regions && city.region ? city.regions[city.region[c]] : null;
+    const maxM = (CFG.walk && CFG.walk.maxAccessM) || 900;
+    const acc = g.model && g.model.net ? g.model.net.acc : null;
+    const walkM = acc && acc.cellWalk ? acc.cellWalk[c] : Infinity;
+    const stIdx = acc && acc.cellStation ? acc.cellStation[c] : -1;
+    const stObj = stIdx >= 0 && g.compiled && g.compiled.stations ? g.compiled.stations[stIdx] : null;
+    const covered = walkM <= maxM;
+    const blind = !covered && (pop + jobs * 0.5 >= 8000);
+    const ratioText = pop >= 100 ? (jobs / pop).toFixed(2) : (jobs >= 100 ? '就业集中区' : '—');
+    return {
+      water: false,
+      regionName: rg && rg.name ? rg.name : '建成区',
+      pop: pop,
+      jobs: jobs,
+      total: total,
+      smooth: smooth,
+      ratioText: ratioText,
+      walkM: walkM,
+      covered: covered,
+      blind: blind,
+      stationName: stObj && stObj.name ? stObj.name : '',
+      maxM: maxM
+    };
   };
   // 区域经济图层（v3.71）：区县轮廓与配色。
   // 按格归属画的话，边界只能落在格边上，放大后是一圈方块阶梯；这里用 marching squares
@@ -4478,6 +4700,7 @@
     if (CM.Grid) CM.Grid.drawLabels(ctx, this);
     if (this.layer === 'dev' && this.layerFade > 0.5) this.drawDevLabels(ctx);
     if (this.layer === 'econ' && this.layerFade > 0.35) this.drawEconLabels(ctx);
+    if (this.layer === 'pop' && this.layerOpt.popLabels && this.layerFade > 0.35) this.drawPopLabels(ctx);
     if (CM.Twin && CM.Twin.draw) CM.Twin.draw(this, ctx, (1 - under) * (1 - this.layerFade));
     if (this.drawZoningAndHubs) this.drawZoningAndHubs(ctx, ui);
     if (this.hl) this.drawHighlight(ctx);
@@ -5227,7 +5450,7 @@
     const sel = ui ? ui.selection : null;
     const hlLine = ui && ui.highlightLine;
     // 拥堵、出行方向图层下淡化地铁；区域经济与背景交通图层默认整层隐藏线路（v3.72/v5.64，图例里可再打开）
-    const hideTracks = (this.layer === 'econ' && !this.layerOpt.econLines) || (this.layer === 'bgt' && !this.layerOpt.bgtLines);
+    const hideTracks = (this.layer === 'econ' && !this.layerOpt.econLines) || (this.layer === 'bgt' && !this.layerOpt.bgtLines) || (this.layer === 'pop' && !this.layerOpt.popLines);
     const lyrDim = this.layer === 'cong' || this.layer === 'flow' ? 1 - 0.65 * (this.layerFade || 0) : (hideTracks ? 0 : 1);
     ctx.lineJoin = 'round'; ctx.lineCap = 'round';
     if (!this.segPx) this.segPx = new SegPx(this);
@@ -5258,7 +5481,7 @@
     const ix = this.metroOrder, rs = this.stationInfo(C, ix);
     // 三维轨道：WebGL 网格一次包含全部区段（GPU 自己裁剪），只在线网或外观变化时重建；以前随视野变化每帧重建，线路多时平移缩放明显卡顿
     const coKey = this.layer === 'co' ? (this.layerOpt.coColor || 'co') + ':' + this.coFilterSig() : '';
-    const fKey = (this.modeFilter || '') + '|' + (this.modeOtherSt === false ? 0 : 1) + '|' + coKey + '|' + (this.layer === 'econ' ? (this.layerOpt.econLines ? 1 : 0) : (this.layer === 'bgt' ? (this.layerOpt.bgtLines ? 1 : 0) : 1));
+    const fKey = (this.modeFilter || '') + '|' + (this.modeOtherSt === false ? 0 : 1) + '|' + coKey + '|' + (this.layer === 'econ' ? (this.layerOpt.econLines ? 1 : 0) : (this.layer === 'bgt' ? (this.layerOpt.bgtLines ? 1 : 0) : (this.layer === 'pop' ? (this.layerOpt.popLines ? 1 : 0) : 1)));
     if (this.p3 && this.v3.beginTracks(this, C, ix.seq + '|' + (hlLine || '') + '|' + lyrDim.toFixed(2) + '|' + under.toFixed(2) + '|' + rs.sig + '|' + fKey)) {
       for (const it of ix.order) {
         const cs = it.cs, s = cs.seg, line = C.net.lines[s.line];
@@ -5348,7 +5571,7 @@
     const show = tool === 'line' || tool === 'edit' || tool === 'select' || tool === 'demolish';
     this._vnPx = null;
     // 经济图层隐藏轨道时，虚拟换乘节点一并隐藏（节点与站外换乘虚线同属轨道线路信息）
-    if ((this.layer === 'econ' && !this.layerOpt.econLines) || (this.layer === 'bgt' && !this.layerOpt.bgtLines)) return;
+    if ((this.layer === 'econ' && !this.layerOpt.econLines) || (this.layer === 'bgt' && !this.layerOpt.bgtLines) || (this.layer === 'pop' && !this.layerOpt.popLines)) return;
     if (!net || (!show && !(sel && sel.kind === 'station' && net.stations[sel.id] && net.stations[sel.id].v))) return;
     const px = this._vnPx = [];   // 本帧虚拟节点的屏幕位置（拾取用，见 pickStation）
     const r = U.clamp(this.z * 0.07, 2.6, 6), tmp = this._vnTmp || (this._vnTmp = { x: 0, y: 0 }), M = CM.Metro;
@@ -7483,7 +7706,7 @@
     this.labA = U.clamp((this.labA == null ? (this.labelsOn ? 1 : 0) : this.labA) + (this.labelsOn ? step : -step), 0, 1);
     this.mapLabA = U.clamp((this.mapLabA == null ? (this.mapLabelsOn !== false ? 1 : 0) : this.mapLabA) + (this.mapLabelsOn !== false ? step : -step), 0, 1);
     if (this.labA < 0.01 && this.mapLabA < 0.01 && !this.labelsOn && this.mapLabelsOn === false && this.layer === 'none') { this.labelImage = null; return; }
-    const sig = [this.w, this.h, this.dpr, this.cam.under, this.tEase > 0.5, this.bFade > 0.5, g.city.version, g.clock.y, g.clock.m, g.netVersion, this.layer, this.modeFilter || '', this.modeOtherSt === false ? 0 : 1, this.stationLodTier(this.drawnC), this.coFilterSig(), this.layer === 'co' ? (this.layerOpt.coColor || 'co') : '', this.layer === 'econ' ? (this.layerOpt.econLines ? 1 : 0) : (this.layer === 'bgt' ? (this.layerOpt.bgtLines ? 1 : 0) : 1), AX.flag(), this.themeName, document.fonts ? document.fonts.status : '', this.layerSig(), !!this.labelsOn, this.mapLabelsOn !== false, !!CM.Settings.get('lineTags')].join('|');
+    const sig = [this.w, this.h, this.dpr, this.cam.under, this.tEase > 0.5, this.bFade > 0.5, g.city.version, g.clock.y, g.clock.m, g.netVersion, this.layer, this.modeFilter || '', this.modeOtherSt === false ? 0 : 1, this.stationLodTier(this.drawnC), this.coFilterSig(), this.layer === 'co' ? (this.layerOpt.coColor || 'co') : '', this.layer === 'econ' ? (this.layerOpt.econLines ? 1 : 0) : (this.layer === 'bgt' ? (this.layerOpt.bgtLines ? 1 : 0) : (this.layer === 'pop' ? (this.layerOpt.popLines ? 1 : 0) : 1)), AX.flag(), this.themeName, document.fonts ? document.fonts.status : '', this.layerSig(), !!this.labelsOn, this.mapLabelsOn !== false, !!CM.Settings.get('lineTags')].join('|');
     const camKey = this.z + ':' + this.ox + ':' + this.oy + ':' + this.hs + ':' + this.projKey, now = performance.now(), moving = camKey !== this._lblCam;
     this._lblCam = camKey;
     let L = this.labelImage;
@@ -7587,7 +7810,7 @@
         const cs = C.segs.get(id), line = cs && C.net.lines[cs.seg.line];
         if (!line || arr.length < 4 || count >= 48) continue;
         if (!this.lineVisible(line)) continue;
-        if ((this.layer === 'econ' && !this.layerOpt.econLines) || (this.layer === 'bgt' && !this.layerOpt.bgtLines)) continue;
+        if ((this.layer === 'econ' && !this.layerOpt.econLines) || (this.layer === 'bgt' && !this.layerOpt.bgtLines) || (this.layer === 'pop' && !this.layerOpt.popLines)) continue;
         const old = seen.get(line.id) || [];
         if (old.length >= 3 || U.dist(arr[0], arr[1], arr[arr.length - 2], arr[arr.length - 1]) < 70) continue;
         const label = AX.enabled() ? AX.number(line) : CM.Metro.lineBadge(line), w = Math.max(22, this.textW('800 11px ' + FONT, label) + 10), col = AX.line(line);
@@ -7610,7 +7833,7 @@
     for (const it of mapLabels) if (it.hub) drawMapLabel(it);
     // 区域经济图层默认不显示轨道（线、站圈、站名一起藏），图例里可以打开
     const rs = this.metroOrder && this.metroOrder.C === C ? this.metroOrder.rs : null;
-    if (C && this.stPx && z >= 8.5 && labOn && !((this.layer === 'econ' && !this.layerOpt.econLines) || (this.layer === 'bgt' && !this.layerOpt.bgtLines))) {
+    if (C && this.stPx && z >= 8.5 && labOn && !((this.layer === 'econ' && !this.layerOpt.econLines) || (this.layer === 'bgt' && !this.layerOpt.bgtLines) || (this.layer === 'pop' && !this.layerOpt.popLines))) {
       const fs = 12, ix = this.metroOrder;
       // 排版顺序（线路多、规模大的站优先）每个编译结果只排一次
       let ord = ix && ix.C === C ? ix.lblOrder : null;
