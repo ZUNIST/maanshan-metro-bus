@@ -439,12 +439,12 @@
     }
 
     // 股权分红：账面可分配净利润包含国家政策补贴与下属子公司向上分红，扣除贷款利息；
-    // 按 govPct% 分配给公营主网（若控股 ≥51% 且设定了分红策略，按 growth 20% / balanced 45% / cashcow 75% 执行）
+    // 单线 REITs 项目公司执行 90% 强制业绩派息（govPct% 归公营 divIn，其余派给公募投资人，不从政府扣固定息）
     const divInM = fin.divRecvMonth || 0;
     const bookNet = net + centralPay + divInM - (debtSvc.interest || 0);
     const polDef = (CM.Capital && CM.Capital.DIV_POLICIES && eq.divPolicy) ? CM.Capital.DIV_POLICIES[eq.divPolicy] : null;
-    const divRatio = (govPct >= 51 && polDef) ? polDef.pct : 1.0;
-    let divPaid = 0, divHolderPaid = 0;
+    const divRatio = c.isReitSpv ? 0.90 : ((govPct >= 51 && polDef) ? polDef.pct : 1.0);
+    let divPaid = 0, divHolderPaid = 0, pubDivPaid = 0;
     if (bookNet > 0.01 && fin.cash > 0.01) {
       if (govPct > 0) {
         divPaid = Math.min(fin.cash, bookNet * divRatio * (govPct / 100));
@@ -453,9 +453,14 @@
           eq.divTotal = (eq.divTotal || 0) + divPaid;
           if (E && !E.isFree()) {
             E.income('divIn', divPaid, coW);
-            E.log('divIn', divPaid, 'gen', '股权分红：' + c.name + '（持股 ' + govPct + '%）', { y: g.clock.y, m: g.clock.m, d: 1 });
+            E.log('divIn', divPaid, 'gen', (c.isReitSpv ? 'REITs 分红：' : '股权分红：') + c.name + '（自持 ' + govPct + '%）', { y: g.clock.y, m: g.clock.m, d: 1 });
           }
         }
+      }
+      if (c.isReitSpv && govPct < 100 && fin.cash > 0.01) {
+        const publicPct = Math.max(0, 100 - govPct);
+        pubDivPaid = Math.min(fin.cash, bookNet * divRatio * (publicPct / 100));
+        if (pubDivPaid > 0.01) fin.cash -= pubDivPaid;
       }
       if (Array.isArray(eq.holders) && eq.holders.length && fin.cash > 0.01) {
         for (const h of eq.holders) {
@@ -475,6 +480,7 @@
     }
     fin.divPaid = divPaid;
     fin.divHolderPaid = divHolderPaid;
+    fin.publicDivPaid = pubDivPaid;
     fin.bookNet = bookNet;
 
     // v5.62 年度补贴率自动调节（私铁）：每满 12 个月按累计补贴后盈亏调一档。
@@ -580,7 +586,7 @@
     const turn = Math.floor((ym - s.base) / P.REVIEW_MONTHS);
     for (let k = 0; k < list.length; k++) {
       const c = list[(turn + k) % list.length];
-      if (!c || (c.fin && c.fin.distress)) continue;
+      if (!c || c.isReitSpv || (c.fin && c.fin.distress)) continue;
       const r = P.review(g, c, ym);
       if (r && r.ok) break;
     }
@@ -1663,10 +1669,10 @@
     return { ok: true };
   };
 
-  // 以地补铁 R+P 授信上限：按沿线站域可开发额度封顶（每站上限 1.8 亿 × 物价指数，且不超过造价 45%）
+  // 以地补铁 R+P 授信上限：按沿线站域可开发额度封顶（每站上限 3.2 亿 × 物价指数，且不超过造价 65%）
   P.rnpCap = function (g, stCount, capex) {
     const ci = (g && g.econ && g.econ.costIndex) ? g.econ.costIndex(g.clock ? g.clock.y : 2027) : 1;
-    return Math.min(Math.round((capex || 0) * 0.45), Math.round(Math.max(0, stCount || 0) * 18000 * ci));
+    return Math.min(Math.round((capex || 0) * 0.65), Math.round(Math.max(0, stCount || 0) * 32000 * ci));
   };
 
   // 董事会回报审查：估算造价折扣、中央配套、客流回报率与本市补差

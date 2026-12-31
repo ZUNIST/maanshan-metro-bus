@@ -77,15 +77,16 @@
   }
 
   // 双城双账配置（guangfo.js / CM.DualCity）
-  const msGrant = [[2000, 8000], [2005, 14000], [2010, 26000], [2015, 38000], [2020, 48000], [2050, 74000]];
-  const hxGrant = [[2000, 3500], [2005, 6500], [2010, 12000], [2015, 18000], [2020, 23000], [2050, 36000]];
+  // 双城真实财政（按 ms 全市真实口径 76% / 24% 拆分：江东马鞍山主城+当涂+博望 / 江西和县+含山+沈巷+郑蒲港）
+  const msGrant = [[2000, 1670], [2005, 3500], [2010, 7450], [2015, 12540], [2020, 15960], [2025, 18240], [2027, 19380], [2030, 21660], [2040, 27360], [2050, 33440]];
+  const hxGrant = [[2000, 530], [2005, 1100], [2010, 2350], [2015, 3960], [2020, 5040], [2025, 5760], [2027, 6120], [2030, 6840], [2040, 8640], [2050, 10560]];
   const grantBase = msGrant.map(([y, v], i) => [y, v + hxGrant[i][1]]);
   d.dualCity = {
     ids: ['ms', 'hx'],
     names: { ms: '马鞍山', hx: '和县' },
     tab: '马和账户',
-    funds: { ms: 200000, hx: 100000 },
-    debtLimit: { ms: -140000, hx: -80000 },
+    funds: { ms: 46000, hx: 14000 },
+    debtLimit: { ms: -68000, hx: -22000 },
     grants: { ms: msGrant, hx: hxGrant },
   };
   d.taskNote = '双城历史任务分别归属马鞍山（江东主城、当涂、博望）与和县（和县、含山、沈巷、郑蒲港），任务奖励与未完成惩罚计入各自城市账户。';
@@ -99,10 +100,14 @@
 
   const bc = base.cfg;
   const cfg = Object.assign({}, bc, {
+    econBase: 2000,
+    cost: CM.REAL_CN.makeCost('ms', 2000),
+    ops: CM.REAL_CN.makeOps('ms', 2000),
     economy: Object.assign({}, bc.economy, {
-      startFunds: 300000,
-      debtLimit: -220000,
+      startFunds: 60000,
+      debtLimit: -90000,
       grantBase: grantBase,
+      bonds: CM.REAL_CN.bonds(),
     }),
     macro: Object.assign({}, bc.macro, { area: '马鞍山–和县双城（江东主城·当涂·博望 / 和县·含山·沈巷）' }),
   });

@@ -15,6 +15,7 @@
 
   DF.PUB_MODES = [
     { id: 'fiscal', label: '财政' },
+    { id: 'loan',   label: '项目贷' },
     { id: 'bond',   label: '发债' },
     { id: 'ppp',    label: 'PPP' },
     { id: 'rnp',    label: '以地补铁' },
@@ -318,6 +319,14 @@
       }
       return bondRoomLeft[ck][kind];
     };
+    const loanRoomLeft = {};
+    const getLoanRoom = function (cid) {
+      const ck = cid || '_single';
+      if (loanRoomLeft[ck] == null) {
+        loanRoomLeft[ck] = (!free && CM.Fiscal && CM.Fiscal.loanHeadroom) ? CM.Fiscal.loanHeadroom(g, multi ? cid : 'main') : (free ? 1e12 : 0);
+      }
+      return loanRoomLeft[ck];
+    };
     let pppRoomLeft = (CM.PPP && CM.PPP.headroom && !free) ? CM.PPP.headroom(g) : (free ? 1e12 : 0);
 
     const byCityFiscal = {};
@@ -329,7 +338,7 @@
 
     const lines = [];
     let ok = true, reason = '', hasNonFiscal = false;
-    let totalCost = 0, totalFiscal = 0, totalBond = 0, totalPpp = 0, totalRnp = 0, totalSpvDebt = 0, totalMonthly = 0;
+    let totalCost = 0, totalFiscal = 0, totalLoan = 0, totalBond = 0, totalPpp = 0, totalRnp = 0, totalSpvDebt = 0, totalMonthly = 0;
     const fiscalByKind = {};
     const fiscalAccounts = multi ? {} : null;
     if (multi && CM.Guangfo) {
@@ -345,7 +354,7 @@
         leadCity: grp.leadCity, citySplit: grp.citySplit,
         mode: mode, bondKind: cfg.bondKind || 'special', bondTerm: cfg.bondTerm, orgId: cfg.orgId,
         ok: true, msg: '',
-        fiscalPay: 0, bondAmt: 0, pppAmt: 0, pppApM: 0, rnpAmt: 0, spvCap: 0, spvDebt: 0, monthlyCost: 0,
+        fiscalPay: 0, loanAmt: 0, loanMonthly: 0, loanRate: 0, bondAmt: 0, pppAmt: 0, pppApM: 0, rnpAmt: 0, spvCap: 0, spvDebt: 0, monthlyCost: 0,
         bondRate: 0, bondTermUsed: 0, bondRoomAfter: 0, spvMembers: null, pppOrg: null,
       };
       totalCost += grp.cost;
@@ -365,6 +374,36 @@
             }
           }
         }
+      } else if (mode === 'loan') {
+        const F = CM.Fiscal;
+        if (!F || !F.calcMonthlyPay) {
+          row.ok = false; row.msg = '项目贷模块未加载';
+        } else {
+          const cid = multi ? (grp.leadCity || CM.Guangfo.activeCity(g)) : 'main';
+          const rate = F.projectLoanRate ? F.projectLoanRate(g, cid) : 0.032;
+          const termM = F.LOAN_TERM_MONTHS || 240;
+          const needM = F.calcMonthlyPay(grp.cost, rate, termM);
+          const room = getLoanRoom(cid);
+          if (room < 10) {
+            row.ok = false;
+            row.msg = '项目贷月供财承已满（剩 ' + U.fmtMoney(Math.max(0, room)) + '/月），可先提前结清旧贷或改用 PPP / 以地补铁';
+          } else {
+            const frac = needM <= room ? 1 : (room / needM);
+            const loanAmt = frac >= 0.999 ? grp.cost : Math.floor(grp.cost * frac);
+            const payM = frac >= 0.999 ? needM : Math.floor(room);
+            row.loanAmt = loanAmt;
+            row.loanRate = rate;
+            row.loanMonthly = payM;
+            row.monthlyCost = payM;
+            row.fiscalPay = Math.max(0, grp.cost - loanAmt);
+            loanRoomLeft[cid || '_single'] = Math.max(0, room - payM);
+            totalLoan += loanAmt;
+            totalMonthly += payM;
+            if (row.fiscalPay > 0) addCityFiscal(grp.leadCity, row.fiscalPay);
+            row.msg = '20年等额本息 ' + (rate * 100).toFixed(2) + '% · 月供 ' + U.fmtMoney(payM) +
+              (row.fiscalPay > 0 ? (' · 首付补差 ' + U.fmtMoney(row.fiscalPay)) : ' · 0 首付');
+          }
+        }
       } else if (mode === 'bond') {
         const bDef = (CM.Economy && CM.Economy.BOND_DEF) ? CM.Economy.BOND_DEF[row.bondKind] : null;
         if (!E || !E.canBorrow || !E.canBorrow()) {
@@ -376,26 +415,45 @@
           if (blk) {
             row.ok = false; row.msg = blk;
           } else {
-            const room = getBondRoom(grp.leadCity, row.bondKind);
-            const term = (row.bondTerm && bDef.terms.indexOf(row.bondTerm) >= 0) ? row.bondTerm : bDef.terms[0];
-            row.bondTermUsed = term;
-            const bAmt = Math.min(grp.cost, Math.floor(room));
-            if (bAmt <= 0) {
+            // 先使用玩家选定的债种，额度不足时自动按低息顺序顺延补足（special → policy → local → ct）
+            const orderAll = ['special', 'policy', 'local', 'ct'];
+            const seq = [row.bondKind].concat(orderAll.filter(function (k) { return k !== row.bondKind; }));
+            let remNeed = grp.cost;
+            let sumBond = 0, sumMonthly = 0;
+            const split = [];
+            const ck = grp.leadCity || '_single';
+            for (const kd of seq) {
+              if (remNeed <= 0) break;
+              const d = CM.Economy.BOND_DEF[kd];
+              if (!d) continue;
+              if (E.bondBlock && E.bondBlock(kd)) continue;
+              const room = getBondRoom(grp.leadCity, kd);
+              if (room < 1) continue;
+              const take = Math.min(remNeed, Math.floor(room));
+              if (take <= 0) continue;
+              const tUse = (kd === row.bondKind && row.bondTerm && d.terms.indexOf(row.bondTerm) >= 0) ? row.bondTerm : (d.terms.indexOf(20) >= 0 ? 20 : d.terms[0]);
+              const q = E.bondQuote(kd, y, tUse);
+              split.push({ kind: kd, name: d.name, term: tUse, amount: take, rate: q.rate });
+              bondRoomLeft[ck][kd] = Math.max(0, room - take);
+              sumBond += take;
+              sumMonthly += Math.round((take * q.rate) / 12 + (d.amort === 'equal' ? take / (tUse * 12) : 0));
+              remNeed -= take;
+            }
+            if (sumBond <= 0) {
               row.ok = false;
-              row.msg = (multi ? cityName(g, grp.leadCity) : '') + bDef.name + '可用额度为 0';
+              row.msg = (multi ? cityName(g, grp.leadCity) : '') + '全部公营债种可用额度为 0';
             } else {
-              const q = E.bondQuote(row.bondKind, y, term);
-              row.bondAmt = bAmt;
-              row.bondRate = q.rate;
-              row.fiscalPay = grp.cost - bAmt;
-              row.monthlyCost = Math.round((bAmt * q.rate) / 12 + (bDef.amort === 'equal' ? bAmt / (term * 12) : 0));
-              const ck = grp.leadCity || '_single';
-              bondRoomLeft[ck][row.bondKind] = Math.max(0, room - bAmt);
-              row.bondRoomAfter = bondRoomLeft[ck][row.bondKind];
-              row.msg = bDef.name + ' ' + U.fmtMoney(bAmt) + ' · ' + term + '年 ' + (q.rate * 100).toFixed(2) + '%' +
+              row.bondSplit = split;
+              row.bondAmt = sumBond;
+              row.bondTermUsed = split[0].term;
+              row.bondRate = split[0].rate;
+              row.fiscalPay = grp.cost - sumBond;
+              row.monthlyCost = sumMonthly;
+              row.bondRoomAfter = bondRoomLeft[ck][split[0].kind];
+              row.msg = split.map(function (s) { return s.name + ' ' + U.fmtMoney(s.amount) + '(' + s.term + '年)'; }).join(' + ') +
                 (row.fiscalPay > 0 ? (' · 财政补差 ' + U.fmtMoney(row.fiscalPay)) : ' · 全额债融');
-              totalBond += bAmt;
-              totalMonthly += row.monthlyCost;
+              totalBond += sumBond;
+              totalMonthly += sumMonthly;
               // 注意：发债资金会先注入 capex，再由 spendBuild 从 capex 扣除本线全额造价
               if (row.fiscalPay > 0) addCityFiscal(grp.leadCity, row.fiscalPay);
               for (const k in grp.byKind) fiscalByKind[k] = (fiscalByKind[k] || 0) + grp.byKind[k];
@@ -432,22 +490,50 @@
         if (grp.stCount < 1) {
           row.ok = false; row.msg = '「以地补铁」需至少包含 1 座新建或改造车站';
         } else {
-          const cap = (CM.Private && CM.Private.rnpCap) ? CM.Private.rnpCap(g, grp.stCount, grp.cost) : Math.round(grp.cost * 0.45);
-          const rAmt = Math.min(grp.cost, Math.max(0, Math.round(cap)));
+          const F = CM.Fiscal;
+          const evR = (F && F.rnpEval) ? F.rnpEval(g, grp) : { cap: (CM.Private && CM.Private.rnpCap) ? CM.Private.rnpCap(g, grp.stCount, grp.cost) : Math.round(grp.cost * 0.65), pct: 65, avgLandK: 1, stations: [] };
+          const rAmt = Math.min(grp.cost, Math.max(0, Math.round(evR.cap)));
+          const remCost = Math.max(0, grp.cost - rAmt);
           row.rnpAmt = rAmt;
-          row.fiscalPay = Math.max(0, grp.cost - rAmt);
+          row.rnpStations = evR.stations || [];
+          row.rnpLandK = evR.avgLandK || 1;
           totalRnp += rAmt;
-          row.msg = '站域授信抵扣 ' + U.fmtMoney(rAmt) + '（' + grp.stCount + ' 站）· 财政付 ' + U.fmtMoney(row.fiscalPay);
-          if (row.fiscalPay > 0) {
-            addCityFiscal(grp.leadCity, row.fiscalPay);
-            const ratio = grp.cost > 0 ? (row.fiscalPay / grp.cost) : 0;
+          // 余款自动优先衔接「公营项目贷」，实现以地补铁 0 首付且月供减半！
+          let loanAmt = 0, payM = 0, loanRate = 0.032, fiscalPay = remCost;
+          if (remCost > 0 && F && F.calcMonthlyPay) {
+            const cid = multi ? (grp.leadCity || CM.Guangfo.activeCity(g)) : 'main';
+            loanRate = F.projectLoanRate ? F.projectLoanRate(g, cid) : 0.032;
+            const termM = F.LOAN_TERM_MONTHS || 240;
+            const needM = F.calcMonthlyPay(remCost, loanRate, termM);
+            const room = getLoanRoom(cid);
+            if (room >= 10) {
+              const frac = needM <= room ? 1 : (room / needM);
+              loanAmt = frac >= 0.999 ? remCost : Math.floor(remCost * frac);
+              payM = frac >= 0.999 ? needM : Math.floor(room);
+              fiscalPay = Math.max(0, remCost - loanAmt);
+              loanRoomLeft[cid || '_single'] = Math.max(0, room - payM);
+            }
+          }
+          row.loanAmt = loanAmt;
+          row.loanRate = loanRate;
+          row.loanMonthly = payM;
+          row.monthlyCost = payM;
+          row.fiscalPay = fiscalPay;
+          totalLoan += loanAmt;
+          totalMonthly += payM;
+          row.msg = 'R+P抵扣 ' + U.fmtMoney(rAmt) + '（' + evR.pct + '%·地价×' + row.rnpLandK + '）' +
+            (loanAmt > 0 ? (' + 项目贷月供 ' + U.fmtMoney(payM)) : '') +
+            (fiscalPay > 0 ? (' · 首付 ' + U.fmtMoney(fiscalPay)) : ' · 0 首付');
+          if (fiscalPay > 0) {
+            addCityFiscal(grp.leadCity, fiscalPay);
+            const ratio = grp.cost > 0 ? (fiscalPay / grp.cost) : 0;
             for (const k in grp.byKind) {
               const v = Math.round(grp.byKind[k] * ratio);
               if (v > 0) fiscalByKind[k] = (fiscalByKind[k] || 0) + v;
             }
             if (multi) {
               for (const cid in grp.citySplit) {
-                const ca = Math.round(row.fiscalPay * grp.citySplit[cid]);
+                const ca = Math.round(fiscalPay * grp.citySplit[cid]);
                 if (ca > 0) fiscalAccounts[cid].construction = (fiscalAccounts[cid].construction || 0) + ca;
               }
             }
@@ -533,11 +619,12 @@
       totals: {
         cost: totalCost,
         fiscal: totalFiscal,
+        loan: totalLoan,
         bond: totalBond,
         ppp: totalPpp,
         rnp: totalRnp,
         spvDebt: totalSpvDebt,
-        leveraged: totalBond + totalPpp + totalRnp + totalSpvDebt,
+        leveraged: totalLoan + totalBond + totalPpp + totalRnp + totalSpvDebt,
         monthly: totalMonthly,
       },
     };
@@ -616,6 +703,19 @@
       if (row.cost <= 0) continue;
       if (row.mode === 'fiscal') {
         addSpend(row, row.cost);
+      } else if (row.mode === 'loan') {
+        if (row.loanAmt > 0 && CM.Fiscal && CM.Fiscal.createProjectLoan) {
+          const lr = CM.Fiscal.createProjectLoan(g, {
+            lineId: row.key,
+            lineName: row.name,
+            cityId: row.leadCity,
+            principal: row.loanAmt,
+            rate: row.loanRate,
+            termMonths: CM.Fiscal.LOAN_TERM_MONTHS || 240,
+          });
+          if (lr && lr.ok) notes.push(row.name + '项目贷' + U.fmtMoney(row.loanAmt) + '(月供' + U.fmtMoney(lr.loan.monthlyPay) + ')');
+        }
+        if (row.fiscalPay > 0) addSpend(row, row.fiscalPay);
       } else if (row.mode === 'bond') {
         if (row.bondAmt > 0) {
           const prevAct = multi ? E.cityAccounts.active : null;
@@ -626,8 +726,14 @@
               E.funds = E.cityAccounts.cash[row.leadCity] || 0;
               E.capex = E.cityAccounts.capital[row.leadCity] || 0;
             }
-            const res = E.issueBond(row.bondKind, row.bondTermUsed, row.bondAmt, when);
-            if (res && res.ok) notes.push(row.name + '发债' + U.fmtMoney(row.bondAmt));
+            const list = (Array.isArray(row.bondSplit) && row.bondSplit.length)
+              ? row.bondSplit
+              : [{ kind: row.bondKind, term: row.bondTermUsed, amount: row.bondAmt }];
+            for (const sp of list) {
+              if (!(sp.amount > 0)) continue;
+              const res = E.issueBond(sp.kind, sp.term, sp.amount, when);
+              if (res && res.ok) notes.push(row.name + (sp.name || '发债') + U.fmtMoney(sp.amount));
+            }
           } finally {
             if (multi && prevAct && E.cityAccounts.active !== prevAct) {
               CM.Guangfo.align(E);
@@ -676,8 +782,29 @@
         notes.push(row.name + 'PPP' + U.fmtMoney(row.cost));
       } else if (row.mode === 'rnp') {
         if (row.rnpAmt > 0) {
-          E.log('grant', row.rnpAmt, 'gen', '线路【' + row.name + '】以地补铁授信抵扣 ' + U.fmtMoney(row.rnpAmt), when);
+          if (CM.Fiscal && CM.Fiscal.createRnpProject) {
+            CM.Fiscal.createRnpProject(g, {
+              lineId: row.key,
+              lineName: row.name,
+              cityId: row.leadCity,
+              credit: row.rnpAmt,
+              stCount: row.stCount,
+              stations: row.rnpStations || [],
+            });
+          }
+          E.log('grant', row.rnpAmt, 'gen', '线路【' + row.name + '】以地补铁授信抵扣 ' + U.fmtMoney(row.rnpAmt) + '（含 24 个月站城造城与收租）', when);
           notes.push(row.name + '以地补铁' + U.fmtMoney(row.rnpAmt));
+        }
+        if (row.loanAmt > 0 && CM.Fiscal && CM.Fiscal.createProjectLoan) {
+          const lr = CM.Fiscal.createProjectLoan(g, {
+            lineId: row.key,
+            lineName: row.name + '（R+P余款）',
+            cityId: row.leadCity,
+            principal: row.loanAmt,
+            rate: row.loanRate,
+            termMonths: CM.Fiscal.LOAN_TERM_MONTHS || 240,
+          });
+          if (lr && lr.ok) notes.push('余款项目贷' + U.fmtMoney(row.loanAmt));
         }
         addSpend(row, row.fiscalPay);
       } else if (row.mode === 'spv') {

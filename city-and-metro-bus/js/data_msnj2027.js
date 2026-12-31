@@ -78,14 +78,14 @@
     for (const c of d.centers) { c.pop = c.pop * 1.35; c.jobs = c.jobs * 1.35; }
   }
 
-  // 三城财政：南京 / 马鞍山沿用母图口径（2027 各 ×1.2 资金、×1.25 拨款），滁州按自身规模独立建账（资金介于宁马之间、拨款按马鞍山 1.15 倍）
-  const dual = d.dualCity || {};
-  const dcFunds = dual.funds || {}, dcGrants = dual.grants || {}, dcDebt = dual.debtLimit || {};
-  const CZ_FUNDS0 = 240000, CZ_DEBT = -150000;
-  const czGrant0 = (dcGrants.ms || []).map(function (q) { return [q[0], Math.round(q[1] * 1.15)]; });
-  const multiFunds = { nj: Math.round((dcFunds.nj || 0) * 1.2), ms: Math.round((dcFunds.ms || 0) * 1.2), cz: Math.round(CZ_FUNDS0 * 1.2) };
-  const multiDebt = { nj: dcDebt.nj || 0, ms: dcDebt.ms || 0, cz: CZ_DEBT };
-  const multiGrants = { nj: bump(dcGrants.nj || [], 1.25), ms: bump(dcGrants.ms || [], 1.25), cz: bump(czGrant0, 1.25) };
+  // 三城真实财政（2027 年口径：完整南京 11 区 + 马鞍山全境 + 滁州图内 6 区县 ≈ 全市 52%）
+  const multiFunds = { nj: 1400000, ms: 260000, cz: 190000 };
+  const multiDebt = { nj: -850000, ms: -180000, cz: -140000 };
+  const multiGrants = {
+    nj: [[2027, 178000], [2032, 204000], [2040, 238000], [2050, 270000]],
+    ms: [[2027, 25500], [2032, 30000], [2040, 36000], [2050, 44000]],
+    cz: [[2027, 19000], [2032, 22000], [2040, 26500], [2050, 32500]],
+  };
   const gYears = multiGrants.nj.map(function (q) { return q[0]; });
   const grantBase = gYears.map(function (y, i) { return [y, Math.round(multiGrants.nj[i][1] + multiGrants.ms[i][1] + multiGrants.cz[i][1])]; });
   d.multiCity = {
@@ -96,7 +96,12 @@
     grants: multiGrants,
     debtLimit: multiDebt,
   };
-  d.dualCity = Object.assign({}, d.dualCity, { tab: '宁马滁账户' });
+  d.dualCity = Object.assign({}, d.dualCity, {
+    tab: '宁马滁账户',
+    funds: multiFunds,
+    grants: multiGrants,
+    debtLimit: multiDebt,
+  });
 
   // 市界标注：宁马 + 宁滁（+ 滁马）按双城市界样式绘制
   delete d.urbanR;
@@ -130,18 +135,35 @@
   dataNote.push(['建成区', 'map', '南京、滁州、马鞍山城区按现实建成区尺度校准开局建成范围（南京约 910 km²、滁州约 318 km²、马鞍山约 150 km²，结合卫星影像的城区轮廓）；南京河西片区补齐河西 CBD、河西南与河西中部建成区。']);
   d.dataNote = dataNote;
 
-  // ---------- 六、cfg 年份 ----------
+  // ---------- 六、cfg 年份（2027 真实口径） ----------
   const cfg = Object.assign({}, base.cfg, {
     START: { y: Y0, m: 1, d: 1, minute: 360 },
+    econBase: Y0,
+    cost: CM.REAL_CN.makeCost('nj', Y0),
+    ops: CM.REAL_CN.makeOps('nj', Y0),
+    fareDefault: { mode: 'dist', flat: 2, km0: 4, step: 4, inc: 0.5, cap: 5.5 },
+    fareDist: { km0: 4, step: 4, inc: 0.5, cap: 5.5 },
+    fareRange: { min: 0, max: 15, step: 0.5, scale: true },
   });
-  cfg.growth = Object.assign({}, cfg.growth, { histEnd: Y0 });
+  cfg.growth = Object.assign({}, cfg.growth, {
+    popCurve: [[2027, 14220000], [2030, 14370000], [2035, 14480000], [2040, 14550000], [2050, 14650000]],
+    histEnd: Y0,
+  });
   cfg.economy = Object.assign({}, cfg.economy, {
     startFunds: multiFunds.nj + multiFunds.ms + multiFunds.cz,
     debtLimit: multiDebt.nj + multiDebt.ms + multiDebt.cz,
     grantBase: grantBase,
+    rewardScale: 1.0,
+    bonds: CM.REAL_CN.bonds(),
   });
   cfg.macro = Object.assign({}, cfg.macro, {
-    gdp0: ((cfg.macro && cfg.macro.gdp0) || 0) + 2600000,
+    // 2027 年真实口径合计约 27,500 亿元（南京全域 + 句容 + 马鞍山 + 滁州图内 6 区县）
+    gdp0: 275000000,
+    revRatio: [[2027, 0.084], [2040, 0.088]],
+    prod: [[2027, 0.048], [2030, 0.040], [2035, 0.032], [2050, 0.020], [2080, 0.014]],
+    longRun: { infl: 0.016 },
+    histEnd: Y0,
+    events: [],
     area: '宁马滁三城全域（南京 11 区全境 + 马鞍山全域 + 滁州 6 区县）',
   });
 

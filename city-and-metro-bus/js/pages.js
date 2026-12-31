@@ -1093,7 +1093,16 @@
                   h('div', { class: 'fisc-roi-r' }, h('span', null, '道路减堵效益'), h('b', { class: 'num good' }, '+' + U.fmtMoney(roi.congSaveM))),
                   h('div', { class: 'fisc-roi-r' }, h('span', null, '叠加票箱净额'), h('b', { class: 'num' }, fm(roi.boxNet))),
                   h('div', { class: 'fisc-roi-sum' }, h('span', null, '全口径净贡献'), h('b', { class: 'num ' + (roi.fullNet >= 0 ? 'good' : 'bad') }, fm(roi.fullNet))))),
-              h('div', { class: 'tiny muted', style: { marginTop: '6px' } }, roi.note)));
+              h('div', { class: 'tiny muted', style: { marginTop: '6px' } }, roi.note),
+              CM.Capital && CM.Capital.reitsLineCandidates ? h('div', { class: 'row', style: { marginTop: '8px', gap: '6px', flexWrap: 'wrap' } },
+                h('button', { class: 'btn xs primary', onclick: function () {
+                  const r = CM.Capital.issueReits(g, { mode: 'line_spv', lineId: lid, retainPct: 51 });
+                  if (!r.ok) return self.toast(r.why, 'bad');
+                  g.touch(); self.markUnsaved(); if (self.refreshHud) self.refreshHud(g);
+                  self.toast('已分拆单线 REITs：' + r.reit.name + '（自持 51% · 募资 ' + U.fmtMoney(r.reit.raised) + '）', 'good');
+                  self.rerenderPage();
+                } }, '分拆为单线 REITs 项目公司（自持51%）'),
+                h('button', { class: 'btn xs ghost', onclick: function () { self._hubTab = 'fiscal'; self._capTab = 'debt'; self._reitMode = 'line_spv'; self.openPage('development', 'debt', { root: true }); } }, '更多 REITs 选项 →')) : null));
           }
         }
         el.appendChild(this.sec('ln-crowd', '早高峰各区段满载率', '', function () { return self.crowdTable(lid, 12); }, false, 'people'));
@@ -2351,7 +2360,7 @@
     // 增长来源
     if (L && L.c) {
       el.appendChild(this.sec('ec-src', '增长来源（' + L.y + ' 年）', '实际 ' + pctS(L.growth), function () {
-        const list = [['people', '就业岗位', L.c.jobs, '地图内就业变化（已扣除周期波动）'], ['factory', '生产率趋势', L.c.prod, '本城所处发展阶段的趋势增长'], ['metro', '交通效率', L.c.te, '通勤、拥堵与地铁可达性的变化'], ['pulse', '经济周期', L.c.cyc, '景气波动'], ['bolt', '经济事件', L.c.shock, '历史或模拟事件的冲击与恢复']];
+        const list = [['people', '就业岗位', L.c.jobs, '地图内就业变化（已扣除周期波动）'], ['factory', '生产率趋势', L.c.prod, '本城所处发展阶段的趋势增长'], ['metro', '建设与交通博弈', L.c.te, '含线网可达、通勤治堵、TOD/枢纽带动、财政健康及年度复利漂移'], ['pulse', '经济周期', L.c.cyc, '景气波动'], ['bolt', '经济事件', L.c.shock, '历史或模拟事件的冲击与恢复']];
         let mx = 0.005; for (const x of list) mx = Math.max(mx, Math.abs(x[2]));
         const box = h('div', { class: 'dbars' });
         for (const x of list) {
@@ -2364,18 +2373,26 @@
         return box;
       }, true, 'chart'));
     }
-    // 交通与经济
-    el.appendChild(this.sec('ec-te', '交通对经济的影响', pctS(mv.te.eff - 1), function () {
+    // 建设与经营对 GDP 的博弈修正
+    el.appendChild(this.sec('ec-te', '建设与经营对 GDP 的博弈修正', pctS((mv.te.playerIdx || mv.te.eff || 1) - 1), function () {
       const p = mv.te.parts, s = mv.te.sample, b = mv.te.base;
+      const pIdx = mv.te.playerIdx || mv.te.eff || 1;
+      const pCum = mv.te.playCum || 1;
+      const drift = mv.te.driftAnnual || 0;
+      const deltaNom = fc.gdpDeltaNom != null ? fc.gdpDeltaNom : 0;
       const box = h('div');
       box.appendChild(self.kv([
-        ['可达性（覆盖与地铁分担）', pctS(p.acc, 2), p.acc >= 0 ? 'good' : 'bad'],
-        ['平均通勤时间' + (s && b.comm ? '（' + U.fmtNum(b.comm, 1) + ' → ' + U.fmtNum(s.comm, 1) + ' 分钟）' : ''), pctS(p.comm, 2), p.comm >= 0 ? 'good' : 'bad'],
-        ['道路拥堵' + (s ? '（' + b.cong.toFixed(2) + ' → ' + s.cong.toFixed(2) + '）' : ''), pctS(p.cong, 2), p.cong >= 0 ? 'good' : 'bad'],
-        ['当前交通效率', pctS(mv.te.now - 1, 2), mv.te.now >= 1 ? 'good' : 'bad'],
-        ['已计入 GDP 的效率', pctS(mv.te.eff - 1, 2), mv.te.eff >= 1 ? 'good' : 'bad'],
+        ['可达性与客流分担', pctS(p.acc || 0, 2), (p.acc || 0) >= 0 ? 'good' : 'bad'],
+        ['平均通勤时间' + (s && b.comm ? '（' + U.fmtNum(b.comm, 1) + ' → ' + U.fmtNum(s.comm, 1) + ' 分钟）' : ''), pctS(p.comm || 0, 2), (p.comm || 0) >= 0 ? 'good' : 'bad'],
+        ['道路拥堵' + (s ? '（' + b.cong.toFixed(2) + ' → ' + s.cong.toFixed(2) + '）' : ''), pctS(p.cong || 0, 2), (p.cong || 0) >= 0 ? 'good' : 'bad'],
+        ['TOD / R+P 站城带动', pctS(p.tod || 0, 2), (p.tod || 0) >= 0 ? 'good' : 'bad'],
+        ['枢纽与跨城连通', pctS(p.hub || 0, 2), (p.hub || 0) >= 0 ? 'good' : 'bad'],
+        ['财政健康 / 债务挤出', pctS(p.debt || 0, 2), (p.debt || 0) >= 0 ? 'good' : 'bad'],
+        ['当期综合水平', pctS(mv.te.eff - 1, 2), mv.te.eff >= 1 ? 'good' : 'bad'],
+        ['历年复利累积（年漂移 ' + pctS(drift, 2) + '/年）', pctS(pCum - 1, 2), pCum >= 1 ? 'good' : 'bad'],
+        ['较历史基准 GDP 净影响', (deltaNom >= 0 ? '+' : '−') + UI.fmtBig(Math.abs(deltaNom)) + '（' + pctS(pIdx - 1, 1) + '）', deltaNom >= 0 ? 'good' : 'bad'],
       ]));
-      box.appendChild(h('div', { class: 'note', style: { marginTop: '6px' } }, '与' + (st.origin === 'legacy' ? '接入时（' + st.since[0] + '年' + st.since[1] + '月）' : '开局时') + '相比。交通改善按地铁分担率的提高计入生产率（约 −6% 至 +8%），不能抵消外部危机。'));
+      box.appendChild(h('div', { class: 'note', style: { marginTop: '6px' } }, '以' + (st.origin === 'legacy' ? '接入时（' + st.since[0] + '年' + st.since[1] + '月）' : '开局真实基线') + '为对照：当期修正范围 −16% 至 +20%，并叠加 −1.8% ~ +2.2%/年的复利增速漂移（累积 0.80×–1.28×），双向传导至内生税基、土拍溢价与人口岗位增长。'));
       return box;
     }, false, 'metro'));
     // 经济事件
@@ -2643,19 +2660,23 @@
     const self = this, g = this.g();
     if (!g || g.pending || g.jumping) { this.toast('正在结算，请稍候再发行融资', 'info'); return; }
     this.setSpeed(0);
-    const E = g.econ, y = g.clock.y, D0 = CM.Economy.BOND_DEF, order = CM.Economy.BOND_ORDER || ['local', 'special', 'policy', 'ct'];
-    let kind = order.find(k => !E.bondBlock(k) && E.bondRoom(k, y) > 0) || 'local';
-    let term = D0[kind].terms[0], amount = 0;
+    const E = g.econ, y = g.clock.y, D0 = CM.Economy.BOND_DEF, order = CM.Economy.BOND_ORDER || ['special', 'policy', 'local', 'ct'];
+    let kind = order.find(k => !E.bondBlock(k) && E.bondRoom(k, y) > 0) || 'special';
+    let term = D0[kind].terms.indexOf(20) >= 0 ? 20 : D0[kind].terms[0], amount = 0;
     const cards = h('div', { class: 'bond-kinds', style: { gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))' } });
     const slider = h('input', { type: 'range', min: 0, max: 1, step: 1, value: 0, 'aria-label': '发行金额' });
     const amt = h('div', { class: 'fare-v' });
+    const quickBtns = h('div', { class: 'row', style: { gap: '4px' } });
     const pv = h('div');
     const ok = h('button', { class: 'btn primary', onclick: function () {
       const r = g.issueBond(kind, term, amount);
       if (!r.ok) { self.toast(r.error, 'bad'); return; }
       CM.Sound && CM.Sound.play('coin');
       self.toast('已融资 ' + D0[kind].name + ' ' + U.fmtMoney(r.bond.amount) + '，资金进入建设专项资金', 'good');
-      self.closeScreen(); self.markUnsaved(); self._coTab = 'finance'; self.openPage('companies', 'finance', { root: true });
+      self.closeScreen(); self.markUnsaved();
+      const top = self.stack && self.stack[self.stack.length - 1];
+      if (top && top.kind === 'development') self.rerenderPage();
+      else { self._coTab = 'finance'; self.openPage('companies', 'finance', { root: true }); }
     } }, CM.icon('check'), '确认发行');
     const termCtl = h('div', { class: 'seg-ctl' });
     const draw = function () {
@@ -2675,6 +2696,13 @@
       slider.max = String(Math.max(0, Math.floor(room / step) * step)); slider.step = String(step);
       if (amount > +slider.max || amount <= 0) amount = Math.min(+slider.max, Math.max(step, Math.round(room / 2 / step) * step));
       slider.value = String(amount); slider.disabled = room <= 0;
+      quickBtns.innerHTML = '';
+      for (const [pct, lbl] of [[0.25, '25%'], [0.5, '50%'], [1, '满额']]) {
+        quickBtns.appendChild(h('button', {
+          class: 'btn xs ghost', disabled: room <= 0 ? true : null, 'data-silent': '1',
+          onclick: function () { amount = Math.floor(room * pct); slider.value = String(amount); show(); },
+        }, lbl));
+      }
       show();
     };
     const show = function () {
@@ -2701,7 +2729,7 @@
       h('div', { class: 'card-head' }, h('span', { class: 'badge b-gold' }, CM.icon('wallet')), h('div', { class: 'grow' }, h('h2', null, '发行融资 / 借贷'), h('div', { class: 'tiny muted' }, '募集资金只能用于地铁建设及改扩建')), h('button', { class: 'iconbtn', 'data-tip': '关闭', 'data-key': 'Esc', onclick: function () { self.closeScreen(); } }, CM.icon('close'))),
       cards,
       h('div', { class: 'field' }, h('label', null, '期限'), termCtl),
-      h('div', { class: 'field' }, h('label', null, '发行金额'), h('div', { class: 'fare-top' }, amt), h('div', { class: 'fare-slider' }, h('span', { class: 'tiny muted' }, '0'), slider, h('span', { class: 'tiny muted' }, '本年额度'))),
+      h('div', { class: 'field' }, h('label', null, '发行金额'), h('div', { class: 'fare-top row between' }, amt, quickBtns), h('div', { class: 'fare-slider' }, h('span', { class: 'tiny muted' }, '0'), slider, h('span', { class: 'tiny muted' }, '本年额度'))),
       pv,
       h('div', { class: 'note', style: { marginTop: '8px' } }, '借款进入建设专项资金，本息从一般资金支付。'),
       h('div', { class: 'modal-actions' }, h('button', { class: 'btn', onclick: function () { self.closeScreen(); } }, '取消'), ok));

@@ -3,7 +3,7 @@
 (function (CM) {
   CM.CFG = {
     GAME_VERSION: '2.9.5',   // 上游引擎版本（合并到 2.9.5）
-    APP_VERSION: '5.81',     // 本分支（马鞍山公交版）的发布版本：只用于更新公告与「关于」页显示
+    APP_VERSION: '5.83',     // 本分支（马鞍山公交版）的发布版本：只用于更新公告与「关于」页显示
     TRAFFIC_MODEL: 8,      // 独立覆盖片区保护 + 6 槽防饿死 + 轻轨/公交分级吸引半径，旧可重建缓存作废
     RULES_REVISION: 26,    // 方案 B′：公司运营四栏目 / 统一融资层 / 私铁融资重置 / 股权公式重写
     SAVE_FORMAT: 'city-metro-save',
@@ -504,5 +504,84 @@
         speedCap: { IC: 250, HSR: 350 },
       },
     },
+  };
+
+  // ======================== 真实中国宏观与城轨造价/运维基准（宁马滁系 14 剧本专用） ========================
+  // 2000 年价格基准（万元），通过真实分段通胀曲线换算到任意开局年，确保 2000 剧本推进到 2027/2030 年时
+  // 与对应年份剧本开局造价/运维完全一致；不修改 CM.CFG 默认值，避免波及其他 44 张地图。
+  const CN = CM.REAL_CN = {};
+  CN.costInflation = [[2000, 0.028], [2008, 0.042], [2014, 0.028], [2020, 0.018], [2023, 0.006], [2027, 0.015]];
+  CN.opsInflation  = [[2000, 0.035], [2008, 0.055], [2016, 0.035], [2020, 0.020], [2023, 0.008], [2027, 0.020]];
+  CN.bonds = function () {
+    return {
+      local: {
+        rate: [[2000, 0.042], [2005, 0.040], [2008, 0.042], [2011, 0.045], [2015, 0.035], [2018, 0.039], [2020, 0.034], [2022, 0.030], [2024, 0.0235], [2025, 0.0215], [2027, 0.022], [2035, 0.024], [2050, 0.025]],
+        quotaMonths: 6, capMonths: 30,
+      },
+      ct: { spread: 0.016, quotaMonths: 4, capMonths: 18 },
+      term6: 0.0035,
+    };
+  };
+  const BASE_COST_2000 = {
+    nj: {
+      trackPerKm: { underground: 20700, surface: 4700, elevated: 8100 },
+      riverPerKm: { underground: 28500, surface: 18700, elevated: 18700 },
+      hillPerKm: 7900, protectedPerKm: 5900,
+      station: { underground: { S: 13800, M: 20700, L: 32000, XL: 51500 }, elevated: { S: 5900, M: 9100, L: 13800, XL: 22100 }, surface: { S: 3900, M: 6200, L: 9400, XL: 15000 } },
+      demolishPerCell: 25600,
+    },
+    ms: {
+      trackPerKm: { underground: 18000, surface: 4000, elevated: 7100 },
+      riverPerKm: { underground: 23600, surface: 15800, elevated: 15800 },
+      hillPerKm: 6600, protectedPerKm: 4400,
+      station: { underground: { S: 11800, M: 18000, L: 27600, XL: 44300 }, elevated: { S: 5200, M: 7900, L: 11800, XL: 19000 }, surface: { S: 3400, M: 5400, L: 8100, XL: 13000 } },
+      demolishPerCell: 17700,
+    },
+    cz: {
+      trackPerKm: { underground: 18000, surface: 4000, elevated: 7100 },
+      riverPerKm: { underground: 23600, surface: 15800, elevated: 15800 },
+      hillPerKm: 6200, protectedPerKm: 4400,
+      station: { underground: { S: 11800, M: 18000, L: 27600, XL: 44300 }, elevated: { S: 5200, M: 7900, L: 11800, XL: 19000 }, surface: { S: 3400, M: 5400, L: 8100, XL: 13000 } },
+      demolishPerCell: 16700,
+    },
+    hx: {
+      trackPerKm: { underground: 16200, surface: 3600, elevated: 6400 },
+      riverPerKm: { underground: 21500, surface: 14500, elevated: 14500 },
+      hillPerKm: 5800, protectedPerKm: 3900,
+      station: { underground: { S: 10600, M: 16200, L: 24800, XL: 39800 }, elevated: { S: 4700, M: 7100, L: 10600, XL: 17000 }, surface: { S: 3100, M: 4900, L: 7300, XL: 11700 } },
+      demolishPerCell: 14800,
+    },
+  };
+  const BASE_OPS_2000 = {
+    nj: { carKmCost: 0.00073, stationDaily: { S: 0.87, M: 1.42, L: 2.44, XL: 4.13 } },
+    ms: { carKmCost: 0.00063, stationDaily: { S: 0.71, M: 1.18, L: 2.05, XL: 3.46 } },
+    cz: { carKmCost: 0.00063, stationDaily: { S: 0.71, M: 1.18, L: 2.05, XL: 3.46 } },
+    hx: { carKmCost: 0.00055, stationDaily: { S: 0.59, M: 0.98, L: 1.65, XL: 2.83 } },
+  };
+  const roundWan = function (v) { return Math.round(v / 100) * 100; };
+  CN.makeCost = function (tier, year, extra) {
+    const b = BASE_COST_2000[tier] || BASE_COST_2000.nj;
+    const k = CM.U.priceIndex(year || 2000, CN.costInflation, 2000);
+    const scaleObj = function (o) { const r = {}; for (const key in o) r[key] = roundWan(o[key] * k); return r; };
+    const st = {}; for (const lv in b.station) st[lv] = scaleObj(b.station[lv]);
+    return Object.assign({}, CM.CFG.cost, {
+      trackPerKm: scaleObj(b.trackPerKm),
+      riverPerKm: scaleObj(b.riverPerKm),
+      hillPerKm: roundWan(b.hillPerKm * k),
+      protectedPerKm: roundWan(b.protectedPerKm * k),
+      station: st,
+      demolishPerCell: roundWan(b.demolishPerCell * k),
+      inflation: CN.costInflation.map(function (p) { return p.slice(); }),
+    }, extra || {});
+  };
+  CN.makeOps = function (tier, year, extra) {
+    const b = BASE_OPS_2000[tier] || BASE_OPS_2000.nj;
+    const k = CM.U.priceIndex(year || 2000, CN.opsInflation, 2000);
+    const sd = {}; for (const sz in b.stationDaily) sd[sz] = +(b.stationDaily[sz] * k).toFixed(2);
+    return Object.assign({}, CM.CFG.ops, {
+      carKmCost: +(b.carKmCost * k).toFixed(5),
+      stationDaily: sd,
+      inflation: CN.opsInflation.map(function (p) { return p.slice(); }),
+    }, extra || {});
   };
 })(window.CM);

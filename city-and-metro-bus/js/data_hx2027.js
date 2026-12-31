@@ -524,41 +524,30 @@
   // 2000 年剧本的单价按约 2.6 倍折算到 2027 年；票价按南京地铁的里程规则：
   // 2 元起步（10 km 内），之后每 10 km 加 1 元，全程封顶 9 元（宁和线约 40 km 对应 5 元）。
   const bc = base.cfg;
-  const C = function (v) { return Math.round(v * 2.6); };
   const cfg = Object.assign({}, bc, {
     W: W, H: H,
     START: { y: Y0, m: 1, d: 1, minute: 360 },
     growth: Object.assign({}, bc.growth, {
-      // 地图范围内常住人口（与原作者各城市地图同一口径）：本图约占全市 62.5%，2030 年约 141 万
-      // （江北和县含郑蒲港与沈巷约 51 万、含山约 21 万、江南马鞍山主城西半约 50 万、当涂图内约 19 万）
-      popCurve: [[2030, 1.41e6], [2036, 1.42e6], [2043, 1.43e6], [2052, 1.44e6], [2300, 1.45e6]],
+      popCurve: [[2030, 1.37e6], [2036, 1.38e6], [2043, 1.38e6], [2052, 1.39e6], [2300, 1.40e6]],
       histEnd: Y0,
       jobsRatio: [[2030, 0.55], [2042, 0.57]],
     }),
     econBase: Y0,
-    cost: Object.assign({}, bc.cost, {
-      trackPerKm: { underground: C(30000), surface: C(5200), elevated: C(9200) },
-      riverPerKm: { underground: C(26000), surface: C(18000), elevated: C(19000) },
-      hillPerKm: C(9000), protectedPerKm: C(5000),
-      station: {
-        underground: { S: C(12000), M: C(19000), L: C(30000) },
-        elevated: { S: C(5500), M: C(8500), L: C(13000) },
-        surface: { S: C(3600), M: C(6200), L: C(9000) },
-      },
-      demolishPerCell: C(22000),
-    }),
-    ops: Object.assign({}, bc.ops, { carKmCost: +(0.0008 * 2.6).toFixed(4), stationDaily: { S: 3.1, M: 5.2, L: 8.8 } }),
+    cost: CM.REAL_CN.makeCost('hx', Y0),
+    ops: CM.REAL_CN.makeOps('hx', Y0),
     fareDefault: { mode: 'dist', flat: 2, km0: 10, step: 10, inc: 1, cap: 9 },
     fareDist: { km0: 10, step: 10, inc: 0.5, cap: 4.5 },
     fareRange: { min: 0, max: 15, step: 0.5, scale: true },
     economy: Object.assign({}, bc.economy, {
-      startFunds: 380000, debtLimit: -260000, rewardScale: 0.9,
-      grantBase: [[2030, 140000], [2035, 180000], [2043, 230000], [2052, 290000]],
+      startFunds: 190000, debtLimit: -120000, rewardScale: 0.8,
+      bonds: CM.REAL_CN.bonds(),
+      grantBase: [[2030, 18000], [2035, 20500], [2043, 23500], [2052, 28000]],
     }),
-    // 2027 年图范围 GDP 约 1600 亿元（估算：和县含郑蒲港约 480 亿、沈巷约 60 亿、马鞍山主城西半与当涂约 1060 亿）
+    // 2030 年图范围 GDP 约 2200 亿元（马鞍山 2030 年 3650 亿元 × 约 60%）
     macro: Object.assign({}, bc.macro, {
-      area: '地图范围（和县、含山、沈巷与长江东岸）', gdp0: 17500000,
-      revRatio: [[2030, 0.15], [2042, 0.14]], prod: [[2030, 0.048], [2035, 0.035], [2043, 0.026], [2052, 0.02], [2080, 0.013]],
+      area: '地图范围（和县、含山、沈巷与长江东岸）', gdp0: 22000000,
+      revRatio: [[2030, 0.076], [2042, 0.078]], prod: [[2030, 0.040], [2035, 0.032], [2050, 0.020], [2080, 0.014]],
+      longRun: { infl: 0.016 },
       histEnd: Y0,
     }),
   });
@@ -574,7 +563,7 @@
     desc: '从 2030 年开始经营：宁马线（南京 S2）的马鞍山段 8 站已经通车，宁和市域线与马郑线也建成交到你手上——'
       + '一条从南京浦口的高家冲穿和县县城到郑蒲港（10 站、约 40 km），一条从江东的马鞍山经开区过江到郑蒲港站（4 站、约 23 km，马鞍山南站进出站走地下），其余高架。'
       + '三条线把江东主城、当涂与江北的县城、港区连在一起，乌江、石杨、沈巷还在等公交。',
-    facts: [['范围', '58 km × 72 km'], ['起始', '2030 年'], ['人口', '约 141 万'], ['货币', '人民币（元）'], ['既有线路', '宁马线 8 站 / 宁和线 10 站 / 马郑线 4 站'], ['模式', '经营挑战 / 自由建造']],
+    facts: [['范围', '58 km × 72 km'], ['起始', '2030 年'], ['人口', '约 137 万'], ['货币', '人民币（元）'], ['既有线路', '宁马线 8 站 / 宁和线 10 站 / 马郑线 4 站'], ['模式', '经营挑战 / 自由建造']],
     scenario: 'hx-2027',
     tagline: '接管三条线，接住跨省通勤',
     difficulty: 3,

@@ -321,10 +321,10 @@
     .concat((ms.dynTasks || []).map(t => mapTask(t, msX, msY, 'ms')));
   const scenarios = (nj.scenarios || []).concat(ms.scenarios || []);
 
-  // 9. 人口曲线（南京 11 区全域 + 句容 + 马鞍山全境 + 滁州图内 6 区县）、岗位比、三城拨款与财政
-  const njPop = [[2000, 6130000], [2005, 6890000], [2010, 8000000], [2015, 8240000], [2020, 9310000], [2025, 9580000], [2027, 9680000], [2030, 9820000], [2035, 9950000], [2040, 10050000]];
-  const msPop = [[2000, 2080000], [2005, 2110000], [2010, 2130000], [2015, 2150000], [2020, 2160000], [2025, 2200000], [2027, 2220000], [2030, 2240000], [2035, 2260000], [2040, 2280000]];
-  const czJrPop = [[2000, 1990000], [2005, 2050000], [2010, 2100000], [2015, 2200000], [2020, 2310000], [2025, 2320000], [2027, 2320000], [2030, 2340000], [2035, 2350000], [2040, 2360000]];
+  // 9. 人口曲线（南京 11 区全域 + 句容 + 马鞍山全境 + 滁州图内 6 区县，按历年人口普查与统计公报校准）
+  const njPop = [[2000, 6150000], [2005, 6900000], [2010, 8010000], [2015, 8240000], [2020, 9310000], [2024, 9580000], [2025, 9640000], [2027, 9700000], [2030, 9820000], [2035, 9900000], [2040, 9950000]];
+  const msPop = [[2000, 2160000], [2005, 2190000], [2010, 2200000], [2015, 2180000], [2020, 2160000], [2024, 2200000], [2025, 2180000], [2027, 2190000], [2030, 2200000], [2035, 2210000], [2040, 2220000]];
+  const czJrPop = [[2000, 2260000], [2005, 2250000], [2010, 2240000], [2015, 2260000], [2020, 2300000], [2024, 2320000], [2025, 2320000], [2027, 2330000], [2030, 2350000], [2035, 2370000], [2040, 2380000]];
   const popYears = [...new Set(njPop.concat(msPop, czJrPop).map(p => p[0]))].sort((a, b) => a - b);
   const popCurve = popYears.map(y => [y, Math.round(U.interp(njPop, y) + U.interp(msPop, y) + U.interp(czJrPop, y))]);
   const njJobs = njMap.cfg.growth.jobsRatio, msJobs = msMap.cfg.growth.jobsRatio;
@@ -396,16 +396,16 @@
     mkNode('cz_mg', '明光边角', 'cz', '明光', 32.540, 118.160, 7.0, 'county', 6, 3, true),
   ];
 
-  const njGrant = njMap.cfg.economy.grantBase;
-  const msGrant = msMap.cfg.economy.grantBase;
-  // 滁州账户：资金/负债按介于宁马之间的独立规模，年度拨款按马鞍山 ×1.15（与 2027 剧本同一口径）
-  const CZ_FUNDS0 = 240000, CZ_DEBT = -150000;
-  const czGrant = msGrant.map(q => [q[0], Math.round(q[1] * 1.15)]);
+  // 三城真实财政（完整南京 11 区 + 马鞍山全境 + 滁州图内 6 区县 ≈ 全市 52%）
+  const njGrant = [[2000, 16500], [2005, 26000], [2010, 52000], [2015, 115000], [2020, 166000], [2025, 170000], [2027, 178000], [2035, 218000], [2050, 270000]];
+  const msGrant = [[2000, 2200], [2005, 4600], [2010, 9800], [2015, 16500], [2020, 21000], [2025, 24000], [2027, 25500], [2030, 28500], [2040, 36000], [2050, 44000]];
+  const czGrant = [[2000, 1400], [2005, 2700], [2010, 6500], [2015, 8900], [2020, 12500], [2025, 17500], [2027, 19000], [2032, 22000], [2040, 26500], [2050, 32500]];
+  const CZ_FUNDS0 = 42000, CZ_DEBT = -60000;
   const grantYears = [...new Set(njGrant.concat(msGrant, czGrant).map(p => p[0]))].sort((a, b) => a - b);
   const grantBase = grantYears.map(y => [y, Math.round(U.interp(njGrant, y) + U.interp(msGrant, y) + U.interp(czGrant, y))]);
 
-  const njFunds = njMap.cfg.economy.startFunds, msFunds = msMap.cfg.economy.startFunds;
-  const njDebt = njMap.cfg.economy.debtLimit, msDebt = msMap.cfg.economy.debtLimit;
+  const njFunds = 210000, msFunds = 60000;
+  const njDebt = -260000, msDebt = -90000;
 
   const data = {
     traits,
@@ -598,7 +598,7 @@
       ['真实地理', 'hist', '由南京全域（geo_njall.js）、马鞍山全域（geo_ms.js）与皖苏边角 OSM 地理按 250 m/格拼接重投影生成（540 × 630 格，交通小区 15 格），完整覆盖南京 11 区（含六合、浦口、栖霞、江宁、溧水、高淳）与马鞍山全域。'],
       ['三城分账', 'sim', '南京、马鞍山与滁州账户共用连续线网与日期，各自独立获得拨款并按区段归属分摊建设、票款与运营收支；滁州 6 区县（琅琊、南谯、来安、全椒、天长、明光）纳入建设范围，路网取自滁州图。'],
       ['建成区', 'map', '南京、滁州、马鞍山城区按现实建成区尺度校准开局建成范围；南京河西片区补足河西 CBD、河西南、河西中部等中心。'],
-      ['估算与模拟', 'est', '人口曲线 1020 万（2000 年）至 1465 万（2040 年，含南京 11 区 + 句容 + 马鞍山全境 + 滁州图内 6 区县）；2021 年之后为模型推演。'],
+      ['估算与模拟', 'est', '人口曲线 1057 万（2000 年）至 1455 万（2040 年，含南京 11 区 + 句容 + 马鞍山全境 + 滁州图内 6 区县）；2026 年之后为模型推演。'],
     ],
     lineColorsNice: ['#009ace', '#c8102e', '#009a44', '#f0a500', '#764c9e', '#c9a063', '#4fb3a5', '#e3721c', '#2b6f8f', '#e66fa5'],
     places: (G.places || []).map(function (p) {
@@ -623,16 +623,24 @@
   const cfg = Object.assign({}, njMap.cfg, {
     W: 540, H: 630, ZONE: 15,
     START: { y: 2000, m: 1, d: 1, minute: 360 },
-    growth: Object.assign({}, njMap.cfg.growth, { popCurve, jobsRatio }),
+    econBase: 2000,
+    cost: CM.REAL_CN.makeCost('nj', 2000),
+    ops: CM.REAL_CN.makeOps('nj', 2000),
+    growth: Object.assign({}, njMap.cfg.growth, { popCurve, jobsRatio, histEnd: 2025 }),
     economy: Object.assign({}, njMap.cfg.economy, {
       startFunds: njFunds + msFunds + CZ_FUNDS0,
       debtLimit: njDebt + msDebt + CZ_DEBT,
       grantBase,
-      rewardScale: 1.15,
+      rewardScale: 1.0,
+      bonds: CM.REAL_CN.bonds(),
     }),
     macro: Object.assign({}, njMap.cfg.macro, {
       area: '宁马滁三城全域（南京 11 区全境 + 马鞍山全域 + 滁州 6 区县）',
-      gdp0: (njMap.cfg.macro.gdp0 || 8700000) + (msMap.cfg.macro.gdp0 || 1900000),
+      // 2000 年真实口径合计约 1360 亿元（南京 1020 + 句容 55 + 马鞍山 165 + 滁州图内 120）
+      gdp0: 13600000,
+      revRatio: [[2000, 0.125], [2005, 0.088], [2010, 0.088], [2015, 0.10], [2020, 0.102], [2025, 0.084], [2040, 0.088]],
+      longRun: { infl: 0.016 },
+      histEnd: 2025,
     }),
   });
 
@@ -644,7 +652,7 @@
     title: '南京-马鞍山-滁州 · 2000',
     sub: '真实地理 · 2000 年起 · 三城分账 · 人民币',
     desc: '从 2000 年尚无地铁的南京、马鞍山与滁州开始：古都守在明城墙与紫金山下，钢城沿长江东岸铺开，亭城坐落在琅琊山下。河西新城、南京南站、马鞍山长江大桥、宁马城际与宁滁线将陆续出现，三城各自掌管财政，由你牵起跨越苏皖省界的轨交网。',
-    facts: [['范围', '135 km × 157.5 km'], ['起始', '2000 年'], ['人口', '约 1020 万'], ['货币', '人民币（元）'], ['模式', '经营挑战 / 自由建造']],
+    facts: [['范围', '135 km × 157.5 km'], ['起始', '2000 年'], ['人口', '约 1057 万'], ['货币', '人民币（元）'], ['模式', '经营挑战 / 自由建造']],
     modes: ['challenge', 'free'],
     kind: 'real',
     mapVersion: 2,

@@ -656,19 +656,19 @@
     return { total: total, capex: capUse, gen: genNeed };
   };
 
-  // ======================== 融资借债系统重构（公营 4 类工具 + 信用评级 + 等额还本 + 主动管理） ========================
+  // ======================== 融资借债系统（公营 4 类长周期工具 + 信用评级 + 等额还本 + 主动管理） ========================
   const BOND_DEF = {
-    local: { name: '地方一般债', desc: '由城市政府发行，利率较低、到期一次还本', terms: [3, 6, 10], amort: 'bullet', grace: 0, quotaMul: 1.0, capMul: 1.0, spread: 0 },
-    special: { name: '轨交专项债', desc: '轨道交通建设专用，额度最大、宽限 2 年后逐年等额还本', terms: [10, 15], amort: 'equal', grace: 2, quotaMul: 1.35, capMul: 1.6, spread: 0.0035 },
-    policy: { name: '政策性基建贷', desc: '政策性银行低息贷款，逐年等额还本、逾期即停发', terms: [8, 12], amort: 'equal', grace: 0, quotaMul: 0.75, capMul: 0.9, spread: -0.0035 },
-    ct: { name: '城投债', desc: '由城投公司发行，利率较高、应急补位，有逾期时暂停发行', terms: [3, 6], amort: 'bullet', grace: 0, quotaMul: 1.0, capMul: 1.0, spread: 0.015 },
+    special: { name: '轨交专项债', desc: '轨道交通建设主力，额度最大、宽限 3 年后等额还本', terms: [15, 20, 30], amort: 'equal', grace: 3, quotaMul: 3.0, capMul: 4.0, spread: 0.002 },
+    policy:  { name: '政策性基建贷', desc: '政策性银行低息长贷，宽限 2 年后等额还本', terms: [15, 25], amort: 'equal', grace: 2, quotaMul: 2.0, capMul: 2.8, spread: -0.005 },
+    local:   { name: '地方一般债', desc: '城市政府一般债券，利率较低、到期一次还本', terms: [5, 10, 15], amort: 'bullet', grace: 0, quotaMul: 1.8, capMul: 2.2, spread: 0 },
+    ct:      { name: '城投债', desc: '城投公司应急补位债，有逾期时暂停发行', terms: [5, 10], amort: 'bullet', grace: 0, quotaMul: 1.8, capMul: 2.4, spread: 0.012 },
   };
   Economy.BOND_DEF = BOND_DEF;
-  Economy.BOND_ORDER = ['local', 'special', 'policy', 'ct'];
+  Economy.BOND_ORDER = ['special', 'policy', 'local', 'ct'];
   Economy.prototype.bondCfg = function () { return CFG.economy.bonds || null; };
   Economy.prototype.canBorrow = function () { return !this.isFree() && !!this.bondCfg(); };
   Economy.prototype.baseGrant = function (y) { return this.grantQuota(y, 1) * this.fiscalFactor(); };
-  // 公营信用评级（按总债务 ÷ 年基础拨款 & 逾期状况实时计算；多城模式下按当前/指定城市分账口径计算）
+  // 公营信用评级（按总债务 ÷ 年基础拨款 & 逾期状况实时计算；重资产轨交合理杠杆标尺）
   Economy.prototype.creditProfile = function (y, accountId) {
     let annual = Math.max(1, this.baseGrant(y) * 12);
     let debt = this.debtTotal();
@@ -686,15 +686,15 @@
       const fid = (this.cityAccounts && CM.Guangfo && accountId !== 'all') ? (accountId || this.cityAccounts.active) : 'all';
       const spv = CM.Fiscal.spvLiability ? CM.Fiscal.spvLiability(CM.game, fid) : { debt: 0 };
       const ppp = CM.Fiscal.pppLiability ? CM.Fiscal.pppLiability(CM.game, fid) : { pv: 0 };
-      debt += (spv.debt || 0) + (ppp.pv || 0);
+      debt += (spv.debt || 0) * 0.75 + (ppp.pv || 0) * 0.60;
     }
     const ratio = debt / annual;
     const capAdj = (CM.Capital && CM.Capital.ratingBonus) ? CM.Capital.ratingBonus(this, accountId) : 0;
-    if (odM >= 3 || ratio >= 4.5) return { grade: 'BBB', spread: Math.max(-0.005, 0.015 + capAdj), quotaMul: 0.35, ratio: ratio, color: '#b42318' };
-    if (odM >= 1 || ratio >= 3.2) return { grade: 'A', spread: Math.max(-0.005, 0.0085 + capAdj), quotaMul: 0.60, ratio: ratio, color: '#c46b1a' };
-    if (ratio >= 2.0) return { grade: 'AA', spread: Math.max(-0.005, 0.0035 + capAdj), quotaMul: 0.85, ratio: ratio, color: '#b58900' };
-    if (ratio >= 1.0) return { grade: 'AA+', spread: Math.max(-0.005, 0 + capAdj), quotaMul: 1.00, ratio: ratio, color: '#2f6fb6' };
-    return { grade: 'AAA', spread: Math.max(-0.005, -0.003 + capAdj), quotaMul: 1.15, ratio: ratio, color: '#0f7f5c' };
+    if (odM >= 3 || ratio >= 10.5) return { grade: 'BBB', spread: Math.max(-0.005, 0.012 + capAdj), quotaMul: 0.50, ratio: ratio, color: '#b42318' };
+    if (odM >= 1 || ratio >= 7.5) return { grade: 'A', spread: Math.max(-0.005, 0.0065 + capAdj), quotaMul: 0.75, ratio: ratio, color: '#c46b1a' };
+    if (ratio >= 4.8) return { grade: 'AA', spread: Math.max(-0.005, 0.0025 + capAdj), quotaMul: 0.95, ratio: ratio, color: '#b58900' };
+    if (ratio >= 2.5) return { grade: 'AA+', spread: Math.max(-0.005, 0 + capAdj), quotaMul: 1.10, ratio: ratio, color: '#2f6fb6' };
+    return { grade: 'AAA', spread: Math.max(-0.005, -0.003 + capAdj), quotaMul: 1.25, ratio: ratio, color: '#0f7f5c' };
   };
   Economy.prototype.bondQuote = function (kind, y, term) {
     const def = BOND_DEF[kind] || BOND_DEF.local;
@@ -719,7 +719,7 @@
     } else if (def.spread) {
       parts.push({ k: kind, label: def.name + '利差', v: def.spread }); r += def.spread;
     }
-    const tp = term >= 15 ? 0.008 : term >= 10 ? 0.006 : term >= 8 ? 0.005 : term === 6 ? (B.term6 || 0.004) : 0;
+    const tp = term >= 25 ? 0.008 : term >= 20 ? 0.007 : term >= 15 ? 0.006 : term >= 10 ? 0.004 : term === 6 ? (B.term6 || 0.002) : 0;
     if (tp > 0) { parts.push({ k: 'term', label: term + ' 年期期限溢价', v: tp }); r += tp; }
     const cr = this.creditProfile(y);
     if (cr.spread !== 0) { parts.push({ k: 'credit', label: '信用评级 ' + cr.grade, v: cr.spread }); r += cr.spread; }
@@ -731,13 +731,13 @@
     const def = BOND_DEF[kind] || BOND_DEF.local;
     const src = B[kind] || B.local;
     const cr = this.creditProfile(y);
-    return src.quotaMonths * (B[kind] ? 1 : def.quotaMul) * cr.quotaMul * this.baseGrant(y);
+    return src.quotaMonths * def.quotaMul * cr.quotaMul * this.baseGrant(y);
   };
   Economy.prototype.bondCap = function (kind, y) {
     const B = this.bondCfg(); if (!B) return 0;
     const def = BOND_DEF[kind] || BOND_DEF.local;
     const src = B[kind] || B.local;
-    return src.capMonths * (B[kind] ? 1 : def.capMul) * this.baseGrant(y);
+    return src.capMonths * def.capMul * this.baseGrant(y);
   };
   Economy.prototype.issuedIn = function (kind, y) { const a = this.bondIssued[y]; return a ? (a[kind] || 0) : 0; };
   Economy.prototype.bondRem = function (b) { return b.remaining != null ? Math.max(0, b.remaining) : (b.done ? 0 : b.amount); };
@@ -758,11 +758,12 @@
       const id = accountId || this.cityAccounts.active;
       const w = CM.Guangfo.grantWeights(y), sum = CM.Guangfo.sum(w) || 1, fraction = (w[id] || 0) / sum;
       const defId = CM.Guangfo.ids[0];
+      const boostFrac = (kind === 'special' || kind === 'policy') ? Math.max(fraction, 0.24) : Math.max(fraction, 0.12);
       const bonds = this.bonds.filter(b => b.kind === kind && (b.account || defId) === id);
       const used = bonds.reduce((sum2, b) => sum2 + (b.issued[0] === y ? b.amount : 0), 0);
       const out = bonds.reduce((sum2, b) => sum2 + (b.done ? b.principalArrears || 0 : this.bondRem(b)), 0);
-      const quota = this.bondQuota(kind, y) * fraction;
-      const cap = this.bondCap(kind, y) * fraction;
+      const quota = this.bondQuota(kind, y) * boostFrac;
+      const cap = this.bondCap(kind, y) * boostFrac;
       const room = Math.max(0, Math.min(quota - used, cap - out));
       return { account: id, out: out, cap: cap, quota: quota, used: used, room: room, block: block };
     }
@@ -849,7 +850,7 @@
       this.log('interest', -fee, 'gen', '展期置换手续费：' + b.id, when);
     }
     const def = BOND_DEF[b.kind] || BOND_DEF.local;
-    const t = [6, 10, 12, 15].indexOf(newTerm) >= 0 ? newTerm : 10;
+    const t = [10, 15, 20, 30].indexOf(newTerm) >= 0 ? newTerm : 20;
     const q = this.bondQuote(b.kind, when.y, t);
     b.amount = Math.round(rem);
     b.remaining = Math.round(rem);

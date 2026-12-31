@@ -161,7 +161,7 @@ console.log('PASS: Policies + snapshot/restore roundtrip OK');
 const aud = CM.Fiscal.audit(g, 'nj');
 assert(aud.spvDebt === 24000, `expected nj SPV share 24000, got ${aud.spvDebt}`);
 assert(aud.pppPv > 0, 'PPP PV must be included');
-assert(Math.abs(aud.broadDebt - (aud.explicitDebt + aud.spvDebt + aud.pppPv + aud.interLoanNet)) < 1e-6, 'broadDebt formula exact');
+assert(Math.abs(aud.broadDebt - (aud.explicitDebt + aud.spvDebt * 0.75 + aud.pppPv * 0.60 + aud.interLoanNet)) < 1e-6, 'broadDebt weighted formula exact');
 assert(aud.reitsRaised === 30000 && aud.reitsMonthlyDiv === 105, 'REITs tracked separately');
 assert(Number.isFinite(aud.dscr), 'DSCR must be finite');
 const audAll = CM.Fiscal.audit(g, 'all');
@@ -190,7 +190,25 @@ assert(pHigh.after.broadPct > pLow.after.broadPct, 'debt-heavy draft raises broa
 assert(pHigh.after.dscr <= pLow.after.dscr, 'debt-heavy draft lowers DSCR');
 console.log(`PASS: previewDraft OK (rnp=${Math.round(pLow.after.broadPct * 100)}% vs ct=${Math.round(pHigh.after.broadPct * 100)}%)`);
 
-// 9. 测试单城图兼容
+// 9. 测试公营项目贷（按月等额本息 · 类 PPP 财承制）
+const capM = CM.Fiscal.loanCapMonth(g, 'ms');
+assert(capM > 0, 'loanCapMonth > 0');
+const created = CM.Fiscal.createProjectLoan(g, { lineId: 'l2', lineName: '马鞍山2号线', cityId: 'ms', principal: 200000, termMonths: 240 });
+assert(created.ok && created.loan.monthlyPay > 0, 'projectLoan created');
+const audWithLoan = CM.Fiscal.audit(g, 'ms');
+assert(audWithLoan.projLoanDebt === 200000 && audWithLoan.projLoanM === created.loan.monthlyPay, 'projectLoan audited');
+const msCashBefore = econ.cityAccounts.cash.ms;
+const settled = CM.Fiscal.settleProjectLoans(g);
+assert(settled.count === 1 && settled.paid > 0, 'projectLoan settled monthly');
+assert(Math.abs((msCashBefore - econ.cityAccounts.cash.ms) - created.loan.monthlyPay) < 1, 'ms cash deducted exact monthlyPay');
+const snapL = CM.Fiscal.snapshot(g);
+g.fiscal = null; CM.Fiscal.restore(g, snapL);
+assert(g.fiscal.projectLoans.length === 1 && g.fiscal.projectLoans[0].paidMonths === 1, 'projectLoans snapshot/restore OK');
+const preRes = CM.Fiscal.prepayProjectLoan(g, created.loan.id);
+assert(preRes.ok && CM.Fiscal.loanCommitted(g, 'ms') === 0, 'prepayProjectLoan clears headroom');
+console.log(`PASS: Project loan OK (monthlyPay=${created.loan.monthlyPay}, capM=${Math.round(capM)})`);
+
+// 10. 测试单城图兼容
 CM.Fiscal.setPolicy(g, 'service', 'std');
 CM.Fiscal.setPolicy(g, 'alloc', 'mid');
 CM.Fiscal.setPolicy(g, 'fare', 'bal');

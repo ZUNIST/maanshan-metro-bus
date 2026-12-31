@@ -674,24 +674,23 @@
       // 各年按全市常住人口乘 0.625：五普 135 万、六普 138 万、七普 135 万、2024 年 138 万、2030 年 141 万。
       // 建成区边界由 OSM 掩膜与 urbanYear 决定，不随 popCurve 变化
       popCurve: [[2000, 1.35e6], [2005, 1.37e6], [2010, 1.38e6], [2015, 1.37e6], [2020, 1.35e6],
-        [2027, 1.39e6], [2035, 1.41e6], [2050, 1.43e6], [2300, 1.45e6]],
-      histEnd: 2020, jobsRatio: [[2000, 0.46], [2010, 0.50], [2020, 0.54], [2040, 0.56]] }),
-    // 小城市的地铁造价与运营成本比主城低（征拆便宜、多为高架与地面），但客流也薄
-    cost: Object.assign({}, bc.cost, {
-      trackPerKm: { underground: 30000, surface: 5200, elevated: 9200 },
-      riverPerKm: { underground: 26000, surface: 18000, elevated: 19000 },
-      hillPerKm: 9000, protectedPerKm: 5000,
-      station: { underground: { S: 12000, M: 19000, L: 30000 }, elevated: { S: 5500, M: 8500, L: 13000 }, surface: { S: 3600, M: 6200, L: 9000 } },
-      demolishPerCell: 22000,
-    }),
-    ops: Object.assign({}, bc.ops, { carKmCost: 0.0008, stationDaily: { S: 1.2, M: 2.0, L: 3.4 } }),
+        [2025, 1.36e6], [2030, 1.37e6], [2050, 1.38e6], [2300, 1.40e6]],
+      histEnd: 2025, jobsRatio: [[2000, 0.46], [2010, 0.50], [2020, 0.54], [2040, 0.56]] }),
+    econBase: 2000,
+    cost: CM.REAL_CN.makeCost('hx', 2000),
+    ops: CM.REAL_CN.makeOps('hx', 2000),
     fareDefault: { mode: 'flat', flat: 1 },
     fareRange: { min: 0, max: 8, step: 0.1, scale: true },
-    economy: Object.assign({}, bc.economy, { startFunds: 120000, debtLimit: -90000, rewardScale: 0.8 }),
-    // 2000 年图范围 GDP 约 118 亿元（估算：和县含郑蒲港约 24 亿、沈巷约 4 亿、马鞍山主城西半与当涂约 90 亿）
+    economy: Object.assign({}, bc.economy, {
+      startFunds: 40000, debtLimit: -60000, rewardScale: 0.7,
+      bonds: CM.REAL_CN.bonds(),
+      grantBase: [[2000, 1400], [2005, 2900], [2010, 6000], [2015, 10200], [2020, 13000], [2025, 14800], [2030, 18000], [2050, 27000]],
+    }),
+    // 2000 年图范围 GDP 约 100 亿元（马鞍山统计口径下和县、含山、沈巷与江东主城西半合计约占全市 60%）
     macro: Object.assign({}, bc.macro, {
-      area: '地图范围（和县、含山、沈巷与长江东岸）', gdp0: 1300000,
-      revRatio: [[2000, 0.10], [2010, 0.14], [2020, 0.15], [2040, 0.14]],
+      area: '地图范围（和县、含山、沈巷与长江东岸）', gdp0: 1000000,
+      revRatio: [[2000, 0.075], [2010, 0.078], [2020, 0.082], [2025, 0.076], [2040, 0.078]],
+      longRun: { infl: 0.016 }, histEnd: 2025,
     }),
   });
 

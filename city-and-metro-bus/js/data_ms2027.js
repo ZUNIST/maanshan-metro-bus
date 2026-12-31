@@ -289,42 +289,31 @@
   // 2000 年剧本的单价按约 2.6 倍折算到 2027 年（建设与人工涨幅高于一般物价）；票价按南京地铁的里程规则：
   // 2 元起步（10 km 内），之后每 10 km 加 1 元，全程封顶 9 元（54 km 正好 9 元）。
   const bc = base.cfg;
-  const C = function (v) { return Math.round(v * 2.6); };
   const cfg = Object.assign({}, bc, {
     START: { y: Y0, m: 1, d: 1, minute: 360 },
     growth: Object.assign({}, bc.growth, {
-      popCurve: [[2027, 1.52e6], [2032, 1.55e6], [2040, 1.57e6], [2050, 1.58e6], [2300, 1.60e6]],
+      popCurve: [[2027, 2.19e6], [2032, 2.20e6], [2040, 2.21e6], [2050, 2.22e6], [2300, 2.24e6]],
       histEnd: Y0,
       jobsRatio: [[2027, 0.58], [2040, 0.60]],
     }),
     econBase: Y0,
-    // 注意：必须基于 bc.cost 合并，保留 demolishFactor / railCrossKm / upgradeFactor / freeMoveM 等结构性字段。
-    // 直接写字面量会覆盖掉这些字段，导致建站评估（CFG.cost.demolishFactor.station）抛错、草案栏渲染中断、游戏卡死。
-    cost: Object.assign({}, bc.cost, {
-      trackPerKm: { underground: C(38000), surface: C(6500), elevated: C(12000) },
-      riverPerKm: { underground: C(30000), surface: C(22000), elevated: C(22000) },
-      hillPerKm: C(11000), protectedPerKm: C(6000),
-      station: {
-        underground: { S: C(16000), M: C(26000), L: C(42000) },
-        elevated: { S: C(8000), M: C(12000), L: C(18000) },
-        surface: { S: C(5500), M: C(9000), L: C(13000) },
-      },
-      demolishPerCell: C(32000),
-    }),
-    ops: Object.assign({}, bc.ops, { carKmCost: +(0.001 * 2.6).toFixed(4), stationDaily: { S: 4.7, M: 7.8, L: 13.5 } }),
+    // 真实中国城轨造价与运营基准（与 ms 2000 推进到 2027 年保持一致）
+    cost: CM.REAL_CN.makeCost('ms', Y0),
+    ops: CM.REAL_CN.makeOps('ms', Y0),
     fareDefault: { mode: 'dist', flat: 2, km0: 10, step: 10, inc: 1, cap: 9 },
     fareDist: { km0: 10, step: 10, inc: 0.5, cap: 4.5 },
     fareRange: { min: 0, max: 15, step: 0.5, scale: true },
     economy: Object.assign({}, bc.economy, {
-      startFunds: 600000, debtLimit: -400000, rewardScale: 0.9,
-      grantBase: [[2027, 240000], [2032, 300000], [2040, 400000], [2050, 520000]],
+      startFunds: 260000, debtLimit: -180000, rewardScale: 0.85,
+      bonds: CM.REAL_CN.bonds(),
+      grantBase: [[2027, 25500], [2030, 28500], [2040, 36000], [2050, 44000]],
     }),
-    // 2027 年地图范围 GDP 约 3100 亿元（估算：2024 年约 2700 亿元，按 5% 左右的名义增长外推）
+    // 2027 年马鞍山全市 GDP 约 3180 亿元（2025 年 2920.9 亿元外推）
     macro: {
       area: '地图范围（全市域）', region: '中国内地',
-      gdp0: 31000000, revRatio: [[2027, 0.16], [2040, 0.15]], revElastic: 1.45,
-      prod: [[2027, 0.045], [2030, 0.04], [2035, 0.032], [2050, 0.02], [2080, 0.012]],
-      infl: 'cn', longRun: { infl: 0.02 }, histEnd: Y0, ref: 'cn',
+      gdp0: 31800000, revRatio: [[2027, 0.078], [2040, 0.08]], revElastic: 1.45,
+      prod: [[2027, 0.045], [2030, 0.040], [2035, 0.032], [2050, 0.020], [2080, 0.014]],
+      infl: 'cn', longRun: { infl: 0.016 }, histEnd: Y0, ref: 'cn',
       struct: { trade: 0.35, fin: 0.3, ind: 0.8, tour: 0.35, prop: 0.5 },
       events: [],
     },
@@ -338,7 +327,7 @@
     sub: '真实地理 · 2027 年起 · 人民币 · 已有宁马线',
     desc: '从 2027 年开始经营：宁马线（南京 S2）已经通车并交到你手上——西善桥接驳口到太白 9 站、约 52 公里全线高架，'
       + '每天有数万人跨省通勤。城市不再需要你画第一条线，而是需要你把这条跨省走廊真正接进城市。',
-    facts: [['范围', '104 km × 82 km'], ['起始', '2027 年'], ['城镇人口', '约 152 万'], ['货币', '人民币（元）'], ['既有线路', '宁马线 9 站'], ['模式', '经营挑战 / 自由建造']],
+    facts: [['范围', '104 km × 82 km'], ['起始', '2027 年'], ['人口', '约 219 万'], ['货币', '人民币（元）'], ['既有线路', '宁马线 9 站'], ['模式', '经营挑战 / 自由建造']],
     scenario: 'ms-2027',
     tagline: '接管宁马线，接住跨省通勤',
     difficulty: 3,

@@ -86,6 +86,10 @@
     if (!Number.isFinite(s.coop.fundBalance)) s.coop.fundBalance = 0;
     s.coop.fundOn = !!s.coop.fundOn;
     if (!s.prevLevel || typeof s.prevLevel !== 'object') s.prevLevel = {};
+    if (!Array.isArray(s.projectLoans)) s.projectLoans = [];
+    if (!Number.isInteger(s.loanSeq) || s.loanSeq < 1) s.loanSeq = 1;
+    if (!Array.isArray(s.rnpProjects)) s.rnpProjects = [];
+    if (!Number.isInteger(s.rnpSeq) || s.rnpSeq < 1) s.rnpSeq = 1;
     if (s.v == null) s.v = F.VERSION;
     return s;
   };
@@ -210,11 +214,12 @@
     }
     const mv = CM.Macro.view(g);
     const dev = mv ? (mv.dev || 0) : 0;
-    const te = mv && mv.te ? (mv.te.eff || 1) : 1;
+    const te = mv && mv.te ? (mv.te.playerIdx || mv.te.eff || 1) : 1;
+    const teLift = 1 + (te - 1) * 0.55;
     const taxMul = U.clamp(1 + dev * 1.15, 0.78, 1.25);
-    const landMul = U.clamp(1 + dev * 2.20, 0.65, 1.38);
-    const comMul = U.clamp(1 + dev * 1.60, 0.72, 1.30);
-    const teMul = U.clamp(te, 0.94, 1.08);
+    const landMul = U.clamp((1 + dev * 2.20) * teLift, 0.60, 1.55);
+    const comMul = U.clamp((1 + dev * 1.60) * teLift, 0.68, 1.45);
+    const teMul = U.clamp(te, 0.78, 1.32);
     const spreadBp = Math.round(U.clamp(-dev * 480, -40, 85));
     return {
       taxMul: taxMul, landMul: landMul, comMul: comMul, teMul: teMul,
@@ -352,6 +357,326 @@
     return br;
   };
 
+  // ---------------- 公营项目贷（按月等额本息 · 类 PPP 财承制） ----------------
+  F.LOAN_CAP_SHARE = 0.42;      // 月度项目贷财承上限 = 该城月基础财力 × 42%
+  F.LOAN_TERM_MONTHS = 240;     // 默认 20 年（240 期）
+
+  F.calcMonthlyPay = function (principal, annualRate, termMonths) {
+    principal = Math.max(0, Number(principal) || 0);
+    termMonths = Math.max(1, Math.round(Number(termMonths) || F.LOAN_TERM_MONTHS));
+    const r = Math.max(0, Number(annualRate) || 0) / 12;
+    if (principal <= 0) return 0;
+    if (r <= 1e-9) return Math.round(principal / termMonths);
+    const pow = Math.pow(1 + r, termMonths);
+    return Math.round(principal * (r * pow) / (pow - 1));
+  };
+
+  F.projectLoanRate = function (g, cityId) {
+    const E = g && g.econ;
+    const y = (g && g.clock) ? g.clock.y : 2027;
+    let base = 0.032;
+    if (E && E.bondCfg && E.bondCfg() && E.bondCfg().local && E.bondCfg().local.rate) {
+      base = U.interp(E.bondCfg().local.rate, y);
+    }
+    const aud = F.audit ? F.audit(g, cityId) : null;
+    const spread = aud ? (aud.spread || 0) : 0;
+    // 项目贷享政策性长贷优惠 -30bp，钳制在合理区间 2.2%–5.8%
+    return +U.clamp(base + spread - 0.003, 0.022, 0.058).toFixed(4);
+  };
+
+  F.loanCapMonth = function (g, cityId) {
+    const E = g && g.econ;
+    if (!E || (E.isFree && E.isFree())) return 0;
+    const y = (g && g.clock) ? g.clock.y : 2027;
+    const baseM = E.baseGrant ? E.baseGrant(y) : 1000;
+    if (isMultiCity(g) && cityId !== 'all' && CM.Guangfo && CM.Guangfo.grantWeights) {
+      const id = cityId || activeCid(g);
+      const w = CM.Guangfo.grantWeights(y), sumW = CM.Guangfo.sum(w) || 1;
+      const frac = Math.max(0.24, (w[id] || 0) / sumW); // 中小城享都市圈联合增信保底 24%
+      return Math.max(0, baseM * frac * F.LOAN_CAP_SHARE);
+    }
+    return Math.max(0, baseM * F.LOAN_CAP_SHARE);
+  };
+
+  F.loanCommitted = function (g, cityId) {
+    const list = F.ensure(g).projectLoans;
+    const multi = isMultiCity(g);
+    const isAll = !multi || !cityId || cityId === 'all';
+    let sum = 0;
+    for (const l of list) {
+      if (!l || l.done || !(l.remaining > 0.5)) continue;
+      if (!isAll && l.cityId !== cityId) continue;
+      sum += l.monthlyPay || 0;
+    }
+    return sum;
+  };
+
+  F.loanHeadroom = function (g, cityId) {
+    return Math.max(0, F.loanCapMonth(g, cityId) - F.loanCommitted(g, cityId));
+  };
+
+  F.loanDebt = function (g, cityId) {
+    const list = F.ensure(g).projectLoans;
+    const multi = isMultiCity(g);
+    const isAll = !multi || !cityId || cityId === 'all';
+    let sum = 0;
+    for (const l of list) {
+      if (!l || l.done || !(l.remaining > 0.5)) continue;
+      if (!isAll && l.cityId !== cityId) continue;
+      sum += l.remaining || 0;
+    }
+    return sum;
+  };
+
+  F.createProjectLoan = function (g, opts) {
+    opts = opts || {};
+    const s = F.ensure(g), E = g && g.econ;
+    const principal = Math.round(Number(opts.principal) || 0);
+    if (!(principal > 0)) return { ok: false, why: '贷款金额必须大于 0' };
+    const multi = isMultiCity(g);
+    const cid = multi ? (opts.cityId || activeCid(g)) : 'main';
+    const termMonths = Math.max(12, Math.round(Number(opts.termMonths) || F.LOAN_TERM_MONTHS));
+    const rate = opts.rate != null ? Number(opts.rate) : F.projectLoanRate(g, cid);
+    const monthlyPay = F.calcMonthlyPay(principal, rate, termMonths);
+    const loan = {
+      id: 'PL-' + (g.clock ? g.clock.y : 2027) + '-' + String(s.loanSeq++).padStart(2, '0'),
+      lineId: opts.lineId || '',
+      lineName: opts.lineName || '轨道建设工程',
+      cityId: cid,
+      principal: principal,
+      remaining: principal,
+      rate: rate,
+      termMonths: termMonths,
+      paidMonths: 0,
+      monthlyPay: monthlyPay,
+      startedYm: g.ym ? g.ym() : (g.clock ? g.clock.y * 12 + g.clock.m - 1 : 0),
+      done: false,
+    };
+    s.projectLoans.push(loan);
+    if (E && E.log) {
+      E.log('bond', principal, 'capex', '项目贷立项：' + loan.lineName + '（' + Math.round(termMonths / 12) + '年 · ' + (rate * 100).toFixed(2) + '% · 月供 ' + U.fmtMoney(monthlyPay) + '）', { y: g.clock.y, m: g.clock.m, d: g.clock.d || 1 });
+    }
+    if (g && g.touch) g.touch();
+    return { ok: true, loan: loan };
+  };
+
+  F.prepayProjectLoan = function (g, loanId) {
+    const s = F.ensure(g), E = g && g.econ;
+    const l = s.projectLoans.find(x => x && !x.done && x.id === loanId);
+    if (!l) return { ok: false, why: '未找到该笔在途项目贷' };
+    const rem = Math.round(l.remaining || 0);
+    if (E && !E.isFree()) {
+      const multi = isMultiCity(g);
+      const cid = multi ? (l.cityId || activeCid(g)) : 'main';
+      if (multi && CM.Guangfo) CM.Guangfo.align(E);
+      const capAvail = Math.max(0, multi ? (E.cityAccounts.capital[cid] || 0) : (E.capex || 0));
+      const cashAvail = Math.max(0, multi ? (E.cityAccounts.cash[cid] || 0) : (E.funds || 0));
+      if (capAvail + cashAvail < rem) {
+        return { ok: false, why: '可用资金不足以结清（需 ' + U.fmtMoney(rem) + '）' };
+      }
+      const fromCap = Math.min(capAvail, rem);
+      const fromCash = rem - fromCap;
+      if (fromCap > 0) {
+        E.capex = Math.max(0, (E.capex || 0) - fromCap);
+        if (multi && CM.Guangfo) E.cityAccounts.capital[cid] = Math.max(0, (E.cityAccounts.capital[cid] || 0) - fromCap);
+      }
+      if (fromCash > 0) {
+        E.funds -= fromCash;
+        if (multi && CM.Guangfo) CM.Guangfo.booking(E, 'debt', fromCash, false, cid);
+      }
+      if (E.cur) E.cur.principal = (E.cur.principal || 0) + rem;
+      E.log('principal', -rem, fromCash > 0 ? 'gen' : 'capex', '提前结清项目贷：' + l.lineName + '（' + l.id + '）', { y: g.clock.y, m: g.clock.m, d: g.clock.d || 1 });
+    }
+    l.remaining = 0;
+    l.done = true;
+    if (g && g.touch) g.touch();
+    return { ok: true, loan: l, paid: rem };
+  };
+
+  F.settleProjectLoans = function (g) {
+    if (!g || !g.econ || g.econ.isFree()) return { paid: 0, count: 0 };
+    const s = F.ensure(g), E = g.econ;
+    const multi = isMultiCity(g);
+    let totalPaid = 0, count = 0;
+    for (const l of s.projectLoans) {
+      if (!l || l.done || !(l.remaining > 0.5)) continue;
+      const mi = l.remaining * (l.rate || 0.032) / 12;
+      const mp = Math.min(l.remaining, Math.max(0, (l.monthlyPay || 0) - mi));
+      const pay = mi + mp;
+      if (multi && CM.Guangfo) {
+        CM.Guangfo.align(E);
+        const cid = l.cityId || activeCid(g);
+        E.cityAccounts.cash[cid] = (E.cityAccounts.cash[cid] || 0) - pay;
+        E.funds -= pay;
+        if (E.cityAccounts.cur && E.cityAccounts.cur[cid]) {
+          E.cityAccounts.cur[cid].debt = (E.cityAccounts.cur[cid].debt || 0) + pay;
+        }
+      } else {
+        E.funds -= pay;
+      }
+      if (E.cur) {
+        E.cur.interest = (E.cur.interest || 0) + mi;
+        E.cur.principal = (E.cur.principal || 0) + mp;
+      }
+      l.remaining = Math.max(0, l.remaining - mp);
+      l.paidMonths = (l.paidMonths || 0) + 1;
+      totalPaid += pay;
+      count++;
+      if (l.remaining <= 0.5 || l.paidMonths >= l.termMonths) {
+        l.remaining = 0;
+        l.done = true;
+      }
+    }
+    return { paid: Math.round(totalPaid), count: count };
+  };
+
+  // ---------------- 以地补铁 R+P 2.0（真实地价动态授信 + 24 月造城收租 + 可接力发 REITs） ----------------
+  F.RNP_MAX_SHARE = 0.65;
+  F.RNP_DEV_MONTHS = 24;
+
+  F.rnpEval = function (g, grp) {
+    const cost = Math.max(0, Math.round((grp && grp.cost) || 0));
+    const stCount = Math.max(0, (grp && grp.stCount) || 0);
+    if (cost <= 0 || stCount < 1) return { cap: 0, pct: 0, avgLandK: 1, stations: [] };
+    const E = g && g.econ;
+    const ci = (E && E.costIndex) ? E.costIndex(g.clock ? g.clock.y : 2027) : 1;
+    const mf = macroFactorsOf(g);
+    const lpPol = F.landPolicyMul(g);
+    const city = g && g.city;
+    const lpArr = city && city.landPrice;
+    const meanLp = (city && city.landPriceStats && city.landPriceStats.mean > 0) ? city.landPriceStats.mean : 1;
+    const net = (g && g.draft && g.draft.net) || (g && g.net);
+    let rawCredit = 0, sumK = 0;
+    const stList = [];
+    if (grp.stSet && net && net.stations) {
+      for (const sid of grp.stSet) {
+        const s = net.stations[sid];
+        if (!s || s.v) continue;
+        let k = 1.0;
+        if (lpArr && city.cellAt) {
+          const c = city.cellAt(s.x, s.y);
+          if (c >= 0 && lpArr[c] > 0) k = U.clamp(lpArr[c] / meanLp, 0.55, 2.05);
+        }
+        const szK = s.size === 'XL' ? 1.45 : (s.size === 'L' ? 1.20 : (s.size === 'M' ? 1.0 : 0.78));
+        const unitCredit = 26000 * ci * k * szK * mf.landMul * lpPol.priceMul; // 单站最高约 3.2~4.5 亿
+        rawCredit += unitCredit;
+        sumK += k;
+        stList.push({ id: sid, x: s.x, y: s.y, k: +k.toFixed(2) });
+      }
+    }
+    if (!stList.length) {
+      rawCredit = stCount * 28000 * ci * mf.landMul * lpPol.priceMul;
+      sumK = stCount;
+    }
+    const maxCap = Math.round(cost * F.RNP_MAX_SHARE);
+    const cap = Math.min(maxCap, Math.round(rawCredit));
+    return {
+      cap: cap,
+      pct: cost > 0 ? Math.round((cap / cost) * 100) : 0,
+      avgLandK: +(sumK / Math.max(1, stList.length || stCount)).toFixed(2),
+      stations: stList,
+    };
+  };
+
+  F.createRnpProject = function (g, opts) {
+    opts = opts || {};
+    const s = F.ensure(g);
+    const credit = Math.round(Number(opts.credit) || 0);
+    if (credit <= 0) return null;
+    const multi = isMultiCity(g);
+    const cid = multi ? (opts.cityId || activeCid(g)) : 'main';
+    const stations = Array.isArray(opts.stations) ? opts.stations : [];
+    const stCount = Math.max(1, stations.length || opts.stCount || 1);
+    const rentMature = Math.max(80, Math.round(credit * 0.0068)); // 成熟后约 8.2%/年综合站城租金
+    const proj = {
+      id: 'RNP-' + (g.clock ? g.clock.y : 2027) + '-' + String(s.rnpSeq++).padStart(2, '0'),
+      lineId: opts.lineId || '',
+      lineName: opts.lineName || '站城开发项目',
+      cityId: cid,
+      credit: credit,
+      stCount: stCount,
+      stations: stations.slice(0, 16),
+      devMonths: F.RNP_DEV_MONTHS,
+      elapsed: 0,
+      popTarget: Math.round(credit * 0.16),
+      jobsTarget: Math.round(credit * 0.10),
+      rentMature: rentMature,
+      reitId: null, // 若装入物业 REITs 则记录 id，租金按自持比例留存
+      reitRetainPct: 100,
+    };
+    s.rnpProjects.push(proj);
+    // 自动激活沿线新建站 TOD 等级，立即体现站城联合开发
+    if (g && g.net && g.net.stations) {
+      for (const stInfo of stations) {
+        const st = g.net.stations[stInfo.id];
+        if (st && !st.v && (!st.tod || st.tod < 1)) {
+          st.tod = (st.size === 'XL' || st.size === 'L') ? 2 : 1;
+        }
+      }
+    }
+    if (g && g.touch) g.touch();
+    return proj;
+  };
+
+  F.rnpMonthlyRent = function (g, cityId) {
+    const list = F.ensure(g).rnpProjects;
+    const multi = isMultiCity(g);
+    const isAll = !multi || !cityId || cityId === 'all';
+    const mf = macroFactorsOf(g);
+    let total = 0;
+    for (const p of list) {
+      if (!p) continue;
+      if (!isAll && p.cityId !== cityId) continue;
+      const prog = Math.min(1, 0.25 + 0.75 * ((p.elapsed || 0) / Math.max(1, p.devMonths || F.RNP_DEV_MONTHS)));
+      const retain = (p.reitId && p.reitRetainPct != null) ? (p.reitRetainPct / 100) : 1.0;
+      total += (p.rentMature || 0) * prog * mf.comMul * retain;
+    }
+    return Math.round(total);
+  };
+
+  F.settleRnpProjects = function (g) {
+    if (!g || !g.econ) return { rent: 0, pubPaid: 0, count: 0 };
+    const s = F.ensure(g), E = g.econ, city = g.city;
+    const mf = macroFactorsOf(g);
+    const multi = isMultiCity(g);
+    let rentTotal = 0, pubDivTotal = 0, count = 0;
+    for (const p of s.rnpProjects) {
+      if (!p) continue;
+      count++;
+      // 1) 24 个月持续向站点周边网格注入人口与岗位
+      if ((p.elapsed || 0) < (p.devMonths || F.RNP_DEV_MONTHS)) {
+        p.elapsed = (p.elapsed || 0) + 1;
+        if (city && city.pop && city.jobs && city.cellAt && p.stations && p.stations.length) {
+          const perStPop = (p.popTarget || 0) / (p.devMonths || 24) / p.stations.length;
+          const perStJob = (p.jobsTarget || 0) / (p.devMonths || 24) / p.stations.length;
+          for (const st of p.stations) {
+            const c = city.cellAt(st.x, st.y);
+            if (c >= 0 && c < city.N) {
+              city.pop[c] = (city.pop[c] || 0) + perStPop;
+              city.jobs[c] = (city.jobs[c] || 0) + perStJob;
+            }
+          }
+          city.version = (city.version || 0) + 1;
+        }
+      }
+      // 2) 月度上盖物业租金结算（若已装入物业 REITs 则按自持比例归公营）
+      const prog = Math.min(1, 0.25 + 0.75 * ((p.elapsed || 0) / Math.max(1, p.devMonths || F.RNP_DEV_MONTHS)));
+      const grossRent = Math.round((p.rentMature || 0) * prog * mf.comMul);
+      if (grossRent > 0 && !E.isFree()) {
+        const retainFrac = (p.reitId && p.reitRetainPct != null) ? (p.reitRetainPct / 100) : 1.0;
+        const govShare = Math.round(grossRent * retainFrac);
+        const pubShare = Math.max(0, grossRent - govShare);
+        if (govShare > 0) {
+          const acct = multi && CM.Guangfo ? { [p.cityId]: govShare } : null;
+          E.income('commerce', govShare, acct);
+        }
+        rentTotal += govShare;
+        pubDivTotal += pubShare;
+      }
+    }
+    return { rent: rentTotal, pubPaid: pubDivTotal, count: count };
+  };
+
   // ---------------- 广义债务统一审计与评级 ----------------
   F.pppLiability = function (g, cityId) {
     const contracts = (g && g.ppp && Array.isArray(g.ppp.contracts)) ? g.ppp.contracts : [];
@@ -451,10 +776,13 @@
     const ppp = F.pppLiability(g, isAll ? 'all' : cid);
     const il = F.interLoanLiability(g, isAll ? 'all' : cid);
     const reits = F.reitsExposure(g, isAll ? 'all' : cid);
-    const broadDebt = explicitDebt + spv.debt + ppp.pv + il.netDebt;
+    const projLoanDebt = F.loanDebt(g, isAll ? 'all' : cid);
+    const projLoanM = F.loanCommitted(g, isAll ? 'all' : cid);
+    explicitDebt += projLoanDebt;
+    const broadDebt = explicitDebt + spv.debt * 0.75 + ppp.pv * 0.60 + il.netDebt;
     const broadRatio = broadDebt / Math.max(1, annualBase);
-    // 标准化百分比：broadRatio = 4.0（4 倍年拨款）对应 100% 广义警戒基线
-    const broadPct = broadRatio / 4.0;
+    // 标准化百分比：broadRatio = 9.0（9 倍年拨款）对应 100% 广义警戒基线，贴合轨交重资产长周期特征
+    const broadPct = broadRatio / 9.0;
 
     // 统一 DSCR：月度一般结余（收入 − 轨交运营） ÷ （显性本息 + SPV 息 + PPP 月付 + 委贷本息 + REITs 派息）
     const br = F.grantBreakdown(g, y, g.clock ? g.clock.m : 1, isAll ? 'all' : cid);
@@ -467,7 +795,7 @@
       const w = CM.Guangfo.grantWeights(y), sumW = CM.Guangfo.sum(w) || 1;
       expSvcM *= Math.max(0.05, (w[cid] || 0) / sumW);
     }
-    const totalSvcM = expSvcM + spv.intM + ppp.apM + il.payM + reits.divM;
+    const totalSvcM = expSvcM + projLoanM + spv.intM + ppp.apM + il.payM + reits.divM;
     const dscr = totalSvcM < 0.5 ? 3.50 : U.clamp((inflow - outflow) / totalSvcM, -1.0, 3.50);
 
     let grade = 'AAA', level = 'ok', label = '绿色稳健', spread = -0.0025;
@@ -490,7 +818,9 @@
       reitsRaised: reits.raised,
       reitsMonthlyDiv: reits.divM,
       reitsDivShare: inflow > 0 ? (reits.divM / inflow) : 0,
-      expSvcM: expSvcM,
+      projLoanDebt: projLoanDebt,
+      projLoanM: projLoanM,
+      expSvcM: expSvcM + projLoanM,
       spvIntM: spv.intM,
       pppApM: ppp.apM,
       interLoanPayM: il.payM,
@@ -569,11 +899,12 @@
       const w = CM.Guangfo.grantWeights(y0), sumW = CM.Guangfo.sum(w) || 1;
       frac = Math.max(0.05, (w[cityId] || 0) / sumW);
     }
+    const projAnnual = (F.loanCommitted ? F.loanCommitted(g, isAll ? 'all' : cityId) : 0) * 12;
     const out = [];
     for (let i = 0; i < years; i++) {
       const yr = y0 + i;
       const r = fc && fc[i];
-      const exp = r ? ((r.interest || 0) + (r.principal || 0)) * frac : 0;
+      const exp = (r ? ((r.interest || 0) + (r.principal || 0)) * frac : 0) + projAnnual;
       const spv = (aud ? aud.spvIntM : 0) * 12;
       const ppp = (aud ? aud.pppApM : 0) * 12 * (i < 5 ? 1 : 0.85);
       const reits = (aud ? aud.reitsMonthlyDiv : 0) * 12;
@@ -740,12 +1071,20 @@
     const before = F.audit(g, cid);
     if (!before) return null;
 
-    let addExp = 0, addSpv = 0, addPppPv = 0, addApM = 0, addCash = 0, ctUsed = false;
+    let addExp = 0, addSpv = 0, addPppPv = 0, addApM = 0, addLoanM = 0, addCash = 0, ctUsed = false;
     for (const row of plan.lines) {
       if (!row) continue;
       if (row.mode === 'bond') {
         addExp += row.bondAmt || 0;
         if (row.bondKind === 'ct') ctUsed = true;
+      } else if (row.mode === 'loan') {
+        addExp += row.loanAmt || 0;
+        addLoanM += row.loanMonthly || 0;
+        addCash += row.fiscalPay || 0;
+      } else if (row.mode === 'rnp') {
+        addExp += row.loanAmt || 0;
+        addLoanM += row.loanMonthly || 0;
+        addCash += row.fiscalPay || 0;
       } else if (row.mode === 'spv') {
         let share = 1;
         if (isMultiCity(g) && Array.isArray(row.spvMembers)) {
@@ -763,11 +1102,11 @@
       }
     }
 
-    const addDebt = addExp + addSpv + addPppPv;
+    const addDebt = addExp + addSpv * 0.75 + addPppPv * 0.60;
     const afterBroad = before.broadDebt + addDebt;
     const afterRatio = afterBroad / Math.max(1, before.annualBase);
-    const afterPct = afterRatio / 4.0;
-    const addSvcM = (addExp * 0.0085) + (addSpv * 0.0255 / 12) + addApM;
+    const afterPct = afterRatio / 9.0;
+    const addSvcM = addLoanM + (Math.max(0, addExp - (plan.totals && plan.totals.loan ? plan.totals.loan : 0)) * 0.0055) + (addSpv * 0.0255 / 12) + addApM;
     const afterDscr = U.clamp(before.dscr * (before.totalSvcM > 0.5 ? (before.totalSvcM / (before.totalSvcM + addSvcM)) : 0.88), -1.0, 3.50);
 
     let grade = 'AAA', level = 'ok', label = '绿色稳健';
@@ -917,6 +1256,8 @@
     const s = F.ensure(g);
     s._pjCache = null; // 下月重算一次分城人口岗位
     const coopRes = F.settleCoop(g);
+    const loanRes = F.settleProjectLoans(g);
+    const rnpRes = F.settleRnpProjects(g);
     const multi = isMultiCity(g);
     for (const cid of cityIds(g)) {
       const a = F.audit(g, cid);
@@ -932,7 +1273,7 @@
       s.prevLevel[cid] = a.level;
     }
     const aud = F.audit(g, multi ? 'all' : 'main');
-    s.lastMonth = { y: g.clock ? g.clock.y : 2027, m: g.clock ? g.clock.m : 1, grade: aud ? aud.grade : 'AAA', broadPct: aud ? aud.broadPct : 0, dscr: aud ? aud.dscr : 3.5, coop: coopRes };
+    s.lastMonth = { y: g.clock ? g.clock.y : 2027, m: g.clock ? g.clock.m : 1, grade: aud ? aud.grade : 'AAA', broadPct: aud ? aud.broadPct : 0, dscr: aud ? aud.dscr : 3.5, coop: coopRes, loans: loanRes, rnp: rnpRes };
     return s.lastMonth;
   };
 })(window.CM);

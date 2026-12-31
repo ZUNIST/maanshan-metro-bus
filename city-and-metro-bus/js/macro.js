@@ -65,8 +65,8 @@
   // ref：实际 GDP 增速参考（全国 / 地区口径，非地图范围数据）。data 为逐年值；periods 为时期平均；points 为重点年份。均为近似值，仅作背景对照
   const SERIES = {
     cn: {
-      infl: [[1990, 0.031], [1991, 0.034], [1992, 0.064], [1993, 0.147], [1994, 0.241], [1995, 0.171], [1996, 0.083], [1997, 0.028], [1998, -0.008], [1999, -0.014], [2000, 0.004], [2001, 0.007], [2002, -0.008], [2003, 0.012], [2004, 0.039], [2005, 0.018], [2006, 0.015], [2007, 0.048], [2008, 0.059], [2009, -0.007], [2010, 0.033], [2011, 0.054], [2012, 0.026], [2013, 0.026], [2014, 0.02], [2015, 0.014], [2016, 0.02], [2017, 0.016], [2018, 0.021], [2019, 0.029], [2020, 0.025]],
-      ref: { label: '全国实际 GDP 增速', src: '国家统计局公布的年度增速（修订后数值，取一位小数）', data: [[1990, 0.039], [1991, 0.093], [1992, 0.142], [1993, 0.139], [1994, 0.13], [1995, 0.11], [1996, 0.099], [1997, 0.092], [1998, 0.078], [1999, 0.077], [2000, 0.085], [2001, 0.083], [2002, 0.091], [2003, 0.1], [2004, 0.101], [2005, 0.114], [2006, 0.127], [2007, 0.142], [2008, 0.097], [2009, 0.094], [2010, 0.106], [2011, 0.096], [2012, 0.079], [2013, 0.078], [2014, 0.074], [2015, 0.07], [2016, 0.068], [2017, 0.069], [2018, 0.067], [2019, 0.06], [2020, 0.022], [2021, 0.084], [2022, 0.03], [2023, 0.052], [2024, 0.05]] },
+      infl: [[1990, 0.031], [1991, 0.034], [1992, 0.064], [1993, 0.147], [1994, 0.241], [1995, 0.171], [1996, 0.083], [1997, 0.028], [1998, -0.008], [1999, -0.014], [2000, 0.004], [2001, 0.007], [2002, -0.008], [2003, 0.012], [2004, 0.039], [2005, 0.018], [2006, 0.015], [2007, 0.048], [2008, 0.059], [2009, -0.007], [2010, 0.033], [2011, 0.054], [2012, 0.026], [2013, 0.026], [2014, 0.02], [2015, 0.014], [2016, 0.02], [2017, 0.016], [2018, 0.021], [2019, 0.029], [2020, 0.025], [2021, 0.009], [2022, 0.020], [2023, 0.002], [2024, 0.002], [2025, 0.001], [2026, 0.008], [2027, 0.012]],
+      ref: { label: '全国实际 GDP 增速', src: '国家统计局公布的年度增速（修订后数值，取一位小数）', data: [[1990, 0.039], [1991, 0.093], [1992, 0.142], [1993, 0.139], [1994, 0.13], [1995, 0.11], [1996, 0.099], [1997, 0.092], [1998, 0.078], [1999, 0.077], [2000, 0.085], [2001, 0.083], [2002, 0.091], [2003, 0.1], [2004, 0.101], [2005, 0.114], [2006, 0.127], [2007, 0.142], [2008, 0.097], [2009, 0.094], [2010, 0.106], [2011, 0.096], [2012, 0.079], [2013, 0.078], [2014, 0.074], [2015, 0.07], [2016, 0.068], [2017, 0.069], [2018, 0.067], [2019, 0.06], [2020, 0.022], [2021, 0.084], [2022, 0.03], [2023, 0.052], [2024, 0.05], [2025, 0.05]] },
     },
     jp: {
       infl: [[1950, 0], [1951, 0.16], [1952, 0.05], [1953, 0.065], [1954, 0.06], [1955, -0.015], [1956, 0.003], [1957, 0.03], [1958, -0.004], [1959, 0.01], [1960, 0.036], [1961, 0.053], [1962, 0.068], [1963, 0.076], [1964, 0.039], [1965, 0.066], [1966, 0.051], [1967, 0.04], [1968, 0.053], [1969, 0.052], [1970, 0.077], [1971, 0.063], [1972, 0.049], [1973, 0.117], [1974, 0.232], [1975, 0.117], [1976, 0.094], [1977, 0.081], [1978, 0.038], [1979, 0.036], [1980, 0.08], [1981, 0.049], [1982, 0.027], [1983, 0.019], [1984, 0.022], [1985, 0.02], [1986, 0.006], [1987, 0.001], [1988, 0.007], [1989, 0.023], [1990, 0.031], [1991, 0.033], [1992, 0.016], [1993, 0.013], [1994, 0.007], [1995, -0.001], [1996, 0.001], [1997, 0.018], [1998, 0.006], [1999, -0.003], [2000, -0.007], [2001, -0.007], [2002, -0.009], [2003, -0.003], [2004, 0], [2005, -0.003], [2006, 0.003], [2007, 0], [2008, 0.014], [2009, -0.014], [2010, -0.007], [2011, -0.003], [2012, 0], [2013, 0.004], [2014, 0.027], [2015, 0.008], [2016, -0.001], [2017, 0.005], [2018, 0.01], [2019, 0.005], [2020, 0]],
@@ -179,29 +179,140 @@
   function devOf(st, c, Y) { return (1 + (st.gaps[Y] || 0)) * shockLvl(st, c, Y) - 1; }
   function allEvents(st, c) { return st.sim && st.sim.length ? eventsOf(c).concat(st.sim) : eventsOf(c); }
 
-  // ======================== 交通效率 ========================
-  // 采样：覆盖与分担率（可达性）、平均通勤、拥堵；相对接入时的基准换算为生产率系数（约 0.94–1.08）
+  // ======================== 建设与经营对 GDP 的博弈修正（5 维度 + 年度复利漂移） ========================
+  function todScoreOf(g, popTotal) {
+    let raw = 0;
+    const net = g && g.net;
+    if (net && net.stations) {
+      for (const sid in net.stations) {
+        const s = net.stations[sid];
+        if (!s || s.v || !s.tod) continue;
+        raw += s.tod >= 3 ? 5 : (s.tod === 2 ? 2.5 : 1);
+      }
+    }
+    const rnp = g && g.fiscal && Array.isArray(g.fiscal.rnpProjects) ? g.fiscal.rnpProjects : null;
+    if (rnp) raw += rnp.length * 4;
+    const popWan = Math.max(100, (popTotal || 0) / 1e4);
+    return clamp(raw / Math.max(12, popWan / 12), 0, 1);
+  }
+  function hubScoreOf(g) {
+    const facs = (CM.DATA && Array.isArray(CM.DATA.facilities)) ? CM.DATA.facilities : null;
+    const net = g && g.net;
+    if (!facs || !facs.length || !net || !net.stations) return 0;
+    const y = (g.clock && g.clock.y) || CFG.START.y;
+    const sts = [];
+    for (const sid in net.stations) {
+      const s = net.stations[sid];
+      if (s && !s.v && Number.isFinite(s.x) && Number.isFinite(s.y)) sts.push(s);
+    }
+    let total = 0, hit = 0;
+    for (const f of facs) {
+      if (!f || (f.t !== 'rail' && f.t !== 'air') || !Array.isArray(f.at)) continue;
+      const y0 = Array.isArray(f.y0) ? f.y0[0] : f.y0;
+      if (y0 != null && y0 > y) continue;
+      total++;
+      const fx = f.at[0], fy = f.at[1];
+      for (let i = 0; i < sts.length; i++) {
+        const dx = sts[i].x - fx, dy = sts[i].y - fy;
+        if (dx * dx + dy * dy <= 4.8 * 4.8) { hit++; break; }
+      }
+    }
+    let score = total > 0 ? hit / total : 0;
+    // 多城模式下若有跨城线路（经停两个不同账户辖区），额外给与 0.15 连通加成
+    if (CM.Guangfo && CM.Guangfo.on && CM.Guangfo.on() && net.lines && g.city && CM.Guangfo.cityAt) {
+      const crossLines = [];
+      for (const lid in net.lines) {
+        const L = net.lines[lid];
+        if (!L || L.deleted) continue;
+        crossLines.push(lid);
+        if (crossLines.length >= 20) break;
+      }
+      if (crossLines.length && CM.Metro && CM.Metro.lineStations) {
+        let hasCross = false;
+        for (const lid of crossLines) {
+          const ls = CM.Metro.lineStations(net, lid) || [];
+          let first = null;
+          for (const sid of ls) {
+            const st = net.stations[sid];
+            if (!st || st.v) continue;
+            const cid = CM.Guangfo.cityAt(g.city, st.x, st.y);
+            if (!first) first = cid;
+            else if (cid !== first) { hasCross = true; break; }
+          }
+          if (hasCross) break;
+        }
+        if (hasCross) score = Math.min(1, score + 0.15);
+      }
+    }
+    return clamp(score, 0, 1);
+  }
+  function debtPenaltyOf(g, share) {
+    const E = g && g.econ;
+    if (!E || (E.isFree && E.isFree())) return 0;
+    const multi = !!(E.cityAccounts && CM.Guangfo && CM.Guangfo.ids && CM.Guangfo.ids.length >= 2);
+    let aud = null;
+    if (CM.Fiscal && CM.Fiscal.audit) {
+      try { aud = CM.Fiscal.audit(g, multi ? 'all' : 'main'); } catch (_) { aud = null; }
+    }
+    const y = (g.clock && g.clock.y) || CFG.START.y;
+    const overdue = E.overdue || 0;
+    const odMonths = (aud && aud.overdueMonths) || E.overdueMonths || 0;
+    if (overdue > 0.5 || (aud && aud.level === 'red')) {
+      return -0.08 - Math.min(0.02, odMonths * 0.005);
+    }
+    const broadPct = aud ? aud.broadPct : (E.principalDebt && E.baseGrant ? (E.principalDebt() / Math.max(1, E.baseGrant(y) * 12 * 9.0)) : 0);
+    if (broadPct >= 0.75 || (aud && aud.level === 'orange')) {
+      return -clamp(0.02 + Math.max(0, broadPct - 0.75) * 0.16, 0.02, 0.07);
+    }
+    if (E.sat != null && E.sat < 45) {
+      return -clamp(0.01 + ((45 - E.sat) / 45) * 0.03, 0.01, 0.04);
+    }
+    const grade = aud ? aud.grade : 'AAA';
+    if ((grade === 'AAA' || grade === 'AA+') && (E.sat == null || E.sat >= 65) && (share || 0) > 0.05) {
+      return clamp(0.01 + Math.max(0, ((E.sat || 65) - 65) / 35) * 0.02, 0.01, 0.03);
+    }
+    return 0;
+  }
+  // 采样：可达与分担、通勤、拥堵、TOD/R+P、枢纽/跨城、财政健康与基础设施滞后惩罚
   // 交通效率按工作日计算（通勤与工作出行的效率，v1.9 起显式取工作日结果，与此前的典型工作日口径一致）
   function teSample(g) {
     const d = g.model && (g.model.dailyWk || g.model.daily);
     if (!d || !d.ready || !(d.trips > 0)) return null;
-    const acc = 0.55 * clamp((d.coverage || 0) / 0.6, 0, 1) + 0.45 * clamp((d.metroShare || 0) / 0.45, 0, 1);
-    return { acc: acc, comm: d.commute || 0, cong: d.cong || 1, share: d.metroShare || 0 };
+    const share = d.metroShare || 0;
+    const acc = 0.55 * clamp((d.coverage || 0) / 0.6, 0, 1) + 0.45 * clamp(share / 0.45, 0, 1);
+    const tot = g.city && g.city.totals ? g.city.totals() : { pop: 0 };
+    const todScore = todScoreOf(g, tot.pop);
+    const hubScore = hubScoreOf(g);
+    const debtPen = debtPenaltyOf(g, share);
+    const y0 = CFG.START.y, yNow = (g.clock && g.clock.y) || y0;
+    const yrs = yNow - y0;
+    const lagPen = (yrs >= 4 && share < 0.08 && acc < 0.20)
+      ? -clamp(0.02 + Math.min(0.03, (yrs - 4) * 0.005), 0.02, 0.05)
+      : 0;
+    return { acc: acc, comm: d.commute || 0, cong: d.cong || 1, share: share, todScore: todScore, hubScore: hubScore, debtPen: debtPen, lagPen: lagPen };
   }
-  // 通勤与拥堵：变差全部计入（拥堵拖累经济，可以靠地铁缓解）；改善只按地铁承担的出行比例计入，
-  // 避免没有地铁时道路自然扩容带来的改善被当作「交通对经济的贡献」
+  // 通勤与拥堵：变差全部计入；改善按地铁分担比例放大（msBoost 最低 0.25，确保既有线网开局也能收到明确反馈）
   function teParts(b, s) {
-    if (!b || !s) return { acc: 0, comm: 0, cong: 0 };
-    const ms = clamp(((s.share || 0) - (b.share || 0)) / 0.25, 0, 1);
+    if (!b || !s) return { acc: 0, comm: 0, cong: 0, tod: 0, hub: 0, debt: 0 };
+    const msBoost = clamp((s.share || 0) / 0.18, 0.25, 1);
     const cm = b.comm > 0 ? clamp((b.comm - s.comm) / b.comm, -0.4, 0.4) : 0;
     const cg = b.cong > 0 ? clamp((b.cong - s.cong) / b.cong, -0.3, 0.3) : 0;
     return {
-      acc: 0.05 * (s.acc - b.acc),
-      comm: 0.06 * (cm > 0 ? cm * ms : cm),
-      cong: 0.08 * (cg > 0 ? cg * ms : cg),
+      acc: clamp(0.14 * (s.acc - b.acc) + (s.lagPen || 0), -0.06, 0.10),
+      comm: clamp(0.14 * (cm > 0 ? cm * msBoost : cm), -0.06, 0.07),
+      cong: clamp(0.16 * (cg > 0 ? cg * msBoost : cg), -0.06, 0.07),
+      tod: clamp(0.06 * ((s.todScore || 0) - (b.todScore || 0)), 0, 0.06),
+      hub: clamp(0.05 * ((s.hubScore || 0) - (b.hubScore || 0)), -0.02, 0.05),
+      debt: clamp((s.debtPen || 0) - (b.debtPen || 0), -0.10, 0.03),
     };
   }
-  function teRatio(b, s) { const p = teParts(b, s); return clamp(1 + p.acc + p.comm + p.cong, 0.94, 1.08); }
+  function teRatio(b, s) {
+    const p = teParts(b, s);
+    return clamp(1 + p.acc + p.comm + p.cong + p.tod + p.hub + p.debt, 0.84, 1.20);
+  }
+  function driftOf(teEff) {
+    return clamp((teEff - 1) * 0.14, -0.018, 0.022);
+  }
 
   // ======================== 创建 / 接入 ========================
   function blankCur(y) { return { y: y, n: 0, jobs: 0, pop: 0, te: 0, nte: 0 }; }
@@ -211,14 +322,14 @@
     const st = {
       v: 1, map: g.mapId, origin: origin, since: [g.clock.y, g.clock.m],
       gaps: {}, gv: 0, fired: {}, sim: [], simYears: {}, rec: [], cur: blankCur(g.clock.y), last: g.clock.y - 1,
-      teEff: 1, jf: 1, jfR: 1, fisc: null, teV: 2,
+      teEff: 1, playCum: 1, jf: 1, jfR: 1, fisc: null, teV: 3,
     };
     // 每岗位实际产出（按价格基年价格；开局年与价格基年不同时折算）
     st.K = c.gdp0 / (base < y0 ? priceIdx(st, c, y0) : 1) / Math.max(1, jobsCurve(y0));
     const tot = g.city.totals();
     st.jobsA = Math.max(1, tot.jobs);
     st.tA = g.clock.y + (g.clock.m - 1) / 12;
-    st.te0 = teSample(g) || { acc: 0, comm: 0, cong: 1, share: 0 };
+    st.te0 = teSample(g) || { acc: 0, comm: 0, cong: 1, share: 0, todScore: 0, hubScore: 0, debtPen: 0, lagPen: 0 };
     st.gaps[g.clock.y] = 0;
     return st;
   }
@@ -240,7 +351,7 @@
       const st = saved;
       st.gaps = st.gaps || {}; st.fired = st.fired || {}; st.sim = st.sim || []; st.simYears = st.simYears || {}; st.rec = st.rec || [];
       st.cur = st.cur || blankCur(g.clock.y); st.gv = (st.gv || 0) + 1;
-      if (st.teEff == null) st.teEff = 1; if (st.jf == null) st.jf = 1; if (st.jfR == null) st.jfR = st.jf;
+      if (st.teEff == null) st.teEff = 1; if (!(st.playCum > 0)) st.playCum = 1; if (st.jf == null) st.jf = 1; if (st.jfR == null) st.jfR = st.jf;
       if (!(st.K > 0) || !st.te0) throw new Error('经济数据不完整');
       g.macro = st;
       syncEcon(g);
@@ -365,20 +476,26 @@
     if (cur) { jobs = cur.jobs / cur.n; pop = cur.pop / cur.n; te = cur.nte ? cur.te / cur.nte : null; }
     else { const tot = g.city.totals(); jobs = prev ? prev.jobs : tot.jobs / (st.jfR || 1); pop = prev ? prev.pop : tot.pop; te = null; }
     if (te != null) st.teEff = st.teEff + 0.6 * (te - st.teEff);
+    const drift = driftOf(st.teEff);
+    const prevPlay = st.playCum > 0 ? st.playCum : 1;
+    st.playCum = clamp(prevPlay * (1 + drift), 0.80, 1.28);
+    const playMul = st.teEff * st.playCum;
     const gap = st.gaps[Yp] || 0, shock = shockLvl(st, c, Yp), dev = (1 + gap) * shock - 1;
     const pi = prodIdx(c, Yp), price = priceIdx(st, c, Yp);
-    const real = st.K * jobs * pi * st.teEff * (1 + gap) * shock;
+    const real = st.K * jobs * pi * playMul * (1 + gap) * shock;
     const nom = real * price;
     const rr = U.interp(c.revRatio, Yp), el = c.revElastic || 1.4;
     const rev = nom * rr * (1 + (el - 1) * dev);
     const jobsBase = st.jobsA * jobsCurve(Yp + 0.5) / Math.max(1, jobsCurve(st.tA));
+    const baseReal = st.K * jobsBase * pi * (1 + gap) * shock;
+    const baseNom = baseReal * price;
     const baseRev = st.K * jobsBase * pi * price * rr;
-    const rec = { y: Yp, n: cur ? cur.n : 0, part: !cur || cur.n < 12, real: real, nom: nom, price: price, infl: inflAt(st, c, Yp), gap: gap, shock: shock, te: st.teEff, jobs: jobs, pop: pop, rev: rev, baseRev: baseRev, fRaw: baseRev > 0 ? rev / baseRev : 1, pi: pi, sim: Yp > c.histEnd };
+    const rec = { y: Yp, n: cur ? cur.n : 0, part: !cur || cur.n < 12, real: real, nom: nom, baseReal: baseReal, baseNom: baseNom, price: price, infl: inflAt(st, c, Yp), gap: gap, shock: shock, te: st.teEff, playCum: st.playCum, playMul: playMul, drift: drift, jobs: jobs, pop: pop, rev: rev, baseRev: baseRev, fRaw: baseRev > 0 ? rev / baseRev : 1, pi: pi, sim: Yp > c.histEnd };
     rec.ev = allEvents(st, c).filter(function (ev) { const f = st.fired[ev.id]; return f && Math.abs(lvAt(f, ev, Yp)) > 1e-4; }).map(function (ev) { return ev.id; });
     if (prev && prev.y === Yp - 1) {
       rec.growth = real / prev.real - 1;
       rec.nomGrowth = nom / prev.nom - 1;
-      rec.c = { jobs: jobs / prev.jobs - 1, prod: pi / prev.pi - 1, te: rec.te / prev.te - 1, cyc: (1 + gap) / (1 + prev.gap) - 1, shock: shock / prev.shock - 1 };
+      rec.c = { jobs: jobs / prev.jobs - 1, prod: pi / prev.pi - 1, te: playMul / (prev.playMul || prev.te || 1) - 1, cyc: (1 + gap) / (1 + prev.gap) - 1, shock: shock / prev.shock - 1 };
     }
     st.rec.push(rec);
     if (st.rec.length > 400) st.rec.shift();
@@ -386,12 +503,12 @@
     st.cur = blankCur(Yp + 1);
     return rec;
   }
-  // 年度预算：财力系数 = 上一年实际地方财政收入 ÷ 预期（平滑，0.7–1.3）
+  // 年度预算：财力系数 = 上一年实际地方财政收入 ÷ 预期（平滑，0.65–1.45）
   function budget(st, Y) {
     const r = st.rec.length ? st.rec[st.rec.length - 1] : null;
     const pf = st.fisc ? st.fisc.f : 1;
     if (!r || r.y !== Y - 1) { st.fisc = { y: Y, f: pf, fRaw: pf, keep: true }; return; }
-    const f = clamp(0.4 * pf + 0.6 * r.fRaw, 0.7, 1.3);
+    const f = clamp(0.4 * pf + 0.6 * r.fRaw, 0.65, 1.45);
     st.fisc = { y: Y, f: f, fRaw: r.fRaw, rev: r.rev, from: r.y };
   }
   // 预期地方财政收入（按当年价格，不含经济周期与冲击；未来年份按长期涨幅）
@@ -432,11 +549,17 @@
   };
   // 月度发展之后采样（与开局 / 接入时的采样口径一致）
   Macro.sample = function (g) { if (g.macro) sample(g, g.macro); };
-  // 城市发展系数：经济偏离（周期 + 冲击，不含交通）影响人口增速、就业水平与商业发展（只读）
+  // 城市发展系数：叠加宏观经济偏离与玩家建设博弈表现，双向影响人口增速、就业与商业发展（只读）
   Macro.cityFactors = function (g) {
     const st = g.macro, c = Macro.config(); if (!st || !c) return null;
     const dev = devOf(st, c, g.clock.y);
-    return { dev: dev, popGrowth: clamp(1 + 3 * dev, 0.5, 1.3), jobs: clamp(1 + 0.6 * dev, 0.93, 1.04), com: clamp(1 + 4 * dev, 0.6, 1.4) };
+    const playDev = (st.teEff * (st.playCum > 0 ? st.playCum : 1)) - 1;
+    return {
+      dev: dev, playDev: playDev,
+      popGrowth: clamp(1 + 3 * dev + 1.2 * playDev, 0.55, 1.45),
+      jobs: clamp(1 + 0.6 * dev + 0.35 * playDev, 0.90, 1.12),
+      com: clamp(1 + 4 * dev + 1.6 * playDev, 0.60, 1.55),
+    };
   };
   // 每月城市发展时使用并记录当月的就业系数。城市的岗位每月只向目标靠近 12%（city.js），
   // 因此采样时折回的是「已经实现」的就业系数（同样按 12% 逐月跟随），避免冲突刚发生时把岗位高估
@@ -460,7 +583,7 @@
       env = clamp(-dev * 0.08 - mom * 0.05, -0.0015, 0.012);
     }
     const load = E.principalDebt() / Math.max(1, E.baseGrant(y) * 12);
-    let lf = load < 0.5 ? -0.001 : (load < 1.5 ? (load - 0.5) * 0.003 : 0.003 + Math.min(0.007, (load - 1.5) * 0.003));
+    let lf = load < 2.5 ? -0.001 : (load < 5.5 ? (load - 2.5) * 0.002 : 0.006 + Math.min(0.006, (load - 5.5) * 0.002));
     const fiscF = E.fisc ? E.fisc.f : 1;
     const ff = fiscF < 1 ? (1 - fiscF) * 0.01 : -(fiscF - 1) * 0.005;
     const od = E.overdue > CM.Economy.MONEY_EPS ? Math.min(0.012, 0.005 + 0.0005 * E.overdueMonths) : 0;
@@ -486,7 +609,7 @@
     return { label: '危机', cls: 'bad' };
   }
   function trendLabel(t) { return t >= 0.08 ? '高速增长期' : (t >= 0.045 ? '较快增长期' : (t >= 0.02 ? '稳定增长期' : '低速增长期')); }
-  // 本年预测：按截至目前的岗位与交通、已发生的事件与本年周期估算（不含尚未发生的事件）
+  // 本年预测：按截至目前的岗位与交通、已发生的事件、本年周期与玩家博弈修正估算
   function forecast(g, st, c) {
     const Y = g.clock.y, cur = st.cur.y === Y && st.cur.n ? st.cur : null;
     const tot = g.city.totals();
@@ -495,10 +618,20 @@
     jobs *= 1 + remain * 0.5 * (jobsCurve(Y + 1) / Math.max(1, jobsCurve(Y)) - 1);
     const te = cur && cur.nte ? cur.te / cur.nte : st.teEff;
     const teEff = st.teEff + 0.6 * (te - st.teEff);
+    const driftAnnual = driftOf(teEff);
+    const playCumProj = clamp((st.playCum > 0 ? st.playCum : 1) * (1 + driftAnnual * 0.5), 0.80, 1.28);
+    const playMul = teEff * playCumProj;
     const gap = st.gaps[Y] || 0, shock = shockLvl(st, c, Y), pi = prodIdx(c, Y), price = priceIdx(st, c, Y);
-    const real = st.K * jobs * pi * teEff * (1 + gap) * shock, nom = real * price;
+    const baseReal = st.K * jobs * pi * (1 + gap) * shock;
+    const baseNom = baseReal * price;
+    const real = baseReal * playMul, nom = real * price;
     const last = st.rec.length ? st.rec[st.rec.length - 1] : null;
-    return { y: Y, real: real, nom: nom, infl: inflAt(st, c, Y), growth: last && last.y === Y - 1 ? real / last.real - 1 : null, months: cur ? cur.n : 0, te: teEff, pi: pi, gap: gap, shock: shock, jobs: jobs, sim: Y > c.histEnd };
+    return {
+      y: Y, real: real, nom: nom, baseReal: baseReal, baseNom: baseNom, gdpDeltaNom: nom - baseNom,
+      infl: inflAt(st, c, Y), growth: last && last.y === Y - 1 ? real / last.real - 1 : null,
+      months: cur ? cur.n : 0, te: teEff, playCum: playCumProj, playMul: playMul, driftAnnual: driftAnnual,
+      pi: pi, gap: gap, shock: shock, jobs: jobs, sim: Y > c.histEnd,
+    };
   }
   Macro.view = function (g) {
     const st = g.macro, c = Macro.config();
@@ -506,6 +639,9 @@
     const Y = g.clock.y, last = st.rec.length ? st.rec[st.rec.length - 1] : null;
     const dev = devOf(st, c, Y), prevDev = devOf(st, c, Y - 1), mom = (1 + dev) / (1 + prevDev) - 1;
     const s = teSample(g), parts = teParts(st.te0, s);
+    const playCum = st.playCum > 0 ? st.playCum : 1;
+    const playerIdx = st.teEff * playCum;
+    const driftAnnual = driftOf(st.teEff);
     const trend = U.interp(c.prod, Y);
     const shocks = [];
     for (const ev of allEvents(st, c)) {
@@ -517,7 +653,7 @@
     const fc = forecast(g, st, c);
     return {
       cfg: c, st: st, last: last, fc: fc, dev: dev, mom: mom, env: envOf(mom, dev), trend: trend, trendLabel: trendLabel(trend),
-      te: { now: s ? teRatio(st.te0, s) : st.teEff, eff: st.teEff, parts: parts, sample: s, base: st.te0 },
+      te: { now: s ? teRatio(st.te0, s) : st.teEff, eff: st.teEff, playCum: playCum, playerIdx: playerIdx, driftAnnual: driftAnnual, parts: parts, sample: s, base: st.te0 },
       shocks: shocks, fisc: st.fisc, sim: Y > c.histEnd, histEnd: c.histEnd, factors: Macro.cityFactors(g),
       upcoming: eventsOf(c).filter(function (ev) { return !st.fired[ev.id] && ev.y <= c.histEnd; }).length,
     };

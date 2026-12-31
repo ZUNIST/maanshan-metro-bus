@@ -163,6 +163,9 @@
     if (CM.Fiscal && CM.Fiscal.pppLiability) {
       debtM += CM.Fiscal.pppLiability(g, multi ? cid : 'all').apM || 0;
     }
+    if (CM.Fiscal && CM.Fiscal.loanCommitted) {
+      debtM += CM.Fiscal.loanCommitted(g, multi ? cid : 'all') || 0;
+    }
     if (debtM < 0.5) return 9.99;
     return +U.clamp((inflow - outflow) / debtM, -2, 9.99).toFixed(2);
   };
@@ -322,7 +325,113 @@
     return { ok: true, policy: policy, def: C.DIV_POLICIES[policy] };
   };
 
-  // ---------------- 5. 成熟站点/线路打包轨交 REITs（不计负债率） ----------------
+  // ---------------- 5. REITs 2.0（单线项目公司 / 存量公司 / 站城物业 三位一体，兼容旧 station_pool） ----------------
+  C.reitsLineCandidates = function (g, accountId) {
+    const net = g && g.net, city = g && g.city;
+    if (!net || !net.lines) return [];
+    const multi = isMultiCity(g);
+    const cid = accountId || (multi ? g.econ.cityAccounts.active : 'main');
+    const out = [];
+    const lines = net.lines;
+    const F = CM.Fiscal;
+    const activeReitLines = new Set(C.ensure(g).reits.filter(r => r.active && r.lineId).map(r => r.lineId));
+    for (const lid in lines) {
+      const L = lines[lid];
+      if (!L || L.rail) continue;
+      const coId = L.owner != null ? L.owner : (L.coId != null ? L.coId : 0);
+      if (coId !== 0) continue;
+      if (activeReitLines.has(lid)) continue;
+      const roi = (F && F.lineRoi) ? F.lineRoi(g, lid) : null;
+      if (!roi || roi.lenKm < 0.5) continue;
+      if (multi && cid !== 'all' && city && CM.Guangfo && CM.Guangfo.cityAt && net.segments) {
+        let hit = false;
+        for (const sgId in net.segments) {
+          const sg = net.segments[sgId];
+          if (sg && sg.line === lid && net.stations[sg.a]) {
+            const st = net.stations[sg.a];
+            hit = (CM.Guangfo.cityAt(city, st.x, st.y) === cid);
+            break;
+          }
+        }
+        if (!hit) continue;
+      }
+      const sysK = (CM.Metro && CM.Metro.sysOf && CM.Metro.sysOf(L) === 'bus') ? 0.25 : 1.0;
+      const baseVal = Math.max(12000, Math.round(roi.lenKm * 6500 * sysK));
+      const cfAnnual = Math.max(0, (roi.fareM + Math.max(0, roi.todM) + roi.attrTaxM * 0.22) * 12);
+      const val = Math.round(baseVal + cfAnnual * 6.5);
+      out.push({
+        lineId: lid,
+        name: L.name,
+        color: L.color || '#2f6fa8',
+        ridership: roi.ridership,
+        lenKm: roi.lenKm,
+        boxNet: roi.boxNet,
+        fullNet: roi.fullNet,
+        valuation: val,
+        maxRaise34: Math.round(val * 0.66),
+        maxRaise51: Math.round(val * 0.49),
+        estMonthlyDiv: Math.max(50, Math.round((roi.fareM + Math.max(0, roi.todM) - roi.opsM * 0.65) * 0.90)),
+      });
+    }
+    out.sort((a, b) => b.valuation - a.valuation);
+    return out;
+  };
+
+  C.reitsCompanyCandidates = function (g) {
+    const out = [];
+    for (const co of (g && g.companies) || []) {
+      if (!co || (co.kind !== 'private' && co.kind !== 'state_rail') || co.isReitSpv) continue;
+      const eq = co.equity || { govPct: 0 };
+      const govPct = eq.govPct || 0;
+      if (govPct < 25) continue;
+      let val = Math.max(20000, Math.round(((co.fin && co.fin.cash) || 0) * 0.9 + ((co.fin && co.fin.built) || 1) * 35000));
+      if (CM.Private && CM.Private.companyValue) {
+        try {
+          const cv = CM.Private.companyValue(g, co.id);
+          if (cv && cv.total > 1000) val = Math.round(cv.total);
+        } catch (_) {}
+      }
+      out.push({
+        coId: co.id,
+        name: co.name,
+        kind: co.kind,
+        color: co.color || '#d4537e',
+        govPct: govPct,
+        valuation: val,
+        maxFloatPct: Math.min(49, Math.max(10, Math.floor(govPct - 25))),
+      });
+    }
+    return out;
+  };
+
+  C.reitsPropertyEligible = function (g, accountId) {
+    const multi = isMultiCity(g);
+    const cid = accountId || (multi ? g.econ.cityAccounts.active : 'main');
+    const rnpList = (g && g.fiscal && Array.isArray(g.fiscal.rnpProjects)) ? g.fiscal.rnpProjects : [];
+    const freeRnp = rnpList.filter(p => p && !p.reitId && (!multi || cid === 'all' || p.cityId === cid));
+    const net = g && g.net, city = g && g.city;
+    let todCount = 0, todVal = 0;
+    if (net && net.stations) {
+      for (const sid in net.stations) {
+        const st = net.stations[sid];
+        if (!st || st.v || !(st.tod >= 2)) continue;
+        if (multi && cid !== 'all' && city && CM.Guangfo && CM.Guangfo.cityAt(city, st.x, st.y) !== cid) continue;
+        todCount++;
+        todVal += st.tod >= 3 ? 28000 : 16000;
+      }
+    }
+    const rnpVal = freeRnp.reduce((s, p) => s + Math.round((p.credit || 0) * 1.15 + (p.rentMature || 0) * 18), 0);
+    const totalVal = Math.round(rnpVal + todVal);
+    return {
+      rnpCount: freeRnp.length,
+      rnpIds: freeRnp.map(p => p.id),
+      todCount: todCount,
+      totalVal: totalVal,
+      maxRaise34: Math.round(totalVal * 0.66),
+      maxRaise51: Math.round(totalVal * 0.49),
+    };
+  };
+
   C.reitsEligible = function (g, accountId) {
     const city = g && g.city, net = g && g.net;
     if (!city || !net || !net.stations) return { assetCount: 0, totalVal: 0, usedVal: 0, availableVal: 0, maxRaise: 0 };
@@ -339,7 +448,7 @@
       val += szBase + todBonus;
     }
     const usedVal = C.ensure(g).reits
-      .filter(r => r.active && (r.account === cid || !multi))
+      .filter(r => r.active && r.mode !== 'line_spv' && r.mode !== 'company' && (r.account === cid || !multi))
       .reduce((sum, r) => sum + (r.valuation || 0), 0);
     const avail = Math.max(0, Math.round(val - usedVal));
     return { assetCount: count, totalVal: Math.round(val), usedVal: Math.round(usedVal), availableVal: avail, maxRaise: Math.round(avail * 0.70) };
@@ -347,9 +456,146 @@
 
   C.issueReits = function (g, opts) {
     opts = opts || {};
-    const E = g.econ;
+    const E = g.econ, s = C.ensure(g);
     const multi = isMultiCity(g);
     const cid = opts.account || (multi ? E.cityAccounts.active : 'main');
+    const mode = opts.mode || 'station_pool';
+    const ym = g.ym ? g.ym() : (g.clock ? g.clock.y * 12 + g.clock.m - 1 : 0);
+
+    if (mode === 'line_spv') {
+      const cands = C.reitsLineCandidates(g, multi ? 'all' : 'main');
+      const cand = cands.find(x => x.lineId === opts.lineId);
+      if (!cand) return { ok: false, why: '该线路暂不可分拆为单线 REITs（须为已运营公营线且未上市）' };
+      const retainPct = (opts.retainPct === 34 || opts.retainPct === 51) ? opts.retainPct : 51;
+      const floatPct = 100 - retainPct;
+      const raiseAmt = Math.round(cand.valuation * (floatPct / 100));
+      const reitId = nextId(g, 'REIT');
+
+      let coId = 1;
+      if (CM.Companies && CM.Companies.add) {
+        coId = CM.Companies.add(g, cand.name + '·REITs');
+        if (coId < 0) return { ok: false, why: '公司数量已达上限' };
+      } else {
+        coId = (g.companies || []).reduce((m, c) => Math.max(m, (c && c.id) || 0), 0) + 1;
+        g.companies.push({ id: coId, name: cand.name + '·REITs', color: cand.color });
+      }
+      const spvCo = (g.companies || []).find(c => c && c.id === coId);
+      if (spvCo) {
+        spvCo.kind = 'private';
+        spvCo.isReitSpv = true;
+        spvCo.reitId = reitId;
+        spvCo.color = cand.color || '#2a9d8f';
+        spvCo.fin = { cash: Math.round(cand.valuation * 0.05), built: 1, lossStreak: 0, distress: false, centralTotal: 0, centralMonth: 0, subTotal: 0, loans: [] };
+        spvCo.equity = { govPct: retainPct, invested: 0, divTotal: 0, divPolicy: 'cashcow', l2Unlocked: true, holders: [] };
+      }
+      if (g.coRule && CM.Companies && CM.Companies.pairKey) {
+        g.coRule.pairs = g.coRule.pairs || {};
+        g.coRule.pairs[CM.Companies.pairKey(0, coId)] = 0;
+      }
+      if (CM.Companies && CM.Companies.assign) {
+        CM.Companies.assign(g, cand.lineId, coId);
+      } else if (g.net && g.net.lines && g.net.lines[cand.lineId]) {
+        g.net.lines[cand.lineId].coId = coId;
+        g.net.lines[cand.lineId].owner = coId;
+      }
+      addCapexCity(g, cid, raiseAmt);
+      const reit = {
+        id: reitId,
+        mode: 'line_spv',
+        name: opts.name || (cand.name + ' REITs'),
+        account: cid,
+        lineId: cand.lineId,
+        lineName: cand.name,
+        coId: coId,
+        retainPct: retainPct,
+        floatPct: floatPct,
+        valuation: cand.valuation,
+        raised: raiseAmt,
+        yieldRate: 0,
+        monthlyDiv: 0,
+        issuedYm: ym,
+        active: true,
+      };
+      s.reits.push(reit);
+      E.log('grant', raiseAmt, 'capex', '发行单线 REITs：' + reit.name + '（自持 ' + retainPct + '% · 募资 ' + U.fmtMoney(raiseAmt) + ' · 直通运营）', { y: g.clock.y, m: g.clock.m, d: 1 });
+      if (g.touch) g.touch();
+      return { ok: true, reit: reit, company: spvCo };
+    }
+
+    if (mode === 'company') {
+      const cands = C.reitsCompanyCandidates(g);
+      const cand = cands.find(x => String(x.coId) === String(opts.coId));
+      if (!cand) return { ok: false, why: '该公司暂不可发行 REITs（须持股 ≥25% 且非已有单线 SPV）' };
+      const sellPct = Math.min(cand.maxFloatPct, Math.max(10, Math.round(Number(opts.floatPct) || 20)));
+      const raiseAmt = Math.round(cand.valuation * (sellPct / 100));
+      const co = (g.companies || []).find(x => x && x.id === cand.coId);
+      const toCo = opts.target === 'co';
+      if (toCo && co && co.fin) {
+        co.fin.cash = (co.fin.cash || 0) + raiseAmt;
+      } else {
+        addCapexCity(g, cid, raiseAmt);
+        if (co && co.equity) co.equity.govPct = Math.max(10, Math.round((co.equity.govPct - sellPct) * 100) / 100);
+      }
+      const reit = {
+        id: nextId(g, 'REIT'),
+        mode: 'company',
+        name: opts.name || (cand.name + ' 组合 REITs'),
+        account: cid,
+        coId: cand.coId,
+        target: toCo ? 'co' : 'gov',
+        retainPct: co && co.equity ? co.equity.govPct : cand.govPct,
+        floatPct: sellPct,
+        valuation: cand.valuation,
+        raised: raiseAmt,
+        yieldRate: 0,
+        monthlyDiv: 0,
+        issuedYm: ym,
+        active: true,
+      };
+      s.reits.push(reit);
+      E.log('grant', raiseAmt, toCo ? 'gen' : 'capex', '发行公司 REITs：' + reit.name + '（流通 ' + sellPct + '% · ' + (toCo ? '资金注入公司扩线' : '回笼至公营专项') + '）', { y: g.clock.y, m: g.clock.m, d: 1 });
+      if (g.touch) g.touch();
+      return { ok: true, reit: reit };
+    }
+
+    if (mode === 'property') {
+      const el = C.reitsPropertyEligible(g, cid);
+      if (el.totalVal < 2000) return { ok: false, why: '暂无足够可打包的 R+P 站城项目或 Lv.2+ TOD 物业' };
+      const retainPct = (opts.retainPct === 34 || opts.retainPct === 51) ? opts.retainPct : 51;
+      const floatPct = 100 - retainPct;
+      const raiseAmt = Math.round(el.totalVal * (floatPct / 100));
+      const reitId = nextId(g, 'REIT');
+      if (g.fiscal && Array.isArray(g.fiscal.rnpProjects)) {
+        for (const p of g.fiscal.rnpProjects) {
+          if (p && el.rnpIds.indexOf(p.id) >= 0) {
+            p.reitId = reitId;
+            p.reitRetainPct = retainPct;
+          }
+        }
+      }
+      addCapexCity(g, cid, raiseAmt);
+      const reit = {
+        id: reitId,
+        mode: 'property',
+        name: opts.name || (cityNameOf(g, cid) + '站城物业 REITs'),
+        account: cid,
+        rnpIds: el.rnpIds.slice(),
+        todCount: el.todCount,
+        retainPct: retainPct,
+        floatPct: floatPct,
+        valuation: el.totalVal,
+        raised: raiseAmt,
+        yieldRate: 0,
+        monthlyDiv: 0,
+        issuedYm: ym,
+        active: true,
+      };
+      s.reits.push(reit);
+      E.log('grant', raiseAmt, 'capex', '发行站城物业 REITs：' + reit.name + '（含 ' + el.rnpIds.length + ' 项 R+P / ' + el.todCount + ' 座成熟 TOD）', { y: g.clock.y, m: g.clock.m, d: 1 });
+      if (g.touch) g.touch();
+      return { ok: true, reit: reit };
+    }
+
     const el = C.reitsEligible(g, cid);
     if (el.maxRaise < 1000) return { ok: false, why: '可打包的成熟车站/TOD 资产估值不足（至少需可融 1,000 万元）' };
     const wantRaise = opts.amount ? Math.min(el.maxRaise, Math.round(opts.amount)) : el.maxRaise;
@@ -360,6 +606,7 @@
     addCapexCity(g, cid, wantRaise);
     const reit = {
       id: nextId(g, 'REIT'),
+      mode: 'station_pool',
       name: opts.name || (cityNameOf(g, cid) + '轨交枢纽 REITs'),
       account: cid,
       assetCount: el.assetCount,
@@ -383,6 +630,18 @@
     const cost = Math.round(r.raised * 1.02);
     if (!E.isFree() && cashOfCity(g, r.account) < cost) return { ok: false, why: '一般资金不足以赎回（需 ' + U.fmtMoney(cost) + '）' };
     addCashCity(g, r.account, -cost);
+    if (r.mode === 'line_spv' && r.lineId) {
+      if (CM.Companies && CM.Companies.assign) CM.Companies.assign(g, r.lineId, 0);
+      else if (g.net && g.net.lines && g.net.lines[r.lineId]) { g.net.lines[r.lineId].coId = 0; g.net.lines[r.lineId].owner = 0; }
+      if (r.coId != null && CM.Companies && CM.Companies.remove) CM.Companies.remove(g, r.coId);
+    } else if (r.mode === 'company' && r.coId != null && r.target !== 'co') {
+      const co = (g.companies || []).find(x => x && x.id === r.coId);
+      if (co && co.equity) co.equity.govPct = Math.min(100, Math.round((co.equity.govPct + (r.floatPct || 0)) * 100) / 100);
+    } else if (r.mode === 'property' && g.fiscal && Array.isArray(g.fiscal.rnpProjects)) {
+      for (const p of g.fiscal.rnpProjects) {
+        if (p && p.reitId === r.id) { p.reitId = null; p.reitRetainPct = 100; }
+      }
+    }
     r.active = false;
     E.log('equityOut', -cost, 'gen', '赎回轨交 REITs：' + r.name + '（终止月度派息）', { y: g.clock.y, m: g.clock.m, d: g.clock.d || 1 });
     if (g.touch) g.touch();
@@ -510,10 +769,11 @@
       }
     }
 
-    // D. 轨交 REITs 月度派息
+    // D. 轨交 REITs 月度派息（仅旧版 station_pool 从一般财政扣固定息；单线/公司/物业均由底层现金流真实分红）
     let reitDiv = 0;
     for (const r of s.reits) {
       if (!r.active) continue;
+      if (r.mode === 'line_spv' || r.mode === 'company' || r.mode === 'property') continue;
       const d = r.monthlyDiv || Math.round(r.raised * r.yieldRate / 12);
       if (!E.isFree() && d > 0) {
         addCashCity(g, r.account, -d);

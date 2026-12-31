@@ -330,26 +330,24 @@
       W: 794, H: 620, CELL_M: 250, ZONE: 8, streetZone: 4, START: { y: 2000, m: 1, d: 1, minute: 360 },
       growth: Object.assign({}, CM.CFG.growth, {
         // 地图范围内的常住人口：滁州 2000 年约 400 万，2020 年七普 398.7 万（县域人口外流，总量基本持平）
-        popCurve: [[2000, 4.00e6], [2010, 3.93e6], [2020, 3.99e6], [2030, 4.05e6], [2050, 4.15e6], [2300, 4.3e6]],
-        histEnd: 2020, jobsRatio: [[2000, 0.46], [2010, 0.52], [2020, 0.56], [2040, 0.6]] }),
+        popCurve: [[2000, 4.00e6], [2005, 3.97e6], [2010, 3.94e6], [2015, 3.96e6], [2020, 3.99e6], [2024, 4.056e6], [2025, 4.06e6], [2030, 4.08e6], [2050, 4.12e6], [2300, 4.15e6]],
+        histEnd: 2025, jobsRatio: [[2000, 0.46], [2010, 0.52], [2020, 0.56], [2040, 0.6]] }),
       money: { code: 'CNY', unit: '元', wan: '万元', yi: '亿元', sym: '¥' },
       econBase: 2000,
-      cost: Object.assign({}, CM.CFG.cost, {
-        trackPerKm: { underground: 36000, surface: 6200, elevated: 11000 },
-        riverPerKm: { underground: 30000, surface: 22000, elevated: 22000 },
-        hillPerKm: 10000, protectedPerKm: 6000,
-        station: { underground: { S: 15000, M: 24000, L: 38000 }, elevated: { S: 7500, M: 11000, L: 16000 }, surface: { S: 5000, M: 8500, L: 12000 } },
-        demolishPerCell: 26000,
-      }),
-      ops: Object.assign({}, CM.CFG.ops, { carKmCost: 0.001, stationDaily: { S: 1.7, M: 2.8, L: 4.8 } }),
+      cost: CM.REAL_CN.makeCost('cz', 2000),
+      ops: CM.REAL_CN.makeOps('cz', 2000),
       fareDefault: { mode: 'flat', flat: 2 }, fareRange: { min: 0, max: 10, step: 0.1, scale: true },
-      economy: Object.assign({}, CM.CFG.economy, { startFunds: 200000, grantBase: [[2000, 8200], [2005, 15000], [2010, 27000], [2015, 40000], [2020, 52000], [2050, 78000]], debtLimit: -140000, rewardScale: 0.82 }),
-      // 城市经济：2000 年滁州 GDP 约 250 亿元（估算）
+      economy: Object.assign({}, CM.CFG.economy, {
+        startFunds: 75000, debtLimit: -100000, rewardScale: 0.78,
+        bonds: CM.REAL_CN.bonds(),
+        grantBase: [[2000, 2600], [2005, 5200], [2010, 12500], [2015, 17000], [2020, 24000], [2025, 33500], [2027, 36000], [2032, 42000], [2040, 51000], [2050, 62000]],
+      }),
+      // 城市经济：滁州统计年鉴真实口径（2000 年 GDP 232.91 亿元）
       macro: {
         area: '地图范围（全市域）', region: '中国内地',
-        gdp0: 2500000, revRatio: [[2000, 0.1], [2010, 0.14], [2020, 0.16], [2040, 0.15]], revElastic: 1.45,
-        prod: [[2000, 0.1], [2005, 0.11], [2010, 0.09], [2015, 0.06], [2019, 0.045], [2020, 0.03], [2025, 0.045], [2030, 0.032], [2050, 0.02], [2080, 0.013]],
-        infl: 'cn', longRun: { infl: 0.02 }, histEnd: 2020, ref: 'cn',
+        gdp0: 2330000, revRatio: [[2000, 0.07], [2005, 0.085], [2010, 0.10], [2015, 0.075], [2020, 0.070], [2024, 0.076], [2040, 0.08]], revElastic: 1.45,
+        prod: [[2000, 0.10], [2005, 0.115], [2010, 0.13], [2015, 0.09], [2019, 0.085], [2020, 0.044], [2021, 0.085], [2022, 0.055], [2023, 0.062], [2024, 0.055], [2025, 0.055], [2030, 0.042], [2050, 0.022], [2080, 0.014]],
+        infl: 'cn', longRun: { infl: 0.016 }, histEnd: 2025, ref: 'cn',
         struct: { trade: 0.34, fin: 0.26, ind: 0.95, tour: 0.38, prop: 0.45 },
       },
     },

@@ -190,33 +190,29 @@
 
   // ---------- 六、经济参数（2027 年口径） ----------
   const bc = base.cfg;
-  const C = function (v) { return Math.round(v * 1.45); };   // 2000 年造价 → 2027 年（约 26 年 × 年均 1.4% 通胀 + 工料上涨）
   d.cfg = Object.assign({}, bc, {
     W: bc.W, H: bc.H, CELL_M: bc.CELL_M,
     START: { y: Y0, m: 1, d: 1, minute: 360 },
     growth: Object.assign({}, bc.growth, {
-      popCurve: [[2027, 4.05e6], [2035, 4.10e6], [2050, 4.18e6], [2300, 4.3e6]],
-      histEnd: 2027, jobsRatio: [[2027, 0.58], [2040, 0.60], [2060, 0.62]] }),
-    cost: Object.assign({}, bc.cost, {
-      trackPerKm: { underground: C(36000), surface: C(6200), elevated: C(11000) },
-      riverPerKm: { underground: C(30000), surface: C(22000), elevated: C(22000) },
-      hillPerKm: C(10000), protectedPerKm: C(6000),
-      station: { underground: { S: C(15000), M: C(24000), L: C(38000) }, elevated: { S: C(7500), M: C(11000), L: C(16000) }, surface: { S: C(5000), M: C(8500), L: C(12000) } },
-      demolishPerCell: C(26000),
-    }),
-    ops: Object.assign({}, bc.ops, { carKmCost: +(0.001 * 2.2).toFixed(4), stationDaily: { S: 3.2, M: 5.4, L: 9.0 } }),
-    fareDefault: { mode: 'dist', flat: 2, km0: 6, step: 6, inc: 0.5, cap: 3 },
-    fareDist: { km0: 6, step: 6, inc: 0.5, cap: 3 },
+      popCurve: [[2027, 4.07e6], [2035, 4.09e6], [2050, 4.12e6], [2300, 4.15e6]],
+      histEnd: Y0, jobsRatio: [[2027, 0.58], [2040, 0.60], [2060, 0.62]] }),
+    econBase: Y0,
+    cost: CM.REAL_CN.makeCost('cz', Y0),
+    ops: CM.REAL_CN.makeOps('cz', Y0),
+    fareDefault: { mode: 'dist', flat: 2, km0: 4, step: 8, inc: 0.5, cap: 4.5 },
+    fareDist: { km0: 4, step: 8, inc: 0.5, cap: 4.5 },
     fareRange: { min: 0, max: 12, step: 0.5, scale: true },
     economy: Object.assign({}, bc.economy, {
-      startFunds: 420000, debtLimit: -300000, rewardScale: 0.9,
-      grantBase: [[2027, 148000], [2032, 190000], [2040, 240000], [2050, 300000]],
+      startFunds: 350000, debtLimit: -220000, rewardScale: 0.85,
+      bonds: CM.REAL_CN.bonds(),
+      grantBase: [[2027, 36000], [2032, 42000], [2040, 51000], [2050, 62000]],
     }),
+    // 2027 年滁州全市 GDP 约 4650 亿元（2025 年 4221.11 亿元外推）
     macro: {
       area: '地图范围（全市域）', region: '中国内地',
-      gdp0: 55000000, revRatio: [[2027, 0.16], [2040, 0.15]], revElastic: 1.45,
-      prod: [[2027, 0.045], [2030, 0.040], [2035, 0.032], [2050, 0.02], [2080, 0.012]],
-      infl: 'cn', longRun: { infl: 0.02 }, histEnd: Y0, ref: 'cn',
+      gdp0: 46500000, revRatio: [[2027, 0.076], [2040, 0.08]], revElastic: 1.45,
+      prod: [[2027, 0.048], [2030, 0.042], [2035, 0.034], [2050, 0.022], [2080, 0.014]],
+      infl: 'cn', longRun: { infl: 0.016 }, histEnd: Y0, ref: 'cn',
       struct: { trade: 0.36, fin: 0.30, ind: 0.9, tour: 0.42, prop: 0.48 },
       events: [],
     },
@@ -230,7 +226,7 @@
     sub: '真实地理 · 2027 年起 · 人民币 · 已有宁滁线',
     desc: '从 2027 年开始经营：宁滁线滁州段（滁州高铁站—汊河 10 站、46.2 km）已通车并交到你手上，'
       + '但它还没有接上南京，主城东西向与城南、高铁站之间仍靠公交。把这条南北走廊接进整座城市，并为将来接上南京北站做好准备。',
-    facts: [['范围', '198 km × 155 km'], ['起始', '2027 年'], ['城镇人口', '约 235 万'], ['货币', '人民币（元）'], ['既有线路', '宁滁线 10 站'], ['模式', '经营挑战 / 自由建造']],
+    facts: [['范围', '198 km × 155 km'], ['起始', '2027 年'], ['人口', '约 407 万'], ['货币', '人民币（元）'], ['既有线路', '宁滁线 10 站'], ['模式', '经营挑战 / 自由建造']],
     scenario: 'cz-2027',
     tagline: '接管宁滁线，等南京段接通',
     difficulty: 3,

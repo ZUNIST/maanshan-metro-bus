@@ -254,7 +254,7 @@
     }
   };
 
-  // ---- 可复用卡片：轨交 REITs 证券化（供财经指挥台与土地资产页共用） ----
+  // ---- 可复用卡片：REITs 2.0（单线项目公司 / 存量公司 / 站城物业 R+P 三位一体） ----
   proto.capReitsCard = function (g, cid) {
     const self = this, E = g.econ, Cap = CM.Capital;
     const wrap = h('div', { style: { display: 'flex', flexDirection: 'column', gap: '8px' } });
@@ -262,36 +262,132 @@
     const s = Cap.ensure(g);
     const multi = !!(E.cityAccounts && CM.Guangfo && CM.Guangfo.ids.length >= 2);
     const accId = cid || (multi ? E.cityAccounts.active : 'main');
-    const reitsEl = Cap.reitsEligible(g, accId);
-    const rAmtIn = h('input', { type: 'number', min: '1000', step: '5000', value: String(Math.max(1000, Math.round(reitsEl.maxRaise * 0.5))), style: { width: '110px' } });
-    wrap.appendChild(h('section', { class: 'fin-box cap-card-accent' },
-      h('div', { class: 'row between' },
-        h('h3', null, '★ 轨交 REITs 资产证券化（不计入负债率）'),
-        h('span', { class: 'tag info' }, '年化派息 4.2%')),
-      h('div', { class: 'tiny muted', style: { margin: '4px 0 8px' } },
-        '当前账户共有 ' + reitsEl.assetCount + ' 座可打包车站/TOD，剩余估值 ' + fmtM(reitsEl.availableVal) + '，最高可回笼 ' + fmtM(reitsEl.maxRaise) + '（入建设专项户）。'),
-      h('div', { class: 'row wrap', style: { gap: '8px', alignItems: 'center' } },
-        rAmtIn,
-        h('button', { class: 'btn sm primary', onclick: function () {
-          const r = Cap.issueReits(g, { account: accId, amount: Number(rAmtIn.value) || 0 });
+    const rMode = self._reitMode || 'line_spv';
+    self._reitMode = rMode;
+    const retainPct = (self._reitRetain === 34 || self._reitRetain === 51) ? self._reitRetain : 51;
+    self._reitRetain = retainPct;
+
+    const modeTabs = h('div', { class: 'cap-subtabs', style: { marginBottom: '6px' } },
+      ...[['line_spv', '单线项目公司'], ['company', '存量运营公司'], ['property', '站城物业(R+P)']].map(([id, lbl]) =>
+        h('button', {
+          class: 'cap-subtab' + (rMode === id ? ' on' : ''),
+          onclick: function () { self._reitMode = id; self.rerenderPage(); }
+        }, lbl)));
+
+    const retainRow = h('div', { class: 'row wrap', style: { gap: '6px', marginBottom: '8px', alignItems: 'center' } },
+      h('span', { class: 'tiny muted' }, '公营自持比例：'),
+      ...[51, 34].map(pct => h('button', {
+        class: 'btn xs ' + (retainPct === pct ? 'primary' : 'ghost'),
+        onclick: function () { self._reitRetain = pct; self.rerenderPage(); }
+      }, pct + '% ' + (pct === 51 ? '绝对控股（募49%）' : '相对控股（募66%）'))));
+
+    const card = h('section', { class: 'fin-box cap-card-accent' },
+      h('div', { class: 'row between', style: { flexWrap: 'wrap', gap: '6px', marginBottom: '4px' } },
+        h('h3', { style: { margin: 0 } }, '★ 轨交 REITs 2.0（真实资产分拆 · 不计负债率）'),
+        h('span', { class: 'tag good' }, '业绩分红 · 零固定财政息')),
+      modeTabs);
+
+    if (rMode === 'line_spv') {
+      const cands = Cap.reitsLineCandidates ? Cap.reitsLineCandidates(g, multi ? accId : 'main') : [];
+      card.appendChild(h('div', { class: 'tiny muted', style: { marginBottom: '6px' } },
+        '将优质公营线路分拆为独立「单线项目公司」（自动直通 0 罚时），募资直接入专项户；每月按 90% 强制业绩派息。'));
+      card.appendChild(retainRow);
+      if (!cands.length) {
+        card.appendChild(h('div', { class: 'tiny muted' }, '当前账户暂无可分拆的已运营公营线路。'));
+      } else {
+        for (const c of cands.slice(0, 6)) {
+          const raise = retainPct === 34 ? c.maxRaise34 : c.maxRaise51;
+          card.appendChild(h('div', { class: 'cap-mini-row' },
+            h('div', { class: 'grow' },
+              h('div', { style: { fontWeight: 600, fontSize: '12px' } }, h('i', { class: 'dot', style: { background: c.color, width: '8px', height: '8px', marginRight: '5px' } }), c.name),
+              h('div', { class: 'tiny muted num' }, c.lenKm + ' km · 日客流 ' + U.fmtPeople(c.ridership) + ' · 估值 ' + fmtM(c.valuation))),
+            h('button', { class: 'btn xs primary', onclick: function () {
+              const r = Cap.issueReits(g, { mode: 'line_spv', lineId: c.lineId, retainPct: retainPct, account: accId });
+              if (!r.ok) return self.toast(r.why, 'bad');
+              g.touch(); self.markUnsaved(); if (self.refreshHud) self.refreshHud(g);
+              self.toast('已分拆单线 REITs：' + r.reit.name + '（募资 ' + fmtM(r.reit.raised) + ' 入专项户）', 'good');
+              self.rerenderPage();
+            } }, '分拆募 ' + fmtM(raise))));
+        }
+      }
+    } else if (rMode === 'company') {
+      const cands = Cap.reitsCompanyCandidates ? Cap.reitsCompanyCandidates(g) : [];
+      card.appendChild(h('div', { class: 'tiny muted', style: { marginBottom: '6px' } },
+        '将持股 ≥25% 的运营公司打包发行组合 REITs；可选回笼公营专项户或直接扩募注入公司扩线。'));
+      if (!cands.length) {
+        card.appendChild(h('div', { class: 'tiny muted' }, '暂无可发行的参/控股公司（需公营持股 ≥25%）。'));
+      } else {
+        for (const c of cands.slice(0, 5)) {
+          const fl = Math.min(20, c.maxFloatPct);
+          const raise = Math.round(c.valuation * (fl / 100));
+          card.appendChild(h('div', { class: 'cap-mini-row' },
+            h('div', { class: 'grow' },
+              h('div', { style: { fontWeight: 600, fontSize: '12px' } }, c.name),
+              h('div', { class: 'tiny muted num' }, '持股 ' + c.govPct + '% · 估值 ' + fmtM(c.valuation) + ' · 可流通 ' + fl + '%')),
+            h('div', { class: 'row', style: { gap: '4px' } },
+              h('button', { class: 'btn xs primary', onclick: function () {
+                const r = Cap.issueReits(g, { mode: 'company', coId: c.coId, floatPct: fl, target: 'gov', account: accId });
+                if (!r.ok) return self.toast(r.why, 'bad');
+                g.touch(); self.markUnsaved(); if (self.refreshHud) self.refreshHud(g);
+                self.toast('已发行公司 REITs 回笼 ' + fmtM(r.reit.raised), 'good'); self.rerenderPage();
+              } }, '回笼 ' + fmtM(raise)),
+              h('button', { class: 'btn xs ghost', onclick: function () {
+                const r = Cap.issueReits(g, { mode: 'company', coId: c.coId, floatPct: fl, target: 'co', account: accId });
+                if (!r.ok) return self.toast(r.why, 'bad');
+                g.touch(); self.markUnsaved(); self.toast('已扩募注入 ' + c.name + ' ' + fmtM(r.reit.raised), 'good'); self.rerenderPage();
+              } }, '扩募注资'))));
+        }
+      }
+    } else {
+      const el = Cap.reitsPropertyEligible ? Cap.reitsPropertyEligible(g, accId) : { rnpCount: 0, todCount: 0, totalVal: 0, maxRaise34: 0, maxRaise51: 0 };
+      const raise = retainPct === 34 ? el.maxRaise34 : el.maxRaise51;
+      card.appendChild(h('div', { class: 'tiny muted', style: { marginBottom: '6px' } },
+        '打包未上市的「以地补铁 R+P 站城项目」与 Lv.2+ 成熟 TOD 物业；由上盖物业租金按份额自然派息。'));
+      card.appendChild(retainRow);
+      card.appendChild(h('div', { class: 'row between wrap', style: { gap: '8px', alignItems: 'center' } },
+        h('span', { class: 'tiny num' }, '可打包：' + el.rnpCount + ' 项 R+P + ' + el.todCount + ' 座成熟 TOD · 估值 ' + fmtM(el.totalVal)),
+        h('button', { class: 'btn sm primary', disabled: el.totalVal < 2000 ? true : null, onclick: function () {
+          const r = Cap.issueReits(g, { mode: 'property', retainPct: retainPct, account: accId });
           if (!r.ok) return self.toast(r.why, 'bad');
           g.touch(); self.markUnsaved(); if (self.refreshHud) self.refreshHud(g);
-          self.toast('已发行 REITs：' + r.reit.id + '（募集 ' + fmtM(r.reit.raised) + '）', 'good');
-          self.rerenderPage();
-        } }, '打包发行 REITs'),
-        h('button', { class: 'btn sm ghost', onclick: function () { self._coTab = 'finance'; self.openPage('companies', 'finance', { root: true }); } }, '常规公营发债 / 私铁贷款 →'))));
+          self.toast('已发行站城物业 REITs 募资 ' + fmtM(r.reit.raised), 'good'); self.rerenderPage();
+        } }, '打包募资 ' + fmtM(raise))));
+    }
+    wrap.appendChild(card);
+
+    // R+P 2.0 在建 / 成熟站城项目收租列表
+    const rnpList = (g.fiscal && Array.isArray(g.fiscal.rnpProjects)) ? g.fiscal.rnpProjects : [];
+    if (rnpList.length) {
+      const rnpBox = h('section', { class: 'fin-box' },
+        h('h3', null, '以地补铁 R+P 站城项目（' + rnpList.length + '）'));
+      for (const p of rnpList) {
+        const prog = Math.min(100, Math.round(((p.elapsed || 0) / Math.max(1, p.devMonths || 24)) * 100));
+        rnpBox.appendChild(h('div', { class: 'cap-mini-row' },
+          h('div', { class: 'grow' },
+            h('b', null, p.lineName + ' (' + p.id + ')'),
+            h('div', { class: 'tiny muted num' }, '授信 ' + fmtM(p.credit) + ' · 造城进度 ' + prog + '% · 成熟月租 ' + fmtM(p.rentMature) + (p.reitId ? (' · 已入物业 REITs(' + p.reitRetainPct + '%自持)') : '')))));
+      }
+      wrap.appendChild(rnpBox);
+    }
+
     const activeReits = s.reits.filter(r => r.active);
     if (activeReits.length) {
       const box = h('section', { class: 'fin-box' }, h('h3', null, '在途 REITs 产品（' + activeReits.length + '）'));
       for (const r of activeReits) {
+        const tagTxt = r.mode === 'line_spv' ? '单线SPV' : (r.mode === 'company' ? '公司组合' : (r.mode === 'property' ? '站城物业' : '旧资产池'));
+        const subTxt = r.mode === 'station_pool'
+          ? ('募集 ' + fmtM(r.raised) + ' · 固定月息 ' + fmtM(r.monthlyDiv))
+          : ('募集 ' + fmtM(r.raised) + ' · 自持 ' + (r.retainPct || 51) + '% · 业绩分红');
         box.appendChild(h('div', { class: 'cap-mini-row' },
-          h('div', { class: 'grow' }, h('b', null, r.name + ' (' + r.id + ')'), h('div', { class: 'tiny muted' }, '募集 ' + fmtM(r.raised) + ' · 月派息 ' + fmtM(r.monthlyDiv))),
+          h('div', { class: 'grow' },
+            h('b', null, r.name + ' ', h('span', { class: 'tag info' }, tagTxt)),
+            h('div', { class: 'tiny muted num' }, subTxt)),
           h('button', { class: 'btn xs ghost', onclick: function () {
             const res = Cap.redeemReits(g, r.id);
             if (!res.ok) return self.toast(res.why, 'bad');
             g.touch(); self.markUnsaved(); if (self.refreshHud) self.refreshHud(g);
-            self.toast('已赎回 ' + r.id + '，停止月度派息', 'good'); self.rerenderPage();
-          } }, '按 102% 赎回')));
+            self.toast('已回购退市 ' + r.id + (r.mode === 'line_spv' ? '，线路已回归公营主网' : ''), 'good'); self.rerenderPage();
+          } }, '回购退市')));
       }
       wrap.appendChild(box);
     }
@@ -534,8 +630,9 @@
         grid));
     }
 
-    // 快捷直达条：票价管理 & 资金流水折叠
+    // 快捷直达条：一键发债、票价管理 & 资金流水折叠
     pane.appendChild(h('div', { class: 'row between wrap', style: { gap: '8px', padding: '4px 2px' } },
+      !E.isFree() && self.showBondIssue ? h('button', { class: 'btn sm primary', onclick: function () { self.showBondIssue(); } }, '+ 发行公营债券') : null,
       h('button', { class: 'btn sm ghost', onclick: function () { self.openOpsApp && self.openOpsApp('fare'); } }, '票价管理（地铁 / 电车 / 公交）→'),
       h('button', { class: 'btn sm ghost', onclick: function () { self._capTab = 'debt'; self.rerenderPage(); } }, '广义债务与资本工具 →')));
 
@@ -581,15 +678,23 @@
     const cid = ent.kind === 'city' ? (multi ? ent.cityId : 'main') : (multi ? 'all' : 'main');
     if (F && F.macroFactors) {
       const mf = F.macroFactors(g);
+      const fcM = mv && mv.fc ? mv.fc : null;
+      const pIdx = mv && mv.te ? (mv.te.playerIdx || mv.te.eff || 1) : 1;
+      const dNom = fcM && fcM.gdpDeltaNom != null ? fcM.gdpDeltaNom : 0;
+      const dPct = (pIdx - 1) * 100;
+      const dCls = dPct >= 0.05 ? 'good' : (dPct <= -0.05 ? 'bad' : '');
       pane.appendChild(h('section', { class: 'fin-box' },
         h('div', { class: 'row between', style: { marginBottom: '6px', flexWrap: 'wrap', gap: '6px' } },
           h('h3', { style: { margin: 0 } }, '宏观周期实时传导乘数'),
           h('span', { class: 'tag ' + (mf.envCls || 'info') }, mf.envLabel)),
-        h('div', { class: 'cap-kpi-grid', style: { marginBottom: 0 } },
+        h('div', { class: 'cap-kpi-grid', style: { marginBottom: fcM ? '8px' : 0 } },
           h('div', { class: 'cap-kpi' }, h('small', null, '土拍溢价乘数'), h('b', { class: 'num' }, '×' + mf.landMul.toFixed(2))),
           h('div', { class: 'cap-kpi' }, h('small', null, '发债基准利差'), h('b', { class: 'num ' + (mf.spreadBp <= 0 ? 'good' : 'bad') }, (mf.spreadBp > 0 ? '+' : '') + mf.spreadBp + ' bp')),
           h('div', { class: 'cap-kpi' }, h('small', null, 'TOD 商业租金'), h('b', { class: 'num' }, '×' + mf.comMul.toFixed(2))),
-          h('div', { class: 'cap-kpi' }, h('small', null, '产业税收弹性'), h('b', { class: 'num' }, '×' + mf.taxMul.toFixed(2))))));
+          h('div', { class: 'cap-kpi' }, h('small', null, '建设税基乘数'), h('b', { class: 'num ' + dCls }, '×' + mf.teMul.toFixed(2)))),
+        fcM ? h('div', { class: 'row between wrap tiny num', style: { gap: '8px', padding: '6px 8px', borderRadius: '8px', background: 'rgba(127,127,127,0.08)' } },
+          h('span', null, 'GDP 建设博弈修正：预测 ', h('b', null, fmtM(fcM.nom)), ' vs 历史基线 ', h('span', { class: 'muted' }, fmtM(fcM.baseNom || fcM.nom))),
+          h('b', { class: dCls }, (dPct >= 0 ? '+' : '') + dPct.toFixed(1) + '%（' + (dNom >= 0 ? '+' : '−') + fmtM(Math.abs(dNom)) + '）')) : null));
     }
 
     if (F && F.districtTaxTop) {
@@ -754,7 +859,9 @@
       pane.appendChild(h('section', { class: 'fin-box' },
         h('div', { class: 'row between', style: { flexWrap: 'wrap', gap: '6px', marginBottom: '6px' } },
           h('h3', { style: { margin: 0 } }, '广义债务穿透监控条（显性 + 隐性并表）'),
-          h('span', { class: 'tag ' + lvCls }, aud.grade + ' · ' + aud.label)),
+          h('div', { class: 'row', style: { gap: '6px', flexWrap: 'wrap' } },
+            !E.isFree() && self.showBondIssue ? h('button', { class: 'btn xs primary', onclick: function () { self.showBondIssue(); } }, '+ 发行公营债券') : null,
+            h('span', { class: 'tag ' + lvCls }, aud.grade + ' · ' + aud.label))),
         h('div', { class: 'fisc-debt-wrap' },
           h('span', { class: 'fisc-debt-mark', style: { left: '65%' } }, '65%'),
           h('span', { class: 'fisc-debt-mark warn', style: { left: '85%' } }, '85%'),
@@ -768,14 +875,42 @@
           h('span', null, 'PPP 折现 ', h('b', null, fmtM(aud.pppPv))),
           h('span', { class: 'muted' }, '广义合计 ', h('b', null, fmtM(aud.broadDebt)), '（' + Math.round(aud.broadPct * 100) + '%）')),
         h('div', { class: 'tiny muted', style: { marginTop: '4px' } },
-          'REITs 在途 ' + fmtM(aud.reitsRaised) + '（不计负债率分子，派息占一般财力 ' + (aud.reitsDivShare * 100).toFixed(2) + '%，已计入统一 DSCR）。')));
+          '广义警戒线按 9 倍年拨款（轨交重资产长周期）折算；SPV 按 75%、PPP 折现按 60% 计入。REITs 在途 ' + fmtM(aud.reitsRaised) + '（不计负债率分子，派息占一般财力 ' + (aud.reitsDivShare * 100).toFixed(2) + '%）。')));
       if (fc.length) {
         pane.appendChild(h('section', { class: 'fin-box' },
           h('div', { class: 'row between', style: { marginBottom: '6px', flexWrap: 'wrap', gap: '6px' } },
             h('h3', { style: { margin: 0 } }, '未来 8 年广义偿债峰值'),
-            h('span', { class: 'tiny muted' }, '蓝=显性 紫=SPV 橙=PPP 绿=REITs')),
+            h('span', { class: 'tiny muted' }, '蓝=显性/项目贷 紫=SPV 橙=PPP 绿=REITs')),
           broadForecastSvg(fc)));
       }
+      // 公营项目贷（按线月供 · 类 PPP 财承制）管理卡
+      const fState = F.ensure ? F.ensure(g) : null;
+      const loanCap = F.loanCapMonth ? F.loanCapMonth(g, aud.cityId) : 0;
+      const loanUsed = F.loanCommitted ? F.loanCommitted(g, aud.cityId) : 0;
+      const loanRoom = Math.max(0, loanCap - loanUsed);
+      const activeLoans = (fState && Array.isArray(fState.projectLoans))
+        ? fState.projectLoans.filter(l => l && !l.done && (aud.cityId === 'all' || !multi || l.cityId === aud.cityId))
+        : [];
+      const pctUsed = loanCap > 0 ? Math.min(100, (loanUsed / loanCap) * 100) : 0;
+      pane.appendChild(h('section', { class: 'fin-box' },
+        h('div', { class: 'row between', style: { flexWrap: 'wrap', gap: '6px', marginBottom: '5px' } },
+          h('h3', { style: { margin: 0 } }, '公营项目贷（按线 20 年月供 · 0 首付）'),
+          h('span', { class: 'tag info num' }, '余量 ' + fmtM(loanRoom) + '/月')),
+        h('div', { class: 'fisc-bbar-track', style: { margin: '4px 0 6px' } },
+          h('i', { style: { width: pctUsed.toFixed(1) + '%', background: pctUsed >= 85 ? '#e07a5f' : '#2f6fa8' } })),
+        h('div', { class: 'tiny muted num', style: { marginBottom: activeLoans.length ? '6px' : '0' } },
+          '月供已占 ' + fmtM(loanUsed) + ' / 上限 ' + fmtM(loanCap) + '/月 · 画线后在底部草案栏点「项目贷」即可 0 首付开工。'),
+        ...activeLoans.map(l => h('div', { class: 'cap-mini-row' },
+          h('div', { class: 'grow' },
+            h('b', null, l.lineName + ' (' + l.id + ')'),
+            h('div', { class: 'tiny muted num' }, '余本 ' + fmtM(l.remaining) + ' · 月供 ' + fmtM(l.monthlyPay) + ' · ' + (l.paidMonths || 0) + '/' + l.termMonths + ' 期 · 年息 ' + fmtPct(l.rate))),
+          h('button', { class: 'btn xs ghost', onclick: function () {
+            const r = F.prepayProjectLoan(g, l.id);
+            if (!r.ok) return self.toast(r.why, 'bad');
+            g.touch(); self.markUnsaved(); if (self.refreshHud) self.refreshHud(g);
+            self.toast('已提前结清 ' + l.id + '（零罚息，释放月供 ' + fmtM(l.monthlyPay) + '）', 'good');
+            self.rerenderPage();
+          } }, '提前结清')))));
     }
 
     // 1. 轨交 REITs 证券化卡片（方案 A，复用共享组件）

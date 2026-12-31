@@ -2222,7 +2222,22 @@
     const dfPlan = (!activePvOrg && can && can.dfPlan) ? can.dfPlan : ((!activePvOrg && CM.DraftFinance && CM.DraftFinance.evaluatePublic && !g.econ.isFree()) ? CM.DraftFinance.evaluatePublic(g, ev, g.draft.net) : null);
     const dfChip = (dfPlan && dfPlan.hasNonFiscal)
       ? h('span', { class: 'df-chip' + (dfPlan.ok && dfPlan.afford ? '' : ' bad'), 'data-tip': '点击展开「建设草案」面板调整各线路融资来源' },
-          '融资 ' + U.fmtMoney(dfPlan.totals.leveraged) + ' · 财政现付 ' + U.fmtMoney(dfPlan.totals.fiscal))
+          (dfPlan.totals.monthly > 0 ? ('月供 ' + U.fmtMoney(dfPlan.totals.monthly) + ' · ') : ('融资 ' + U.fmtMoney(dfPlan.totals.leveraged) + ' · ')) +
+          (dfPlan.totals.fiscal > 0.5 ? ('首付 ' + U.fmtMoney(dfPlan.totals.fiscal)) : '0 首付'))
+      : null;
+    const pubModes = (!activePvOrg && dfPlan && CM.DraftFinance && CM.DraftFinance.setAll && !g.econ.isFree() && ev.total > 0.5)
+      ? (function () {
+          const allModes = new Set((dfPlan.lines || []).map(function (r) { return r.mode; }));
+          const curMode = allModes.size === 1 ? Array.from(allModes)[0] : '';
+          return h('span', { class: 'pv-db-modes' },
+            ...[['fiscal', '财政'], ['loan', '项目贷'], ['bond', '发债'], ['ppp', 'PPP'], ['rnp', '以地补铁']].map(function (it) {
+              return h('button', {
+                class: 'btn xs' + (curMode === it[0] ? ' primary' : ' ghost'),
+                'data-tip': it[0] === 'loan' ? '20年等额本息按月偿还，默认 0 首付直接开工（受月供财承上限约束）' : ('将本草案所有线路统配为：' + it[1]),
+                onclick: function () { CM.DraftFinance.setAll(g, it[0]); },
+              }, it[1]);
+            }));
+        })()
       : null;
     bar.append.apply(bar, [
       h('button', { class: 'db-main', 'data-tip': '查看草案详情：变更、费用与效果预测', onclick: function () { self.openPage('build', null, { root: true }); } },
@@ -2232,6 +2247,7 @@
         pvChip, (!activePvOrg && CM.Guangfo && CM.Guangfo.draftChip) ? CM.Guangfo.draftChip(g, ev) : null, CM.Twin && CM.Twin.draftChip ? CM.Twin.draftChip(g) : null),
       otherDrafts.length ? h('div', { class: 'db-slots' }, ...otherDrafts.map(mkSlotPill)) : null,
       pvModes,
+      pubModes,
       ev.conflicts.length ? h('button', { class: 'cfbadge', 'data-tip': '查看冲突位置与解决办法', onclick: function () { self.showConflicts(); } }, ic('error'), ev.conflicts.length + ' 处冲突') : null,
       ev.warnings.length && !ev.conflicts.length ? h('button', { class: 'cfbadge warn', 'data-tip': '查看提示', onclick: function () { self.open['dr-warn'] = true; self.openPage('build', null, { root: true }); } }, ic('warn'), ev.warnings.length) : null,
       this.archaeoChip(g, ev),
@@ -3769,7 +3785,7 @@
       }
 
       if (lineRows.length >= 2) {
-        const quickList = isPriv ? [['loan', '全银行贷'], ['equity', '全股权'], ['ppp', '全PPP']] : [['fiscal', '全财政'], ['bond', '全发债'], ['ppp', '全PPP']];
+        const quickList = isPriv ? [['loan', '全银行贷'], ['equity', '全股权'], ['ppp', '全PPP']] : [['fiscal', '全财政'], ['loan', '全项目贷'], ['bond', '全发债'], ['ppp', '全PPP']];
         box.appendChild(h('div', { class: 'df-quick' },
           h('span', { class: 'tiny muted' }, '快捷统配：'),
           ...quickList.map(function (it) {
