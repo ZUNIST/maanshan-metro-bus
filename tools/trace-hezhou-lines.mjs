@@ -485,13 +485,14 @@ const l3_tj_2026 = [
   stXY('往民国本土', tjEast.pt,    'L', 2022, 'elevated', tjTmgToEastBends),
 ];
 
-// ---------- 4. 全部口岸严格吸附至和州精确外边界 ----------
+// ---------- 4. 北/西向口岸严格吸附至和州精确外边界；天门山口岸为西梁山江岸渡口 ----------
 const cpShiyang  = rayToOuterBorder(...ll(31.944, 118.280), 0, -1, 25);
 const cpZhaoguan = rayToOuterBorder(...ll(31.812, 118.071), -0.6, -0.8, 25);
 const cpYuncao   = rayToOuterBorder(...ll(31.423, 118.076), -0.7, 0.7, 25);
 const cpCaishi   = rayToOuterBorder(...ll(31.682, 118.390), 1, 0, 25);
 const cpTianmen  = rayToOuterBorder(...tmgXY, 1, 0.1, 25);
-const cpXiliang  = rayToOuterBorder(...ll(31.498, 118.300), 1, 0.25, 25);
+// 天门山口岸（原西梁山渡口）：设于西梁山江岸渡口（陆地岸线），不随国境线漂到江心
+const cpTianmenshan = [186.25, 254.20];
 
 const borderCheck = [
   ['wjBorder', wjBorder],
@@ -502,7 +503,7 @@ const borderCheck = [
   ['cpYuncao', cpYuncao],
   ['cpCaishi', cpCaishi],
   ['cpTianmen', cpTianmen],
-  ['cpXiliang', cpXiliang],
+  ['cpTianmenshan', cpTianmenshan],
 ];
 for (const [nm, pt] of borderCheck) {
   const d = nearestOuterPoint(pt[0], pt[1]).dist;
@@ -515,7 +516,7 @@ const d1Path = path.join(APP, 'js/data_hezhou.js');
 let d1 = fs.readFileSync(d1Path, 'utf8');
 d1 = d1.replace(/const line1Stations1985 = \[[\s\S]*?\];/, `const line1Stations1985 = ${JSON.stringify(l1_1985)};`);
 
-const customsBlock = `  // ---------- 南北双口径海关（4A）：全部口岸严格落在和州外边界线上 ----------
+const customsBlock = `  // ---------- 南北双口径海关（4A）：北/西向口岸落在和州外边界线上；天门山口岸在西梁山岸边 ----------
   const customs = {
     clearanceMin: 10,
     defaultZone: 'hz',
@@ -540,9 +541,9 @@ const customsBlock = `  // ---------- 南北双口径海关（4A）：全部口�
       { id: 'hz_cp_yuncao',   name: '运漕水运口岸',           pair: ['hz', 'north'], at: ${JSON.stringify(cpYuncao)}, open: 1952 },
       { id: 'hz_cp_caishi',   name: '历阳—采石越江口岸',      pair: ['hz', 'roc'],   at: ${JSON.stringify(cpCaishi)}, open: 1955 },
       { id: 'hz_cp_tianmen',  name: '天门港越江口岸',         pair: ['hz', 'roc'],   at: ${JSON.stringify(cpTianmen)}, open: 1968 },
-      { id: 'hz_cp_xiliang',  name: '西梁山南渡口岸',         pair: ['hz', 'roc'],   at: ${JSON.stringify(cpXiliang)}, open: 1953 },
+      { id: 'hz_cp_xiliang',  name: '天门山口岸',         pair: ['hz', 'roc'],   at: ${JSON.stringify(cpTianmenshan)}, open: 1953 },
     ],
-    note: '南北双口径通关：北侧/西侧与中华人民共和国接壤（含南京浦口与芜湖江北），口岸查验 10 分钟；东侧隔长江与中华民国江南本土（含江心洲）相望，口岸查验 3 分钟。全部口岸均设在和州外边界线上，所有往中共线路严格止于边界。',
+    note: '南北双口径通关：北侧/西侧与中华人民共和国接壤（含南京浦口与芜湖江北），口岸查验 10 分钟；东侧隔长江与中华民国江南本土（含江心洲）相望，口岸查验 3 分钟。北向/西向口岸均设在和州外边界线上，所有往中共线路严格止于边界；天门山口岸设在西梁山江岸渡口（不在江心）。',
   };`;
 
 const rCus = /  \/\/ ---------- 南北双口径海关[\s\S]*?\n  \};/;
@@ -559,7 +560,7 @@ const facBlock = `  const facilities = [
     { id: 'hz_ext_yuncao',   n: '运漕口岸（往中共）', label: '往中共 · 运漕', t: 'rail', ext: ['SW', 16], gate: true, to: '中共', at: ${JSON.stringify(cpYuncao)}, y0: [1952, 1], pax: [[1985, 0.9], [2005, 1.8], [2026, 2.4]] },
     // 东/南跨江至中华民国本土接驳口
     { id: 'hz_ext_caishi',   n: '往民国本土（采石）', label: '往民国本土', t: 'rail', ext: ['E', 18], gate: true, to: '民国本土', at: ${JSON.stringify([r2(tjEast.pt[0]), r2(tjEast.pt[1])])}, y0: [1955, 1], pax: [[1985, 2.4], [2005, 5.2], [2026, 7.6]] },
-    { id: 'hz_ext_wuhu',     n: '西梁山渡口（往民国本土）', label: '往民国本土 · 西梁山', t: 'rail', ext: ['SE', 14], gate: true, to: '民国本土', at: ${JSON.stringify(cpXiliang)}, y0: [1953, 1], pax: [[1985, 1.2], [2005, 2.8], [2026, 4.1]] },
+    { id: 'hz_ext_wuhu',     n: '天门山口岸（往民国本土）', label: '往民国本土 · 天门山', t: 'rail', ext: ['SE', 14], gate: true, to: '民国本土', at: ${JSON.stringify(cpTianmenshan)}, y0: [1953, 1], pax: [[1985, 1.2], [2005, 2.8], [2026, 4.1]] },
     // 境内关键枢纽与设施
     { id: 'hz_cbd', n: '历阳外滩', t: 'cbd', at: ${JSON.stringify(ll(31.714, 118.384))}, y0: 1972, w: [[1985, 0.08], [2005, 0.14], [2026, 0.18]] },
     { id: 'hz_port', n: '天门港', t: 'cbd', at: ${JSON.stringify(tmgXY)}, y0: 1968, w: [[1985, 0.07], [2005, 0.12], [2026, 0.15]] },

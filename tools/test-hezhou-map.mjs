@@ -197,15 +197,28 @@ for (const id of ['hezhou', 'hezhou26']) {
   assert.ok(distOuter(l3St[0][1], l3St[0][2]) <= 0.35, '和州通江铁路 往中共 must lie on Hezhou outer border');
 
   // 全部 customs.gates 和全部北/西向接驳口必须在和州外边界上（<= 0.35 格）
+  // 例外：天门山口岸（原西梁山渡口）是西梁山江岸渡口，应落在西梁山岸边（陆地），不再吸到国境江心
   for (const g of m26.data.customs.gates) {
+    if (g.id === 'hz_cp_xiliang') continue;
     const d = distOuter(g.at[0], g.at[1]);
     assert.ok(d <= 0.35, `customs gate ${g.id} too far from Hezhou border: ${d.toFixed(2)}`);
   }
   for (const f of m26.data.facilities) {
-    if (!f.ext || !f.ext.gate || f.id === 'hz_ext_caishi') continue;
+    if (!f.ext || !f.ext.gate || f.id === 'hz_ext_caishi' || f.id === 'hz_ext_wuhu') continue;
     const d = distOuter(f.at[0], f.at[1]);
     assert.ok(d <= 0.35, `portal facility ${f.id} too far from Hezhou border: ${d.toFixed(2)}`);
   }
+  const gTms = m26.data.customs.gates.find(g => g.id === 'hz_cp_xiliang');
+  const fTms = m26.data.facilities.find(f => f.id === 'hz_ext_wuhu');
+  assert.ok(gTms && gTms.name === '天门山口岸' && fTms && /天门山口岸/.test(fTms.n), '西梁山渡口应改名天门山口岸');
+  assert.ok(gTms && fTms && Math.hypot(gTms.at[0] - fTms.at[0], gTms.at[1] - fTms.at[1]) < 0.01, '天门山口岸 gate 与接驳口坐标应一致');
+  const xlsPark = (m1985.data.regions || []).find(r => r.id === 'hz_xls');
+  assert.ok(xlsPark && gTms && Math.hypot(gTms.at[0] - 183.0, gTms.at[1] - 253.1) <= 5.0, '天门山口岸应靠近西梁山（岸边）');
+  assert.ok(distOuter(gTms.at[0], gTms.at[1]) > 1.0, '天门山口岸应位于岸边陆地，不应落在国境江心线上');
+  // 腰埠等城镇建成区：centers 中须有腰埠站附近建成格，districtLabels 须有卫星城标注
+  assert.ok(m1985.data.centers.some(c => Math.hypot(c.x - 141.08, c.y - 148.73) <= 4), '腰埠周边应有建成区（centers）');
+  assert.ok(m1985.data.districtLabels.some(d => d[0] === '腰埠') && m1985.data.districtLabels.some(d => d[0] === '乌江'), '重要卫星城应有 districtLabels 标注');
+  assert.ok(m26.data.initialNetwork.lines[2].co === 'roc_rail', '和州通江铁路应归属国铁（roc_rail）运营');
   const pN = m26.data.facilities.find(f => f.id === 'hz_ext_pukou');
   const pQ = m26.data.facilities.find(f => f.id === 'hz_ext_qxw');
   const pW = m26.data.facilities.find(f => f.id === 'hz_ext_cpc_west');

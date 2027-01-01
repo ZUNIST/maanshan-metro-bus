@@ -125,6 +125,8 @@ assert(CM.Private.autoLineName(mockG, mockG.net, mockG.companies[mtrSzId], 'metr
 assert(CM.Metro.autoLineName(mockG.net, 'metro', mockG) === '广东轨交1号线', 'Metro.autoLineName uses public company short');
 const ci = CM.Private.crossInvest(mockG, mockG.companies.find(c => c.short === '深圳地铁').id, mockG.companies.find(c => c.short === '澳门轻轨').id, 10);
 assert(ci.ok && ci.pct === 10, 'crossInvest succeeds (+10%)');
+const ciBlocked = CM.Private.crossInvest(mockG, hkId, mockG.companies.find(c => c.short === '澳门轻轨').id, 10);
+assert(!ciBlocked.ok && /51%/.test(ciBlocked.why), 'crossInvest blocked when player holds <51% of buyer');
 
 assert(gba.cfg.systems.list.join(',') === 'metro,hsr,tram,bus', 'systems merged to metro,hsr,tram,bus');
 const hsrSys = ctx.CM.CFG.systems.hsr;

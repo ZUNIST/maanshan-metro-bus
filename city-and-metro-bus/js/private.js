@@ -1352,6 +1352,13 @@
     if (!buyer || !target || buyer.id === target.id) return { ok: false, why: '请选择两家不同的公司' };
     if (buyer.kind !== 'private' && buyer.kind !== 'state_rail') return { ok: false, why: '出资方须为独立核算的轨道公司' };
     if (target.kind !== 'private' && target.kind !== 'state_rail') return { ok: false, why: '标的公司不支持股权交易' };
+    // 玩家指挥某家私铁（或国铁实体）去入股/投资别的私铁，必须先在出资方持有 ≥51% 股权；
+    // 未控股的参股只是财务投资，不能越权调用对方自有资金对外扩张。
+    const buyerEq = R.ensureEquity(buyer);
+    const buyerGovPct = (buyerEq && buyerEq.govPct) || 0;
+    if (buyerGovPct < 51) {
+      return { ok: false, why: '指挥【' + buyer.name + '】对外入股投资须先持有其 ≥51% 股权（当前 ' + Math.round(buyerGovPct * 100) / 100 + '%）' };
+    }
     if (buyer.fin && buyer.fin.distress) return { ok: false, why: buyer.name + ' 处于财务危机中，暂不可对外投资' };
     if (P.wouldCycle(g, buyer.id, target.id)) return { ok: false, why: '禁止循环持股：【' + target.name + '】已直接或间接持有【' + buyer.name + '】股权' };
     const eq = R.ensureEquity(target);

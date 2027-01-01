@@ -654,6 +654,9 @@
     };
   };
   let _inMacroView = false;
+  // 视图缓存放在模块私有 WeakMap 里，绝不挂到 g.macro 上：val.st === st 会构成循环引用，
+  // 结算快照对 g.macro 做 JSON 克隆时会抛 Converting circular structure to JSON（导致「暂时无法推进日期」）。
+  const _viewCache = new WeakMap();
   Macro.view = function (g) {
     const st = g && g.macro, c = Macro.config();
     if (!st || !c) return null;
@@ -669,7 +672,8 @@
       g.econ ? Math.round(g.econ.overdue || 0) : 0,
       g.fiscal ? (g.fiscal._ver || 0) : 0,
     ].join('|');
-    if (st._viewCache && st._viewCache.key === key) return st._viewCache.val;
+    const cached = _viewCache.get(st);
+    if (cached && cached.key === key) return cached.val;
     _inMacroView = true;
     try {
       const last = st.rec.length ? st.rec[st.rec.length - 1] : null;
@@ -693,7 +697,7 @@
         shocks: shocks, fisc: st.fisc, sim: Y > c.histEnd, histEnd: c.histEnd, factors: Macro.cityFactors(g),
         upcoming: eventsOf(c).filter(function (ev) { return !st.fired[ev.id] && ev.y <= c.histEnd; }).length,
       };
-      st._viewCache = { key: key, val: val };
+      _viewCache.set(st, { key: key, val: val });
       return val;
     } finally {
       _inMacroView = false;

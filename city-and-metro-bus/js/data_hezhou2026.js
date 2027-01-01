@@ -53,9 +53,9 @@
       ['hz_wjexp', 'roc_rail', 1],
     ],
     lines: [
-      { name: '和州捷运1号线', color: '#0f766e', coKey: 'hz_hmrt', type: 'elevated', year: 1985, stations: l1 },
-      { name: '和州捷运2号线', color: '#d97706', coKey: 'hz_hmrt', type: 'underground', year: 2000, stations: l2 },
-      { name: '和州通江铁路',  color: '#7c5a38', coKey: 'roc_rail', sys: 'hsr', speed: 250, type: 'elevated', year: 2022, stations: l3 },
+      { name: '和州捷运1号线', color: '#0f766e', co: 'hz_hmrt', type: 'elevated', year: 1985, stations: l1 },
+      { name: '和州捷运2号线', color: '#d97706', co: 'hz_hmrt', type: 'underground', year: 2000, stations: l2 },
+      { name: '和州通江铁路',  color: '#7c5a38', co: 'roc_rail', sys: 'hsr', speed: 250, type: 'elevated', year: 2022, stations: l3 },
     ],
   };
 

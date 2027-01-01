@@ -155,7 +155,7 @@
       // JR 与三家市营地下铁是「既有铁路」，不参与私营财务循环。开局按线路规模给私铁备一笔资本金，
       // 免得老牌私铁刚开局就因为首月折旧显示资不抵债。
       const lineN = {};
-      for (const L of IN.lines) if (L.co != null) lineN[L.co] = (lineN[L.co] || 0) + 1;
+      for (const L of IN.lines) { const coK = L.co != null ? L.co : L.coKey; if (coK != null) lineN[coK] = (lineN[coK] || 0) + 1; }
       for (const c of g.companies) {
         if (c.kind !== 'private' && c.kind !== 'state_rail') continue;
         const spec = IN.companies[c.id] || {};
@@ -196,9 +196,12 @@
       if (L.grade) net.lines[lid].grade = L.grade;
       if (L.model) net.lines[lid].model0 = L.model;   // 开局列车的车型
       if (L.railway) net.lines[lid].railway = true;   // 既有国铁/城际干线（v5.57）：沿背景铁路走廊铺设，不按地铁平交规则校验
-      if (L.co != null && coId[L.co] != null) {       // 归属到现实里的运营主体（私铁 / 市营 / JR）
-        net.lines[lid].coId = coId[L.co];
-        net.lines[lid].coHist = [[0, coId[L.co]]];
+      // 剧本里既有线的运营主体可写 co（公司 key，如 data_jd/data_sl），也可写 coKey（和州剧本）；
+      // 两者都必须映射到公司索引，否则会静默落到首个公司（和州通江铁路曾因此被算作和州捷运而非国铁）。
+      const coRef = L.co != null ? L.co : L.coKey;
+      if (coRef != null && coId[coRef] != null) {       // 归属到现实里的运营主体（私铁 / 市营 / JR）
+        net.lines[lid].coId = coId[coRef];
+        net.lines[lid].coHist = [[0, coId[coRef]]];
       }
       let prev = null, prevRaw = null, first = null, count = 0;
       const lineCo = net.lines[lid].coId != null ? net.lines[lid].coId : 0;
