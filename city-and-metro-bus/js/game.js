@@ -220,19 +220,22 @@
         const lineLight = M.isLight(net.lines[lid]);
         const lineSys = M.systemId(net.lines[lid]);
         const scaleK = 250 / (CFG.CELL_M || 250);
+        // 剧本可选：同一枢纽（如和州通江铁路与捷运共用的天门港站）允许跨制式共用同一座车站，
+        // 仅限几乎完全重合（≤0.15 格）的同名站，避免把相邻但不同的地铁站与国铁站误并。
+        const shareCrossSys = !!IN.shareSameSiteAcrossSystems && U.dist(s.x, s.y, x, y) <= 0.15;
         let maxD = 0.56 * scaleK;
         if (!g.companies) {
           for (const lid0 of M.stationLines(net, sid)) {
             const L0 = net.lines[lid0];
             if (!L0) continue;
-            if (M.isLight(L0) !== lineLight || M.systemId(L0) !== lineSys) return false;
+            if (M.isLight(L0) !== lineLight || M.systemId(L0) !== lineSys) { if (shareCrossSys) continue; return false; }
           }
           maxD = 0.60 * scaleK;
         } else {
           for (const lid0 of M.stationLines(net, sid)) {
             const L0 = net.lines[lid0];
             if (!L0) continue;
-            if (M.isLight(L0) !== lineLight || M.systemId(L0) !== lineSys) return false;
+            if (M.isLight(L0) !== lineLight || M.systemId(L0) !== lineSys) { if (shareCrossSys) continue; return false; }
             const c0 = L0.coId != null ? L0.coId : 0;
             if (isThruCo(c0, lineCo)) maxD = 0.60 * scaleK;
           }

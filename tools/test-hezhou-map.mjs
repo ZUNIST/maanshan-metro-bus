@@ -168,9 +168,13 @@ for (const id of ['hezhou', 'hezhou26']) {
   const l1Names = l1St.map(s => s[0]);
   const l2Names = l2St.map(s => s[0]);
   assert.ok(l1Names.includes('天门港北') && l1Names.includes('天门港'), 'Line 1 must contain 天门港北 & 天门港');
-  assert.ok(!l1Names.includes('姥桥') && l1Names.includes('白桥') && l1Names.includes('沈巷'), 'Line 1 must skip 姥桥 and connect 天门港 directly to 白桥/沈巷');
-  assert.equal(l1Names[l1Names.indexOf('天门港') + 1], '白桥', 'Line 1 must connect 天门港 directly to 白桥');
-  assert.ok(l2Names.includes('环峰') && l2Names.includes('清溪') && l2Names.includes('清溪口岸') && !l2Names.includes('昭关'), 'Line 2 must go west via 清溪 to 清溪口岸 and skip 昭关');
+  assert.ok(!l1Names.includes('姥桥') && l1Names.includes('白桥') && l1Names.includes('沈巷'), 'Line 1 must skip 姥桥 and keep 白桥/沈巷');
+  assert.equal(l1Names.length, 16, 'Line 1 should have 16 stations（按和州-2026 最新存档既有线）');
+  assert.equal(l1Names.slice(l1Names.indexOf('天门港'), l1Names.indexOf('天门港') + 3).join('>'), '天门港>天门县>白桥', 'Line 1: 天门港→天门县→白桥');
+  assert.equal(l1Names.join(','), '乌江口岸,乌江,霸王祠,宋桥,文昌北路,海峰路,历阳,龙潭路,大市场路,天门港北,镇淮路,文昌路,天门港,天门县,白桥,沈巷', 'Line 1 should match 存档既有线站序');
+  assert.equal(l2Names.join(','), '清溪口岸,清溪,华阳西路,环峰,昭关西路,昭关东路,腰埠,西埠,禹锡路,历阳', 'Line 2 should match 存档既有线站序');
+  const l1Ly = l1St.find(s => s[0] === '历阳'), l2Ly = l2St.find(s => s[0] === '历阳');
+  assert.ok(l1Ly && l2Ly && l1Ly[1] === l2Ly[1] && l1Ly[2] === l2Ly[2], '历阳 must share identical coords on Line 1 & Line 2');
   assert.equal(l3St[0][0], '往中共');
   assert.equal(l3St[l3St.length - 1][0], '往民国本土');
 
